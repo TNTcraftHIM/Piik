@@ -224,7 +224,7 @@ describe("Local source playback", () => {
 const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
 
 // The help entry under either of its names: quiet in a wait, a question once the picture failed.
-const helpEntry = /aria-label="(Picture help|Trouble connecting\?)"/;
+const helpEntry = /aria-label="(Picture help|No picture\?)"/;
 
 describe("Screen delivery result", () => {
   it("shows the watch failure without replacing an existing picture or changing its controls", () => {
@@ -236,7 +236,7 @@ describe("Screen delivery result", () => {
       onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain(en["screen.deliveryRetry"]);
-    expect(failed).toContain('aria-label="Trouble connecting?"');
+    expect(failed).toContain('aria-label="No picture?"');
     expect(failed).not.toContain("Connecting picture");
     expect(failed).toContain('aria-label="Stop watching Shared screen"');
 
@@ -245,7 +245,7 @@ describe("Screen delivery result", () => {
         sources: [{ ...source, stage: { step: "routing" }, deliveryFailed: false, playbackError }] }));
       expect(result).toContain(copy);
       expect(result).toContain('aria-label="Retry picture"');
-      expect(result).toContain('aria-label="Trouble connecting?"');
+      expect(result).toContain('aria-label="No picture?"');
       expect(result).not.toContain(en["screen.deliveryRetry"]);
       expect(result).toContain(comicOf("playback-failed"));
     }

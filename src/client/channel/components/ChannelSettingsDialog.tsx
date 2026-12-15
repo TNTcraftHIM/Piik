@@ -115,7 +115,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
     <ActionsSlot.Provider value={actions}><div className="c3-settings-content">{children}</div></ActionsSlot.Provider>
     <footer ref={setActions} className="c3-settings-footer" />
     {connection && connection !== "connected" && <p className="c3-settings-status" role="status">
-      {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.previewPage.connecting")}
+      {t(connection === "reconnecting" ? "channel.previewPage.reconnecting" : connection === "closed" ? "channel.previewPage.disconnected" : "channel.siteEntry.connecting")}
     </p>}
     <ChannelSettingsError error={error} />
   </dialog>, ownerDocument.body);

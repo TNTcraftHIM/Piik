@@ -14,6 +14,8 @@
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
 .lr-launcher-sites { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; margin-inline: 2px; padding: 6px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-gutter: stable; }
 .lr-launcher-sites .lr-site-list { margin: 0; }
+.lr-launcher-empty-mark { display: flex; position: relative; width: fit-content; margin: 12px auto; color: var(--muted); opacity: .6; }
+.lr-launcher-empty-mark > svg:last-child { position: absolute; inset: -5px -10px auto auto; color: var(--primary); }
 .lr-launcher-sites .lr-site-statuses { gap: 2px 8px; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
 .lr-launcher-profile { display: flex; align-items: center; gap: 8px; flex: none; margin-top: auto; padding: 10px 12px 0; border-top: 1px solid var(--line); min-width: 0; }

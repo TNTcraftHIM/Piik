@@ -193,7 +193,12 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
               {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
             </span>} />
         </li>;
-      })}</ul> : !sidebar?.compact && <p className="lr-site-empty">{t("client.sites.empty")}</p>}
+      })}</ul> : !sidebar?.compact && <p className="lr-site-empty">
+        {sidebar ? <>
+          <span className="lr-launcher-empty-mark" aria-hidden="true"><Glyph name="couch" size={42} /><Glyph name="star" size={14} /></span>
+          <span className="visually-hidden">{t("client.sites.empty")}</span>
+        </> : t("client.sites.empty")}
+      </p>}
     </>}
     {!onDone && !sidebar?.compact && siteDetails && ownedStartup && !(approved && selected && ownedSites.includes(selected)) && <div className="lr-site-owned-startup lr-site-section"><SwitchItem checked disabled={busy} label={t("client.connect.openOwnedOnStart", { mode: t(ownedStartup === "local" ? "client.launch.local" : "client.launch.link") })}
       onChange={() => accessAction(onStartup("", false))} /></div>}

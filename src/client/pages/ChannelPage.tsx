@@ -40,7 +40,7 @@ import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
 import { ChannelLayoutChoice } from "../channel/components/ChannelLayoutChoice";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName } from "../channel/components/ChannelRoomControls";
-import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
+import { RoomCreationInterrupted, roomCreationPolicyFor, recentRoom, roomDraft, roomSettings } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
@@ -365,18 +365,13 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const [mediaNoticeDismissed, dismissMediaNotice] = useState(false);
   const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
-  const simpleShareKey = simpleShareRoomKey(state?.channel.id, self?.id);
   const recentId = overview && connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
-  const recent = rooms.find(value => value.id === recentId && value.available && can(value, "read"));
+  const lastRoom = recentRoom(rooms, recentId);
+  const recent = lastRoom?.available ? lastRoom : undefined;
   const firstRoom = !minimal && !recent && connected && canCreateRoom && self && !rooms.some(value => value.creatorId === self.id);
-  const rememberedShareRoom = minimal && self
-    ? simpleShareRoom(rooms, self.id, readSimpleShareRoom(simpleShareKey)) : undefined;
-  // Returning to one's own room needs no permission to make another.
-  const quickShare = minimal && (canCreateRoom || !!rememberedShareRoom);
-  const rememberedRoomOffline = rememberedShareRoom?.available === false;
-  const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "host.start";
+  const quickShare = minimal && (!!lastRoom || (canCreateRoom && !!self && !recentId));
   // A creation with the form's defaults shows its failure at its button; another site retires it.
-  const quickStart = useSettingsAction(true, simpleShareKey ?? state?.channel.id);
+  const quickStart = useSettingsAction(true, JSON.stringify([state?.channel.id, self?.id]));
   const openCreatedRoom = (id: string, after: AfterRoomCreation) => {
     selectRoom(id);
     if (after === "share") setPickerRoom(id);
@@ -389,10 +384,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       try {
         const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"),
           () => creatingRoom.current === operation);
-        if (after === "share") rememberSimpleShareRoom(simpleShareKey, id);
         if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {
-        if (after === "share" && error instanceof RoomCreationInterrupted && error.committed && error.roomId) rememberSimpleShareRoom(simpleShareKey, error.roomId);
         if (creatingRoom.current !== operation) return;
         if (!(error instanceof RoomCreationInterrupted)) throw error;
         setNewRoom({ after, interruption: error });
@@ -401,10 +394,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (creatingRoom.current === operation) creatingRoom.current = null;
   };
   const prepareShare = () => {
-    if (!rememberedShareRoom) return createDefaultRoom(t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }), "share");
+    if (!lastRoom) return createDefaultRoom(t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }), "share");
     quickStart.clearError();
-    selectRoom(rememberedShareRoom.id);
-    if (rememberedShareRoom.available && !sharesIn(rememberedShareRoom.id)) setPickerRoom(rememberedShareRoom.id);
+    selectRoom(lastRoom.id);
+    if (!openOnly) setPickerRoom(lastRoom.id);
   };
   const publications = state?.publications ?? [];
   const screens = publications.filter(value => value.kind === "screen");
@@ -428,6 +421,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const ownsWatch = (id: string) => watches.some(activity => activity.id === id && activity.sessionId === sessionId);
   const activeWatches = watches.filter(activity => ownsWatch(activity.id) || channel.waitingWatchPages?.has(activity.id) || state?.watchSubscriptions.some(value => value.id === activity.id));
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
+  const openOnly = lastRoom && (!lastRoom.available || sharesIn(lastRoom.id));
+  const quickStartLabel = openOnly ? "channel.previewPage.openRoom" : "host.start";
   const waitingSources = waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
   const activeSources = [...activeScreens, ...activeWatches, ...waitingSources];
   // Returning to chat keeps the players mounted, just like visiting another room.
@@ -755,7 +750,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const slowReconnect = useLongWait(useMemo(() => reconnectingInRoom ? performance.now() : undefined, [reconnectingInRoom]));
   const connectionTone = connection === "closed" ? "bad" : connection === "reconnecting" ? "warn" : "busy";
   const connectionLabel = connected ? t("channel.previewPage.connected") : connection === "connecting"
-    ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
+    ? t("channel.siteEntry.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
   const connectionNotice = state && !connected && <Notice bar tone={connectionTone} icon="signal">
     <div className="lr-notice-message">
       {slowReconnect ? <><strong>{connectionLabel}</strong><p>{t("common.waitingLong")}</p></> : connectionLabel}
@@ -922,10 +917,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       onClose={closeRoomSettings} />}
     {newRoom !== null && <ChannelRoomCreateDialog channel={channel} creationPolicy={creationPolicy} onClosedOutcome={reportClosedOutcome}
       initialInterruption={newRoom.interruption}
-      onCreated={id => {
-        if (newRoom.after === "share") rememberSimpleShareRoom(simpleShareKey, id);
-        openCreatedRoom(id, newRoom.after);
-      }} onClose={() => setNewRoom(null)} />}
+      onCreated={id => openCreatedRoom(id, newRoom.after)} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
@@ -1039,7 +1031,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
           : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert" action={<ChannelDiagnosisHelp diagnosis={roomOpenFailure} />}>
           <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span></Notice>
-          : room && !room.available && <Notice bar tone="off" icon="couch">
+          : room && !room.available && <Notice bar tone="off" icon="couch" action={connected && <GuideLink topic="offline" />}>
           <span className="lr-notice-message">{t(can(room, "read") && channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
@@ -1084,9 +1076,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             <div className="c3-room-home">
               {quickShare && <div className="c3-living-tv">
                 <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
-                  {rememberedShareRoom && <p>{rememberedShareRoom.name}</p>}
+                  {lastRoom && <p>{lastRoom.name}</p>}
                   <div className="c3-quick-start-action">
-                    <Btn icon={rememberedRoomOffline ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
+                    <Btn icon={openOnly ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
                       disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
                     <ChannelSettingsError error={quickStart.error} />
                   </div>

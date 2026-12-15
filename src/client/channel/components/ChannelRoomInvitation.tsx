@@ -67,6 +67,8 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const [retry, setRetry] = useState(0);
   const [includeInvite, setIncludeInvite] = useState(can(room, "manage"));
   const available = channel.connection === "connected" && room.available;
+  const supportsCode = room.access === "private" && can(room, "manage") && available
+    && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode;
   const owner = JSON.stringify([channel.sessionId, room.id, room.access, can(room, "manage"), available, room.delivery?.bindingId, channel.siteURL]);
   const { error, run } = useSettingsAction(true, owner);
   const [writing, setWriting] = useState<string>();
@@ -78,12 +80,12 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
     if (waiting) return;
     let current = true;
     setInvitation({ state: "loading" });
-    if (room.access === "private" && can(room, "manage") && available && channel.siteURL) {
+    if (room.access === "private" && can(room, "manage") && available && (channel.siteURL || supportsCode)) {
       void getRoomInvite(room.id).then(value => { if (current) setInvitation(value); },
         () => { if (current) setInvitation({ state: "failed" }); });
     }
     return () => { current = false; };
-  }, [owner, waiting, getRoomInvite, retry]);
+  }, [owner, waiting, getRoomInvite, retry, supportsCode]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
   if (roomURL) roomURL.hash = roomHash(room.id);
   // A guest may forward the link they actually received, never fetch the owner's current key.
@@ -117,8 +119,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
         }
       }, url => setInvitation({ state: "available", url })).finally(() => setWriting(undefined));
     }} />;
-  // A site whose public address is gone has nothing to hand out until it has one again.
-  if (!roomURL) {
+  const addressStatus = () => {
     if (managedAddress && managedAddress.state !== "published") {
       return <LauncherTemporaryAddress address={managedAddress}
           onReplace={channel.replaceTemporaryAddress}
@@ -131,9 +132,9 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
       {applying && channel.cancelTemporaryAddress && <ChannelAction icon="x" quiet
         label={t("client.launch.address.cancel")}
         onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} />}
-      {reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}
-      <ChannelSettingsError error={error} /></>;
-  }
+      {reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}</>;
+  };
+  if (!roomURL && !supportsCode) return <>{addressStatus()}<ChannelSettingsError error={error} /></>;
 
   return <>
     <p>{room.access === "public" ? t("invite.room.publicNote")
@@ -153,13 +154,17 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
           {invitation.state === "loading" && <p role="status">{t("invite.room.loading")}</p>}
           {invitation.state === "failed" && <><p role="status">{t("invite.room.failed")}</p>
             <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
-          {invitation.state === "missing" && generate()}
+          {invitation.state === "missing" && <>
+            {generate()}
+            {supportsCode && <p>{t("invite.room.codeAfterCreate")}</p>}
+          </>}
         </>)}
+    {supportsCode && (passwordLink || !busy && invitation.state === "available") &&
+      <RoomInviteCode key={JSON.stringify([owner, passwordLink, retry])} channel={channel} roomId={room.id} requirePassword={passwordLink} />}
+    {!roomURL && addressStatus()}
     {invite && <InvitationLink url={withRoomLayout(invite, layout)} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}
       copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
-    {invite && room.access === "private" && can(room, "manage") && available && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode &&
-      <RoomInviteCode key={JSON.stringify([owner, passwordLink, retry])} channel={channel} roomId={room.id} requirePassword={passwordLink} />}
     {room.access === "private" && !passwordLink && can(room, "manage") && available && invitation.state === "available" &&
       <details className="c3-settings-details"><DisclosureSummary>{t("invite.room.reset")}</DisclosureSummary>
         <p>{admitted && onManageAccess ? t("invite.room.resetNoteAdmitted", { count: String(admitted), settings: t("invite.room.accessSettings") })

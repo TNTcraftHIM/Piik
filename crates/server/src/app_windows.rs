@@ -160,7 +160,7 @@ enum ContentMessage {
     Maximize,
     SystemMenu,
     Present,
-    Launcher,
+    Launcher { #[serde(default)] settings: bool },
     Sharing { active: bool },
 }
 
@@ -252,7 +252,7 @@ enum ServiceEvent {
     AskQuit(QuitIntent),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
-    ReturnLauncher { source: String, generation: u64 },
+    ReturnLauncher { source: String, generation: u64, settings: bool },
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -568,7 +568,7 @@ struct WorkspaceOrigins {
     local_room: Option<url::Origin>,
 }
 impl WorkspaceOrigins {
-    fn launcher_from_site(&self, source: &str, current: &str) -> Option<String> {
+    fn launcher_from_site(&self, source: &str, current: &str, settings: bool) -> Option<String> {
         let launcher = self.launcher.as_ref()?;
         let site = self.site.as_ref()?;
         let page = url::Url::parse(current).ok()?;
@@ -579,7 +579,7 @@ impl WorkspaceOrigins {
         {
             return None;
         }
-        Some(format!("{}/app", launcher.ascii_serialization()))
+        Some(format!("{}/app{}", launcher.ascii_serialization(), if settings { "?settings=1" } else { "" }))
     }
 
     // The launcher adds presentation and App affinity for a fresh document. Only
@@ -742,14 +742,16 @@ fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters()
         site: Some(site.origin()),
         ..Default::default()
     };
-    let target = origins.launcher_from_site(site.as_str(), site.as_str());
+    let target = origins.launcher_from_site(site.as_str(), site.as_str(), false);
     assert_eq!(target.as_deref(), Some(launcher.as_str()));
-    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str()).is_none());
-    assert!(origins.launcher_from_site(site.as_str(), launcher.as_str()).is_none());
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(), Some("http://127.0.0.1:19883/app?settings=1"));
+    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), true).is_none());
+    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), false).is_none());
+    assert!(origins.launcher_from_site(site.as_str(), launcher.as_str(), false).is_none());
     origins.opening = Some((launcher.origin(), false));
-    assert!(origins.launcher_from_site(site.as_str(), site.as_str()).is_none());
+    assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
     assert!(origins.commit_opening(Some(&launcher.origin())));
-    assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str()).is_none());
+    assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str(), false).is_none());
 }
 
 #[cfg(test)]
@@ -1288,7 +1290,8 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
-                        ContentMessage::Launcher => ServiceEvent::ReturnLauncher {
+                        ContentMessage::Launcher { settings } => ServiceEvent::ReturnLauncher {
+                            settings,
                             source: request.uri().to_string(), generation: ipc_document.get(),
                         },
                         other => ServiceEvent::Content(other),
@@ -1950,11 +1953,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::ReturnLauncher { source, generation }) => {
+            Event::UserEvent(ServiceEvent::ReturnLauncher { source, generation, settings }) => {
                 let Some(main) = &window else { return };
                 if generation != main.document.get() || !main.navigation.available() { return; }
                 let Ok(current) = main.content.url() else { return };
-                let target = main.origins.borrow().launcher_from_site(&source, &current);
+                let target = main.origins.borrow().launcher_from_site(&source, &current, settings);
                 let Some(target) = target else { return };
                 if let Err(error) = main.open_workspace(&target, false) {
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");

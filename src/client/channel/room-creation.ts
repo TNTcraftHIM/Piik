@@ -12,27 +12,9 @@ export function roomCreationPolicyFor(channel: Pick<ChannelSnapshot["channel"], 
   return channel.ownerId === userId ? "ordinary" : channel.roomCreationPolicy;
 }
 
-/** Simple sharing remembers the room it made in the same site/person scope as the personal room order. */
-export function simpleShareRoomKey(siteId?: string, userId?: string): string | null {
-  return siteId && userId ? `piik.channel.simple-share-room.${siteId}.${userId}` : null;
-}
-
-export function readSimpleShareRoom(key: string | null): string | null {
-  if (!key) return null;
-  try { return localStorage.getItem(key); }
-  catch { return null; }
-}
-
-export function rememberSimpleShareRoom(key: string | null, roomId: string): void {
-  if (!key) return;
-  try { localStorage.setItem(key, roomId); }
-  catch { /* Without storage the next start makes a new room rather than guessing one. */ }
-}
-
-/** A temporarily offline host or an ongoing share still belongs to the same room. */
-export function simpleShareRoom<T extends Pick<ChannelRoom, "id" | "creatorId" | "can">>(rooms: readonly T[], userId: string,
-  rememberedId: string | null): T | undefined {
-  return rooms.find(room => room.id === rememberedId && room.creatorId === userId && can(room, "read"));
+/** Both layouts use the same last visit. Only the room's current grants authorize returning. */
+export function recentRoom<T extends Pick<ChannelRoom, "id" | "can">>(rooms: readonly T[], lastId?: string): T | undefined {
+  return rooms.find(room => room.id === lastId && can(room, "read"));
 }
 
 export type RoomDraft = Pick<RoomSettings, "name" | "icon" | "picture" | "access" | "hidden" | "voiceBitrate" | "allowServiceRelay"> & { password: string; removePassword: boolean; relayCapacity: number | null };

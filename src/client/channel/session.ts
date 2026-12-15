@@ -3095,9 +3095,9 @@ export class ChannelSession {
     return roomId;
   }, false);
   enterRoom = (roomId: string, password: string): Promise<void> => this.action(`enter:${roomId}`, () => this.request({ type: "enter_room", roomId, password }), false);
-  private roomInvitationURL(roomId: string, key: string): string {
+  private roomInvitationURL(roomId: string, key: string): string | null {
     const site = this.siteURL();
-    if (!site) throw new Error("site_address_unavailable");
+    if (!site) return null;
     const url = new URL(site);
     url.hash = roomHash(roomId, key);
     return url.href;
@@ -3131,7 +3131,7 @@ export class ChannelSession {
     if (!invitation) throw new Error("invalid_response");
     return invitation;
   };
-  createRoomInvite = (roomId: string): Promise<string> => this.action(`invite:${roomId}`, async () => {
+  createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, async () => {
     let key: string | undefined;
     await this.request({ type: "room_invite", roomId }, event => {
       if (event.type !== "invite") throw new Error("invalid_response");

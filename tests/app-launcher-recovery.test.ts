@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { SiteStartControls } from "../src/client/components/living/LauncherForm";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
+import { launcherReturn } from "../src/client/native/activation";
 import { clientLaunchURL } from "../src/client/lib/app-launch";
 import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
@@ -339,6 +340,45 @@ it("keeps public startup available when LAN discovery returns no addresses", asy
       expect(page.button("client.launch.go").hasAttribute("disabled")).toBe(mode === "local");
       expect(page.container.textContent?.includes(copy("client.launch.lanUnavailable"))).toBe(mode === "local");
     }
+  } finally { await page.close(); }
+});
+
+it("requests the settings destination only for a native settings return", () => {
+  const postMessage = vi.fn();
+  const host = { piikReturnToLauncher: true, ipc: { postMessage } };
+  vi.stubGlobal("window", Object.assign(host, { top: host }));
+  try {
+    launcherReturn()?.();
+    launcherReturn("settings")?.();
+    expect(postMessage.mock.calls.map(([data]) => JSON.parse(data))).toEqual([
+      { kind: "launcher" }, { kind: "launcher", settings: true },
+    ]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("returns to settings in supported Android windows and to the launcher on older hosts", () => {
+  const assign = vi.fn();
+  const host = { piikAndroidLauncher: {}, location: { assign } };
+  vi.stubGlobal("window", Object.assign(host, { top: host }));
+  try {
+    launcherReturn("settings")?.();
+    Object.assign(host, { piikAndroidLauncherSettings: {} });
+    launcherReturn("settings")?.();
+    launcherReturn()?.();
+    expect(assign.mock.calls.flat()).toEqual(["piik://launcher", "piik://launcher/settings", "piik://launcher"]);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+it("opens App settings once over the launcher and preserves other URL state on refresh", async () => {
+  const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved), "?settings=1&foo=1#section");
+  const replaceState = vi.fn();
+  vi.stubGlobal("history", { state: { tab: 2 }, replaceState });
+  try {
+    Object.assign(document, { body: page.container, dispatchEvent() {} });
+    await page.render();
+    expect(page.container.getElementsByTagName("dialog")[0]?.textContent).toContain(copy("client.appSettings"));
+    expect(replaceState).toHaveBeenCalledWith({ tab: 2 }, "", new URL("http://127.0.0.1:39731/app?foo=1#section"));
+    expect(page.button("client.sites.title")).toBeDefined();
   } finally { await page.close(); }
 });
 

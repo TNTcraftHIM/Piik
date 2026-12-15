@@ -1434,7 +1434,7 @@ test("a compact invitation round-trips both UUIDs and retires only the invitatio
     socket.receive({ type: "reply", roomId, requestId: request.requestId, result: { type: "invite", key } });
     const url = await creating;
     expect(url).toBe("https://channel.test/#r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ");
-    location.hash = new URL(url).hash + "&other=keep";
+    location.hash = new URL(url!).hash + "&other=keep";
     const admission = session.acceptInvitation();
     const entering = socket.sent.find(command => command.type === "enter_room")!;
     expect(entering).toMatchObject({ roomId, inviteKey: key });
@@ -2747,7 +2747,12 @@ test("site addresses and room invitations follow the address the site states, an
     // The site lost its address while this page stayed. Its own address is not offered in its place.
     socket.receive({ type: "state", state: unaddressed });
     await vi.waitFor(() => expect(session.getSnapshot().siteURL).toBeNull());
-    await expect(invite()).rejects.toThrow("site_address_unavailable");
+    await expect(invite()).resolves.toBeNull();
+    const reading = session.getRoomInvite("first");
+    const query = socket.sent.findLast(command => command.type === "get_room_invite")!;
+    socket.receive({ type: "reply", roomId: "first", requestId: query.requestId,
+      result: { type: "invite_state", invitation: { state: "available", key: "room-invite" } } });
+    await expect(reading).resolves.toEqual({ state: "available", url: null });
     socket.receive({ type: "state", state: { ...unaddressed, invitationStatus: "future-status" } });
     await vi.waitFor(() => expect(session.getSnapshot().state?.invitationStatus).toBe("future-status"));
     expect(session.getSnapshot().siteURL).toBeNull();

@@ -1,9 +1,10 @@
 import { elementVisible } from "../../ui/element-visible";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppearanceSettings } from "../../components/living/AppearanceSettings";
+import { launcherReturn } from "../../native/activation";
 import { clientLaunchURL } from "../../lib/app-launch";
 import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
-import { SegmentedChoice } from "../../components/living/primitives";
+import { Btn, SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { currentThemePreference, subscribeTheme } from "../../ui/theme";
@@ -16,7 +17,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
 import { PlaybackDeviceSelect, usePlaybackDeviceName } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
@@ -81,8 +82,10 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     else left.current = section;
     setSection(next);
   };
-  const appSettingsURL = channel.appConnected && channel.appPort !== undefined && owner?.defaultView?.piikNativeWindow !== "system"
-    ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?bookmarks=1&settings=1`, { lang, theme: currentThemePreference() }) : undefined;
+  const [confirmReturn, setConfirmReturn] = useState(false);
+  const returnHome = launcherReturn("settings");
+  const appSettingsURL = !returnHome && !owner?.defaultView?.piikNativeWindow && channel.appConnected && channel.appPort !== undefined
+    ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?settings=1`, { lang, theme: currentThemePreference() }) : undefined;
   const themeLabel = { light: t("theme.light.short"), dark: t("theme.dark.short"), system: t("theme.system.short") }[theme];
   const parts: { value: PersonalSettingsSection; label: string; icon: GlyphName; summary?: string }[] = [
     { value: "interface", label: t("personal.interface"), icon: "layout", summary: joinItems(lang, [locales[lang].name, themeLabel]) },
@@ -110,6 +113,11 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
         <div {...page("interface")}>
           {visited.has("interface") && <div className="c3-personal-setting-list">
             <AppearanceSettings />
+            {returnHome && <section className="c3-setting-row">
+              <h3>{t("client.appSettings")}</h3>
+              <Btn icon="arrowLeft" quiet size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
+                hasPopup="dialog" onClick={() => setConfirmReturn(true)} />
+            </section>}
             {appSettingsURL && <section className="c3-setting-row">
               <h3>{t("client.quit.action")}</h3>
               <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer">
@@ -152,5 +160,8 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           {section === "storage" && <ChannelHostMediaCleanup channel={channel} />}
         </div>
       </div>
+      {confirmReturn && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
+        label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
+        onClose={() => setConfirmReturn(false)} onConfirm={returnHome} />}
     </ChannelSettingsDialog>;
 }

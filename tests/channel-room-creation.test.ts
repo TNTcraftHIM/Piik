@@ -1,6 +1,6 @@
-import { expect, test, vi } from "vitest";
+import { expect, test } from "vitest";
 import { roomCreationPolicySchema } from "../src/client/channel/protocol";
-import { roomCreationPolicyFor, roomDraft, roomSettings, readSimpleShareRoom, rememberSimpleShareRoom, roomSettingsPatch, simpleShareRoom, simpleShareRoomKey } from "../src/client/channel/room-creation";
+import { recentRoom, roomCreationPolicyFor, roomDraft, roomSettings, roomSettingsPatch } from "../src/client/channel/room-creation";
 
 test.each(roomCreationPolicySchema.options)("the %s policy applies only to guests", roomCreationPolicy => {
   const channel = { ownerId: "owner", roomCreationPolicy };
@@ -38,24 +38,10 @@ test("policy changes discard admission drafts and send only necessary invitation
   expect(roomSettingsPatch({ password: "old draft" }, oldRoom, true)).toEqual({});
 });
 
-test("simple sharing returns to its own authorized room even while its host is offline", () => {
-  const room = (id: string, creatorId: string, authorized = true, available = true) => ({ id, creatorId, can: authorized ? ["read"] : [], available });
-  const rooms = [room("work", "me"), room("friend", "friend"), room("offline", "me", true, false), room("locked", "me", false), room("shared", "me")];
-  expect(simpleShareRoom(rooms, "me", null)).toBeUndefined();
-  expect(simpleShareRoom(rooms, "me", "shared")?.id).toBe("shared");
-  expect(simpleShareRoom(rooms, "me", "offline")?.id).toBe("offline");
-  for (const id of ["deleted", "friend", "locked"]) expect(simpleShareRoom(rooms, "me", id)).toBeUndefined();
-});
-
-test("simple sharing remembers its room per site and person on this device", () => {
-  const saved = new Map<string, string>();
-  vi.stubGlobal("localStorage", { getItem: (key: string) => saved.get(key) ?? null, setItem: (key: string, value: string) => saved.set(key, value) });
-  try {
-    const key = simpleShareRoomKey("site", "me");
-    expect(readSimpleShareRoom(key)).toBeNull();
-    rememberSimpleShareRoom(key, "shared");
-    expect(readSimpleShareRoom(key)).toBe("shared");
-    expect(readSimpleShareRoom(simpleShareRoomKey("other-site", "me"))).toBeNull();
-    expect(simpleShareRoomKey("site", undefined)).toBeNull();
-  } finally { vi.unstubAllGlobals(); }
+test("the last visit can be a friend's room and never falls back to a previous sharing room", () => {
+  const mine = { id: "shared", creatorId: "me", can: ["read", "manage"] };
+  const friend = { id: "friend", creatorId: "friend", can: ["read"] };
+  const rooms = [mine, friend, { ...friend, id: "locked", can: [] }];
+  expect(recentRoom(rooms, "friend")).toBe(friend);
+  for (const id of ["deleted", "locked", undefined]) expect(recentRoom(rooms, id)).toBeUndefined();
 });

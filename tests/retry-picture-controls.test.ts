@@ -5,7 +5,7 @@ import {ChannelStage,type ChannelStageProps} from "../src/client/channel/compone
 import {setCopy,t} from "../src/client/ui/copy";
 
 // The help entry under either of its names: quiet in a wait, a question once the picture failed.
-const helpEntry = /aria-label="(Picture help|Trouble connecting\?)"/;
+const helpEntry = /aria-label="(Picture help|No picture\?)"/;
 
 test("picture retry is immediately available for waiting remote screens",()=>{
   setCopy({lang:"en"});

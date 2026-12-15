@@ -4,15 +4,16 @@
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
 /* Above a phone, a settings page the person works through and returns to is a sheet docked to the window's end edge at
    the full available height: the room stays in view beside it, the rounded side faces the room, and it slides in from that edge.
-   Its width fits a label beside its selector; the narrowest such window still shows a strip of room. */
+   Match the room's companion column, including when the dialog is portalled to the document body. */
 @media (width > 600px) {
   .c3-settings-dialog[data-sheet] {
-    --dialog-gutter: 0px; width: 480px; height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
+    --dialog-gutter: 0px; width: var(--room-companion); height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
     margin-inline: auto 0; border-inline-end: 0; border-start-end-radius: 0; border-end-end-radius: 0;
     animation: c3-sheet-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   }
   /* Its content takes the height, so the action row rests at the bottom edge. */
   .c3-settings-dialog[data-sheet] > .c3-settings-content { flex: 1 1 auto; }
+  .c3-settings-dialog[data-sheet] :is(.c3-settings-dialog-heading, .c3-settings-panels, .c3-settings-footer) { padding-inline: 16px; }
 }
 @keyframes c3-sheet-enter { from { translate: 100%; } }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }

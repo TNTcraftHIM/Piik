@@ -70,6 +70,7 @@ final class AppWebView implements AutoCloseable {
       // Capability markers only. The navigation client validates each request.
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
+      view.addJavascriptInterface(new Object(), "piikAndroidLauncherSettings");
       view.setWebViewClient(new Navigation(this));
       view.setWebChromeClient(new Chrome(this));
       downloads = new WebViewDownloads(activity, view);
@@ -257,8 +258,11 @@ final class AppWebView implements AutoCloseable {
       if (request.isForMainFrame() && webAddress(uri)) page.loadingUrl = uri.toString();
       if (webAddress(uri) || uri.toString().equals("about:blank")) return false;
       if (page != active() || !request.isForMainFrame()) return true;
-      if (uri.toString().equals("piik://launcher")) {
-        if (request.hasGesture() && !request.isRedirect()) view.loadUrl(runtime.entryURL());
+      boolean settings = uri.toString().equals("piik://launcher/settings");
+      if (settings || uri.toString().equals("piik://launcher")) {
+        if (request.hasGesture() && !request.isRedirect()) {
+          view.loadUrl(runtime.entryURL() + (settings ? "?settings=1" : ""));
+        }
       } else if (uri.toString().equals("piik://open-browser")) {
         if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
       } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {

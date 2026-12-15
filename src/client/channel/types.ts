@@ -293,7 +293,7 @@ export interface ChannelActions {
   issueRoomCode(roomId: string, requirePassword: boolean): Promise<{ code: string; validForMs: number }>;
   enterRoomCode(code: string, password?: string): Promise<string>;
   enterRoom(roomId: string, password: string): Promise<void>;
-  createRoomInvite(roomId: string): Promise<string>;
+  createRoomInvite(roomId: string): Promise<string | null>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;
   startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;

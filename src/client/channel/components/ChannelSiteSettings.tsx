@@ -129,7 +129,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
       onClose={() => setConfirming(false)} onConfirm={returnHome} />}
     {/* The parts are titled sections of one page, so Save and Cancel stay the only way to finish. */}
-    {open && (manages || restoring) && <ChannelSettingsDialog sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined} error={error} onClose={formResult.close}>
+    {open && (manages || restoring) && <ChannelSettingsDialog sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined}
+      dismissOnBackdrop={!changed && !busy && !backupBusy && !imageBusy && !restoring} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
         <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
           event.preventDefault();

@@ -322,7 +322,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s changes while open", async kind => {
+test.each(["address", "private invitation", "code without address"])("ChannelRoomInvitation handles %s changes while open", async kind => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -357,13 +357,40 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
   };
 
   try {
+    if (kind === "code without address") {
+      room.access = "private";
+      room.hasPassword = true;
+      room.capabilities = { attachments: false, inviteCode: true };
+      baseChannel.state!.channel.roomInviteCodes = true;
+      const createRoomInvite = vi.fn(async () => null);
+      const issueRoomCode = vi.fn(async () => ({ code: "001234", validForMs: 300000 }));
+      const dialog = await openPopover({ ...baseChannel, createRoomInvite, issueRoomCode });
+      const click = async (label: Parameters<typeof t>[1]) => {
+        const button = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", label));
+        await act(async () => { dom.dispatch("click", button!); });
+      };
+      await click("invite.room.passwordRequired");
+      await click("invite.room.issueCode");
+      expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
+      expect(createRoomInvite).not.toHaveBeenCalled();
+      await click("invite.room.passwordFree");
+      await click("invite.room.generate");
+      await click("invite.room.issueCode");
+      expect(createRoomInvite).toHaveBeenCalledOnce();
+      expect(issueRoomCode).toHaveBeenLastCalledWith(room.id, false);
+      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual(["001 234"]);
+      return;
+    }
     if (kind === "private invitation") {
       room.access = "private";
       room.hasPassword = true;
+      room.capabilities = { attachments: false, inviteCode: true };
       const getRoomInvite = vi.fn(async () => ({ state: "missing" as const }));
       const link = `${origin}/#room=friday&invite=confirmed`;
       const createRoomInvite = vi.fn(async () => link);
-      const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite };
+      const issueRoomCode = vi.fn(async () => ({ code: "001234", validForMs: 300000 }));
+      const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite, issueRoomCode };
+      channel.state!.channel.roomInviteCodes = true;
       const dialog = await openPopover(channel);
       const click = async (label: Parameters<typeof t>[1]) => {
         const button = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", label));
@@ -372,8 +399,14 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       const input = () => dialog.getElementsByTagName("input")[0];
       expect(createRoomInvite).not.toHaveBeenCalled();
       expect(input()).toBeUndefined();
+      expect(dialog.textContent).toContain(t("en", "invite.room.codeAfterCreate"));
       await click("invite.room.generate");
       expect(input().value).toBe(link);
+      expect(issueRoomCode).not.toHaveBeenCalled();
+      await click("invite.room.issueCode");
+      expect(issueRoomCode).toHaveBeenCalledWith(room.id, false);
+      expect(input().value).toBe("001 234");
+      expect(dialog.textContent).toContain(t("en", "invite.room.copyCode"));
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);
       await click("invite.room.passwordFree");

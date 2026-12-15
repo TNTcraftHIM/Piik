@@ -512,7 +512,9 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
     busy={leaving} disabled={!connected || working || removalPending || purging || clearingCache}
     onConfirm={() => { void onLeave(); }} />;
   // The parts are titled sections of one page, so Save and Cancel stay the only way to finish; leaving and removal end it.
-  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} sheet error={error} onClose={formResult.close}>
+  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} sheet
+    dismissOnBackdrop={!Object.keys(changes).length && !working && !imageBusy && !backupBusy && !removalPending && !purging && !clearingCache}
+    error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>

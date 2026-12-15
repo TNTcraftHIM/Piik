@@ -105,8 +105,17 @@ export function AppLauncherPage() {
   const [profileBusy, setProfileBusy] = useState(false);
   const siteRequest = useRef<AbortController | null>(null);
   const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
-  const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() =>
-    bookmarksOnly && new URLSearchParams(location.search).has("settings") ? "settings" : undefined);
+  const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() => {
+    const params = new URLSearchParams(location.search);
+    return !externalInvitation && !params.has("site") && params.has("settings") ? "settings" : undefined;
+  });
+  useEffect(() => {
+    if (bookmarksOnly || panel !== "settings" || !serverState) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has("settings")) return;
+    url.searchParams.delete("settings");
+    history.replaceState(history.state, "", url);
+  }, [bookmarksOnly, panel, serverState]);
   const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
