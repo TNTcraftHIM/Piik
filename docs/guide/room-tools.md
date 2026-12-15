@@ -155,7 +155,7 @@ Changing the interface keeps your shares, viewing, voice and draft. Piik remembe
 
 ## Leave a private room
 
-If you have access to a private room and aren't its owner, select **More options → Room settings → Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
+If you have access to a private room and aren't its owner, select the settings button on the room's row in the room list, then **Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
 
 You lose access on every page using the same identity. If the room is hidden, it disappears from your room list. To return, use a valid invitation or the room password.
 
@@ -163,7 +163,7 @@ The room, its history and everyone else's access stay intact. The channel owner 
 
 ## Manage a room
 
-Room owners can change room information, access and records. In the room, open **More options → Room settings**. Scroll down for **Network** and **Records**. You can also hover over the room in the list or focus its row with the keyboard to reveal the settings button, or open **Access settings** from its invitation.
+Room owners can change room information, access and records. In the room list, select the settings button on the room's row. The current room always shows it; on other rooms, hover over the row or focus it with the keyboard. Scroll down for **Network** and **Records**. You can also open **Access settings** from the room's invitation.
 
 Do one of the following:
 
@@ -185,9 +185,9 @@ Their access and activities in this room end. For invitation options, see [Invit
 <details>
 <summary>Replace a room invitation</summary>
 
-Open **Invite options**, expand **Reset room invitation**, then select **Confirm invitation reset**. Old password-free links stop working. People already admitted keep their access.
+In the invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old invitation links stop working, and in a room without a password the room code changes too. People already admitted keep their access.
 
-For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link or temporary code.
+For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 
 Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
 

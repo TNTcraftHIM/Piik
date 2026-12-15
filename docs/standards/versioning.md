@@ -57,9 +57,9 @@ The client sends `enter_room_code` only when the Domain advertises
 `room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
 string, preserving leading zeros. A derived code omits `validForMs`. When a
 peer supplies this field, it is the remaining lifetime in milliseconds.
-The room's password governs code entry regardless of the link's
-`requirePassword` choice. Clients use the
-full invitation link when code entry is unsupported or ambiguous. Existing
+The room's password governs code entry. The request's `requirePassword` field
+cannot change that policy. Clients use the full invitation link when code
+entry is unsupported or ambiguous. Existing
 invitation links remain compatible with older peers.
 
 ## 3.0 Contract Changes

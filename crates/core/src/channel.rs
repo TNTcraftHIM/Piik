@@ -920,6 +920,9 @@ impl Channel {
         if room.summary().creator_id != self.identity.sessions[&session].user_id {
             return Err("forbidden");
         }
+        if room.projection().is_none() || !Self::host_online(&self.identity, room) {
+            return Err("room_unavailable");
+        }
         let (code, _) = self.room_code(room).ok_or("room_access_required")?;
         self.resolve_room_code(code)?;
         Ok(ReplyResult::RoomCode { code: format!("{code:06}"), valid_for_ms: None })

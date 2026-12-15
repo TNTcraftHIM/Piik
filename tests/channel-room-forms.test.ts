@@ -183,6 +183,8 @@ test("a password challenge belongs only to the submitted room code", async () =>
     await change(0, "001 234");
     await submit();
     expect(fields()).toHaveLength(2);
+    // The password step stands in the code's place until it ends.
+    expect(fields()[0].getAttribute("hidden")).not.toBeNull();
     expect(enterRoomCode).toHaveBeenLastCalledWith("001234", undefined);
     await change(1, "wrong");
     await submit();
@@ -194,8 +196,14 @@ test("a password challenge belongs only to the submitted room code", async () =>
     expect(enterRoomCode).toHaveBeenLastCalledWith("002345", undefined);
     await change(1, "discard");
     const cancel = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === say("common.cancel"));
+    // Cancel brings the code back, then focuses it.
+    const code = fields()[0], order: string[] = [];
+    const remove = code.removeAttribute.bind(code);
+    vi.spyOn(code, "removeAttribute").mockImplementation(name => { if (name === "hidden") order.push("shown"); remove(name); });
+    vi.spyOn(code, "focus").mockImplementation(() => { order.push("focused"); });
     await act(() => dispatch("click", cancel));
     expect(fields()).toHaveLength(1);
+    expect(order).toEqual(["shown", "focused"]);
     await submit();
     expect(enterRoomCode).toHaveBeenLastCalledWith("002345", undefined);
     expect(onJoinedRoom).not.toHaveBeenCalled();

@@ -1583,14 +1583,15 @@ test("room invite codes require both capabilities to issue and preserve leading 
     const issuing = session.issueRoomCode(room.id, true);
     const request = socket.sent.at(-1)!;
     expect(request).toEqual({ type: "issue_room_code", roomId: room.id, requirePassword: true, requestId: expect.any(String) });
-    const result = { type: "room_code", code: "012345", validForMs: 300_000 };
+    const result = { type: "room_code", code: "012345" };
     socket.receive({ type: "reply", requestId: request.requestId, roomId: room.id, result });
-    await expect(issuing).resolves.toEqual({ code: "012345", validForMs: 300_000 });
+    await expect(issuing).resolves.toBe("012345");
     room.access = "public";
     socket.receive({ type: "state", state });
-    const persistent = session.issueRoomCode(room.id, false);
-    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: room.id, result: { type: "room_code", code: "001234" } });
-    await expect(persistent).resolves.toStrictEqual({ code: "001234" });
+    const legacy = session.issueRoomCode(room.id, false);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: room.id,
+      result: { type: "room_code", code: "001234", validForMs: 300_000 } });
+    await expect(legacy).resolves.toBe("001234");
     const missing = session.issueRoomCode(room.id, false);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result });
     await expect(missing).rejects.toThrow("invalid_response");

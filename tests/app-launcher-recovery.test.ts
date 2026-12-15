@@ -276,7 +276,7 @@ it.each([
     : { canStartOwned: true, publication: { mode: "external", publicOrigin: "https://host.example" } }) };
   const writes: unknown[] = [];
   const page = mountStartup(async (url, request) => {
-    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "weekend", origin, name: "Weekend" }] });
     if (url !== "/api/app-launcher/startup-site") return Response.json(initial);
     writes.push(JSON.parse(String(request?.body)));
     return Response.json({ ...initial, startupMode: writes.length === 1 ? "external" : null, startupSite: writes.length === 2 ? origin : "" });
@@ -284,6 +284,7 @@ it.each([
   try {
     await page.render();
     expect(page.option("")?.selected).toBe(true);
+    expect(page.option(origin)?.textContent).toBe("Weekend");
     for (const value of ["owned", origin, ""]) {
       expect(page.option(value)).toBeDefined();
       await page.choose(value);

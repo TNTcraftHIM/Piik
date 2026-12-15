@@ -13,6 +13,13 @@ import "../components/living/site-bookmarks.css";
 
 const bookmarksSchema = z.object({ bookmarks: z.array(z.object({ id: z.string(), origin: z.string().url(), name: z.string() })) });
 
+/** The App's bookmarks, each naming the site it opens. */
+export async function readBookmarks(signal: AbortSignal): Promise<z.infer<typeof bookmarksSchema>["bookmarks"]> {
+  const response = await fetch("/api/app-launcher/bookmarks", { cache: "no-store", signal });
+  if (!response.ok) throw new Error();
+  return bookmarksSchema.parse(await response.json()).bookmarks;
+}
+
 function watchEntry(changed: () => void) {
   window.addEventListener("hashchange", changed);
   return () => window.removeEventListener("hashchange", changed);
@@ -99,11 +106,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     bookmarkRead.current?.abort();
     const abort = new AbortController();
     bookmarkRead.current = abort;
-    void fetch("/api/app-launcher/bookmarks", { cache: "no-store", signal: abort.signal })
-      .then(async response => { if (!response.ok) throw new Error(); return bookmarksSchema.parse(await response.json()); })
+    void readBookmarks(abort.signal)
       .then(result => {
         if (abort.signal.aborted) return;
-        setBookmarks(result.bookmarks);
+        setBookmarks(result);
         setLoadError(false);
       })
       .catch(() => { if (!abort.signal.aborted) setLoadError(true); })
@@ -193,7 +199,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   // With the launcher around it, one channel's management is its own dialog; the directory stays in the sidebar.
   const directory = (compact?: boolean) => bookmarks && <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks}
     initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
-    sidebar={compact === undefined ? undefined : { compact, manage, add, managing: management?.origin }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
+    sidebar={compact === undefined ? undefined : { compact, manage, managing: management?.origin }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
     addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
       returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
     currentOrigin={activeSite}

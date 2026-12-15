@@ -267,7 +267,7 @@ const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("watch_ready"), serverTime: z.number().int().nonnegative() }),
   z.object({ type: z.literal("deleted"), dataRemoved: z.boolean() }),
   z.object({ type: z.literal("topology"), topology: channelTopologySchema }),
-  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/), validForMs: z.number().int().min(1).max(300_000).optional() }),
+  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/) }),
   z.object({ type: z.literal("invite"), key: id }),
   z.object({ type: z.literal("invite_state"), invitation: roomInvitationSchema }),
   z.object({ type: z.literal("unknown_outcome") }),
@@ -398,7 +398,6 @@ export function encodeChannelCommand(command: ChannelCommand & { requestId?: str
 }
 
 export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
-export type RoomCode = Omit<Extract<ChannelReply, { type: "room_code" }>, "type">;
 export type RoomInvitationState = { state: "available"; url: string | null } | { state: "missing" };
 export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }

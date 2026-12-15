@@ -410,7 +410,6 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const state = { ...sample.channel.state!,
     ...(addressSample === "preparing" || addressSample === "retrying" ? { invitationStatus: addressSample } : {}),
     channel: { ...sample.channel.state!.channel,
-    ...(codes !== null && { roomInviteCodes: true }),
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
     hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
@@ -423,11 +422,6 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
         available: query.get("required-forwarding") !== "offline",
       } } : siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true, required: [] } } : {}),
-      ...(codes !== null && room.id === "friday" ? {
-        access: codes === "public" ? "public" as const : "private" as const,
-        hasPassword: codes === "password",
-        capabilities: { ...room.capabilities, inviteCode: true },
-      } : {}),
       ...(privateMember && room.id === "friday" ? { creatorId: "sample-bo", access: "private" as const,
         hidden: true, can: hostOffline ? ["read"] : ["read", "leave"] } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
@@ -540,7 +534,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ...(codes !== null && {
       issueRoomCode: async () => {
         if (codes === "ambiguous") throw new Error("room_code_ambiguous");
-        return { code: previewCode.current, ...(codes === "legacy" && { validForMs: 300_000 }) };
+        return previewCode.current;
       },
       enterRoomCode: async (code: string, password?: string) => {
         if (codes === "ambiguous") throw new Error("room_code_ambiguous");

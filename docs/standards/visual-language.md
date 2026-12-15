@@ -228,14 +228,16 @@ The launcher's integrated header and navigation use the same frame surface in
 both themes; the room canvas keeps its own surface.
 
 The upper room title uses the room's name without a repeated room icon in either
-layout. The room invitation sits beside that title, and Share with its
-parameters on the opposite side. Personal voice and identity stay lower left.
+layout. The room's own actions sit beside that title: the invitation opens a
+card and the room tool opens a window. Share with its parameters sits on the
+opposite side. Personal voice and identity stay lower left.
 The left list contains the site's rooms. The Piik mark returns to the site
 overview, with the site name visible beside it and maintenance actions attached
 to that name rather than the personal controls. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
-dots sit beside the site identity. The room toolbar ends with the companion
-controls at the panel edge where space permits. A divider separates the room
+dots sit beside the site identity. The room toolbar holds only what changes
+this window's view, the stage arrangement and the companion controls, and ends
+at the panel edge where space permits. A divider separates the room
 controls from App and More options, followed by the native caption controls
 when present. Opening a companion pane changes the width of the body and keeps
 the header controls in place. The header shortens names and uses shared compact
@@ -538,8 +540,9 @@ In a room, Personal settings opens a list
 of pages. Shortcuts open the relevant page directly. Back returns to the list.
 Storage offers hosted media cleanup only for targets this session can manage.
 Room and channel settings each group related controls under headings on one page.
-Hover or focus reveals the room row’s settings button. More options also opens
-settings for the current room and lists troubleshooting,
+Room settings open only from the room's row. The current room keeps its
+settings button in view; other rows reveal theirs on hover or focus. More
+options lists troubleshooting,
 diagnostic export and (on a phone) People in the action list. Website, GitHub
 and version information form a quieter footer reached by Tab.
 The same diagnostic dialog handles report options and export in both workspaces.

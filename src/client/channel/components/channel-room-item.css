@@ -111,9 +111,10 @@
   .c3-room-navigation { --room-disclosure-width: calc(var(--control-compact-size) - var(--room-list-inset, 0px)); }
   .c3-room-navigation .c3-room-lead .lr-btn { justify-content: start; padding-inline-start: var(--room-inset, 16px); }
 }
-/* The control stays in the keyboard order. On touch the room's More menu carries settings. */
+/* Room settings open only from the room's row. The current room keeps its button in view, as a channel list does,
+   so touch reaches it too; other rows show theirs under a pointer or keyboard focus and stay in the keyboard order. */
 .c3-room-manage { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback) ease; }
-.c3-room-item:is(:has(:focus-visible), [data-settings-open]) > .c3-room-manage, .c3-room-manage:focus-within,
+.c3-room-item:is([data-selected], :has(:focus-visible), [data-settings-open]) > .c3-room-manage, .c3-room-manage:focus-within,
 .c3-room-list-item[data-ordering] .c3-room-manage { opacity: 1; pointer-events: auto; }
 @media (hover: hover) {
   .c3-room-item:hover > .c3-room-manage { opacity: 1; pointer-events: auto; }

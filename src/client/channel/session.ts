@@ -34,7 +34,7 @@ import { RoomReadMarkers } from "./read-markers";
 import { historyProfileIds } from "./message-history";
 import { RoomHistory, type CompletedPage, type HistoryRefresh } from "./room-history";
 import { playerViewing, roomProfileIds, userProfile, type ParticipantViewing } from "./presentation";
-import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomCode, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
+import { HISTORY_INLINE_IMAGES, ChannelEventDecoder, encodeChannelCommand, DomainVersionMismatch, checkDomainVersion, createRoomCommand, roomSummarySchema, userSchema, type ChannelUser, type ProfilePage, type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelMessage, type ChannelReply, type ChannelSnapshot, type ChannelTopology, type ConversationReply, type ReceivedRecord, type DomainSettings, type MessageReactionSnapshot, type RoomInvitationState, type RoomSettings, type RoomSummary, type ScreenSource } from "./protocol";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelAttachments, type DraftFile, type PreparedFile } from "./attachments";
 import { sourceActionKey, type SourceTarget, WatchAddInterrupted, messageRemoved, type ChannelActions, type HostMediaTarget, type CaptureOptions, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type SendingMessage, type SourceMicrophoneSettings } from "./types";
@@ -3081,14 +3081,13 @@ export class ChannelSession {
     const channel = this.view.state?.channel;
     if (!channel?.roomInviteCodes || !channel.rooms.find(room => room.id === roomId)?.capabilities.inviteCode)
       throw new Error("unsupported");
-    let issued: RoomCode | undefined;
+    let code: string | undefined;
     await this.request({ type: "issue_room_code", roomId, requirePassword }, (event, id) => {
       if (id !== roomId || event.type !== "room_code") throw new Error("invalid_response");
-      const { type: _type, ...code } = event;
-      issued = code;
+      code = event.code;
     });
-    if (!issued) throw new Error("invalid_response");
-    return issued;
+    if (!code) throw new Error("invalid_response");
+    return code;
   }, false);
   enterRoomCode = (code: string, password?: string): Promise<string> => this.action("enter-room-code", async () => {
     if (!this.view.state?.channel.roomInviteCodes) throw new Error("unsupported");

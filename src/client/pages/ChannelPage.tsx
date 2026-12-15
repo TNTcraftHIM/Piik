@@ -793,9 +793,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
 
   const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" cap={phone ? undefined : "conversation.chat"} capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
-  const standingTools = <div className="c3-standing-room-tools">
-    {!phone && can(room, "read") && <div ref={setToolTriggerHome} />}
-  </div>;
+  // The room tool acts on the room, as the invitation does: both sit by its name. The toolbar changes only this window's view.
+  const standingTools = !phone && can(room, "read") && <div ref={setToolTriggerHome} className="c3-standing-room-tools" />;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
     className={listUnread ? "c3-room-list-unread" : undefined}
@@ -815,10 +814,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       </Tooltip>
       {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
+      {standingTools}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
       {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
-      {standingTools}
       {state && !overview && <>
         {!chatInBar && chatToggle}
         {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
@@ -965,8 +964,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }}
             people={phone && !overview && !roomListOpen ? {
               open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-            } : undefined}
-            roomSettings={room && roomSettingsAvailable(room) ? { label: t("room.settings.title"), open: () => setManagedSettings({ id: room.id }) } : undefined} />
+            } : undefined} />
         </div>
       </header>
       <div className="c3-workspace-notices">

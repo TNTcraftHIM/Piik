@@ -394,32 +394,26 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       room.capabilities = { attachments: false, inviteCode: true };
       baseChannel.state!.channel.roomInviteCodes = true;
       const createRoomInvite = vi.fn(async () => null);
-      const issueRoomCode = vi.fn(async () => ({ code: "001234", validForMs: 300000 }));
+      const issueRoomCode = vi.fn(async () => "001234");
       const dialog = await openPopover({ ...baseChannel, createRoomInvite, issueRoomCode });
-      const click = async (label: Parameters<typeof t>[1]) => {
-        const button = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", label));
-        await act(async () => { dom.dispatch("click", button!); });
-      };
-      await click("invite.room.passwordRequired");
-      await click("invite.room.issueCode");
+      const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
+      // A password room's code asks for the password, so it shows without an address or an invitation.
       expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
+      expect(values()).toEqual(["001 234"]);
       expect(createRoomInvite).not.toHaveBeenCalled();
-      await click("invite.room.passwordFree");
-      await click("invite.room.generate");
-      await click("invite.room.issueCode");
-      expect(createRoomInvite).toHaveBeenCalledOnce();
-      expect(issueRoomCode).toHaveBeenLastCalledWith(room.id, false);
-      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual(["001 234"]);
       const link = origin + "/#room=friday&invite=existing";
       const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
         getRoomInvite: async () => ({ state: "available" as const, url: link }) };
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
-      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link, "001 234"]);
-      expect(issueRoomCode).toHaveBeenCalledTimes(2);
+      expect(values()).toEqual([link, "001 234"]);
+      // The password-free link leaves the code asking for the password.
+      expect(issueRoomCode).not.toHaveBeenCalledWith(room.id, false);
+      const reads = issueRoomCode.mock.calls.length;
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
         channel: { ...channel, sessionId: "other" }, room,
       })));
-      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link]);
+      // Another session reads the code again instead of keeping the last one.
+      expect(issueRoomCode).toHaveBeenCalledTimes(reads + 1);
       return;
     }
     if (kind === "private invitation") {
@@ -429,7 +423,7 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       const getRoomInvite = vi.fn(async () => ({ state: "missing" as const }));
       const link = `${origin}/#room=friday&invite=confirmed`;
       const createRoomInvite = vi.fn(async () => link);
-      const issueRoomCode = vi.fn(async () => ({ code: "001234", validForMs: 300000 }));
+      const issueRoomCode = vi.fn(async () => "001234");
       const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite, issueRoomCode };
       channel.state!.channel.roomInviteCodes = true;
       const dialog = await openPopover(channel);
@@ -438,19 +432,19 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
         await act(async () => { dom.dispatch("click", button!); });
       };
       const input = () => dialog.getElementsByTagName("input")[0];
+      const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
+      // Until the invitation exists, only the password room's code shows.
       expect(createRoomInvite).not.toHaveBeenCalled();
-      expect(input()).toBeUndefined();
-      expect(dialog.textContent).toContain(t("en", "invite.room.codeAfterCreate"));
+      expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
+      expect(values()).toEqual(["001 234"]);
       await click("invite.room.generate");
-      expect(input().value).toBe(link);
-      expect(issueRoomCode).not.toHaveBeenCalled();
-      await click("invite.room.issueCode");
-      expect(issueRoomCode).toHaveBeenCalledWith(room.id, false);
-      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link, "001 234"]);
-      const summaries = Array.from(dialog.getElementsByTagName("summary"));
-      expect(summaries[0]!.textContent).toContain(t("en", "channel.invitationLink.qrCode"));
-      expect(summaries[1]!.textContent).toContain(t("en", "invite.room.options"));
-      expect(dialog.textContent).toContain(t("en", "invite.room.copyCode"));
+      expect(values()).toEqual([link, "001 234"]);
+      // Reset stands beside the link and the code it changes, not inside the options.
+      expect(Array.from(dialog.getElementsByTagName("summary"), summary => summary.textContent)).toEqual([
+        expect.stringContaining(t("en", "channel.invitationLink.qrCode")),
+        expect.stringContaining(t("en", "invite.room.reset")),
+        expect.stringContaining(t("en", "invite.room.options")),
+      ]);
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);
       await click("invite.room.passwordFree");
@@ -471,7 +465,7 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       createRoomInvite.mockRejectedValueOnce(new Error("request_timeout"));
       getRoomInvite.mockRejectedValueOnce(new Error("disconnected"));
       await click("invite.room.confirmReset");
-      expect(input()).toBeUndefined();
+      expect(values()).toEqual(["001 234"]);
       expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
       expect(createRoomInvite).toHaveBeenCalledTimes(3);
       const guest = { ...room, hasPassword: false, can: ["read"] };
@@ -483,7 +477,8 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       });
       await renderGuest(link + "&owner=unrelated");
       expect(input().value).toBe(link + "&l=m");
-      expect(dialog.textContent).toContain(t("en", "invite.room.forward"));
+      expect(Array.from(dialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
+        .toContain(t("en", "invite.room.forward"));
       await renderGuest(link.replace("friday", "another"));
       expect(input()).toBeUndefined();
       await renderGuest(link.replace(origin, "https://elsewhere.example"));
@@ -530,7 +525,8 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
     const publishedDialog = findDialog();
     expect(publishedDialog.querySelector('a[href*="bookmarks"]')).toBeNull();
     expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
-    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyInvitation"));
+    expect(Array.from(publishedDialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
+      .toContain(t("en", "invite.room.copyInvitation"));
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();

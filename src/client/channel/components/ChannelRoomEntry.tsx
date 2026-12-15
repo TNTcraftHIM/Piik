@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { MAX_ROOM_PASSWORD_UNITS } from "../../../shared/core-limits";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { Glyph } from "../../ui/icons";
@@ -71,7 +72,10 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
     }
   }}>
     <label className="visually-hidden" htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
+    {/* The password step stands in the code's place, as a meeting's passcode step follows its ID, so the step keeps
+        one row at every width; Cancel brings the code back. */}
     <input ref={input} autoFocus className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
+      hidden={password !== undefined}
       placeholder={t(onJoinedRoom ? "room.entry.codeOrLink" : "room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
       aria-invalid={invalid || (!rejected && error === "room_access_required")} aria-describedby={message && !rejected ? "c3-room-link-error" : undefined}
       onChange={event => { setPassword(undefined); setInvalid(false); clearError(); setLink(event.target.value); }} />
@@ -82,7 +86,7 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
     <ChannelAction type="submit" label={t(parsed !== "invalid" && !parsed.hash ? "client.connect.openSite" : "room.entry.enter")}
       icon="door" busy={joining} disabled={!connected || !link.trim() || password === ""} />
     {password !== undefined && <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={joining}
-      onClick={() => { setPassword(undefined); clearError(); input.current?.focus(); }} />}
+      onClick={() => { flushSync(() => { setPassword(undefined); clearError(); }); input.current?.focus(); }} />}
     {message ? <p id="c3-room-link-error" role="alert">{message}</p> : error && <ChannelSettingsError error={error} />}
     {destination && <ChannelConfirmDialog icon="door" title={t("room.entry.otherChannel")}
       question={`${destination.origin}${destination.pathname} — ${t("client.bookmarks.switchHint")}`}

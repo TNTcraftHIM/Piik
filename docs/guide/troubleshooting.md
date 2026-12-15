@@ -337,7 +337,7 @@ If your friend sent you the link:
 If you sent the link:
 
 - Check that Piik App is running and your computer is awake.
-- In the room, open the invitation beside the room title and select **Copy invitation**.
+- In the room, open the invitation beside the room title and select **Copy** beside the link.
 - Open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel. Under **Channels**, open the controls for that channel, select **Get another address** and confirm.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.

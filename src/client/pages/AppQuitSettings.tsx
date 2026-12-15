@@ -7,6 +7,7 @@ import { Btn } from "../components/living/primitives";
 import { launcherPost } from "../lib/launcher-request";
 import { useCopy } from "../ui/copy";
 import controls from "../ui/window-controls.json";
+import { readBookmarks } from "./AppSiteBookmarks";
 
 export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
 export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
@@ -35,6 +36,17 @@ export function AppQuitSettings({ onClose, available, startup }: {
     }).catch(() => { if (!read.signal.aborted) setFailed(true); });
     return () => read.abort();
   }, [available, retry]);
+  // A site opens on startup under the name its bookmark gives it; one without a bookmark shows its address.
+  const [siteNames, setSiteNames] = useState<ReadonlyMap<string, string>>();
+  const choosesStartup = startup !== undefined;
+  useEffect(() => {
+    if (!choosesStartup) return;
+    const read = new AbortController();
+    readBookmarks(read.signal).then(bookmarks => {
+      if (!read.signal.aborted) setSiteNames(new Map(bookmarks.map(({ origin, name }) => [origin, name])));
+    }, () => {});
+    return () => read.abort();
+  }, [choosesStartup]);
 
   async function save(choice: z.infer<typeof quitChoiceSchema>) {
     setSaving(true);
@@ -58,7 +70,10 @@ export function AppQuitSettings({ onClose, available, startup }: {
             onChange={event => startup.onChange(event.target.value)}>
             <option value="">{t("client.startup.launcher")}</option>
             <option value="owned" disabled={!startup.canStartOwned}>{t("client.startup.local")}</option>
-            {startup.sites.map(origin => <option key={origin} value={origin} dir="ltr">{origin}</option>)}
+            {startup.sites.map(origin => {
+              const name = siteNames?.get(origin);
+              return <option key={origin} value={origin} dir={name ? undefined : "ltr"}>{name ?? origin}</option>;
+            })}
           </select>
           {startup.error && <p role="alert" className="c3-settings-error">{startup.error}</p>}
         </label>}

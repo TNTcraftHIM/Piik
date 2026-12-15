@@ -62,7 +62,7 @@ export interface SiteManagementProps {
  */
 export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, adding, onDone, sidebar, startupSite, ownedStartup, ownedSites, localSite,
   temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
-}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; add?(): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
+}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
@@ -207,7 +207,6 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         <div>
           <strong>{t("client.sites.empty")}</strong>
           <p>{t("client.sites.emptyHint")}</p>
-          {sidebar.add && <Btn icon="plus" quiet size="dense" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={sidebar.add} />}
         </div>
       </div>}
     </>}
