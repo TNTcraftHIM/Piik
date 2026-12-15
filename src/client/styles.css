@@ -388,11 +388,13 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-view[hidden], .lr-source-picker-page[hidden] { display: none; }
 .lr-source-picker-view > .lr-source-picker-option.is-sound { min-height: 44px; margin-block-end: -8px; padding: 8px 8px 0; border-block-start: 1px solid var(--line); }
 .lr-source-picker-options > small { grid-column: 1 / -1; margin-block-end: 6px; }
-/* The row to the second page reads as a list row: its name, the current value, and the way in. */
+/* The row to the second page reads as a list row: its name, the current value, and the way in. It keeps the sound
+   row's inset instead of a disclosure's reach into the margin, so the two rows' separators and contents align. */
 .lr-source-picker-settings {
-  appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line); border-radius: 0;
+  appearance: none; width: 100%; min-height: 44px; margin-block: -4px; border: 0; border-block-start: 1px solid var(--line);
   background: transparent; font-family: inherit;
 }
+.lr-source-picker-view > .lr-source-picker-settings { margin-inline: 0; }
 .lr-source-picker-settings > svg:last-child { flex: none; transform: rotate(-90deg); }
 .lr-source-picker-page .lr-sharing-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; animation: none; }
 .lr-source-picker-page .lr-sharing-settings { width: 100%; }
