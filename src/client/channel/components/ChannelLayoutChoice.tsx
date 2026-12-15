@@ -55,6 +55,7 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
   const [pointed, setPointed] = useState<RoomLayout>();
   const [focused, setFocused] = useState<RoomLayout>();
   const preview = pointed ?? focused;
+  const [before, after] = t("channel.interfaceControl.changeLater").split("{mark}");
   return <section className="c3-layout-choice" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-layout-options">
@@ -70,11 +71,14 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
         <span id={`${id}-${layout}`} className="c3-layout-option-label">{t(`channel.interfaceControl.${layout}`)}</span>
       </button>)}
     </div>
-    <div className="c3-layout-descriptions">
-      {LAYOUTS.map(layout => <span key={layout} id={`${id}-${layout}-description`}
-        data-current={(preview ?? value) === layout || undefined}>
-        {t(`channel.interfaceControl.${layout}Description`)}
-      </span>)}
+    <div className="c3-layout-notes">
+      <div className="c3-layout-descriptions">
+        {LAYOUTS.map(layout => <span key={layout} id={`${id}-${layout}-description`}
+          data-current={(preview ?? value) === layout || undefined}>
+          {t(`channel.interfaceControl.${layout}Description`)}
+        </span>)}
+      </div>
+      <p>{before}<BrandMark size={16} />{after}</p>
     </div>
   </section>;
 }

@@ -503,6 +503,7 @@ export const zh = {
   "channel.interfaceControl.minimalDescription": "收起侧栏，专心看画面。",
   "channel.interfaceControl.interface": "界面",
   "channel.interfaceControl.chooseYourView": "界面模式",
+  "channel.interfaceControl.changeLater": "以后可在左上角{mark}的菜单里随时更换。",
   "channel.inviteQrCode.generationFailed": "无法生成二维码，请复制邀请链接。",
   "channel.inviteQrCode.saveImage": "保存图片",
   "channel.inviteQrCode.saveFailed": "图片未能保存，请重试。",

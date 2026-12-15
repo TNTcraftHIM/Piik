@@ -23,10 +23,16 @@
     border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
 .c3-layout-option-label { padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+/* The captions under the options: the current option's description, then where the choice lives later. */
+.c3-layout-notes {
+  display: grid; gap: 4px; color: var(--muted);
+  font-size: var(--type-caption-size); line-height: var(--type-caption-line);
+  & > p { text-wrap: pretty; }
+  & > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
+}
 /* Size one shared line from both descriptions so a longer translation cannot move the controls. */
 .c3-layout-descriptions {
-  display: grid; color: var(--muted);
-  font-size: var(--type-caption-size); line-height: var(--type-caption-line);
+  display: grid;
   & > span { grid-area: 1 / 1; text-wrap: pretty; }
   & > :not([data-current]) { visibility: hidden; }
 }
@@ -101,10 +107,12 @@
 .c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-tv { width: min(84%, 98em); }
 .c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-couch { width: 32em; margin-block-end: 1em; }
 
-/* Keep both scenes wide enough to compare on a phone. */
+/* Keep both scenes wide enough to compare on a phone. The phone's top left holds the navigation
+   button and the mascot's menu waits inside the drawer, so the pointer to it stays on larger screens. */
 .c3-shell[data-sidebars="phone"] .c3-layout-choice {
   gap: 8px;
   padding-top: 12px;
   & .c3-layout-options { --gap: 8px; --mini-height: min(28cqi, 120px); }
   & .c3-layout-option { gap: 6px; padding: 6px; }
+  & .c3-layout-notes > p { display: none; }
 }
