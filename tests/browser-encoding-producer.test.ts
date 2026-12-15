@@ -87,6 +87,25 @@ afterEach(async () => {
 });
 
 describe("Browser encoding producer startup", () => {
+  it("resizes a shared picture without a new bitrate or another capture request", async () => {
+    const { producer, failed } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    let size = { width: 2560, height: 1440 };
+    Object.assign(producer.track!, { getSettings: () => size });
+    Object.assign(send.sender, { track: producer.track });
+    const report = async () => { await producer.report(); await vi.advanceTimersByTimeAsync(0); };
+    await report();
+    expect(send.sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(4 / 3);
+    size = { width: 1920, height: 1080 };
+    await report();
+    expect(send.sender.getParameters().encodings[0].scaleResolutionDownBy).toBe(1);
+    await report();
+    expect(send.sender.setParameters).toHaveBeenCalledTimes(3);
+    expect(applyVideoCaptureProfile).toHaveBeenCalledOnce();
+    expect(failed).not.toHaveBeenCalled();
+  });
+
   it("rejects an ignored effective budget and retries the same request without changing source intent", async () => {
     const { producer } = createProducer();
     await producer.start();

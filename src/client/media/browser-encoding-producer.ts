@@ -6,7 +6,7 @@ import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../webrtc/video
 import { encodedStreams } from "./browser-encoding-output";
 import {
   applyVideoCaptureProfile, configureVideoSender, needsStartupVideoProfile,
-  screenContentHint, STARTUP_VIDEO_ENCODED_FRAMES,
+  screenContentHint, senderCaptureScale, STARTUP_VIDEO_ENCODED_FRAMES,
   videoQualitySettingsEqual, type VideoSenderProfile,
 } from "./quality";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "./sender-video-track";
@@ -33,7 +33,7 @@ export class BrowserEncodingProducer {
   private startupPending: boolean;
   private startupFrames: number | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
-  private applied: { capture: VideoSenderProfile; sender: VideoSenderProfile; startup: boolean } | null = null;
+  private applied: { capture: VideoSenderProfile; sender: VideoSenderProfile; scale: number; startup: boolean } | null = null;
 
   constructor(
     readonly source: MediaStreamTrack,
@@ -173,9 +173,9 @@ export class BrowserEncodingProducer {
     debugRtcStats(connection, report);
     debugTrackSample(this.source, { producerId: this.id, role: "source", senderTrackId: input.id });
     debugTrackSample(senderCaptureTrack(input), { producerId: this.id, role: "sender-input", senderTrackId: input.id });
-    if (this.startupPending &&
-      (this.startupFrames ?? 0) >= STARTUP_VIDEO_ENCODED_FRAMES) {
-      this.startupPending = false;
+    const started = this.startupPending && (this.startupFrames ?? 0) >= STARTUP_VIDEO_ENCODED_FRAMES;
+    if (started) this.startupPending = false;
+    if (started || (!this.paused && this.applied?.scale !== senderCaptureScale(this.desiredProfile, input))) {
       void this.serialize(() => this.applyCurrent()).catch(this.fail);
     }
     return report;
@@ -255,17 +255,19 @@ export class BrowserEncodingProducer {
     const startup = this.startupPending;
     const parameters = { ...profile, maxBitrate: Math.min(profile.maxBitrate, this.budget) };
     const captureChanged = !previous || !videoQualitySettingsEqual(previous.capture, profile);
-    const senderChanged = !previous || previous.startup !== startup || !videoQualitySettingsEqual(previous.sender, parameters);
+    let scale = senderCaptureScale(profile, track);
+    const senderChanged = !previous || previous.scale !== scale || previous.startup !== startup || !videoQualitySettingsEqual(previous.sender, parameters);
     if (!captureChanged && !senderChanged) return;
     try {
       if (captureChanged) await applyVideoCaptureProfile(track, profile);
       this.checkAlive();
       if (senderChanged) {
         const applied = await configureVideoSender(sender, parameters, undefined, startup);
+        scale = applied.requested.scaleResolutionDownBy ?? 1;
         if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
       }
       this.checkAlive();
-      this.applied = { capture: profile, sender: parameters, startup };
+      this.applied = { capture: profile, sender: parameters, scale, startup };
       debugEvent("encoding-pool", "producer-configured", { producerId: this.id, profile, parameters, startup });
       if (captureChanged) debugTrack(track, { producerId: this.id });
     } catch (error) {

@@ -28,7 +28,7 @@ import {
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
-import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
+import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, senderCaptureScale, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BROWSER_CARRIER_SIZE, BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import { nativeVideoBudget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
@@ -133,7 +133,14 @@ interface SenderBinding {
   tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; families: BetterVideoCodec[] };
   /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
   limitation?: OutboundLimitation;
-  attemptedLowerRate?: number;
+  attemptedSize?: { scale: number; lowerRate?: number };
+}
+
+function senderSize(binding: SenderBinding, profile: VideoSenderProfile, layers: number) {
+  return {
+    scale: senderCaptureScale(profile, binding.sender.track),
+    lowerRate: layers === 2 ? lowerLayerBitrate(profile, binding.source.getSettings()) : undefined,
+  };
 }
 
 function finishStartup(binding: SenderBinding): void {
@@ -255,30 +262,39 @@ export class ChannelTransport {
   refreshScreenSize(flowId: string): boolean {
     const owner = this.sending.get(flowId);
     const binding = owner?.senders.find(item => item.source.kind === "video");
-    if (!owner?.profile || owner.paused || owner.fixedVideoCodec || !binding || !this.options.canReceiveVideoLayers) return false;
+    if (!owner?.profile || owner.paused || owner.fixedVideoCodec || !binding) return false;
     if (!owner.editing && this.pc.connectionState === "connected") {
-      this.refreshLowerRate(flowId, owner, binding, owner.profile);
+      this.refreshVideoSize(flowId, owner, owner.profile);
     }
     return true;
   }
 
-  private refreshLowerRate(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): boolean {
-    const { source } = binding;
-    if (!this.options.canReceiveVideoLayers) return false;
-    const rate = lowerLayerBitrate(profile, source.getSettings());
-    // A browser may refuse or clamp a ceiling. Retry only when the input changes.
-    if (binding.attemptedLowerRate === rate) return false;
-    const { encodings } = binding.sender.getParameters();
-    if (encodings.length !== 2) return false;
-    binding.attemptedLowerRate = rate;
-    if (encodings[0]!.maxBitrate === rate) return false;
-    binding.limitation = undefined;
-    this.enqueue(async () => {
-      if (owner.profile === profile && binding.source === source && !owner.editing && !owner.paused) {
-        await this.applyVideoProfile(id, owner, binding, profile);
-      } else if (binding.attemptedLowerRate === rate) binding.attemptedLowerRate = undefined;
-    });
-    return true;
+  private refreshVideoSize(id: string, owner: OutgoingBinding, profile: VideoSenderProfile): boolean {
+    let changed = false;
+    for (const binding of owner.senders) {
+      const { source, sender } = binding;
+      const track = sender.track;
+      if (!track || source.kind !== "video" || track === binding.encoded?.track) continue;
+      const { encodings } = sender.getParameters();
+      const high = encodings.at(-1);
+      if (!high) continue;
+      // A window can cross the resolution ceiling without changing the low layer's budget.
+      // Don't retry a refused or clamped setting until the input changes.
+      const size = senderSize(binding, profile, encodings.length);
+      if (binding.attemptedSize?.scale === size.scale && binding.attemptedSize.lowerRate === size.lowerRate) continue;
+      binding.attemptedSize = size;
+      if ((high.scaleResolutionDownBy ?? 1) === size.scale &&
+        (size.lowerRate === undefined || encodings[0]!.maxBitrate === size.lowerRate)) continue;
+      changed = true;
+      binding.limitation = undefined;
+      this.enqueue(async () => {
+        if (binding.attemptedSize !== size) return;
+        if (owner.profile === profile && binding.source === source && sender.track === track && !owner.editing && !owner.paused) {
+          await this.applyVideoProfile(id, owner, binding, profile);
+        } else binding.attemptedSize = undefined;
+      });
+    }
+    return changed;
   }
 
   /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
@@ -300,7 +316,7 @@ export class ChannelTransport {
     if (!this.ownsSender(flowId, owner, binding) || owner.paused || this.pc.connectionState !== "connected"
       || binding.source !== source || binding.sender.track !== track || owner.profile !== profile || binding.limitation !== previous) return null;
     if (!report) { binding.limitation = undefined; return null; }
-    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshLowerRate(flowId, owner, binding, profile)) return null;
+    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshVideoSize(flowId, owner, profile)) return null;
     const { encodings } = binding.sender.getParameters();
     const ceiling = encodings.reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
     const { window, sample } = bandwidthLimited(report, binding.limitation,
@@ -848,7 +864,7 @@ export class ChannelTransport {
       binding.pooled = undefined;
       finishStartup(binding);
       binding.source = source;
-      binding.attemptedLowerRate = undefined;
+      binding.attemptedSize = undefined;
       binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
       binding.limitation = undefined;
       retained = true;
@@ -1276,7 +1292,8 @@ export class ChannelTransport {
     const current = () => this.ownsSender(id, owner, binding);
     if (!current()) return;
     const sender = binding.sender;
-    if (!sender.getParameters().encodings.length) return;
+    const layers = sender.getParameters().encodings.length;
+    if (!layers) return;
     try {
       // Automatic projection owns no applied-setting acknowledgement. Pool
       // completion may need a carrier handoff on this same sender queue.
@@ -1285,8 +1302,8 @@ export class ChannelTransport {
       });
       await this.applySenderCaptureProfile(owner, binding, profile);
       if (!current()) return;
-      if (this.options.canReceiveVideoLayers && !owner.fixedVideoCodec) {
-        binding.attemptedLowerRate = lowerLayerBitrate(profile, binding.source.getSettings());
+      if (!owner.fixedVideoCodec && sender.track && sender.track !== binding.encoded?.track) {
+        binding.attemptedSize = senderSize(binding, profile, layers);
       }
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
         () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup,
@@ -1378,7 +1395,7 @@ export class ChannelTransport {
         if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
         for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
           binding.limitation = undefined;
-          binding.attemptedLowerRate = undefined;
+          binding.attemptedSize = undefined;
           finishStartup(binding);
           await this.applySenderCaptureProfile(owner, binding, profile);
           if (!this.ownsSender(id, owner, binding)) continue;

@@ -1023,6 +1023,34 @@ test.each([
   } finally { transport.close(); }
 });
 
+test.each([false, true])("a capture returning below its ceiling retires the old scale (layers: %s)", async layered => {
+  const { add, transport } = setup(true, { canReceiveVideoLayers: layered });
+  let size = { width: 2560, height: 1440 };
+  const source = track("video");
+  source.getSettings = () => size;
+  source.clone = () => Object.assign(track("video"), { getSettings: source.getSettings });
+  const profile = { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000 };
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([source]), profile }]]));
+    const sender = add.mock.results[0].value.sender;
+    Object.assign(sender, { getStats: async () => new Map() });
+    await transport.configureVideo("screen", profile);
+    const scales = () => sender.getParameters().encodings.map((e: RTCRtpEncodingParameters) => e.scaleResolutionDownBy);
+    expect(scales()).toEqual(layered ? [8 / 3, 4 / 3] : [4 / 3]);
+    const write = vi.spyOn(sender, "setParameters");
+    // The half-size layer keeps its full budget at either size.
+    size = profile.resolution;
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(scales()).toEqual(layered ? [2, 1] : [1]));
+    await transport.screenLimited("screen");
+    expect(write).toHaveBeenCalledOnce();
+    size = { width: 2560, height: 1440 };
+    expect(transport.refreshScreenSize("screen")).toBe(true);
+    await vi.waitFor(() => expect(scales()).toEqual(layered ? [8 / 3, 4 / 3] : [4 / 3]));
+    expect(add).toHaveBeenCalledOnce();
+  } finally { transport.close(); }
+});
+
 test("a small capture leaves room for the high layer, including after resize and live edits", async () => {
   const { add, transport } = setup(true, { canReceiveVideoLayers: true });
   let size = { width: 640, height: 360 };

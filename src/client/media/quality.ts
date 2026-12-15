@@ -394,6 +394,12 @@ function sameParameter(
   return requested === applied;
 }
 
+/** Scale the input of this sender, which can already be smaller than the selected source. */
+export function senderCaptureScale(profile: VideoCeiling, track: MediaStreamTrack | null): number {
+  return track && videoTrackOwnsCaptureConstraints(track)
+    ? captureScale(profile, senderCaptureTrack(track).getSettings?.()) : 1;
+}
+
 export async function configureVideoSender(
   sender: RTCRtpSender,
   profile: VideoSenderProfile,
@@ -416,8 +422,6 @@ export async function configureVideoSender(
   const encodingIndex = parameters.encodings.length - 1;
   const encoding = parameters.encodings[encodingIndex]!;
   encoding.maxBitrate = profile.maxBitrate;
-  const input = carrierScale === undefined && sender.track && videoTrackOwnsCaptureConstraints(sender.track)
-    ? senderCaptureTrack(sender.track).getSettings?.() : undefined;
   if (parameters.encodings.length === 2) {
     parameters.encodings[0]!.maxBitrate = lowerLayerBitrate(profile, capture?.getSettings?.());
   }
@@ -429,9 +433,9 @@ export async function configureVideoSender(
   }
   // Keep the existing spatial ratios when the source dimensions change.
   const previousScale = encoding.scaleResolutionDownBy ?? 1;
-  const scale = carrierScale ?? captureScale(profile, input);
+  const scale = carrierScale ?? senderCaptureScale(profile, sender.track);
   for (const layer of parameters.encodings) {
-    layer.scaleResolutionDownBy = scale * (layer.scaleResolutionDownBy ?? previousScale) / previousScale;
+    layer.scaleResolutionDownBy = scale * ((layer.scaleResolutionDownBy ?? previousScale) / previousScale);
   }
   // The carrier transports already-adapted frames. Native FPS adaptation on
   // that clock would discard them a second time and repeatedly break the queue.
