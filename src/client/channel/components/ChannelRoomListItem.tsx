@@ -25,12 +25,13 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
-  const canListPeople = !ordering && can(room, "read") && room.available;
+  const canListPeople = can(room, "read") && room.available;
   const present = state && canListPeople
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
   const duplicates = peopleOpen && !overview ? duplicateMemberNames(present) : undefined;
   const shownFaces = Math.min(present.length, MAX_FACES);
-  const showPeople = !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
+  // While the list is being ordered the handle takes the disclosure's place; the faces stay, so no row changes height.
+  const showPeople = !ordering && !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
   const listening = showPeople && peopleOpen && voices.length
     ? new Set(listeningVoicePublications(state, channel.sessionId, channel.streams)
       .filter(publication => publication.roomId === room.id).map(publication => publication.userId))

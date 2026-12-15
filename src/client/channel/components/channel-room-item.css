@@ -1,6 +1,6 @@
 /* A room's row is one object under the pointer: one highlight covers the whole row, quieter than the
    selection, and each control inside it answers for itself. */
-.c3-room-item { --row-hover: color-mix(in srgb, var(--ink) 6%, transparent); --row-action-hover: color-mix(in srgb, var(--ink) 14%, transparent);
+.c3-room-item { --row-hover: color-mix(in srgb, var(--ink) 6%, transparent); --row-action-hover: color-mix(in srgb, var(--ink) 14%, transparent); --face-size: 22px;
   position: relative; display: flex; align-items: center; min-width: 0; border-radius: 12px; transition: var(--control-motion), background-color var(--motion-feedback) ease; }
 /* A press is answered: the room's card gives under the pointer and springs back, and so does each control inside
    it. Nothing lifts on hover, so no control leaves its place in the row. */
@@ -77,10 +77,12 @@
   .c3-room-list-item[data-ordering] .c3-room-link > strong { grid-column: 2 / -1; }
   .c3-room-list-item[data-ordering] .c3-room-manage { grid-row: 2; }
 }
-.c3-room-list-item .c3-room-activity { min-height: var(--type-caption-line); }
+/* The activity line keeps the faces' height whether or not anyone is in, so a row keeps its height as people come
+   and go, and the rows below stay where they are. */
+.c3-room-list-item .c3-room-activity { min-height: var(--face-size); }
 .c3-room-activity > .c3-room-faces { margin-inline-start: 4px; gap: 0; }
 .c3-room-activity > .c3-room-faces:first-child { margin-inline-start: 0; }
-.c3-room-faces { --face-size: 22px; display: flex; align-items: center; min-height: var(--face-size); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
+.c3-room-faces { display: flex; align-items: center; min-height: var(--face-size); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
 .c3-room-faces > .lr-person { width: var(--face-size); height: var(--face-size); flex: none; }
 .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
 .c3-room-faces > span { margin-inline-start: 4px; }
