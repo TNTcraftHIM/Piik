@@ -588,6 +588,13 @@ struct OwnedSite {
     link: Option<tunnel::Link>,
 }
 
+async fn save_cooldown(app: &App, before: Option<tunnel::Cooldown>, after: Option<tunnel::Cooldown>) {
+    let Some(cooldown) = after.filter(|value| Some(*value) != before) else { return };
+    if let Err(error) = app.registry.lock().await.sites.set_tunnel_cooldown(cooldown) {
+        log::warn!(target: "piik.app", "Failed to save temporary address cooldown: {error:#}");
+    }
+}
+
 async fn retire_site(
     app: &App,
     site: &Mutex<Option<OwnedSite>>,
@@ -626,7 +633,8 @@ async fn retire_site(
     let domain_result = owned.service.await;
     address_state.send_replace(None);
     if let Some(link) = owned.link {
-        link.close().await;
+        let before = link.cooldown();
+        save_cooldown(app, before, link.close().await).await;
     }
     domain_result
         .map_err(|error| Failure::new("local-server", error))?
@@ -845,7 +853,11 @@ async fn run(
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     // Keep the Link in OwnedSite so any loop exit or panic retires it through Link::close().
     if matches!(request.mode, Mode::Link) {
-        let link = tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone());
+        let cooldown = app.registry.lock().await.sites.tunnel_cooldown().unwrap_or_else(|error| {
+            log::warn!(target: "piik.app", "Failed to read temporary address cooldown: {error:#}");
+            None
+        });
+        let link = tunnel::Link::acquiring(app.config.cloudflared.clone(), origin.clone(), cooldown);
         let initial = link.address();
         site.lock().await.as_mut().expect("owned site").link = Some(link);
         publish(&app, &domain, &console, &address_state, initial).await;
@@ -863,21 +875,28 @@ async fn run(
                 }
             } => break Err(Failure::new("local-network", result.err().map(|error| error.to_string())
                 .unwrap_or_else(|| "Local discovery stopped".into()))),
-            address = async {
+            (address, before, after) = async {
                 let mut guard = site.lock().await;
                 match guard.as_mut().and_then(|owned| owned.link.as_mut()) {
-                    Some(link) => link.changed().await,
+                    Some(link) => {
+                        let before = link.cooldown();
+                        (link.changed().await, before, link.cooldown())
+                    }
                     None => {
                         drop(guard);
                         pending().await
                     }
                 }
-            } => publish(&app, &domain, &console, &address_state, address).await,
+            } => {
+                save_cooldown(&app, before, after).await;
+                publish(&app, &domain, &console, &address_state, address).await;
+            }
             Some((request, taken)) = address_requests.recv() => {
                 let address = {
                     let mut guard = site.lock().await;
                     if let Some(link) = guard.as_mut().and_then(|owned| owned.link.as_mut()) {
-                        Some(match request {
+                        let before = link.cooldown();
+                        let address = match request {
                             AddressRequest::Replace => {
                                 log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
                                 link.replace().await
@@ -891,12 +910,14 @@ async fn run(
                             }
                             #[cfg(test)]
                             AddressRequest::Panic => panic!("simulated launch loop panic"),
-                        })
+                        };
+                        Some((address, before, link.cooldown()))
                     } else {
                         None
                     }
                 };
-                if let Some(address) = address {
+                if let Some((address, before, after)) = address {
+                    save_cooldown(&app, before, after).await;
                     publish(&app, &domain, &console, &address_state, address).await;
                     let _ = taken.send(());
                 }

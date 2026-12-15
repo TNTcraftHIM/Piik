@@ -8,6 +8,10 @@ the cached source, upstream dependencies and toolchain unchanged.
 Desktop assembly includes the helper with `--with-tunnel`. Desktop release
 packages build it automatically.
 
+`quick-throttle.patch` reports HTTP 429 before reading the allocation response
+body. It passes a positive Retry-After delay in seconds to the App, which owns
+retry scheduling. The build runs the focused test on the host.
+
 Only Android adds `android_dns.go`. It sends stock Go Resolver DNS messages through Android API 29
 `android_res_nsend/nresult/cancel`. It keeps Android's default network, VPN and
 Private DNS handling. Go retains DNS parsing, retry and SRV ordering. The NDK
@@ -28,7 +32,7 @@ separate platform responsibility.
 
 To check the Android helpers separately, run
 `node scripts/build-android.mjs --tunnel-only` with Go and `ANDROID_NDK_HOME`.
-This includes the focused fallback test and Android PIE/16KB ELF checks.
+This includes the focused fallback and throttle tests and Android PIE/16KB ELF checks.
 
 Sources:
 

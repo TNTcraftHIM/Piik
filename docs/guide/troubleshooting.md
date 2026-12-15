@@ -342,9 +342,12 @@ If you sent the link:
 - Check that Piik App is running and your computer is awake.
 - In the room, open the invitation beside the room title and select **Copy invitation**.
 - Open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel. Under **Channels**, open the controls for that channel, select **Get another address** and confirm.
-- If you are still waiting for the first address and see HTTP 429, give the App time to retry.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
+
+If Cloudflare returns **HTTP 429** while the App requests a public address, the App pauses and retries automatically when the countdown ends. Select **Stop** to cancel automatic retries. Retrying manually or restarting the App won’t shorten the wait. The countdown shows when the App will try again. Cloudflare decides when to accept requests.
+
+To skip the wait, select **Open a channel or invitation** and enter an existing channel’s permanent address. If everyone can reach each other on the same network, select **Local network** instead.
 
 If the link uses a permanent domain, ask the channel operator to check it.
 

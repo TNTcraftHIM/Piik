@@ -35,24 +35,29 @@ export async function prepareCloudflared(root, { android = false } = {}) {
   run('tar', ['-xzf', archive, '-C', cache]);
   const adapter = join(root, 'mobile', 'cloudflared');
   const patched = join(cache, 'overlay');
-  mkdirSync(join(patched, 'supervisor'), { recursive: true });
-  copyFileSync(join(source, 'supervisor', 'tunnel.go'), join(patched, 'supervisor', 'tunnel.go'));
+  const quick = join('cmd', 'cloudflared', 'tunnel');
+  const replace = {};
+  for (const file of [join('supervisor', 'tunnel.go'), join(quick, 'quick_tunnel.go')]) {
+    const output = join(patched, file);
+    mkdirSync(dirname(output), { recursive: true });
+    copyFileSync(join(source, file), output);
+    replace[join(source, file)] = output;
+  }
   run('git', ['apply', '--unidiff-zero', `--directory=${join('build', directory, 'overlay').replaceAll('\\', '/')}`,
-    join(adapter, 'edge-fallback.patch')]);
+    join(adapter, 'edge-fallback.patch'), join(adapter, 'quick-throttle.patch')]);
   const overlay = join(cache, 'overlay.json');
   writeFileSync(overlay, JSON.stringify({ Replace: {
     ...(android && { [join(source, 'cmd', 'cloudflared', 'piik_android_dns.go')]: join(adapter, 'android_dns.go') }),
-    [join(source, 'supervisor', 'tunnel.go')]: join(patched, 'supervisor', 'tunnel.go'),
+    ...replace,
+    [join(source, quick, 'piik_quick_throttle_test.go')]: join(adapter, 'quick_throttle_test.go'),
     [join(source, 'supervisor', 'piik_fallback_test.go')]: join(adapter, 'fallback_test.go'),
   } }, null, 2));
   const [hostOS, hostArch] = execFileSync('go', ['env', 'GOHOSTOS', 'GOHOSTARCH'], {
     cwd: root, encoding: 'utf8', windowsHide: true,
   }).trim().split(/\r?\n/);
-  const fallbackTest = join(cache, `fallback.test${hostOS === 'windows' ? '.exe' : ''}`);
-  run('go', ['test', '-c', '-mod=readonly', `-overlay=${overlay}`, '-tags=piik_cloudflared',
-    '-o', fallbackTest, './supervisor'], { cwd: source,
-    env: { ...process.env, GOOS: hostOS, GOARCH: hostArch, CGO_ENABLED: '0', GOWORK: 'off' } });
-  run(fallbackTest, ['-test.run=^TestPiikExhaustedQuicHandshakeFallsBack$', '-test.count=1']);
+  run('go', ['test', '-mod=readonly', `-overlay=${overlay}`, '-tags=piik_cloudflared', '-count=1',
+    '-run=^TestPiik(ExhaustedQuicHandshakeFallsBack|QuickTunnelThrottle)$', './supervisor', './cmd/cloudflared/tunnel'],
+    { cwd: source, env: { ...process.env, GOOS: hostOS, GOARCH: hostArch, CGO_ENABLED: '0', GOWORK: 'off' } });
   return { source, cache, overlay };
 }
 
