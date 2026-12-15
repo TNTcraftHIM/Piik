@@ -230,6 +230,12 @@
      Beside the actions, the words centre in the room kept for their second line, level with the actions. */
   .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; align-items: center; }
 }
+/* Stacked under the words, the retry keeps the centre line and the help takes the place beside it. */
+@container media-stage (width >= 544px) {
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions:has(> .c3-wait-help:not(:first-child)) { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions:has(> .c3-wait-help:not(:first-child)) > :first-child { grid-column: 2; }
+  .c3-mini-player[data-screen-wait] .c3-wait-help > .lr-btn { justify-self: start; }
+}
 @container (max-width: 399px) {
   .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions .lr-cap { display: none; }
 }

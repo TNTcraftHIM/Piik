@@ -97,24 +97,29 @@ function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFail
   const waiting = stage?.step === "routing" || stage?.step === "connecting" || stage?.step === "connected";
   const slowWait = useScreenStageLongWait(waiting && !failed && canSubscribe ? stage : undefined);
   const retryDisabled = !canSubscribe || source.available === false || source.pending;
-  const diagnosis = diagnoseChannelFact({
+  const diagnose = (slow: boolean) => diagnoseChannelFact({
     area: "screen", paused: source.paused,
-    deliveryFailed: source.deliveryFailed, waitingForInput, slowWait, playbackError: source.playbackError,
+    deliveryFailed: source.deliveryFailed, waitingForInput, slowWait: slow, playbackError: source.playbackError,
   });
+  const current = diagnose(slowWait);
+  // Help that only a slow wait would bring keeps its place from the start, as the status keeps room for the slow
+  // line, so its arrival moves nothing.
+  const slowLater = !current && waiting && !failed && canSubscribe && !stage?.waitingForCapacity;
+  const diagnosis = current ?? (slowLater ? diagnose(true) : undefined);
   const help = diagnosis && canSubscribe && !source.pending && !source.hidden;
   if (!(onRetryPicture && retryable) && !help) return null;
   return <div className="c3-monitor-wait-actions">
     {onRetryPicture && retryable && <Btn icon="refresh" size="compact" quiet
       title="screen.retryPicture" cap="screen.retryPicture" disabled={retryDisabled}
       onClick={() => onRetryPicture(source.id)} />}
-    {help && <PictureDeliveryHelp
+    {help && <span className="c3-wait-help" data-later={slowLater || undefined} inert={slowLater || undefined}><PictureDeliveryHelp
       key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
-      routeFailed={!playbackFailed && !!source.deliveryFailed} needsAttention={failed || slowWait} stage={stage}
+      routeFailed={!playbackFailed && !!source.deliveryFailed} needsAttention={failed || slowWait || slowLater} stage={stage}
       diagnosticAppPort={diagnosticAppPort}
       onRetry={onRetryPicture && retryable && !retryDisabled ? () => onRetryPicture(source.id) : undefined}
       onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
       onConnectApp={source.onConnectApp}
-      onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
+      onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} /></span>}
   </div>;
 }
 

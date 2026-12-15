@@ -845,12 +845,14 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
   const connecting = render("connecting");
   expect(connecting).toContain(t("en", "screen.connectingPicture"));
   expect(connecting).not.toContain(t("en", "screen.waitingPicture"));
-  // The question is asked only once a wait has run long: a short wait keeps its quiet help or none.
+  // The question is asked only once a wait has run long: a short wait keeps its quiet help, or only holds the
+  // question's place, hidden and inert, so its arrival moves nothing.
   const asked = 'aria-label="' + t("en", "screen.troubleConnecting") + '"';
   expect(waiting).not.toContain(asked);
   expect(connecting).not.toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
-  expect(connecting).not.toContain(asked);
+  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No picture\?"/s);
   const long = performance.now() - LONG_WAIT_MS;
   expect(render("routing", long)).toContain(asked);
   expect(render("connecting", long)).toContain(asked);
+  expect(render("connecting", long)).not.toContain("data-later");
 });

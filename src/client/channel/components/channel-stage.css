@@ -168,6 +168,9 @@
 .c3-monitor-wait > [role="status"] { max-width: 100%; overflow-wrap: anywhere; }
 .c3-monitor-wait[data-failed] > svg { color: var(--danger); }
 .c3-monitor-wait-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
+/* The help keeps its place through a wait that may still turn slow and shows with the slow line, so nothing moves. */
+.c3-wait-help { display: contents; }
+.c3-wait-help[data-later] { visibility: hidden; }
 .c3-monitor-wait > .c3-picture-failure { justify-content: center; text-align: center; }
 /* The operation failure replaces the wait status and leaves Retry picture reachable. */
 .c3-monitor-wait:has(> .c3-picture-failure) > [role="status"] { display: none; }
