@@ -503,6 +503,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     setJoinChannel(undefined);
     ownerDocument?.getElementById("c3-join-room")?.focus();
   };
+  const roomListShortcut = rooms.length > 0 && !roomListExpanded;
   const joining = pending.has("enter-room-code");
   useLayer(joinOpen && !joining && !roomListCoversRoom, closeJoin);
   const joinRoom = <Btn id="c3-join-room" icon="door" size="compact" title="channel.previewPage.joinRoom"
@@ -1105,7 +1106,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
             <div className="c3-room-home">
-              <div className="c3-room-entry" data-stage={!!(quickShare || firstRoom || recent) || undefined}>
+              <div className="c3-room-entry" data-room-list-shortcut={roomListShortcut || undefined}>
                 {quickShare && <div className="c3-living-tv">
                   <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
                     {lastRoom && <p>{lastRoom.name}</p>}
@@ -1137,15 +1138,15 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <ChannelSettingsError error={quickStart.error} />
                 </div>}
                 {!quickShare && !firstRoom && <div>{joinRoom}</div>}
+                {joinOpen && <div id="c3-room-join">
+                  <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
+                  {roomListShortcut && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"
+                    cap="room.entry.chooseFromList" controls="c3-room-list" disabled={joining} onClick={() => {
+                      toggleRoomList();
+                      ownerDocument?.defaultView?.requestAnimationFrame(focusRoomListHeading);
+                    }} />}
+                </div>}
               </div>
-              {joinOpen && <div id="c3-room-join">
-                <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
-                {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"
-                  cap="room.entry.chooseFromList" controls="c3-room-list" disabled={joining} onClick={() => {
-                    toggleRoomList();
-                    ownerDocument?.defaultView?.requestAnimationFrame(focusRoomListHeading);
-                  }} />}
-              </div>}
               {connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
             </div>
           </section>}

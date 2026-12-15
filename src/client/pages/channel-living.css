@@ -49,30 +49,73 @@
 .c3-channel-menu-heading { padding: 6px var(--menu-row-inset); color: var(--ink); }
 .c3-channel-menu-heading > .c3-identity-mark { flex: none; }
 .c3-room-navigation { padding-inline: 12px; }
-.c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); }
-/* Both layouts reserve the same space above the chooser. The join form grows below its trigger. */
-.c3-room-home { display: flex; flex-direction: column; gap: 20px; width: min(100%, 640px); margin-inline: auto; --home-height: 720px; padding-block-start: max(0px, (100cqb - var(--home-height)) / 2); }
-.c3-room-home > * { flex-shrink: 0; }
-.c3-room-entry { display: grid; align-content: center; gap: 12px; --entry-height: clamp(216px, min(38dvh, 56cqi + 20px), 320px); }
-.c3-room-entry[data-stage] { min-block-size: var(--entry-height); }
+.c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
+/* The home keeps to the overview's middle and starts at its top once it no longer fits. */
+.c3-room-home {
+  --home-join-row: calc(12px + var(--control-compact-size));
+  display: grid;
+  align-content: safe center;
+  gap: 16px;
+  block-size: 100%;
+  width: min(100%, 640px);
+  margin-inline: auto;
+}
+.c3-room-entry { display: grid; grid-template-rows: minmax(0, 1fr); gap: 12px; container: home-entry / inline-size; }
 .c3-room-entry > * { min-width: 0; }
-.c3-room-home > :is(#c3-room-join, .c3-layout-choice) { width: min(100%, 640px); margin-inline: auto; }
-.c3-site-overview .c3-room-entry > .c3-living-tv {
-  block-size: var(--entry-height);
-  padding: 0;
+/* Minimal's television takes the height the layout choice leaves: at least enough to keep its controls
+   clear, at most its 16:9 picture across the home. */
+.c3-room-home:has(> .c3-room-entry > .c3-living-tv) {
+  grid-template-rows: minmax(calc(216px + var(--home-join-row)), calc(min(320px, 56cqi + 20px) + var(--home-join-row))) auto;
+}
+.c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
+/* Columns, not a squeezed stack, once the overview is shorter than the television's least height, its join
+   row and the layout choice. The choice keeps its width, so its miniatures keep their height, and both
+   columns start on one top line. The 640 px choice, its divider and the join row's field and button set
+   the least width. */
+@container channel-home (height < 624px) and (width >= 940px) {
+  .c3-room-home:has(> .c3-layout-choice) {
+    &, &:has(> .c3-room-entry > .c3-living-tv) {
+      grid-template-columns: minmax(0, 540px) 1px 640px;
+      grid-template-rows: none;
+      justify-content: center;
+      align-items: start;
+      width: 100%;
+    }
+    &::before { content: ""; grid-area: 1 / 2; align-self: stretch; background: var(--line); }
+    & > .c3-room-entry { grid-area: 1 / 1; }
+    & > .c3-layout-choice { grid-area: 1 / 3; padding-block-start: 0; border-block-start: 0; }
+    & > .c3-room-entry > .c3-living-tv {
+      block-size: clamp(216px, min(56cqi + 20px, 100cqb - var(--home-join-row)), 320px);
+    }
+  }
 }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
   .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
   .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
 }
-.c3-recent-room { display: grid; min-width: 0; gap: 10px; }
+.c3-recent-room { display: grid; min-width: 0; gap: 8px; }
 .c3-recent-room > h2 { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-first-room { display: grid; justify-items: start; gap: 12px; }
 .c3-first-room h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-first-room-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-#c3-room-join { display: grid; gap: 8px; justify-items: start; }
+/* Join a room opens into the space its entry keeps below it, so opening it neither moves nor lengthens
+   the page. The field and its button share a row; the room list's shortcut ends that row when the entry
+   is wide enough and takes a row of its own otherwise. */
+#c3-room-join { display: flex; align-items: center; gap: 8px; }
+#c3-room-join > .c3-room-link-form { flex: 1 1 0; width: auto; }
+.c3-room-entry:not(:has(> #c3-room-join))::after { content: ""; block-size: var(--control-compact-size); }
+@container home-entry (width < 480px) {
+  #c3-room-join { flex-direction: column; align-items: start; }
+  #c3-room-join > .c3-room-link-form { flex: none; align-self: stretch; }
+  .c3-room-entry[data-room-list-shortcut]:not(:has(> #c3-room-join))::after { block-size: calc(2 * var(--control-compact-size) + 8px); }
+}
+/* Below that width the home stands in one column as wide as its entry, so Minimal's television counts the
+   shortcut's own line too. */
+@container channel-home (width < 480px) {
+  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-row: calc(20px + 2 * var(--control-compact-size)); }
+}
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
 .c3-room-link-form .c3-input { flex: 1 1 9em; min-width: 0; text-overflow: ellipsis; }
 @container channel-living (width < 360px) {
