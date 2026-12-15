@@ -13,19 +13,19 @@
 .lr-launcher-identity small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); margin-inline-start: 7px; color: var(--muted); }
 .lr-launcher-saved-heading { flex: none; margin-block-end: 4px; }
 /* The sidebar stands on the room sidebar's lines: a channel's mark centres on the rail line and its name starts on
-   the label line, under the heading's toggle and title; the last tool of the heading, a row and the profile bar ends
-   on the content line. A row's highlight reaches 8 px into the margin, as a room's does. */
+   the label line, under the heading's toggle and title; the last tool of the heading and the profile bar ends on the
+   content line. A row's highlight reaches 8 px into the margin on both sides and keeps its settings inside, as a
+   room's does. */
 .lr-launcher-saved-heading > .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
-.lr-launcher-sites { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; padding: 6px var(--room-inset, 16px) 6px 8px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-launcher-sites { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; padding: 6px 8px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .lr-launcher-sites .lr-site-list { margin: 0; }
 .lr-launcher-sites :is(.lr-site-row-open, .lr-site-empty.is-slot) {
   padding-inline-start: calc(var(--workspace-rail) / 2 - var(--site-symbol-size) / 2 - 8px);
   gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--site-symbol-size) / 2);
 }
-.lr-launcher-sites .lr-site-row > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-launcher-sites .lr-site-statuses { gap: 2px 8px; }
 /* Folded, the marks centre in the rail. */
-.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; padding-inline: 8px; }
+.lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; }
 /* The face centres on the rail line and the name starts on the label line, as in the room's dock. */
 .lr-launcher-profile {
   display: flex; align-items: center; gap: 8px; flex: none; margin-top: auto;
