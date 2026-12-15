@@ -16,6 +16,8 @@
 .c3-voice-mode > .c3-setting-row { padding-block: 0; }
 .c3-voice-mode .c3-setting-row > .lr-toggle { inline-size: 100%; --selection-item-min-width: 100%; }
 .c3-voice-mode .lr-toggle > label > span { justify-content: flex-start; }
+/* Voice activation's level belongs to its mode and follows the explanation of it, with no rule between them. */
+.c3-voice-mode > .c3-voice-activation.c3-setting-wide { border-block-start: 0; padding-block-start: 0; }
 /* The meter shares the slider's scale; the inset keeps it under the thumb's travel. */
 /* The meter spans the thumb's travel, so a level lines up with the threshold it is compared with. */
 .c3-voice-activation-meter { display: block; height: 6px; margin-inline: calc(var(--range-thumb-size) / 2); border-radius: 999px; background: var(--wall-2); overflow: hidden; }

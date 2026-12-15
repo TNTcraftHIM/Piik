@@ -68,7 +68,7 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
     : talk ? t("voice.mode.pushHint", { shortcut: voiceShortcutLabel(talk, mac) }) : t("voice.mode.pushUnbound");
   return <section className="c3-voice-mode" aria-labelledby={`${id}-title`}>
     <div className="c3-setting-row">
-    <div><span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span><p id={`${id}-hint`}>{hint}</p></div>
+    <span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span>
     <WrappingSegmentedControl role="radiogroup" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
       {microphoneModes.map(value => <label key={value} className={value === mode ? "is-selected" : undefined}>
         <input type="radio" name={id} value={value} checked={value === mode} disabled={disabled}
@@ -77,6 +77,8 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
       </label>)}
     </WrappingSegmentedControl>
     </div>
+    {/* The explanation follows the mode it explains, so a mode with a longer one never moves the modes from under the pointer. */}
+    <p id={`${id}-hint`}>{hint}</p>
     {mode === "activity" && <ActivationThreshold channel={channel} disabled={disabled} captured={captured} />}
   </section>;
 }
