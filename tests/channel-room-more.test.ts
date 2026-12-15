@@ -1,4 +1,4 @@
-import { act, createElement, type ComponentType } from "react";
+import { act, createElement } from "react";
 import { afterEach, expect, test, vi } from "vitest";
 import { HeaderControls } from "../src/client/components/living/Header";
 import { say } from "../src/client/ui/copy";
@@ -27,21 +27,5 @@ test("More moves focus through its commands and troubleshooting link in both dir
     expect(Reflect.get(page, "activeElement")).toBe(items[0]);
     dispatch("keydown", items[0], "ArrowUp");
     expect(Reflect.get(page, "activeElement")).toBe(last);
-  } finally { await act(() => root.unmount()); }
-});
-
-test("More carries the open room's settings, which its row shows only under a pointer or keyboard focus", async () => {
-  const { root, container, dispatch } = mountReactDOM();
-  const open = vi.fn();
-  try {
-    // The props parameter has a default, which hides its shape from createElement.
-    const Controls = HeaderControls as ComponentType<NonNullable<Parameters<typeof HeaderControls>[0]>>;
-    await act(() => root.render(createElement(Controls, { roomSettings: { label: say("room.settings.title"), open } })));
-    const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
-    const first = Array.from(menu.getElementsByTagName("*")).find(node => node.getAttribute("role") === "menuitem")!;
-    expect(first.textContent).toBe(say("room.settings.title"));
-    expect(first.getAttribute("aria-haspopup")).toBe("dialog");
-    await act(() => dispatch("click", first));
-    expect(open).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); }
 });

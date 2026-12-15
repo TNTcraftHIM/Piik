@@ -808,7 +808,7 @@
 }
 
 
-[data-layout="living"] .c3-standing-room-tools:not(:empty) { display: flex; align-items: center; gap: 2px; }
+[data-layout="living"] .c3-standing-room-tools:not(:empty) { display: flex; flex: none; align-items: center; gap: 2px; }
 [data-layout="living"] .c3-global-tools.lr-top {
   grid-area: 1 / 3;
   position: relative;
