@@ -95,7 +95,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   ];
   const page = (value: PersonalSettingsSection) => ({ "data-page": true, hidden: section !== value });
   return <ChannelSettingsDialog title={section ? parts.find(part => part.value === section)!.label : t("personal.settings")}
-    caption={section ? t("personal.settings") : undefined} onBack={section ? () => select(null) : undefined}
+    onBack={section ? () => select(null) : undefined}
     className="c3-personal-settings" sheet dismissOnBackdrop onClose={close}>
       <div ref={pages} className="c3-settings-panels c3-personal-settings-panels">
         <ul className="c3-settings-page-list" data-page hidden={section !== null}>

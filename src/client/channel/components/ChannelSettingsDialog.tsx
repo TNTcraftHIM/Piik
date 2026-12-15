@@ -12,6 +12,7 @@ import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } fr
 import { GuideLink } from "../../components/GuideLink";
 import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import { slidePage } from "../../components/living/use-page-transition";
 import "./channel-settings-dialog.css";
 
 /** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
@@ -45,14 +46,16 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
    */
   sheet?: boolean;
   /**
-   * The way from a page back to the list of pages that led to it. Its control leads the title and takes focus when a
-   * page is entered; Escape and the platform's Back take the same way before they close the dialog.
+   * The way from a page back to the list of pages that led to it. Its control leads the title on the title's own line
+   * and takes focus when a page is entered; Escape and the platform's Back take the same way before they close the
+   * dialog. A page's title names the page alone: the way back already leads to the list.
    */
   onBack?(): void;
   connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLElement>(null);
   const back = useRef<HTMLSpanElement>(null);
   // A page the dialog opens on keeps the dialog's first focus; entering one later moves focus to its way back.
   const paged = useRef(!!onBack);
@@ -107,8 +110,11 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
   // Registered after the dialog's own layer, so it is the newer one that Escape and Back close first.
   useLayer(!!onBack && !closing, () => onBack?.(), true);
   useLayoutEffect(() => {
-    if (onBack && !paged.current) back.current?.querySelector("button")?.focus();
+    if (paged.current === !!onBack) return;
     paged.current = !!onBack;
+    // The title and its way back change with the page, from the side it lies on; the close control stays.
+    for (const part of heading.current?.querySelectorAll<HTMLElement>(":scope > div > :is(.c3-settings-back, h2)") ?? []) slidePage(part, !!onBack);
+    if (onBack) back.current?.querySelector("button")?.focus();
   }, [!!onBack]);
   // The material is what covers the room, for this page and the Native caption alike; a sheet that a click on the room closes covers nothing.
   return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined}
@@ -124,7 +130,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
       backdropPointer.current = null;
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
-    <header className="c3-settings-dialog-heading">
+    <header ref={heading} className="c3-settings-dialog-heading">
       {/* Start at the heading so automatic focus does not open an action's tooltip. */}
       <div>{caption && <p>{caption}</p>}
         {onBack && <span ref={back} className="c3-settings-back"><Btn icon="arrowLeft" size="compact" quiet title="common.back"

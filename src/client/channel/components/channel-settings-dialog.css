@@ -28,10 +28,11 @@
 /* A page leads its title with the way back, its arrow on the content's edge. */
 .c3-settings-dialog-heading:has(.c3-settings-back) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .c3-settings-back { display: flex; margin-inline: -13px -8px; }
+/* The way back and the close control keep to the title's line, so the title stands at one height on every page. */
+.c3-settings-back, .c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: calc((var(--type-title-line) - var(--control-compact-size)) / 2); }
 .c3-settings-dialog-heading h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; text-wrap: balance; }
 .c3-settings-dialog-heading h2[tabindex="-1"]:focus { outline: none; }
 .c3-settings-dialog-heading p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
-.c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: -6px; }
 .c3-settings-dialog-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
 .c3-settings-panels { --c3-settings-panels-end: 24px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 24px var(--c3-settings-panels-end); scrollbar-width: thin; }
