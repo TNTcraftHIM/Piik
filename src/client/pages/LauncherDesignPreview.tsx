@@ -111,12 +111,12 @@ export function LauncherDesignPreview() {
       {directory()}
     </ChannelSettingsDialog>}
     {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
-      <form className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
+      <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
         if (mode === "link" && publicEntry.existing && !publicSiteOrigin(publicEntry.origin)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
-        <SiteStartControls mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}
+        <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>

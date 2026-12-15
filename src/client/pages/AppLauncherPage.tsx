@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
@@ -121,6 +121,7 @@ export function AppLauncherPage() {
     history.replaceState(history.state, "", url);
   }, [bookmarksOnly, panel, serverState]);
   const startTrigger = useRef<HTMLButtonElement | null>(null);
+  const launchFormId = useId();
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
   const refreshSiteSettings = useRef<(() => void) | null>(null);
@@ -572,8 +573,8 @@ export function AppLauncherPage() {
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
         }}>
-        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
+        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
+          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/app?enter=1"} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}

@@ -835,7 +835,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
           setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
         } } : undefined} remoteTouch={!owned && input ? { mode: remoteTouchMode, onChange: mode => {
           setRemoteTouchMode(mode); saveRoomPreferences({ remoteTouchMode: mode });
-        } } : undefined} overlaySettings={interaction && <RoomChatOverlaySettings session={interaction} />} reconnect={!owned && !localSource && onRetryPicture ? <Btn icon="refresh" quiet size="dense"
+        } } : undefined} overlaySettings={interaction && <RoomChatOverlaySettings session={interaction} />} reconnect={!owned && !localSource && onRetryPicture ? <Btn icon="refresh"
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {
             closePictureSettings();
             onRetryPicture();

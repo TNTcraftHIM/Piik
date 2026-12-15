@@ -3,12 +3,12 @@
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 12px;
   font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong);
 }
-.c3-forwarding-label { flex: 1 1 110px; min-width: 0; }
+.c3-forwarding-label { flex: 999 1 0; min-inline-size: 50%; }
 .c3-forwarding-label small {
   display: block; overflow-wrap: anywhere; color: var(--muted);
   font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular);
 }
-.c3-forwarding-row .lr-input.lr-quality-number { flex: none; width: min(176px, 100%); margin-inline-start: auto; }
+.c3-forwarding-row .lr-input.lr-quality-number { flex: none; width: min(176px, 100%); }
 .c3-forwarding-row .lr-quality-number input { text-align: start; }
 .c3-forwarding-row[data-room-default] .lr-input.lr-quality-number { width: min(200px, 100%); }
 .c3-forwarding-reset.lr-btn {

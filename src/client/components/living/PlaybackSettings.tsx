@@ -87,7 +87,7 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
       </div>
-      <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} /></div>
+      <div className="lr-playback-actions"><PlaybackPictureControls settings={picture} /></div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>
       <div className="lr-viewer-settings-heading">
@@ -118,9 +118,11 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
     {(reconnect || onOpenConnections) && <section aria-label={t("playback.connection")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
-        {reconnect}
       </div>
-      {onOpenConnections && <Btn icon="gauge" size="dense" quiet title="host.details" cap="host.details" onClick={onOpenConnections} />}
+      <div className="lr-playback-actions">
+        {reconnect}
+        {onOpenConnections && <Btn icon="gauge" title="host.details" cap="host.details" onClick={onOpenConnections} />}
+      </div>
     </section>}
     {overlaySettings && <section aria-label={t("playback.overlay")}>
       <div className="lr-viewer-settings-heading">

@@ -380,6 +380,7 @@ export function SwitchItem({
   note,
   hint,
   hintPlace,
+  help,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -396,6 +397,8 @@ export function SwitchItem({
   /** Optional shared comic shown only when disabled or locked with a distinct reason. */
   hint?: ComicKind | HintKind;
   hintPlace?: ComponentProps<typeof Tooltip>["place"];
+  /** Help about the setting, placed after its name. */
+  help?: ReactNode;
 }) {
   const id = useId();
   const disabledReason = (disabled || locked) && note && note !== label ? note : undefined;
@@ -403,7 +406,8 @@ export function SwitchItem({
   // A disabled switch that explains itself stays in the Tab order, so the explanation is reached by keyboard.
   const softDisabled = Boolean(disabled && (wrapped || description));
   const descriptionId = `${id}-description`;
-  const caption = <label className="lr-cap" htmlFor={id}>{label}</label>;
+  const name = <label className="lr-cap" htmlFor={id}>{label}</label>;
+  const caption = help ? <span className="lr-switch-name">{name}{help}</span> : name;
   const detail = <small id={descriptionId}>{description}</small>;
   const accessibleName = note ? `${label}\n${note}` : label;
   const control = (
@@ -428,15 +432,15 @@ export function SwitchItem({
       />
   );
   return <span className="lr-switch-item">
-    {disabledReason ? (
-      hint ? <Tooltip kind={hint} place={hintPlace} text={disabledReason}>{control}</Tooltip>
-        : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
-    ) : control}
-    {locked ? <Glyph name="lock" size={12} /> : null}
     {description ? <span className="lr-switch-copy">
       {caption}
       {truncateDescription ? <Tooltip overflow={{ text: description, selector: "small" }}>{detail}</Tooltip> : detail}
     </span> : caption}
+    {locked ? <Glyph name="lock" size={12} /> : null}
+    {disabledReason ? (
+      hint ? <Tooltip kind={hint} place={hintPlace} text={disabledReason}>{control}</Tooltip>
+        : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
+    ) : control}
   </span>;
 }
 

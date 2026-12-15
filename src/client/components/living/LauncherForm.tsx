@@ -1,4 +1,5 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
+import { ChannelSettingsActions } from "../../channel/components/ChannelSettingsDialog";
 import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
@@ -186,12 +187,14 @@ export interface SiteStartControlsProps {
     onChange: (address: string) => void;
   };
   roomError?: ReactNode;
+  /** The form the start action submits from a dialog's footer. */
+  form?: string;
 }
 
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
   mode, onModeChange, port, publicEntry, target, localOrigin, onOpen,
-  entryURL = target => target, lan, roomError,
+  entryURL = target => target, lan, roomError, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
@@ -299,16 +302,15 @@ export function SiteStartControls({
         <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.existing ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
       </details>}
       </div>
-      <div className="lr-site-start-actions">
-      <Btn
+      <ChannelSettingsActions><Btn
         icon={roomError ? "refresh" : "arrowRight"}
         title={roomError ? "common.retry" : "client.launch.go"}
         cap={roomError ? "common.retry" : "client.launch.go"}
         tone="primary"
         type="submit"
+        form={form}
         disabled={mode === "local" && lan !== undefined && !lan.selected}
-      />
-      </div>
+      /></ChannelSettingsActions>
       </>}
   </>;
 }

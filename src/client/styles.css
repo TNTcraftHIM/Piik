@@ -610,12 +610,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   padding: 0;
 }
 .lr-source-devices .is-help-only .lr-btn { --button-size: var(--control-compact-size); }
-.lr-source-picker-option > .lr-switch-item { flex: 1; flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
-/* A row's help glyph ends on the line, its box reaching into the margin; a row without help keeps its switch where
-   the help's box, less that reach, and the gap leave it. */
-.lr-source-picker-option > .is-help-only > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-.lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc((var(--control-dense-size) + 16px) / 2 + 6px); }
-:is(.lr-source-picker-option, .lr-source-audio-settings) .lr-switch-item .lr-cap { white-space: normal; overflow-wrap: anywhere; }
+.lr-source-picker-option > .lr-switch-item { flex: 1; }
 @container source-picker (max-width: 340px) {
   .lr-source-picker-option > :is(svg, [aria-hidden="true"]) { display: none; }
 }
@@ -855,8 +850,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-input input { min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; }
 .lr-input input[type="password"]:not(:placeholder-shown) { letter-spacing: .25em; }
 .lr-quality-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-width: 0; }
-.lr-quality-heading > .lr-comic-tip-wrap { margin-inline-start: auto; max-width: 100%; }
-.lr-quality-heading:has(.lr-quality-number) { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.lr-quality-heading > .lr-comic-tip-wrap { max-width: 100%; }
+/* As a settings row: the name keeps at least half of the row, and a wider field moves under it and starts on its line. */
+.lr-quality-heading:has(.lr-quality-number) > :first-child { flex: 999 1 0; min-inline-size: 50%; }
 .lr-quality-heading:has(.lr-quality-number) .lr-cap { white-space: normal; }
 .lr-quality-heading .lr-door-glyph > svg { flex: none; }
 .lr-input.lr-quality-number, .lr-input.lr-video-size {
@@ -878,8 +874,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-video-size input::-webkit-inner-spin-button, .lr-video-size input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .lr-quality-rate { display: grid; align-content: start; gap: 4px; width: 100%; min-width: 0; }
 .lr-quality-rate .lr-quality-number { width: 208px; }
-.lr-quality-rate > .lr-quality-heading { grid-template-columns: minmax(0, 1fr); justify-items: start; }
-.lr-quality-rate > .lr-quality-heading > .lr-comic-tip-wrap { margin-inline-start: 0; }
+.lr-quality-rate > .lr-quality-heading { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
 .lr-quality-rate > input { min-width: 0; width: 100%; height: 28px; margin: 0; }
 .lr-quality-range-labels { display: flex; justify-content: space-between; color: var(--muted); font-family: var(--mono); font-size: 10px; }
 .lr-quality-custom { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 47px; }
@@ -1067,7 +1062,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   box-sizing: border-box;
 }
 .lr-route > svg { display: block; width: 100%; max-width: 880px; height: auto; margin: 0 auto; }
-.lr-route-idle { margin: 2px 0 8px; color: var(--muted); font-size: 12px; text-align: center; }
+.lr-route-idle { margin: 2px 0 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+/* Centred short copy breaks between phrases, as the quick start does. */
+.lr-route-idle:not(:lang(ja)) { word-break: keep-all; }
+.lr-route-idle:lang(ja) { word-break: auto-phrase; }
 .lr-route:focus-visible { border-radius: 10px; outline-color: var(--ink); }
 .lr-route-bridge {
   fill: none;
@@ -1109,7 +1107,12 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-door-reveal.is-open > div { overflow: visible; transition: overflow 0s var(--motion-surface); }
 .lr-door-group { display: grid; gap: 10px; }
 .lr-door-glyph { display: flex; align-items: center; gap: 10px; color: var(--muted); }
-.lr-switch-item { display: inline-flex; align-items: center; gap: 9px; }
+/* A switch sits at the end of its row, after the name it sets; the name takes the rest of the row and wraps. */
+.lr-switch-item { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.lr-switch-item > :is(label, .lr-switch-copy, .lr-switch-name) { flex: 1; min-width: 0; }
+.lr-switch-item .lr-cap { white-space: normal; overflow-wrap: anywhere; }
+/* Help about a setting follows its name. */
+.lr-switch-name { display: flex; align-items: center; gap: 4px; }
 .lr-switch-item label { cursor: pointer; user-select: none; }
 .lr-switch-copy { min-width: 0; }
 .lr-switch-copy > small, .lr-switch-copy > .lr-comic-tip-wrap { display: block; margin-block-start: 4px; }
@@ -1418,8 +1421,8 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-sections { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 28px 40px; }
 .lr-sharing-sections > .lr-sharing-section { gap: 12px; }
 .lr-sharing-heading { margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.lr-sharing-tabs { display: grid; width: fit-content; margin: 0 auto 22px; }
-.lr-sharing-tabs > button { min-width: 112px; gap: 8px; }
+.lr-sharing-tabs { display: grid; margin: 0 0 16px; }
+.lr-sharing-tabs > button { gap: 8px; }
 .lr-sharing-section:focus-visible { outline: 2px solid var(--action); outline-offset: 5px; border-radius: 12px; }
 .lr-sharing-section .lr-door-group { gap: 8px; }
 .lr-sharing-section .lr-door-glyph .lr-cap { white-space: normal; }
@@ -1461,7 +1464,6 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-picture-summary.is-named { font: inherit; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 :is(.lr-sharing-picture-details, .lr-sharing-audio-details, .lr-sharing-connection) > div { display: grid; gap: 20px; padding-top: 16px; }
 .lr-sharing-connection .lr-row-group:has(.lr-switch-item) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
-.lr-sharing-connection .lr-switch-item .lr-cap { white-space: normal; }
 @keyframes lr-sharing-enter { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: translateY(0); } }
 @media (prefers-reduced-motion: reduce) { .lr-sharing-panel { animation: none; } }
 @container sharing-settings (max-width: 600px) {
@@ -1471,8 +1473,6 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   .lr-sharing-section .lr-tiles { gap: 8px; }
   .lr-sharing-section .lr-tile { padding: 10px 4px; }
   .lr-sharing-section .lr-tile strong { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-  .lr-disclosure-summary:has(.lr-sharing-picture-summary) { flex-wrap: wrap; }
-  .lr-sharing-picture-summary { flex-basis: 100%; justify-content: start; }
   .lr-resolution-controls > .lr-row-group { gap: 5px; }
   .lr-resolution-controls .lr-chip { padding-inline: 3px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); letter-spacing: 0; }
 }
@@ -1498,7 +1498,6 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-audio-settings input { width: 100%; min-width: 32px; height: 36px; margin: 0; padding: 0; accent-color: var(--action); cursor: pointer; }
 .lr-audio-settings input:disabled { cursor: default; }
 .lr-audio-settings output, .lr-volume-value { min-width: 4ch; font-variant-numeric: tabular-nums; text-align: right; }
-.lr-audio-settings .lr-switch-item .lr-cap { white-space: normal; }
 .lr-capture-device { display: grid; gap: 6px; min-width: 0; padding: 4px 10px 10px; }
 /* A field's name is an option name, like the name of the switch beside it. */
 .lr-capture-device label { display: inline-flex; align-items: center; gap: 6px; padding: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); color: var(--ink); }

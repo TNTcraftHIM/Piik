@@ -241,8 +241,7 @@ export function CaptureSourcePicker({
     <span aria-hidden="true"><Glyph name="speaker" size={19} /></span>
     <SwitchItem checked={shareAudio && anyNativeAudio} disabled={!anyNativeAudio}
       onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
-      label={audioLabel} note={audioHint} />
-    {anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />}
+      label={audioLabel} note={audioHint} help={anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />} />
   </div> : null;
   // Keep the sound switch in place even when turning it off hides the last device option.
   const optionsOffered = settingsOffered || moreSourceOptions || (roomy && !!soundSwitch);
@@ -448,8 +447,8 @@ export function CaptureSourcePicker({
               <div className="lr-source-picker-option">
                 <span aria-hidden="true"><Glyph name="window" size={19} /></span>
                 <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
-                  label={t("host.sourcePicker.showCaptureBorder")} note={borderHint} />
-                <HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />
+                  label={t("host.sourcePicker.showCaptureBorder")} note={borderHint}
+                  help={<HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />} />
               </div>
             ) : null}
             {supportsCaptureCursor && <div className="lr-source-picker-option">

@@ -124,7 +124,8 @@ export function ChannelIdentityFields({ name, icon, label, disabled, onName, onI
         }} disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">
-      <DisclosureSummary><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span></DisclosureSummary>
+      <DisclosureSummary><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span>
+        <span className="c3-settings-value"><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /></span></DisclosureSummary>
       {roomPicture ? <fieldset className="c3-identity-picker" disabled={disabled}>
         <legend>{t("room.settings.publicIcon")}</legend>
         <ChannelIconChoices value={icon} onChange={onIcon} disabled={disabled} />

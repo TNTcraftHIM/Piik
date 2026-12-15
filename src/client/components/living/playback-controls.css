@@ -32,8 +32,10 @@
 .lr-window-actions .lr-btn { justify-content: start; width: 100%; padding: 8px 12px; height: auto; min-height: var(--control-compact-size); }
 .lr-window-actions .lr-cap { white-space: normal; text-align: start; overflow-wrap: anywhere; }
 .lr-playback-more { display: inline-flex; }
-.lr-playback-picture-options { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-.lr-playback-picture-options .lr-btn { width: 100%; padding: 0 8px; }
+/* A group's actions under its title: equal tiles sharing a row while their captions fit on one line. */
+.lr-playback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.lr-playback-actions > * { flex: 1 1 0; min-width: fit-content; }
+.lr-playback-actions .lr-btn { width: 100%; padding: 0 8px; }
 .lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .lr-playback-menu:is(:popover-open, .\:popover-open) { display: grid; gap: 6px; animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
@@ -48,9 +50,9 @@
 .lr-playback-settings .lr-chat-setting > label { flex-wrap: wrap; gap: 4px 8px; }
 .lr-playback-settings .lr-chat-setting > p { grid-column: 1 / -1; }
 .lr-playback-settings .lr-chat-overlay-settings { gap: 6px; }
-.lr-playback-settings .lr-playback-picture-options .lr-btn { background: var(--control-hover); min-height: var(--control-compact-size); height: auto; }
-.lr-playback-settings .lr-playback-picture-options .lr-cap { white-space: normal; overflow-wrap: anywhere; }
-.lr-playback-settings .lr-playback-picture-options .lr-btn:hover { background: var(--control-edge); }
+.lr-playback-settings .lr-playback-actions .lr-btn { background: var(--control-hover); min-height: var(--control-compact-size); height: auto; }
+.lr-playback-settings .lr-playback-actions .lr-cap { white-space: normal; overflow-wrap: anywhere; }
+.lr-playback-settings .lr-playback-actions .lr-btn:hover { background: var(--control-edge); }
 .lr-viewer-settings-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: var(--control-dense-size); margin-bottom: 12px; }
 /* A card's group title is quieter than the option names under it, as in the share options. */
 .lr-viewer-settings h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
@@ -62,12 +64,11 @@
 .lr-playback-settings-more { position: sticky; bottom: calc(-1 * var(--floating-inset)); z-index: 1; margin: 0 calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)); padding: 8px var(--floating-inset); background: var(--surface-floating); border-top: 1px solid var(--line); }
 .lr-playback-settings-more .lr-btn { width: auto; }
 /* A quiet control that starts or ends a row stands its glyph on the card's line. */
-:is(.lr-playback-settings-more, .lr-viewer-settings section) > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
+.lr-playback-settings-more > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
 .lr-playback-settings-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
-.lr-viewer-settings .lr-row-group:has(.lr-switch-item) { display: flex; align-items: center; }
-.lr-viewer-settings .lr-switch-item .lr-cap { white-space: normal; }
+.lr-viewer-settings .lr-row-group:has(.lr-switch-item) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .lr-viewer-settings p { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 10px 0 0; text-wrap: balance; }
 .lr-playback-menu .lr-comic-tip-wrap { display: block; }
 @container media-stage (max-width: 440px) {
