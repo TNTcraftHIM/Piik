@@ -1079,7 +1079,9 @@ export class ChannelSession {
     if (!sameChannel) this.clearReadings();
     const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
     const last = this.lastRoom;
-    if (sameChannel && last && !canRead(last) && (restoring || can(previousRooms?.find(room => room.id === last), "read")))
+    // Welcome can precede the host's private-room projection. A visit is a
+    // preference, not admission. Forget it on a live loss of read access or explicit leave.
+    if (!restoring && sameChannel && last && !canRead(last) && can(previousRooms?.find(room => room.id === last), "read"))
       this.forgetRoom(last);
     const admitted = this.admittedInvite;
     if (admitted && !canRead(admitted.roomId) && (restoring || can(previousRooms?.find(room => room.id === admitted.roomId), "read"))) {

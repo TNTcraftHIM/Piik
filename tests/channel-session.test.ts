@@ -1881,6 +1881,33 @@ test("late room admission preserves a newer invitation fragment", async () => {
   } finally { session.close(); }
 });
 
+test("the last visit survives a welcome before the private room projection, not a subsequent removal", async () => {
+  const { session, socket, peer } = await setup(1000, false);
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
+  try {
+    const browse = socket.sent.findLast(command => command.type === "browse" && command.active)!;
+    socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+    peer.page(await peer.next(), [], false, null);
+    const last = () => readLastRoom("domain", "self");
+    expect(last()).toBe("first");
+    const state = session.getSnapshot().state!;
+    const room = { ...state.channel.rooms[0], access: "private", hidden: true, creatorId: "friend", reading: false };
+    const empty = { ...state, channel: { ...state.channel, rooms: [] } };
+    session.browse("");
+    socket.close();
+    session.reconnect();
+    const next = ChannelSocket.current;
+    await next.onopen?.();
+    next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: empty });
+    expect(session.getSnapshot().state?.channel.rooms).toEqual([]);
+    next.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms: [room] } } });
+    expect(last()).toBe("first");
+    expect(next.sent.some(command => command.type === "browse" && command.active)).toBe(false);
+    next.receive({ type: "state", state: empty });
+    expect(last()).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test("last room follows admitted foreground visits, including an existing voice reader", async () => {
   const { session, socket, peer } = await setup(1000, false);
   vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage }));
