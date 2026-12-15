@@ -133,14 +133,14 @@ If the video doesn't start, play it on the original website and check your acces
 
 1. On the computer running OBS, open Piik App and enter the room.
 2. Select **Start sharing → OBS → Connect OBS**.
-3. In OBS, open **Settings → Stream**, set **Service** to **WHIP**, then copy Piik's **Server** and **Bearer Token** into the matching fields.
+3. In OBS, open **Settings → Stream** and set **Service** to **WHIP**. Copy **Server** and **Bearer Token** from the **OBS** tab in Piik’s source picker into the matching fields.
 4. Choose H.264 video and Opus audio in OBS, then select **Start Streaming**.
 
-Once Piik shows the OBS picture, friends select **Watch** in the room. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where these connection fields are.
+The source picker closes when the first picture arrives. Friends can then select **Watch** in the room. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter the connection details.
 
-You can move or close Piik's OBS panel while streaming. To reopen it, select **OBS** on your share; before OBS starts, it reads **Waiting for OBS**. Keep the Piik page that started it open.
+Open your share’s settings to see the connection details again. If you stop streaming in OBS, you can restart with the same settings. To end the share, stop sharing in Piik or close the Piik page that started it.
 
-**Note:** If Piik reports an unsupported format, stop streaming, open **Video format requirements** in the OBS panel, apply those settings in OBS, then start again. If your OBS build can't use WHIP, use its virtual camera as described below.
+If Piik reports an unsupported format, stop streaming and check **OBS stream settings** in Piik. Adjust the format in OBS, then restart the stream. If your OBS build can't use WHIP, use its virtual camera as described below.
 
 OBS controls the original encoder, resolution and frame rate. Piik can forward
 that picture or convert it for a viewer's connection and supported format when
