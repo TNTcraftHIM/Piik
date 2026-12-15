@@ -23,7 +23,7 @@ Friends select **Watch** on your share to see it. To invite them, see [Invite fr
 
 ## Replace what you're sharing
 
-On your own picture, select **Switch source**, then choose the new window, screen or camera. For a synchronized video, the same action opens **Switch video**; follow the video selection steps below.
+On your own picture, select **Switch source**, then choose the new window, screen or camera. In the Piik App list, click the new source once, then select **Switch**. For a synchronized video, the same action opens **Switch video**; follow the video selection steps below.
 
 Check that the new picture appears before closing its source. If the replacement reports an error, follow that message and check the current share before trying again.
 

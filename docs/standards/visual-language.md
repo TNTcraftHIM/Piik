@@ -280,8 +280,10 @@ colours and contents. Touch uses the same explicit toggle. Transient navigation
 does not change the saved preference or reflow the media.
 Concealed navigation still reserves its entry row above the stage, so the
 sidebar control never overlaps a television frame or playback controls.
-Personal voice and sharing controls stay available. Identity uses the same name
-and pencil editing entry in both layouts. Minimal's personal controls stay on
+Personal voice and sharing controls stay available. The avatar, name and pencil
+form one profile button in the launcher and both room layouts. The folded
+rail keeps just the avatar. Settings has its own button.
+Minimal's personal controls stay on
 the canvas colour and size to their contents. With no room or voice activity,
 identity does not create an empty full-width control strip. When the room dock
 is present, its upper divider spans to the window's left edge.
@@ -365,17 +367,18 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 ### 3.0 Room Layout Choice
 
 The overview shows two landscape miniatures side by side at every width.
-Keep both targets in place during hover, focus and selection. Animate only
-the picture inside the preview. Reserve one space for
-the description of the hovered, keyboard-focused or selected option.
-Full shows the last
-room the member entered if it remains accessible. A first visit offers room
+Keep both targets in place. Hover and focus animate the picture inside
+the preview. Selecting a layout can slide the room list along its edge.
+Reserve one space for either description. On desktop, point back to the
+top-left menu for later changes. Place the two choices beside the room
+entry when the workspace is short and wide enough for both columns.
+Full shows the last room the member entered if it remains accessible. A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
 puts **Start sharing** in the television when sharing is available.
 **Join a room** sits beside the first room creation action or Minimal's
-**Start sharing**. It expands in place to accept a pasted invitation link or
-a six-digit code for this channel. A link to another channel names its
-destination before the switch. Offer a shortcut to the room list only when
+**Start sharing**. The join field expands below these actions and accepts a
+channel address, an invitation link or a six-digit code for this channel.
+Name the destination before switching to another channel. Offer a shortcut to the room list only when
 it contains rooms and is collapsed. Inside a room the header offers **Invite
 friends**. The launcher sidebar owns saved addresses and App permissions.
 App settings open in the main window.
@@ -527,8 +530,8 @@ Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
-Personal settings open beside the user's profile at the lower left of both
-workspaces. Appearance preferences live there in both workspaces. Closing
+The settings button beside the lower-left profile opens a sheet at the
+opposite edge on desktop. Both workspaces offer appearance preferences. Closing
 behavior is edited by the App launcher. In a room, Personal settings opens a list
 of pages. Shortcuts open the relevant page directly. Back returns to the list.
 Storage offers hosted media cleanup only for targets this session can manage.

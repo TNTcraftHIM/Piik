@@ -438,7 +438,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   report.
 - [ ] **Mobile reconnect report.** Identify the actual Browser RTC setup
   error or socket-close cause on the reporting phone, where the site reconnects
-  while waiting for a shared picture.
+  while waiting for a shared picture. On the phone that returned from the
+  background to a still-running share, verify that the original screen
+  resumes once, without a stale waiting card or a manual rejoin.
 - [ ] **3.0 viewing remains at 60 fps above the requested setting.** Collect the
   actual capture source, applied resolution/frame rate and receiver counters for
   the reported path. Compare capture, encoded, received and decoded cadence;
