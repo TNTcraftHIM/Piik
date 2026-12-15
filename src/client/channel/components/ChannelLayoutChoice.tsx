@@ -54,10 +54,12 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
   const id = useId();
   const [pointed, setPointed] = useState<RoomLayout>();
   const [focused, setFocused] = useState<RoomLayout>();
+  const preview = pointed ?? focused;
   return <section className="c3-layout-choice" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-layout-options">
       {LAYOUTS.map(layout => <button key={layout} type="button" className={`lr-tile c3-layout-option${value === layout ? " is-selected" : ""}`}
+        data-preview={preview === layout || undefined}
         aria-pressed={value === layout} aria-labelledby={`${id}-${layout}`} aria-describedby={`${id}-${layout}-description`}
         onPointerEnter={event => { if (event.pointerType === "mouse") setPointed(layout); }}
         onPointerLeave={() => setPointed(undefined)}
@@ -73,7 +75,7 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
     </div>
     <div className="c3-layout-descriptions">
       {LAYOUTS.map(layout => <span key={layout} id={`${id}-${layout}-description`}
-        data-current={(pointed ?? focused ?? value) === layout || undefined}>
+        data-current={(preview ?? value) === layout || undefined}>
         {t(`channel.interfaceControl.${layout}Description`)}
       </span>)}
     </div>

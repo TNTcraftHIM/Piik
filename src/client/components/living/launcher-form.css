@@ -2,7 +2,12 @@
 .lr-site-start-fields { display: grid; justify-items: stretch; gap: 16px; min-width: 0; min-height: 0; padding: 0 24px 18px; }
 .lr-site-start-fields .lr-client-mode { min-height: clamp(76px, 15vh, 108px); padding: 12px; gap: 8px; }
 /* One grid in the dialog: every group uses the column's width and starts on its edge. */
-.lr-site-start-fields :is(.lr-client-public-entry, .lr-client-room-settings) { width: 100%; }
+.lr-site-start-fields :is(.lr-client-public-entry, .lr-client-room-settings) {
+  width: 100%;
+  align-content: start;
+  /* Both address modes share room for a label, selector, two lines of help and two 6px gaps. */
+  min-block-size: calc(var(--type-label-line) + var(--control-compact-size) + 2 * var(--type-caption-line) + 12px);
+}
 @media (max-width: 600px) {
   .lr-site-start-fields { padding-inline: 16px; gap: 12px; }
   .lr-site-start-fields .lr-client-mode { min-height: 64px; }

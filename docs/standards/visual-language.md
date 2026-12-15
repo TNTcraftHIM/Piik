@@ -363,7 +363,8 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 ### 3.0 Room Layout Choice
 
 The overview shows two landscape miniatures side by side at every width.
-Keep their height steady when people switch layouts. Reserve one space for
+Keep both targets in place during hover, focus and selection. Animate only
+the picture inside the preview. Reserve one space for
 the description of the hovered, keyboard-focused or selected option.
 Full shows the last
 room the member entered if it remains accessible. A first visit offers room

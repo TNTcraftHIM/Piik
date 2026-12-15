@@ -1,18 +1,16 @@
-/* The layout choice: two miniatures of the real room layouts, drawn
-   from the room's own surfaces and cast. A pointed or focused option grows
-   toward its half while the other recedes; selection keeps the shared tile state. */
+/* Emphasize the scene inside a fixed target so both modes stay in reach. */
 .c3-layout-choice { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
 .c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 
 .c3-layout-options {
   --gap: 12px;
-  /* Measured from the row, so a growing option keeps the row's height. */
   --mini-height: calc((100cqi - var(--gap)) * .3);
   display: flex;
   gap: var(--gap);
   container-type: inline-size;
 }
 .c3-layout-option.lr-tile {
+  --control-hover-transform: none;
   flex: 1 1 0;
   min-width: 0;
   justify-items: stretch;
@@ -20,7 +18,7 @@
   gap: 8px;
   padding: 8px 8px 10px;
   text-align: start;
-  transition: var(--control-motion), flex-grow var(--motion-surface) var(--spring),
+  transition: var(--control-motion),
     background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
     border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
@@ -35,16 +33,10 @@
   & > :not([data-current]) { visibility: hidden; }
 }
 
-/* Pointing or focusing grows an option toward its half; the other recedes. */
-@media (hover: hover) and (pointer: fine) {
-  .c3-layout-options:has(> :hover) > :not(:hover) > .c3-layout-mini { opacity: .62; }
-}
-.c3-layout-options:has(> :focus-visible) > :not(:focus-visible) > .c3-layout-mini { opacity: .62; }
-@media (prefers-reduced-motion: no-preference) and (hover: hover) and (pointer: fine) {
-  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:hover { flex-grow: 1.55; }
-}
+.c3-layout-options:has(> [data-preview]) > :not([data-preview]) > .c3-layout-mini { opacity: .62; }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-reduced-motion]) .c3-shell:not([data-sidebars="phone"]) .c3-layout-option:focus-visible { flex-grow: 1.55; }
+  html:not([data-reduced-motion]) .c3-layout-mini-tv { transition: transform var(--motion-surface) var(--spring); }
+  html:not([data-reduced-motion]) .c3-layout-option[data-preview] .c3-layout-mini-tv { transform: scale(1.05); }
 }
 
 /* The miniature. One em is a hundredth of its height, so every part keeps its proportion. */
