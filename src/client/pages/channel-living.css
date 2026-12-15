@@ -70,27 +70,6 @@
   grid-template-rows: minmax(calc(216px + var(--home-join-row)), calc(min(320px, 56cqi + 20px) + var(--home-join-row))) auto;
 }
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
-/* Columns, not a squeezed stack, once the overview is shorter than the television's least height, its join
-   row and the layout choice. The choice keeps its width, so its miniatures keep their height, and both
-   columns start on one top line. The 640 px choice, its divider and the join row's field and button set
-   the least width. */
-@container channel-home (height < 652px) and (width >= 940px) {
-  .c3-room-home:has(> .c3-layout-choice) {
-    &, &:has(> .c3-room-entry > .c3-living-tv) {
-      grid-template-columns: minmax(0, 540px) 1px 640px;
-      grid-template-rows: none;
-      justify-content: center;
-      align-items: start;
-      width: 100%;
-    }
-    &::before { content: ""; grid-area: 1 / 2; align-self: stretch; background: var(--line); }
-    & > .c3-room-entry { grid-area: 1 / 1; }
-    & > .c3-layout-choice { grid-area: 1 / 3; padding-block-start: 0; border-block-start: 0; }
-    & > .c3-room-entry > .c3-living-tv {
-      block-size: clamp(216px, min(56cqi + 20px, 100cqb - var(--home-join-row)), 320px);
-    }
-  }
-}
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
   .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
