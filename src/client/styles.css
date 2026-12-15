@@ -396,8 +396,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-settings > svg:last-child { flex: none; transform: rotate(-90deg); }
 .lr-source-picker-page .lr-sharing-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; animation: none; }
 .lr-source-picker-page .lr-sharing-settings { width: 100%; }
-/* The source's own options, picture and sound are three groups of one page, each under the same kind of title. */
-.lr-source-picker-page { gap: 28px; }
 /* Where picture and sound are set when the picker does not hold them; OBS adds its guide under the sentence. */
 .lr-source-picker-elsewhere { display: grid; gap: 8px; }
 /* With room for both, the options stand beside the sources and the picker has one page: two columns of sources and one of options. */
@@ -408,9 +406,13 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-picker-panel[data-split] > .lr-source-picker-head { grid-area: head; }
 .lr-source-picker-panel[data-split] > .lr-source-picker-view { grid-area: view; }
-/* The options end on the card's line: the column reaches 12 px into the margin, room for a row's last target and
-   focus ring, and its scrollbar takes room only when the options overflow. */
-.lr-source-picker-panel[data-split] > .lr-source-picker-page { grid-area: side; margin: 0 -12px 0 0; padding: 4px 12px 4px 24px; border-inline-start: 1px solid var(--line); scrollbar-gutter: auto; }
+/* The options end on the card's line: the column reaches into the margin as far as a row's last quiet control does,
+   a compact target around the smallest, 16 px, glyph, and its scrollbar takes room only when the options overflow. */
+.lr-source-picker-panel[data-split] > .lr-source-picker-page {
+  --options-reach: calc((var(--control-compact-size) - 16px) / 2);
+  grid-area: side; margin: 0 calc(-1 * var(--options-reach)) 0 0; padding: 4px var(--options-reach) 4px 24px;
+  border-inline-start: 1px solid var(--line); scrollbar-gutter: auto;
+}
 .lr-source-picker-panel[data-split] > .lr-source-picker-foot { grid-area: foot; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
 .lr-source-picker-head {
   display: grid;
@@ -473,6 +475,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   padding: 8px;
   margin: -8px;
 }
+/* The source's own options, picture and sound are three groups of one page, each under the same kind of title. The page
+   is also a body, so this follows the body's rule. */
+.lr-source-picker-page { gap: 28px; }
 .lr-source-picker-body > [role="status"] { text-align: center; }
 /* Two sources to a row keep a thumbnail large enough to tell one window from another. */
 .lr-source-picker-list {
