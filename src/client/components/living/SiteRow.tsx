@@ -6,6 +6,12 @@ import { useCopy } from "../../ui/copy";
 import { absoluteURL } from "../../lib/absolute-url";
 import "./site-row.css";
 
+/** A site's address as the launcher writes it: an https site by its host, a local or other site by its whole origin. */
+export function siteAddress(origin: string, local = false) {
+  const url = absoluteURL(origin);
+  return !local && url?.protocol === "https:" ? url.host : origin;
+}
+
 /** The row opens a site. Its trailing action opens that site's details, and the row stays marked while they are open. */
 export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled, compact = false, settingsOpen = false, onOpen, onManage }: {
   name?: string;
@@ -21,9 +27,8 @@ export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled,
   const { t } = useCopy();
   const name = bookmarkName || (local ? t("client.sites.localChannel") : undefined);
   const statusId = useId();
-  const url = absoluteURL(origin);
-  const address = !local && url?.protocol === "https:" ? url.host : origin;
-  const initial = Array.from(name?.trim() || url?.hostname || origin)[0];
+  const address = siteAddress(origin, local);
+  const initial = Array.from(name?.trim() || absoluteURL(origin)?.hostname || origin)[0];
   const symbol = local ? <Glyph name="display" size={20} />
     : !name && /^[0-9\[]/.test(initial) ? <Glyph name="globe" size={20} /> : initial;
   return <div className="lr-site-row lr-embedded-actions" data-compact={compact || undefined} data-settings-open={settingsOpen || undefined}>

@@ -18,7 +18,12 @@
 .lr-site-detail-heading > svg { flex: none; }
 .lr-site-detail-heading > div { min-width: 0; display: grid; gap: 5px; }
 .lr-site-detail-heading h3 { line-height: var(--type-heading-line); }
+/* Under a sheet's title, the address the channel's name hides keeps its glyph in the sections' glyph column. */
+.lr-site-detail-address { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; }
+.lr-site-detail-address > svg { flex: none; }
 .lr-site-section { display: grid; gap: 8px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
+/* A section that opens the page follows the title directly: a rule there would only part it from the heading. */
+.lr-site-management > .lr-site-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
 .lr-site-section h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-site-section p, .lr-site-empty { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-form { display: grid; gap: 12px; padding-top: 12px; }

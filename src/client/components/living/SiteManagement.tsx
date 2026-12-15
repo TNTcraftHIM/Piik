@@ -6,7 +6,7 @@ import { protectFormComposition } from "../../ui/shortcut-key";
 import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
-import { SiteRow } from "./SiteRow";
+import { SiteRow, siteAddress } from "./SiteRow";
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import "./site-management.css";
@@ -155,12 +155,17 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
     <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
     <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="trash" tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
   </form>;
+  // Managing one channel beside the launcher is a sheet the channel titles, as room and channel settings are: by its
+  // name, or by its address written as the row that opened the sheet writes it.
+  const asSheet = onDone && !adding;
   const page = <section ref={panel} className={sidebar ? "lr-site-management" : "c3-settings-panels lr-site-management"} aria-label={t("client.sites.title")} aria-busy={busy}>
     {detail || addressEntry ? <>
       {!onDone && <div className="lr-site-back"><BackButton onClick={back} disabled={busy} /></div>}
-      <div className="lr-site-detail-heading" tabIndex={-1}>
-        <Glyph name={selectedLocal ? "display" : "globe"} size={22} /><div><h3>{selected ? selectedName || selected : t("client.bookmarks.add")}</h3>{selected && selectedName && <span dir="ltr">{selected}</span>}</div>
-      </div>
+      {/* Under the sheet's title only the address a name hides is new. On its own page the identity heads the page. */}
+      {asSheet ? selectedName && <p className="lr-site-detail-address"><Glyph name={selectedLocal ? "display" : "globe"} size={18} /><span dir="ltr">{siteAddress(selected!, !!selectedLocal)}</span></p>
+        : <div className="lr-site-detail-heading" tabIndex={-1}>
+          <Glyph name={selectedLocal ? "display" : "globe"} size={22} /><div><h3>{selected ? selectedName || selected : t("client.bookmarks.add")}</h3>{selected && selectedName && <span dir="ltr">{selected}</span>}</div>
+        </div>}
       {(addressEntry || automatic && temporaryAddress) && <section className="lr-site-section">
         <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
         {automatic && temporaryAddress ? temporaryAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
@@ -213,5 +218,6 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
   // A click outside closes the sheet unless the bookmark has unsaved edits, as room and channel settings do.
   return adding
     ? <ChannelSettingsDialog compact title={t("client.bookmarks.add")} closeDisabled={busy} onClose={onDone}>{page}</ChannelSettingsDialog>
-    : <ChannelSettingsDialog sheet dismissOnBackdrop={!busy && !draftChanged} title={t("client.sites.manage")} closeDisabled={busy} onClose={onDone}>{page}</ChannelSettingsDialog>;
+    : <ChannelSettingsDialog sheet dismissOnBackdrop={!busy && !draftChanged} title={selectedName || siteAddress(selected!)}
+      caption={t("client.sites.manage")} closeDisabled={busy} onClose={onDone}>{page}</ChannelSettingsDialog>;
 }
