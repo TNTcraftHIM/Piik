@@ -39,20 +39,32 @@ use uuid::Uuid;
 pub(crate) enum Estimate {
     Startup(f64),
     Feedback(f64),
+    // Keep the actual TWCC reading for diagnostics and encoder budgets.
+    SameDevice(f64),
 }
 impl Estimate {
     pub fn value(self) -> f64 {
         match self {
-            Self::Startup(value) | Self::Feedback(value) => value,
+            Self::Startup(value) | Self::Feedback(value) | Self::SameDevice(value) => value,
         }
     }
     pub fn feedback(self) -> Option<f64> {
-        if let Self::Feedback(v) = self {
+        if let Self::Feedback(v) | Self::SameDevice(v) = self {
             Some(v)
         } else {
             None
         }
     }
+}
+
+// Compare against the local host socket, never a shared public mapping. A browser
+// can announce a peer-reflexive candidate for an otherwise local mDNS address.
+fn same_device(path: str0m::ConsentedSendPath) -> bool {
+    use str0m::CandidateKind::{Host, PeerReflexive};
+    let source = path.source.ip();
+    path.protocol == Protocol::Udp && path.local_kind == Host
+        && matches!(path.remote_kind, Host | PeerReflexive)
+        && !source.is_unspecified() && path.destination.ip() == source
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -2931,6 +2943,9 @@ impl Engine {
             self.send_since = Instant::now();
             self.send_window = None;
         }
+        if self.reported {
+            self.publish_estimate();
+        }
         if !self.emit(Event::State(self.handle.pair, state)) {
             self.fail(TransportFailure::ConnectionEventUnavailable);
         }
@@ -3297,8 +3312,9 @@ impl Engine {
                 self.check_source();
                 // PeerStats.rtt is str0m's matched TWCC feedback, separate from ICE RTT.
                 // The egress loss sample excludes packets sent more than one second ago.
-                if !self.reported && stats.rtt.is_some() {
-                    self.reported = true;
+                let first_feedback = !self.reported && stats.rtt.is_some();
+                self.reported |= first_feedback;
+                if previous_path != selected || first_feedback {
                     self.publish_estimate();
                 }
             }
@@ -3762,10 +3778,14 @@ impl Engine {
         }
     }
     fn publish_estimate(&mut self) {
-        let estimate = if self.reported {
-            Estimate::Feedback(self.estimate)
-        } else {
+        let estimate = if !self.reported {
             Estimate::Startup(self.estimate)
+        } else if self.state.load(Ordering::Acquire) == PeerState::Connected as u8
+            && self.rtc.consented_send_path().is_some_and(same_device)
+        {
+            Estimate::SameDevice(self.estimate)
+        } else {
+            Estimate::Feedback(self.estimate)
         };
         if self.bandwidth.send_if_modified(|v| {
             if *v == estimate {

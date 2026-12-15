@@ -144,6 +144,17 @@ impl BandwidthPlan {
         }
     }
 
+    fn present_original(&mut self, flow: Uuid) {
+        // Only measured original feeds enter limited. Encoder budgets remain independent.
+        if self.limited.remove(&flow) == Some(true) {
+            if let Some(grant) = self.video.get_mut(&flow) {
+                if matches!(grant.forwarding, EncodingDemand::Limited(bps) if bps > 0) {
+                    grant.forwarding = EncodingDemand::Original;
+                }
+            }
+        }
+    }
+
     /// An optional flow that does not fit ends its trial or waits to start one.
     fn decline(&mut self, request: &Request) {
         if request.started {
@@ -387,6 +398,10 @@ impl Driver {
                 for flow in &pair.plan.outgoing {
                     if self.publications[&flow.publication_id].paused {
                         plan.video.insert(flow.id, PAUSED);
+                    } else if matches!(estimate, transport::Estimate::SameDevice(_))
+                        && flow.presentation && flow.selected && flow.input_flow_id.is_some()
+                    {
+                        plan.present_original(flow.id);
                     }
                 }
                 (*id, plan)
@@ -1265,6 +1280,10 @@ mod tests {
         layers.select(&input, startup_number.video[&key].forwarding, now)?;
         assert!(low.needed() && !high.needed());
 
+        let mut presentation = allocate(Some(100_000), &requests);
+        presentation.present_original(key);
+        assert_eq!(presentation.video[&key].forwarding, EncodingDemand::Original);
+        assert!(!presentation.limited.contains_key(&key));
         let startup = allocate(None, &requests);
         layers.select(&input, startup.video[&key].forwarding, now)?;
         high.write(frame(64, 2100));

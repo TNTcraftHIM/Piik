@@ -3224,6 +3224,23 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
     Ok(())
 }
 
+#[test]
+fn same_device_requires_a_direct_route_back_to_the_selected_host() {
+    use str0m::CandidateKind::{Host, PeerReflexive, Relayed, ServerReflexive};
+    let path = str0m::ConsentedSendPath {
+        protocol: Protocol::Udp,
+        source: "192.0.2.1:42000".parse().unwrap(),
+        destination: "192.0.2.1:42001".parse().unwrap(),
+        local_kind: Host,
+        remote_kind: PeerReflexive,
+    };
+    assert!(same_device(path));
+    assert!(same_device(str0m::ConsentedSendPath { remote_kind: Host, ..path }));
+    assert!(!same_device(str0m::ConsentedSendPath { destination: "192.0.2.2:42001".parse().unwrap(), ..path }));
+    assert!(!same_device(str0m::ConsentedSendPath { local_kind: ServerReflexive, ..path }));
+    assert!(!same_device(str0m::ConsentedSendPath { remote_kind: Relayed, ..path }));
+}
+
 #[tokio::test]
 async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result<()> {
     let (runtime, _) = Runtime::fixed_loopback()?;
