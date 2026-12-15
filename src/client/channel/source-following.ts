@@ -113,9 +113,9 @@ export class SourceFollowing {
         const prior = this.intents.get(next.id);
         if (prior?.confirmed?.recovering && prior.confirmed.kind === "screen" &&
           prior.roomId === next.roomId && prior.confirmed.userId === next.userId &&
-          canFollowInRoom(state, next.roomId) && !declined(next) && !this.isWatching(next.id) &&
-          !state.subscriptions.includes(next.id)) {
-          nextScreens.push(next);
+          canFollowInRoom(state, next.roomId) && !declined(next)) {
+          delete prior.confirmed.recovering;
+          if (!this.isWatching(next.id) && !state.subscriptions.includes(next.id)) nextScreens.push(next);
           continue;
         }
       }

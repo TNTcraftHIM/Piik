@@ -23671,7 +23671,7 @@ test.each(["admit", "leave", "deny", "rebind", "ended"] as const)("fresh Browser
   } finally { session.close(); }
 });
 
-test.each(["confirmed", "same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
+test.each(["confirmed", "same screen", "same screen at welcome", "denied same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
   "fresh viewer follows only its exact confirmed screen intent (%s)", async outcome => {
     const { session, socket } = await setup(1000, false);
     const base = session.getSnapshot().state!;
@@ -23700,7 +23700,8 @@ test.each(["confirmed", "same screen", "pending", "wrong author", "wrong room", 
       const userId = outcome === "new account" ? "another-viewer" : "self";
       const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: sessionId, userId })),
         users: userId === "self" ? base.users : [{ ...base.users[0], id: userId }] };
-      fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
+      fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId,
+        state: outcome === "same screen at welcome" ? { ...state, publications: [prior] } : state });
       if (outcome === "left while recovering") {
         expect(session.getSnapshot().recoveringViews?.get(prior.id)).toEqual({ kind: "screen", roomId: "first" });
         await session.unwatch(prior.id);
@@ -23715,11 +23716,20 @@ test.each(["confirmed", "same screen", "pending", "wrong author", "wrong room", 
       const follows = () => fresh.sent.filter(command => command.type === "subscribe" && command.enabled === true);
       if (outcome !== "confirmed" && outcome !== "denied successor") {
         const continuing = { ...state, publications: [{ ...prior, userId: successor.userId, roomId: successor.roomId }] };
-        fresh.receive({ type: "state", state: continuing });
-        if (outcome === "same screen") {
+        if (outcome !== "same screen at welcome") fresh.receive({ type: "state", state: continuing });
+        if (outcome === "same screen" || outcome === "same screen at welcome" || outcome === "denied same screen") {
           await vi.waitFor(() => expect(follows()).toMatchObject([{ publicationId: prior.id }]));
-          fresh.receive({ type: "reply", requestId: follows()[0].requestId, result: { type: "done" } });
-          fresh.receive({ type: "state", state: { ...continuing, subscriptions: [prior.id] } });
+          expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
+          fresh.receive({ type: "state", state: continuing });
+          if (outcome === "denied same screen") {
+            fresh.receive({ type: "reply", requestId: follows()[0].requestId, result: { type: "error", code: "forbidden" } });
+            await vi.waitFor(() => expect(fresh.sent.some(command => command.type === "subscribe" && command.enabled === false)).toBe(true));
+            fresh.receive({ type: "state", state: continuing });
+          } else {
+            fresh.receive({ type: "reply", requestId: follows()[0].requestId, result: { type: "done" } });
+            fresh.receive({ type: "state", state: { ...continuing, subscriptions: [prior.id] } });
+            expect(session.getSnapshot().state?.subscriptions).toEqual([prior.id]);
+          }
           expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
           expect(follows()).toHaveLength(1);
           return;
