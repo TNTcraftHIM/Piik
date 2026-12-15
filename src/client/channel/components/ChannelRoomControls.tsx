@@ -15,7 +15,7 @@ import { channelErrorPresentation } from "../../ui/error-presentation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
-import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
+import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError, type SettingsDialogControl } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
@@ -416,6 +416,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
   const id = useId();
   const { error, run } = useSettingsAction();
   const formResult = useSubmittedForm(true, onClose, onClosedOutcome);
+  const sheet = useRef<SettingsDialogControl>(null);
   const [cacheCleared, setCacheCleared] = useState(false);
   const cacheAction = useSettingsAction();
   const historyAction = useSettingsAction();
@@ -498,7 +499,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
       revealInvalid(() => networkPanel.current?.querySelector<HTMLInputElement>("input:invalid"), () => networkForm.current);
       return;
     }
-    return Object.keys(changes).length ? run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose) : onClose();
+    return Object.keys(changes).length ? run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose) : sheet.current?.close();
   } };
   // A way in that names a section shows it first, as a voice shortcut shows the microphone in personal settings.
   useLayoutEffect(() => {
@@ -512,7 +513,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
     busy={leaving} disabled={!connected || working || removalPending || purging || clearingCache}
     onConfirm={() => { void onLeave(); }} />;
   // The parts are titled sections of one page, so Save and Cancel stay the only way to finish; leaving and removal end it.
-  return <ChannelSettingsDialog connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} sheet
+  return <ChannelSettingsDialog control={sheet} connection={!room.available && (can(room, "read") || can(room, "manage")) ? undefined : channel.connection} title={room.name} caption={t("room.settings.title")} sheet
     dismissOnBackdrop={!Object.keys(changes).length && !working && !imageBusy && !backupBusy && !removalPending && !purging && !clearingCache}
     error={error} onClose={formResult.close}>
     <div className="c3-settings-body">
@@ -605,7 +606,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
       </div>
     </div>
     {can(room, "manage") && <ChannelSettingsActions>
-      <RoomFormActions form={`${id}-room-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={formResult.close} />
+      <RoomFormActions form={`${id}-room-form`} canSave={canSave} busy={busy} closeOnly={backupBusy} onCancel={() => sheet.current?.close()} />
     </ChannelSettingsActions>}
   </ChannelSettingsDialog>;
 }

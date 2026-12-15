@@ -11,11 +11,16 @@
     margin-inline: auto 0; border-inline-end: 0; border-start-end-radius: 0; border-end-end-radius: 0;
     animation: c3-sheet-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   }
+  /* Dismissed, an undimmed sheet leaves along the same edge in the same time. One that dims the room holds a draft or
+     unfinished work whose result belongs to the page once it is dismissed, so it closes at once, with its dim and the
+     Native caption's matching one. */
+  .c3-settings-dialog[data-sheet][data-closing]:not([data-modal-material]) { animation: c3-sheet-exit var(--motion-surface) cubic-bezier(.2, 0, 0, 1) forwards; }
   /* Its content takes the height, so the action row rests at the bottom edge. */
   .c3-settings-dialog[data-sheet] > .c3-settings-content { flex: 1 1 auto; }
   .c3-settings-dialog[data-sheet] :is(.c3-settings-dialog-heading, .c3-settings-panels, .c3-settings-footer) { padding-inline: 16px; }
 }
 @keyframes c3-sheet-enter { from { translate: 100%; } }
+@keyframes c3-sheet-exit { to { translate: 100%; } }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }
 /* The close control shares the title's line; a caption takes the line above. */
 .c3-settings-dialog-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; flex: none; padding: 22px 24px 18px; }

@@ -11,7 +11,7 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, type SettingsDialogControl } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
@@ -69,6 +69,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const ownTrigger = useRef<HTMLButtonElement>(null);
   const trigger = ref ?? ownTrigger;
   const menu = useRef<HTMLDivElement>(null);
+  const sheet = useRef<SettingsDialogControl>(null);
   const attach = useAnchoredPopover(trigger, menu, { align: "start", returnFocus: () => trigger.current });
   const dismiss = () => {
     menu.current?.hidePopover();
@@ -133,7 +134,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
       onClose={() => setConfirming(false)} onConfirm={returnHome} />}
     {/* The parts are titled sections of one page, so Save and Cancel stay the only way to finish. */}
-    {open && (manages || restoring) && <ChannelSettingsDialog sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined}
+    {open && (manages || restoring) && <ChannelSettingsDialog control={sheet} sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined}
       dismissOnBackdrop={!changed && !busy && !backupBusy && !imageBusy && !restoring} error={error} onClose={formResult.close}>
       <div className="c3-settings-body">
         <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
@@ -181,7 +182,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
         </form>
       </div>
       {manages && <ChannelSettingsActions>
-        <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={formResult.close} />
+        <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={() => sheet.current?.close()} />
         <ChannelAction icon="check" primary type="submit" form={id} label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
       </ChannelSettingsActions>}
     </ChannelSettingsDialog>}

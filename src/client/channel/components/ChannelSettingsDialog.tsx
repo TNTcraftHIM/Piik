@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent } from "react";
+import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Btn } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -30,13 +30,18 @@ export function ChannelSettingsActions({ lead, children }: { lead?: ReactNode; c
   return slot === undefined ? row : slot && createPortal(row, slot);
 }
 
+export interface SettingsDialogControl { close(): void }
+
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onBack, onClose, children }: {
+export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onBack, onClose, children }: {
+  /** Dismisses the dialog the way its close control does, for a task action that also finishes it. */
+  control?: RefObject<SettingsDialogControl | null>;
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
   /**
    * A settings page the person works through and returns to docks to the window's end edge, beside the room rather
-   * than over its middle. The room is dimmed exactly when a click on it does not close the sheet.
+   * than over its middle. The room is dimmed exactly when a click on it does not close the sheet. An undimmed sheet
+   * leaves along that edge before it closes.
    */
   sheet?: boolean;
   /**
@@ -52,6 +57,10 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
   // A page the dialog opens on keeps the dialog's first focus; entering one later moves focus to its way back.
   const paged = useRef(!!onBack);
   const [actions, setActions] = useState<HTMLElement | null>(null);
+  // A dismissed dialog leaves Escape, Back and input at once, and closes once its exit has run.
+  const [closing, setClosing] = useState(false);
+  const dismiss = () => setClosing(true);
+  useImperativeHandle(control, () => ({ close: dismiss }), []);
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
   const { t } = useCopy();
@@ -84,9 +93,19 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
       if (element.open) element.close();
     };
   }, [ownerDocument]);
-  useLayerHistory(dialog, !!ownerDocument);
+  useLayoutEffect(() => {
+    const element = dialog.current;
+    if (!closing || !element) return;
+    let current = true;
+    const close = () => { if (current && element.open) element.close(); };
+    const exits = element.getAnimations?.() ?? [];
+    if (!exits.length) close();
+    else void Promise.allSettled(exits.map(animation => animation.finished)).then(close);
+    return () => { current = false; };
+  }, [closing]);
+  useLayerHistory(dialog, !!ownerDocument && !closing);
   // Registered after the dialog's own layer, so it is the newer one that Escape and Back close first.
-  useLayer(!!onBack, () => onBack?.(), true);
+  useLayer(!!onBack && !closing, () => onBack?.(), true);
   useLayoutEffect(() => {
     if (onBack && !paged.current) back.current?.querySelector("button")?.focus();
     paged.current = !!onBack;
@@ -94,13 +113,15 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
   // The material is what covers the room, for this page and the Native caption alike; a sheet that a click on the room closes covers nothing.
   return ownerDocument && createPortal(<dialog ref={dialog} className={`c3-settings-dialog ${className}`} data-compact={compact || undefined}
     data-sheet={sheet || undefined} data-modal-material={sheet && dismissOnBackdrop ? undefined : material}
+    data-closing={closing || undefined} inert={closing || undefined}
     closedby={closeDisabled ? "none" : dismissOnBackdrop && !integrated ? "any" : "closerequest"}
-    onCancel={event => { if (closeDisabled) event.preventDefault(); }}
+    // A close request the platform lets the dialog refuse takes the dialog's own way out; any other closes it at once.
+    onCancel={event => { event.preventDefault(); if (!closeDisabled) dismiss(); }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={titleId} aria-describedby={describedBy}
     onClose={event => { if (!event.currentTarget.open) onClose(); }}
     onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null; }}
     onPointerUp={event => {
-      if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) event.currentTarget.close();
+      if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
       backdropPointer.current = null;
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
     <header className="c3-settings-dialog-heading">
@@ -110,7 +131,7 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
           textTooltip hintPlace="below" hintAlign="start" onClick={onBack} /></span>}
         <h2 id={titleId} tabIndex={-1} ref={element => { element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
       {!alert && <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
-        onClick={() => dialog.current?.close()} />}
+        onClick={dismiss} />}
     </header>
     <ActionsSlot.Provider value={actions}><div className="c3-settings-content">{children}</div></ActionsSlot.Provider>
     <footer ref={setActions} className="c3-settings-footer" />
