@@ -1,0 +1,41 @@
+.c3-waiting-game { display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
+.c3-waiting-piika { display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; cursor: pointer; }
+.c3-waiting-piika:disabled { cursor: default; opacity: 1; }
+.c3-waiting-piika > * { grid-area: 1 / 1; }
+.c3-waiting-game[data-playing] > .c3-waiting-piika { visibility: hidden; }
+:is(.lr-page-status, .c3-monitor-wait):has(> .c3-waiting-game) { position: relative; }
+:is(.c3-monitor-wait, .c3-mini-message) > .c3-waiting-game {
+  --paper: var(--piik-dark-paper); --ink: var(--piik-dark-ink); --muted: var(--piik-dark-muted); --action: var(--piik-dark-action);
+  --control-edge: var(--piik-dark-control-edge); --control-hover: var(--piik-dark-hover);
+  color: var(--piik-dark-ink);
+}
+.c3-catch {
+  position: absolute; left: 50%; translate: -50% 0;
+  width: min(336px, 100% - 12px); height: 86px; isolation: isolate;
+  touch-action: manipulation; user-select: none; outline: none; color: var(--ink);
+}
+.c3-catch > svg:first-child { position: absolute; left: 8%; width: 84%; bottom: 0; height: 75%; }
+.c3-catch-player { position: absolute; display: flex; bottom: 16px; left: 50%; translate: -50%; }
+.c3-catch[data-choice="left"] .c3-catch-player { left: 26%; rotate: -12deg; }
+.c3-catch[data-choice="right"] .c3-catch-player { left: 74%; rotate: 12deg; }
+.c3-cushion { position: absolute; width: 30px; bottom: 24px; left: 27%; translate: -50%; --throw: -1; }
+.c3-cushion[data-side="right"] { left: 73%; --throw: 1; }
+.c3-catch[data-caught] .c3-cushion { bottom: 10px; scale: .8; }
+.c3-catch > small { position: absolute; left: 50%; translate: -50%; top: 0; font-size: var(--type-caption-size); line-height: 20px; white-space: nowrap; }
+.c3-catch[data-caught] > small { color: var(--live); font-weight: bold; }
+.c3-catch-side { position: absolute; bottom: 0; width: 50%; height: 62%; padding: 0 3%; border: 0; background: transparent; cursor: pointer; color: inherit; font: bold 18px system-ui; text-align: left; left: 0; }
+.c3-catch-side + .c3-catch-side { left: 50%; text-align: right; }
+.c3-catch > .lr-comic-tip-wrap { position: absolute; right: 0; top: -4px; }
+.c3-catch .lr-brand-frame { fill: var(--paper); }
+@media (prefers-reduced-motion: no-preference) {
+  .c3-catch { animation: catch-open .18s ease-out; }
+  .c3-catch-player { transition: left .16s ease-out, rotate .16s ease-out; }
+  .c3-catch:not([data-choice]) .c3-cushion { animation-name: cushion-toss; }
+  .c3-catch[data-caught] .c3-cushion { animation: cushion-caught .32s ease-out; }
+}
+@keyframes catch-open { from { opacity: 0; scale: .88; } }
+@keyframes cushion-toss {
+  from { transform: translateX(calc(var(--throw) * 140%)) rotate(calc(var(--throw) * 75deg)); }
+  42% { transform: translate(calc(var(--throw) * 68%), -55%) rotate(calc(var(--throw) * 32deg)); }
+}
+@keyframes cushion-caught { 50% { transform: translateY(-8px) rotate(10deg); } }

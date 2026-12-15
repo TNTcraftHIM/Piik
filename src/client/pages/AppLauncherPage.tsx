@@ -119,6 +119,7 @@ export function AppLauncherPage() {
   const startTrigger = useRef<HTMLButtonElement | null>(null);
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
+  const refreshSiteSettings = useRef<(() => void) | null>(null);
   const pendingStateChanges = useRef(0);
   const collectLauncher = useEffectEvent(() => debugSample("launcher", "app-snapshot", () => ({
     hasAppState: serverState !== undefined,
@@ -171,11 +172,11 @@ export function AppLauncherPage() {
     const watchEvery = 5_000;
     let watched: string | undefined;
     let pollDelay: number | undefined;
-    const readState = (watching?: string) => {
+    const readState = (watching?: string, reconcileSite = false) => {
       if (stateRead.current && !stateRead.current.signal.aborted) return;
       clearTimeout(timer);
       if (pendingStateChanges.current) {
-        timer = setTimeout(readState, 750);
+        timer = setTimeout(() => readState(undefined, reconcileSite), 750);
         return;
       }
       watched = watching;
@@ -194,7 +195,7 @@ export function AppLauncherPage() {
         };
         setServerState(state);
         // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
-        if (watched === address) return readAgain();
+        if (reconcileSite || watched === address) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
@@ -214,6 +215,7 @@ export function AppLauncherPage() {
       .catch(() => {
         if (read.signal.aborted) return;
         if (pollDelay !== undefined) timer = setTimeout(readState, pollDelay);
+        if (reconcileSite) return;
         setError({ kind: "load" });
         setLaunching(false);
         setLoading(false);
@@ -222,15 +224,17 @@ export function AppLauncherPage() {
         stateRead.current = null;
         if (read.signal.aborted) {
           clearTimeout(timer);
-          timer = setTimeout(readState, 750);
+          if (!reconcileSite || pollDelay !== undefined) timer = setTimeout(readState, 750);
         }
       });
     };
+    refreshSiteSettings.current = () => readState(undefined, true);
     void readState();
     // A read asked for is taken whole, also when a watching read is the one under way.
     const refresh = () => { watched = undefined; void readState(); };
     window.addEventListener("focus", refresh);
     return () => {
+      refreshSiteSettings.current = null;
       stateRead.current?.abort();
       stateRead.current = null;
       clearTimeout(timer);
@@ -373,6 +377,7 @@ export function AppLauncherPage() {
     const controller = siteRequest.current = new AbortController();
     const cancel = () => controller.abort();
     window.addEventListener("pagehide", cancel, { once: true });
+    let reconcileSite = false;
     let savingStartup = setting === "startup-site";
     async function save(setting: "site" | "startup-site" | "website-permissions"): Promise<boolean> {
       savingStartup = setting === "startup-site";
@@ -400,12 +405,15 @@ export function AppLauncherPage() {
         // Losing the reply does not tell us whether the App saved the change.
         setLoading(true);
         setReload(value => value + 1);
+      } else if (!controller.signal.aborted && setting !== "website-permissions") {
+        reconcileSite = true;
       }
       return false;
     } finally {
       window.removeEventListener("pagehide", cancel);
       siteRequest.current = null;
       finish();
+      if (reconcileSite) refreshSiteSettings.current?.();
       setSiteBusy(false);
     }
   }

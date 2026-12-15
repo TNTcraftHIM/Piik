@@ -271,14 +271,14 @@ Personal voice and sharing controls stay available. Identity uses the same name
 and pencil editing entry in both layouts. Minimal's personal controls stay on
 the canvas colour and size to their contents. With no room or voice activity,
 identity does not create an empty full-width control strip. When the room dock
-is present, its upper divider spans to the window's left edge. On the overview,
-Start sharing and Join a room form one action group; the latter opens the
-existing room list. Only an ongoing voice activity places voice controls on the
+is present, its upper divider spans to the window's left edge.
+Only an ongoing voice activity places voice controls on the
 overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
-Narrow layouts put the shared navigation toggle in the header and use temporary
-drawers without replacing desktop preferences or reserving an empty rail.
+Desktop drawers share the sidebar's 320 px width. Narrow layouts put the shared
+navigation toggle in the header and use full-screen drawers without replacing
+desktop preferences or reserving an empty rail.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
 page navigation. Closing a drawer preserves the chat draft and returns keyboard
@@ -351,12 +351,15 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 The overview keeps both layout miniatures available. Full shows the last
 room the member entered if it remains accessible. A first visit offers room
-creation when the member can create a room and has none of their own. Minimal puts Start sharing
-in the television when sharing is available. Both accept an invitation code
-for this channel or a pasted invitation link. A link to another channel
-names its destination before the switch. The room list remains available in
-the sidebar. Inside a room the header offers **Invite friends**. The launcher
-sidebar owns saved addresses and App permissions.
+creation when the member can create a room and has none of their own. Minimal
+puts **Start sharing** in the television when sharing is available.
+**Join a room** sits beside the first room creation action or Minimal's
+**Start sharing**. It expands in place to accept a pasted invitation link or
+a six-digit code for this channel. A link to another channel names its
+destination before the switch. Offer a shortcut to the room list only when
+it contains rooms and is collapsed. Inside a room the header offers **Invite
+friends**. The launcher sidebar owns saved addresses and App permissions.
+App settings open in the main window.
 The recipient's saved choice takes precedence. Otherwise an invitation can
 suggest Minimal for this visit. Only an explicit choice saves a layout.
 The mascot, channel name and chevron open one menu at the top left. It
@@ -375,9 +378,11 @@ Activities already in progress retain a visible status and an explicit exit.
 
 Minimal offers Start sharing on the overview and on the room owner’s empty stage. Guests see a waiting message and can start
 their own share from the room controls.
-Before creation, that action creates a room named for the person's displayed
-name and screen sharing; afterward, it uses the selected room. Both reach the
-same sharing operation and source picker. Source selection uses the shared
+From the overview, Start sharing returns to the last room and opens the
+source picker. An offline room or a room where the person is already sharing
+offers Open room instead. With no previous room, the action creates one
+named for the person and screen sharing. Sharing starts only after source
+selection. The picker uses the shared
 surface bounds, independent of the sidebar's reveal state.
 The sharing entry keeps its label, cast icon and shared control styling when
 other people are already sharing. The first Watch action in a room has the

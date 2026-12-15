@@ -37,7 +37,7 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
     : error === "rate_limited" ? t("room.entry.codeRetry") : undefined;
   return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
-    if (!connected || joining || password === "") return;
+    if (!connected || joining || !link.trim() || password === "") return;
     const value = link.trim();
     const code = onJoinedRoom && normalizeRoomInviteCode(value);
     if (code && onJoinedRoom) {
@@ -71,8 +71,8 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
       setDestination(parsed.destination);
     }
   }}>
-    <label htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
-    <input ref={input} className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
+    <label className="visually-hidden" htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
+    <input ref={input} autoFocus className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
       placeholder={t(onJoinedRoom ? "room.entry.codeOrLink" : "room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
       aria-invalid={invalid || (!rejected && error === "room_access_required")} aria-describedby={message && !rejected ? "c3-room-link-error" : undefined}
       onChange={event => { setPassword(undefined); setInvalid(false); clearError(); setLink(event.target.value); }} />

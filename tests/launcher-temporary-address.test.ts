@@ -379,6 +379,16 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       expect(createRoomInvite).toHaveBeenCalledOnce();
       expect(issueRoomCode).toHaveBeenLastCalledWith(room.id, false);
       expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual(["001 234"]);
+      const link = origin + "/#room=friday&invite=existing";
+      const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
+        getRoomInvite: async () => ({ state: "available" as const, url: link }) };
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
+      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual(["001 234", link]);
+      expect(issueRoomCode).toHaveBeenCalledTimes(2);
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+        channel: { ...channel, sessionId: "other" }, room,
+      })));
+      expect(Array.from(dialog.getElementsByTagName("input"), input => input.value)).toEqual([link]);
       return;
     }
     if (kind === "private invitation") {

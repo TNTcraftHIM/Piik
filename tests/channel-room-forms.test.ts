@@ -176,6 +176,10 @@ test("a password challenge belongs only to the submitted room code", async () =>
   const submit = () => act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
   try {
     await act(() => root.render(createElement(RoomLinkForm, { channel, onJoinedRoom })));
+    await change(0, "   ");
+    await submit();
+    expect(enterRoomCode).not.toHaveBeenCalled();
+    expect(fields()[0].getAttribute("aria-invalid")).not.toBe("true");
     await change(0, "001 234");
     await submit();
     expect(fields()).toHaveLength(2);

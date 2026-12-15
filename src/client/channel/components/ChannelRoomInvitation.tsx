@@ -69,7 +69,8 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const available = channel.connection === "connected" && room.available;
   const supportsCode = room.access === "private" && can(room, "manage") && available
     && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode;
-  const owner = JSON.stringify([channel.sessionId, room.id, room.access, can(room, "manage"), available, room.delivery?.bindingId, channel.siteURL]);
+  const codeOwner = JSON.stringify([channel.sessionId, channel.self?.id, room.id, room.delivery?.bindingId]);
+  const owner = JSON.stringify([codeOwner, room.access, can(room, "manage"), available, channel.siteURL]);
   const { error, run } = useSettingsAction(true, owner);
   const [writing, setWriting] = useState<string>();
   const busy = writing !== undefined || channel.pending.has(`invite:${room.id}`);
@@ -159,8 +160,10 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
             {supportsCode && <p>{t("invite.room.codeAfterCreate")}</p>}
           </>}
         </>)}
-    {supportsCode && (passwordLink || !busy && invitation.state === "available") &&
-      <RoomInviteCode key={JSON.stringify([owner, passwordLink, retry])} channel={channel} roomId={room.id} requirePassword={passwordLink} />}
+    {/* Refreshing the public link doesn't retire an issued channel code. */}
+    {supportsCode && !busy && (passwordLink || invitation.state !== "missing") &&
+      <RoomInviteCode key={JSON.stringify([codeOwner, passwordLink])} channel={channel} roomId={room.id}
+        requirePassword={passwordLink} canIssue={passwordLink || invitation.state === "available"} />}
     {!roomURL && addressStatus()}
     {invite && <InvitationLink url={withRoomLayout(invite, layout)} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "private" ? t("invite.room.invitationLink") : t("invite.room.publicLink")}

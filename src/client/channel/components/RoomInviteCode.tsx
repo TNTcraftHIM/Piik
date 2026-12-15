@@ -7,8 +7,8 @@ import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./invitation-link.css";
 
-export function RoomInviteCode({ channel, roomId, requirePassword }: {
-  channel: Pick<ChannelController, "issueRoomCode">; roomId: string; requirePassword: boolean;
+export function RoomInviteCode({ channel, roomId, requirePassword, canIssue = true }: {
+  channel: Pick<ChannelController, "issueRoomCode">; roomId: string; requirePassword: boolean; canIssue?: boolean;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction();
@@ -28,6 +28,7 @@ export function RoomInviteCode({ channel, roomId, requirePassword }: {
     tick();
     return () => clearTimeout(timer);
   }, [issued]);
+  if (!issued && !canIssue) return null;
   if (!issued) return <div className="c3-invitation-link c3-room-invite-code">
     <ChannelAction icon="link" label={t("invite.room.issueCode")} busy={busy} onClick={() => {
       setBusy(true);
