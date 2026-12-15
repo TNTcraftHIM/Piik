@@ -909,6 +909,46 @@ fn workspace_keeps_reload_and_explicit_navigation() {
     assert!(!workspace_history(None));
 }
 
+fn workspace_menu_command(name: &str) -> bool {
+    matches!(name,
+        "cut" | "copy" | "paste" | "pasteAndMatchStyle" | "undo" | "redo" | "selectAll"
+        | "emoji" | "spellcheck" | "spellCheckSuggestion" | "addToDictionary"
+        | "copyLinkLocation" | "copyLinkText" | "copyImage" | "copyImageLocation"
+    )
+}
+
+// Keep WebView2's localized commands and their native enabled states. Older
+// runtimes without ContextMenuRequested keep their default menu.
+fn workspace_menu(view: &WebView) {
+    use webview2_com::{ContextMenuRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11};
+    use windows_core::Interface;
+    unsafe {
+        let Ok(browser) = view.webview().cast::<ICoreWebView2_11>() else { return };
+        let _ = browser.add_ContextMenuRequested(
+            &ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let items = args.MenuItems()?;
+                let mut count = 0;
+                items.Count(&mut count)?;
+                let mut retained = false;
+                for index in (0..count).rev() {
+                    let item = items.GetValueAtIndex(index)?;
+                    let mut name = windows_core::PWSTR::null();
+                    item.Name(&mut name)?;
+                    if workspace_menu_command(&webview2_com::take_pwstr(name)) {
+                        retained = true;
+                    } else {
+                        items.RemoveValueAtIndex(index)?;
+                    }
+                }
+                if !retained { args.SetHandled(true)?; }
+                Ok(())
+            })),
+            &mut Default::default(),
+        );
+    }
+}
+
 fn workspace_navigation(
     view: &WebView,
     origins: Rc<RefCell<WorkspaceOrigins>>,
@@ -1021,6 +1061,7 @@ impl PopupWindow {
         })?;
         disable_drag_regions(&webview);
         let download_events = events.clone();
+        workspace_menu(&webview);
         workspace_navigation(&webview, origins, None)?;
         download::install(&webview, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
@@ -1345,6 +1386,7 @@ impl MainWindow {
                 Some((url, local, reply)),
             )))).is_ok()
         });
+        workspace_menu(&content);
         workspace_navigation(&content, origins.clone(), Some(navigation.clone()))?;
         install_site_trust(&content, trust).context("Register WebView2 certificate events")?;
         download::install(&content, Some(Rc::new(move |url, status| {

@@ -136,7 +136,8 @@ export function ChannelRoomPage(props: RoomPageProps) {
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: WaitingSource[];
   }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
-  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
+  const activeFocus = sourceView.focus && (sourceView.focus.roomId !== selected ||
+    (props.layout === "minimal" && "chat" in sourceView.focus)) ? null : sourceView.focus;
   const old = sourceView.snapshot;
   const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
   // AppControl can retire a preview before the room removes its subscribed publication.
@@ -433,10 +434,11 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const theaterMode = useTheaterMode();
   const theaterVisible = theaterMode[0] && visibleScreens.some(source => source.id === focusedScreen);
   function openRoomChat(id: string) {
-    const returning = id === roomId && !roomToolOpen && activeSources.some(source => source.roomId === id);
-    selectRoom(id, returning ? { roomId, chat: true } : null);
+    const hasStage = activeSources.some(source => source.roomId === id);
+    const returning = id === roomId && !roomToolOpen && hasStage;
+    selectRoom(id, returning ? minimal ? activeFocus : { roomId, chat: true } : null);
     theaterMode[1](false);
-    setCompanionChoice(returning && !minimal ? undefined : "chat");
+    setCompanionChoice(returning || (minimal && hasStage) ? undefined : "chat");
   }
   const showSource = (sourceRoom: string, focusedId: string | null) => {
     onSelect(sourceRoom); setSourceView({ roomId: sourceRoom, focusedId }); setMobilePane("room", sourceRoom);

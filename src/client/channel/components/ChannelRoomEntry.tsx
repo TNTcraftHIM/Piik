@@ -28,6 +28,8 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
   const joining = channel.pending.has("enter-room-code");
   const restoreField = useRoomFormFocus(joining);
   const acceptsCodes = connected && !!onJoinedRoom;
+  const code = onJoinedRoom && normalizeRoomInviteCode(link);
+  const parsed = link.trim() && !code ? parseRoomLink(link, location) : "invalid";
   const { error, run, clearError } = useSettingsAction(acceptsCodes, channel.sessionId);
   useLayoutEffect(() => { setPassword(undefined); }, [acceptsCodes, channel.sessionId]);
   const rejected = password !== undefined && error === "room_access_required";
@@ -38,8 +40,6 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
   return <form className="c3-room-link-form" onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
     if (!connected || joining || !link.trim() || password === "") return;
-    const value = link.trim();
-    const code = onJoinedRoom && normalizeRoomInviteCode(value);
     if (code && onJoinedRoom) {
       const restore = restoreField(event.currentTarget);
       void run(async () => {
@@ -54,7 +54,6 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
       }).then(restore);
       return;
     }
-    const parsed = parseRoomLink(value, location);
     if (parsed === "invalid") { setInvalid(true); return; }
     if (!parsed.destination) {
       setLink("");
@@ -80,7 +79,8 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
       maxLength={MAX_ROOM_PASSWORD_UNITS} aria-label={t("room.entry.password")} placeholder={t("room.entry.password")}
       aria-invalid={rejected} aria-describedby={message ? "c3-room-link-error" : undefined}
       disabled={joining} value={password} onChange={event => { clearError(); setPassword(event.target.value); }} />}
-    <ChannelAction type="submit" label={t("room.entry.enter")} icon="door" busy={joining} disabled={!connected || !link.trim() || password === ""} />
+    <ChannelAction type="submit" label={t(parsed !== "invalid" && !parsed.hash ? "client.connect.openSite" : "room.entry.enter")}
+      icon="door" busy={joining} disabled={!connected || !link.trim() || password === ""} />
     {password !== undefined && <ChannelAction icon="x" quiet label={t("common.cancel")} disabled={joining}
       onClick={() => { setPassword(undefined); clearError(); input.current?.focus(); }} />}
     {message ? <p id="c3-room-link-error" role="alert">{message}</p> : error && <ChannelSettingsError error={error} />}

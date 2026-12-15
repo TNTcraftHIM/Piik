@@ -42,7 +42,7 @@ test("a pasted invitation on this channel adopts only the room, invite and layou
   expect(parseRoomLink(`${here}#${hash}&l=other`, here)).toEqual({ hash });
   expect(parseRoomLink(`${here}#room=study`, here)).toEqual({ hash: "room=study" });
   expect(parseRoomLink(`${here}#room=study&invite=original`, here)).toEqual({ hash: "room=study&invite=original" });
-  for (const link of [String(here), `${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(parseRoomLink(link, here)).toBe("invalid");
+  for (const link of [`${here}#${hash.slice(0, -1)}`, "study", "#invite=alone"]) expect(parseRoomLink(link, here)).toBe("invalid");
 });
 
 test("an omitted scheme keeps this channel even on HTTP and defaults to HTTPS for other destinations", () => {
@@ -56,9 +56,22 @@ test("an omitted scheme keeps this channel even on HTTP and defaults to HTTPS fo
     const parsed = parseRoomLink(address + "?debug=1#" + hash + "&owner=discard", here);
     expect(parsed !== "invalid" && parsed.destination?.href).toBe("https://" + address.replace(/^https:\/\//, "") + "#" + hash);
   }
-  for (const link of ["friends.example", "friends.example/#invite=alone", "/path#room=study", "#room=study",
+  expect(parseRoomLink("friends.example", here)).toEqual({ hash: "" });
+  for (const link of ["friends.example/#invite=alone", "/path#room=study", "#room=study",
     "user:pass@friends.example/#room=study", "ftp://friends.example/#room=study", "000 123"]) {
     expect(parseRoomLink(link, here)).toBe("invalid");
+  }
+});
+
+test("bare channel addresses open the home without turning codes or damaged invitations into destinations", () => {
+  const here = new URL("https://friends.example/");
+  expect(parseRoomLink(here.href, here)).toEqual({ hash: "" });
+  for (const address of ["demo.piik.tv", "https://demo.piik.tv/"]) {
+    const parsed = parseRoomLink(address, here);
+    expect(parsed !== "invalid" && parsed.destination?.href).toBe("https://demo.piik.tv/");
+  }
+  for (const value of ["123", "123456", "1234567", "000-123", "demo.piik.tv/#i=bad", "demo.piik.tv/?room=bad", "demo.piik.tv/#"]) {
+    expect(parseRoomLink(value, here)).toBe("invalid");
   }
 });
 

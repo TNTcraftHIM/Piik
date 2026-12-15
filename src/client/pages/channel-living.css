@@ -466,7 +466,8 @@
 }
 /* The face centres on the rail line and the name starts on the label line, as a room's mark and name do, so the
    face stays put when the sidebar folds. */
-[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
+[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity,
+[data-layout="living"][data-minimal]:not([data-sidebars="phone"]) [data-identity-only] .c3-identity {
   padding-inline: calc(var(--workspace-rail) / 2 - var(--dock-face) / 2 - var(--dock-inset)) 4px;
   column-gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--dock-face) / 2);
   > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
@@ -876,15 +877,18 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
   border: 0;
   overflow: visible;
 }
-.c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-identity { max-width: none; }
-.c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-profile-label strong { max-inline-size: 15ch; }
+.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal[data-identity-only] {
+  width: var(--room-list);
+  padding: 8px var(--dock-inset) 10px;
+  border-inline-end: 1px solid transparent;
+}
 .c3-shell[data-minimal] .c3-personal[data-identity-only] .c3-living-actions { display: none; }
 .c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
 /* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
 @container living-bar (max-width: 860px) {
   .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-identity {
+[data-minimal]:not([data-sidebars="phone"]) .c3-personal:not([data-identity-only]) .c3-identity {
   grid-column: 1;
   justify-self: start;
   max-width: 100%;

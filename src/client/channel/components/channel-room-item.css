@@ -87,7 +87,7 @@
 .c3-room-faces > span { margin-inline-start: 4px; }
 /* The room list owns scrolling, including all members of expanded rooms. */
 .c3-room-people { padding-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
-.c3-room-people > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--room-line); }
+.c3-room-people:empty { padding-block: 0; }
 .c3-room-people .c3-user { padding: 0; }
 .c3-room-people .c3-person { min-height: 28px; }
 .c3-room-people .c3-person-identity { display: grid; flex-basis: 0; grid-template-columns: var(--room-icon-size) minmax(0, 1fr); gap: var(--room-content-gap); }

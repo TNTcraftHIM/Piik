@@ -54,15 +54,20 @@ export function roomAddress(hash: string) {
   return { params, layout, room: expand(params.get("r")), invite: expand(params.get("i")) };
 }
 
-/** A pasted link carries only its channel address and the room's invitation. */
+/** A bare channel address opens its home. A malformed invitation must never fall back to it. */
 export function parseRoomLink(value: string, current: Pick<Location, "origin" | "pathname">) {
   const address = value.trim();
   if (/^[/\\]/.test(address)) return "invalid";
   const url = siteEntryURL(address);
   if (!url) return "invalid";
   const { room, invite, layout, params } = roomAddress(url.hash);
-  if (!room || (!invite && (params.has("invite") || params.has("i")))) return "invalid";
-  const hash = roomHash(room, invite ?? undefined, layout);
+  if (!room) {
+    // URL also interprets short integers as IPv4 addresses. Require a recognisable host.
+    const host = address.replace(/^https?:\/\//i, "").replace(/\/$/, "").replace(/:\d+$/, "");
+    if (/[#?@\\\s]/.test(address) || host.includes("/") ||
+      !(host.includes(".") || host.startsWith("[") || url.hostname === "localhost")) return "invalid";
+  } else if (!invite && (params.has("invite") || params.has("i"))) return "invalid";
+  const hash = room ? roomHash(room, invite ?? undefined, layout) : "";
   // Resolve an omitted scheme against this HTTP channel before defaulting to HTTPS elsewhere.
   if (url.pathname === current.pathname && (url.origin === current.origin ||
     (current.origin.startsWith("http://") && !address.includes("://") && siteEntryURL("http://" + address)?.origin === current.origin))) {

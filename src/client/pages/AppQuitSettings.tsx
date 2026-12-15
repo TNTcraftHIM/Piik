@@ -42,7 +42,7 @@ export function AppQuitSettings({ onClose, available }: { onClose(): void; avail
   }
 
   return <ChannelSettingsDialog compact dismissOnBackdrop={!saving} title={t("client.appSettings")} closeDisabled={saving} onClose={onClose}>
-    <div className="c3-settings-panels">
+    <div className="c3-settings-panels lr-app-settings">
       <AppearanceSettings />
       {state ? <label className="c3-setting-row"><span className="c3-setting-name">{t("client.quit.action")}</span>
         <select className="lr-select" value={state.quitPreference ?? ""} disabled={saving} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
