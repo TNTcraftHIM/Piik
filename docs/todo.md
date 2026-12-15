@@ -718,10 +718,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   quitting the App.
   Test with an active voice call and a room hosted by the App. Include an
   already open channel-details window and Windows text scaling.
-- [ ] **Room codes across devices.** On a second device in the same
-  channel, verify both password and password-free entry to a hidden room.
-  Check five-minute expiry, resets, attempt limits, writer handoff and
-  reconnects. Verify an older client can still use the invitation link.
+- [ ] **Room codes across devices.** Verify direct copying and same-channel
+  entry for public rooms and private rooms with and without a password.
+  Check offline rooms, reconnects, invitation resets and password changes.
+  Verify that a password-free link leaves the code's password check intact
+  and that full links work with ambiguous codes and older clients.
 - [ ] **Navigation and panels.** Review the behavior of invitations, connection
   details, member lists and the App menu together. Check how users find the
   online list after closing it. Compare a right-edge member control paired

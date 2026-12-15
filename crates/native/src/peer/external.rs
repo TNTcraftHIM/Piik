@@ -212,10 +212,12 @@ async fn report_audio_end(
 fn failure_reason(error: &anyhow::Error) -> &'static str {
     if error.is::<crate::media::UnsupportedH264Format>() {
         "external_video_format_unsupported"
-    } else if error.to_string() == "room_unavailable" {
-        "room_unavailable"
     } else {
-        "external_input_failed"
+        match error.to_string().as_str() {
+            "room_unavailable" => "room_unavailable",
+            "external_video_offer_unsupported" => "external_video_offer_unsupported",
+            _ => "external_input_failed",
+        }
     }
 }
 
@@ -249,7 +251,12 @@ async fn receive_track(
     let kind = track.kind;
     let ssrc = track.first_ssrc;
     let codec = track.first_codec.rtp_codec.clone();
-    anyhow::ensure!(supported(&codec, kind), "external_codec_unsupported");
+    let codec_error = if kind == MediaKind::Video {
+        "external_video_offer_unsupported"
+    } else {
+        "external_codec_unsupported"
+    };
+    anyhow::ensure!(supported(&codec, kind), "{codec_error}");
     let h264 = codec.mime_type.eq_ignore_ascii_case("video/H264");
     let mut video_admission = (kind == MediaKind::Video)
         .then(|| VideoInputAdmission { source: id, count: 0 });
@@ -304,7 +311,7 @@ async fn receive_track(
                 }
                 anyhow::ensure!(
                     packet.payload.is_empty() || crate::media::compatible(&codec, &received_codec),
-                    "external_codec_changed"
+                    "{codec_error}"
                 );
                 if kind == MediaKind::Video {
                     if incoming.is_none() {
@@ -688,7 +695,9 @@ mod tests {
 
 
     #[test]
-    fn unsupported_obs_high10_retains_the_actionable_format_error() {
+    fn unsupported_obs_video_retains_the_actionable_error() {
+        assert_eq!(failure_reason(&anyhow!("external_video_offer_unsupported")), "external_video_offer_unsupported");
+        assert_eq!(failure_reason(&anyhow!("external_codec_unsupported")), "external_input_failed");
         let error = anyhow::Error::new(crate::media::UnsupportedH264Format([0x6e, 0, 0x34]))
             .context("external input first complete access unit");
         assert_eq!(failure_reason(&error), "external_video_format_unsupported");

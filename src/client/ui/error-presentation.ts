@@ -34,6 +34,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["app_request_timeout"], { message: "native.fail.requestTimeout", topic: "appConnection" }],
   [["site_not_approved"], { message: "client.sites.notAllowed", next: "client.sites.allow", topic: "app" }],
   [["room_host_offline"], { message: "channel.error.roomHostOffline", topic: "offline" }],
+  [["room_code_ambiguous"], "room.entry.codeUnavailable"],
   [["room_access_required", "room_forbidden"], { message: "channel.error.roomAccessDenied", topic: "room" }],
   [["capture_targets_failed"], { message: "host.sourcePicker.failed", topic: "capture" }],
   [["watch_media_access_denied"], { message: "watch.mediaAccessDenied", topic: "webpage" }],

@@ -32,9 +32,6 @@ pub struct Channel {
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
     pub(crate) remote: BTreeMap<String, RemoteRoom>,
-    code_misses: Vec<(Uuid, u64)>,
-    // Keep retired numbers out of circulation for the lifetime shown to their recipients.
-    reserved_codes: BTreeMap<String, u64>,
     transports: TransportBook,
     repairs: Repairs,
     shared_forwarding: shared_forwarding::Groups,
@@ -305,8 +302,6 @@ impl Channel {
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
             remote: BTreeMap::new(),
-            code_misses: Vec::new(),
-            reserved_codes: BTreeMap::new(),
             transports: TransportBook::default(),
             repairs: BTreeMap::new(),
             shared_forwarding: Default::default(),
@@ -885,56 +880,67 @@ impl Channel {
         self.transports.peer(endpoint, pair_id)
     }
 
-    pub(crate) fn issue_room_code(&mut self, session: Uuid, id: &str, require_password: bool, now: u64)
-        -> Result<ReplyResult, &'static str>
-    {
-        const TTL: u64 = 5 * 60_000;
-        let room = self.remote.get(id).filter(|r| Self::host_online(&self.identity, r))
-            .ok_or("room_unavailable")?;
-        let (binding, projection) = room.projected_binding().ok_or("room_unavailable")?;
-        if projection.summary.creator_id != self.identity.sessions[&session].user_id {
+    // The channel resolves the number. The room writer still checks the current
+    // invitation or password when it processes the request.
+    fn room_code(&self, room: &RemoteRoom) -> Option<(u32, Option<[u8; 32]>)> {
+        use sha2::{Digest, Sha256};
+
+        let projection = room.projection()?;
+        if !projection.capabilities.invite_code || !Self::host_online(&self.identity, room) {
+            return None;
+        }
+        let summary = &projection.summary;
+        let digest = match summary.access {
+            RoomAccess::Public => None,
+            RoomAccess::Private if summary.has_password => Some(projection.password_code_digest?),
+            RoomAccess::Private => Some(projection.invitation_digest?),
+        };
+        let mut hash = Sha256::new();
+        hash.update(b"piik-room-code-v1");
+        hash.update(self.id.as_bytes());
+        hash.update(summary.id.as_bytes());
+        if let Some(value) = digest { hash.update(value); }
+        let bytes = hash.finalize();
+        Some((u32::from_be_bytes(bytes[..4].try_into().unwrap()) % 1_000_000, digest))
+    }
+
+    fn resolve_room_code(&self, code: u32) -> Result<(&str, Option<[u8; 32]>), &'static str> {
+        let mut matches = self.remote.iter().filter_map(|(id, room)| {
+            let (number, digest) = self.room_code(room)?;
+            (number == code).then_some((id.as_str(), digest))
+        });
+        let found = matches.next().ok_or("room_access_required")?;
+        // Never select a room by directory order if two short codes coincide.
+        if matches.next().is_some() { return Err("room_code_ambiguous"); }
+        Ok(found)
+    }
+
+    pub(crate) fn issue_room_code(&self, session: Uuid, id: &str) -> Result<ReplyResult, &'static str> {
+        let room = self.remote.get(id).ok_or("room_unavailable")?;
+        if room.summary().creator_id != self.identity.sessions[&session].user_id {
             return Err("forbidden");
         }
-        if !projection.capabilities.invite_code || projection.summary.access != RoomAccess::Private
-            || (if require_password { projection.password_code_digest } else { projection.invitation_digest }).is_none()
-        {
-            return Err("room_access_required");
-        }
-        if let Some(active) = binding.room_codes.get(&require_password).filter(|c| c.expires_at > now) {
-            return Ok(ReplyResult::RoomCode { code: active.code.clone(), valid_for_ms: active.expires_at - now });
-        }
-        self.reserved_codes.retain(|_, deadline| *deadline > now);
-        let code = (0..32).map(|_| format!("{:06}", Uuid::new_v4().as_u128() % 1_000_000))
-            .find(|value| !self.reserved_codes.contains_key(value)).ok_or("rate_limited")?;
-        let expires_at = now.saturating_add(TTL);
-        self.reserved_codes.insert(code.clone(), expires_at.saturating_add(TTL));
-        self.remote.get_mut(id).unwrap().binding_mut().unwrap().room_codes.insert(require_password,
-            crate::remote::RoomCode { code: code.clone(), expires_at });
-        Ok(ReplyResult::RoomCode { code, valid_for_ms: TTL })
+        let (code, _) = self.room_code(room).ok_or("room_access_required")?;
+        self.resolve_room_code(code)?;
+        Ok(ReplyResult::RoomCode { code: format!("{code:06}"), valid_for_ms: None })
     }
 
     pub(crate) fn enter_room_code(&mut self, context: RequestContext, code: &str, password: Option<String>)
         -> Result<(Uuid, Event), &'static str>
     {
-        let RequestContext { session_id: session, now, .. } = context;
-        let user = self.identity.sessions[&session].user_id;
-        self.code_misses.retain(|&(_, at)| now.saturating_sub(at) < 60_000);
-        if self.code_misses.len() >= 60 || self.code_misses.iter().filter(|(id, _)| *id == user).count() >= 5 {
-            return Err("rate_limited");
-        }
-        let found = self.remote.iter().find_map(|(id, room)| {
-            let (binding, projection) = room.projected_binding()?;
-            let (&protected, _) = binding.room_codes.iter().find(|(_, c)| c.code == code && c.expires_at > now)?;
-            let digest = if protected { projection.password_code_digest } else { projection.invitation_digest }?;
-            Self::host_online(&self.identity, room).then(|| (id.clone(), protected, digest))
-        });
-        let Some((id, protected, digest)) = found else {
-            self.code_misses.push((user, now));
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("room_access_required");
-        };
-        if protected && password.is_none() {
-            return Err("room_password_required");
         }
+        let (id, digest) = self.resolve_room_code(code.parse().map_err(|_| "room_access_required")?)?;
+        let id = id.to_owned();
+        let Some(digest) = digest else {
+            return self.forward_room(&id, context, Command::EnterRoom {
+                room_id: id.clone(), password: None, invite_key: None,
+            });
+        };
+        let protected = self.remote[&id].summary().has_password;
+        if protected && password.is_none() { return Err("room_password_required"); }
+        let now = context.now;
         self.host_input(&id, HostAction::RedeemRoomCode {
             context, digest, password: password.filter(|_| protected),
         }, now)

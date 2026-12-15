@@ -1925,7 +1925,11 @@ pub enum ReplyResult {
     Deleted { data_removed: bool },
     Topology { topology: crate::topology::RoomTopology },
     Invite { key: String },
-    RoomCode { code: String, valid_for_ms: u64 },
+    RoomCode {
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        valid_for_ms: Option<u64>,
+    },
     InviteState { invitation: RoomInvitation },
     Error { code: String },
     #[serde(other, rename = "unknown_outcome")]

@@ -28,6 +28,25 @@ function snapshot(watchActivities: WatchActivity[], watchSubscriptions: ChannelS
   } as unknown as ChannelSnapshot;
 }
 
+test("a fresh viewer session rejoins a confirmed watch once without inventing a predecessor", () => {
+  const source = watchActivity("watch", "https://example.org/a.mp4");
+  let playing = true;
+  const following = new SourceFollowing(() => false, () => playing, () => false);
+  following.preferRoute(source.id, "peer", source.roomId);
+  following.observeSnapshot(snapshot([source], [{ id: source.id, mode: "peer" }]), undefined);
+  playing = false;
+  following.release(true);
+  expect(following.observeSnapshot(snapshot([{ ...source, userId: "other" }]), undefined).nextWatches).toEqual([]);
+  const live = snapshot([source]);
+  expect(following.observeSnapshot(live, undefined).nextWatches).toEqual([source]);
+  expect(following.waitingFor(source.id)).toMatchObject({ browser: true, priorMode: "peer", preference: "peer" });
+  expect(following.waitingFor(source.id)?.predecessor).toBeUndefined();
+  expect(following.recoveringViews().size).toBe(0);
+  expect(following.observeSnapshot(live, live).nextWatches).toEqual([]);
+  following.leave(source.id, source.roomId);
+  expect(following.observeSnapshot(live, live).nextWatches).toEqual([]);
+});
+
 test("SourceFollowing.waitingIds keeps its Set identity when waiting sources are unchanged", () => {
   const following = new SourceFollowing(() => false, () => true, () => false);
   const empty1 = following.waitingIds();

@@ -690,8 +690,8 @@ impl Authority {
             }
             _ => {}
         }
-        if let Command::IssueRoomCode { room_id, require_password } = request.command {
-            match self.channel.issue_room_code(session_id, &room_id, require_password, now) {
+        if let Command::IssueRoomCode { room_id, .. } = request.command {
+            match self.channel.issue_room_code(session_id, &room_id) {
                 Ok(result) => effects.events.push((connection, Event::completion(request.request_id, Some(room_id), result))),
                 Err(code) => effects.room_error(connection, request.request_id, &room_id, code),
             }

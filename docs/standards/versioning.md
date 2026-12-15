@@ -53,12 +53,14 @@ this room when the recipient has no saved choice. Ignoring the hint preserves
 admission. Keep this entry point readable across compatible upgrades.
 
 The client sends `enter_room_code` only when the Domain advertises
-`channel.roomInviteCodes`. For an online private room, the owner's
-`issue_room_code` also requires the writer's `room.capabilities.inviteCode`.
-The `room_code` reply carries the six digits as a string and the remaining
-lifetime in `validForMs`. Code entry uses the same channel and respects
-the owner's `requirePassword` choice. Missing flags mean unsupported.
-Existing invitation links remain compatible with older peers.
+`channel.roomInviteCodes`. Reading the code with `issue_room_code` also requires
+`room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
+string, preserving leading zeros. A derived code omits `validForMs`. When a
+peer supplies this field, it is the remaining lifetime in milliseconds.
+The room's password governs code entry regardless of the link's
+`requirePassword` choice. Clients use the
+full invitation link when code entry is unsupported or ambiguous. Existing
+invitation links remain compatible with older peers.
 
 ## 3.0 Contract Changes
 

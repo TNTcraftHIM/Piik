@@ -84,6 +84,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const sample = useChannelGuideSample({ multiRoom: true, multiVoice: query.get("voice-rooms") === "2",
     showSampleAttachment: query.has("image"), unnamedGuest });
   const rosterSample = firstUse ? null : query.get("room-people");
+  const codes = query.get("codes");
+  const previewCode = useRef(codes === "password" ? "654321" : "012345");
   const privateMember = query.has("private-member");
   const guestPreview = unnamedGuest || query.has("guest") || privateMember;
   const [roomCreationPolicy, setRoomCreationPolicy] = useState<RoomCreationPolicy>(() => {
@@ -408,6 +410,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const state = { ...sample.channel.state!,
     ...(addressSample === "preparing" || addressSample === "retrying" ? { invitationStatus: addressSample } : {}),
     channel: { ...sample.channel.state!.channel,
+    ...(codes !== null && { roomInviteCodes: true }),
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
     hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
@@ -420,6 +423,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
         available: query.get("required-forwarding") !== "offline",
       } } : siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true, required: [] } } : {}),
+      ...(codes !== null && room.id === "friday" ? {
+        access: codes === "public" ? "public" as const : "private" as const,
+        hasPassword: codes === "password",
+        capabilities: { ...room.capabilities, inviteCode: true },
+      } : {}),
       ...(privateMember && room.id === "friday" ? { creatorId: "sample-bo", access: "private" as const,
         hidden: true, can: hostOffline ? ["read"] : ["read", "leave"] } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
@@ -529,6 +537,24 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
       } : {}),
     } : {}),
+    ...(codes !== null && {
+      issueRoomCode: async () => {
+        if (codes === "ambiguous") throw new Error("room_code_ambiguous");
+        return { code: previewCode.current, ...(codes === "legacy" && { validForMs: 300_000 }) };
+      },
+      enterRoomCode: async (code: string, password?: string) => {
+        if (codes === "ambiguous") throw new Error("room_code_ambiguous");
+        if (code !== previewCode.current || !roomCount || hostOffline) throw new Error("room_access_required");
+        if (codes === "password" && !password) throw new Error("room_password_required");
+        if (codes === "password" && password !== "sample") throw new Error("room_access_required");
+        return "friday";
+      },
+      createRoomInvite: async (roomId: string) => {
+        const url = await sample.channel.createRoomInvite(roomId);
+        if (roomId === "friday" && codes !== "password") previewCode.current = String(Number(previewCode.current) + 1).padStart(6, "0");
+        return url;
+      },
+    }),
     pending,
     externalInput: (roomId, target) => roomId === "friday" && (obsState && target.id === obsId && !stopped.has(obsId) || target.id === connectedObs)
       ? { publicationId: target.id, state: target.id === connectedObs || obsState === "stopped" ? "waiting" : obsState!, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }

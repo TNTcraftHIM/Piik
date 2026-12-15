@@ -446,7 +446,7 @@ impl RoomHost {
                         }
                         None
                     } else {
-                        if self.policy().invitation_digest().as_ref() != Some(digest) {
+                        if self.policy().has_password() || self.policy().invitation_digest().as_ref() != Some(digest) {
                             return Err("room_access_required");
                         }
                         let crate::wire::RoomInvitation::Available { key } = self.policy().invitation() else {

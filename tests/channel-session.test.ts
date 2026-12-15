@@ -1586,6 +1586,11 @@ test("room invite codes require both capabilities to issue and preserve leading 
     const result = { type: "room_code", code: "012345", validForMs: 300_000 };
     socket.receive({ type: "reply", requestId: request.requestId, roomId: room.id, result });
     await expect(issuing).resolves.toEqual({ code: "012345", validForMs: 300_000 });
+    room.access = "public";
+    socket.receive({ type: "state", state });
+    const persistent = session.issueRoomCode(room.id, false);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: room.id, result: { type: "room_code", code: "001234" } });
+    await expect(persistent).resolves.toStrictEqual({ code: "001234" });
     const missing = session.issueRoomCode(room.id, false);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result });
     await expect(missing).rejects.toThrow("invalid_response");

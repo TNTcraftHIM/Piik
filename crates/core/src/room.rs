@@ -566,7 +566,7 @@ impl RoomRuntime {
             },
             capabilities: crate::wire::RoomCapabilities {
                 attachments: true,
-                invite_code: self.policy.access == crate::wire::RoomAccess::Private,
+                invite_code: true,
             },
             participant_session_ids: self
                 .media_sessions()

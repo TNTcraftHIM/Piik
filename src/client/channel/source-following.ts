@@ -21,7 +21,7 @@ interface SourceIntent {
  * received that one by. A source this page left stays left until the room no longer names it or a successor of it.
  */
 type FollowingState =
-  | { state: "waiting"; predecessor: { readonly kind: "watch" | "screen"; readonly id: string }; priorMode: WatchMode; browser: boolean }
+  | { state: "waiting"; predecessor?: { readonly kind: "watch" | "screen"; readonly id: string }; priorMode: WatchMode; browser: boolean }
   | { state: "followed" | "left" };
 type Intent = SourceIntent & FollowingState;
 type FollowingRecord = Readonly<Omit<SourceIntent, "confirmed"> & { confirmed?: Readonly<SourceIntent["confirmed"]> } & FollowingState>;
@@ -108,14 +108,20 @@ export class SourceFollowing {
     const nextScreens: ChannelPublication[] = [], nextWatches: WatchActivity[] = [];
     const matches: [NonNullable<Intent["confirmed"]>, string][] = [];
     for (const next of [...state.publications, ...state.watchActivities]) {
-      // A fresh viewer session can outlive its subscription while the original screen stays live.
-      if ("kind" in next && next.kind === "screen") {
+      // A fresh viewer session can lose its subscription while the original source stays live.
+      if (!("kind" in next) || next.kind === "screen") {
         const prior = this.intents.get(next.id);
-        if (prior?.confirmed?.recovering && prior.confirmed.kind === "screen" &&
+        if (prior?.confirmed?.recovering && prior.confirmed.kind === ("kind" in next ? "screen" : "watch") &&
           prior.roomId === next.roomId && prior.confirmed.userId === next.userId &&
           canFollowInRoom(state, next.roomId) && !declined(next)) {
           delete prior.confirmed.recovering;
-          if (!this.isWatching(next.id) && !state.subscriptions.includes(next.id)) nextScreens.push(next);
+          if ("kind" in next) {
+            if (!this.isWatching(next.id) && !state.subscriptions.includes(next.id)) nextScreens.push(next);
+          } else if (!this.hasPlayer(next.id) && !this.hasCandidate(next.id) && !state.watchSubscriptions.some(sub => sub.id === next.id)) {
+            this.intents.set(next.id, { roomId: next.roomId, state: "waiting", preference: prior.routes ? undefined : prior.preference,
+              priorMode: prior.confirmed.mode ?? "direct", browser: canWatchInBrowser(next.source) });
+            nextWatches.push(next);
+          }
           continue;
         }
       }
@@ -135,11 +141,12 @@ export class SourceFollowing {
     }
     for (const [anchor, successor] of matches) anchor.successor = successor;
     for (const next of nextWatches) {
+      if (this.waitingFor(next.id)) continue;
       const predecessor = next.predecessor!;
       // The receiving method is the person's choice: carry it from the source this page watched, through any successor still pending.
       let prior: WaitingSource | undefined;
       for (const [id, waiting] of this.waitingSources()) {
-        if (id === predecessor.id || waiting.predecessor.id === predecessor.id) { prior = waiting; break; }
+        if (id === predecessor.id || waiting.predecessor?.id === predecessor.id) { prior = waiting; break; }
       }
       const source = this.intents.get(predecessor.id);
       const preference = prior ? prior.preference : source?.routes ? undefined : source?.preference;
