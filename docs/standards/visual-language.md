@@ -289,6 +289,8 @@ Only an ongoing voice activity places voice controls on the
 overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
 and Minimal choice; its folded rail
 does not. The launcher contains saved-site navigation and no room-view choice.
+Keep a room's activity line even when empty. When ordering rooms, replace the list
+heading with the scope and Done in place so the rows stay under the pointer.
 Desktop drawers share the sidebar's 320 px width. Narrow layouts put the shared
 navigation toggle in the header and use full-screen drawers without replacing
 desktop preferences or reserving an empty rail.
@@ -794,7 +796,9 @@ follows [what each is](#control-selection). Standalone buttons, chips and option
 use the shared hover/press transforms and [motion roles](#motion-grammar) in
 `button.css`; press feedback releases the lower shadow. Selected and unselected
 states use the same motion; selection changes only their colour and outline.
-Flat tonal buttons keep their position on hover and use the shared press.
+Keyboard focus shows the ring and fill without moving the control. Menu items
+keep their position on both hover and focus. Flat tonal buttons keep their
+position on hover and use the shared press.
 Embedded row actions follow [the content-row rule](#content-rows-and-embedded-actions)
 so their movement does not cross neighbouring content or clipping boundaries.
 Captions inside sliding tracks stay centred on their selection surface during

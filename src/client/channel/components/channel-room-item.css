@@ -33,7 +33,6 @@
 .c3-room-link strong { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-room-activity, .c3-room-activity > span { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-room-activity { grid-column: 2; grid-row: 2; }
-.c3-room-activity:empty { display: none; }
 
 /* The room name and its activity share a column. The disclosure centers on the card. */
 :is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 18px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
