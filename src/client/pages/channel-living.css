@@ -988,12 +988,11 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 }
 [data-layout="living"] .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 
-/* A layout change runs as one view transition with the workspace pane's motion: Full's room column, its list
-   and the site cell above it, enters or leaves along its edge at its final width. Only that column is captured,
-   because captured elements ignore the pointer; the rest of the page settles once and stays live beneath it,
-   and the pointer passes through to it. Reduced motion sets the duration to zero. */
+/* The sidebar slides at its final width. Keep the profile out of the sliding snapshot so it
+   stays visible at the same spot in both layouts. The rest of the workspace stays interactive. */
 :active-view-transition {
   view-transition-name: none;
+  & .c3-shell:not([data-sidebars="phone"]) .c3-personal > .c3-identity { view-transition-name: c3-profile; }
   & .c3-shell:not([data-minimal], [data-sidebars="phone"]) {
     & > .c3-room-sidebar { view-transition-name: c3-room-pane; }
     & .c3-site-identity { view-transition-name: c3-room-pane-head; }
@@ -1004,6 +1003,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
   & .c3-shell .c3-chat-panel .c3-conversation { transition: none; }
 }
 ::view-transition { pointer-events: none; }
+::view-transition-group(c3-profile) { z-index: 1; animation-duration: var(--motion-surface); }
 /* The column travels inside its own place, clipped at the shell's rounded corners. */
 ::view-transition-group(c3-room-pane) { overflow: clip; border-bottom-left-radius: var(--c3-surface-radius); }
 ::view-transition-group(c3-room-pane-head) { overflow: clip; border-top-left-radius: var(--c3-surface-radius); }

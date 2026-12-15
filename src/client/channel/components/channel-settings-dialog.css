@@ -17,7 +17,7 @@
     width: var(--room-companion); height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
     margin-inline: auto 0; border-block: 0; border-inline-end: 0;
     border-start-end-radius: 0; border-end-end-radius: var(--sheet-corner, 0px); box-shadow: var(--panel-cast); clip-path: var(--sheet-clip);
-    animation: c3-sheet-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
+    animation: c3-sheet-enter var(--workspace-pane-motion);
   }
   .c3-settings-dialog[data-sheet]:dir(rtl) {
     --sheet-away: -100%;
@@ -26,7 +26,7 @@
   /* Dismissed, an undimmed sheet leaves along the same edge in the same time. One that dims the room holds a draft or
      unfinished work whose result belongs to the page once it is dismissed, so it closes at once, with its dim and the
      Native caption's matching one. */
-  .c3-settings-dialog[data-sheet][data-closing]:not([data-modal-material]) { animation: c3-sheet-exit var(--motion-surface) cubic-bezier(.2, 0, 0, 1) forwards; }
+  .c3-settings-dialog[data-sheet][data-closing]:not([data-modal-material]) { animation: c3-sheet-exit var(--workspace-pane-motion) forwards; }
   /* Its content takes the height, so the action row rests at the bottom edge. */
   .c3-settings-dialog[data-sheet] > .c3-settings-content { flex: 1 1 auto; }
   .c3-settings-dialog[data-sheet] :is(.c3-settings-dialog-heading, .c3-settings-panels, .c3-settings-footer) { padding-inline: 16px; }
