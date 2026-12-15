@@ -3,6 +3,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { CaptureSourcePicker } from "../src/client/components/living/CaptureSourcePicker";
+import { ObsSteps } from "../src/client/channel/components/ChannelExternalInput";
 import { AudioExclusionSelect } from "../src/client/components/living/AudioExclusionSelect";
 import { CameraSources } from "../src/client/components/living/CameraSources";
 import { setCopy, t } from "../src/client/ui/copy";
@@ -63,27 +64,31 @@ describe("native capture source selection", () => {
     expect(html).toContain(t("en", "host.sourcePicker.excludeMissing"));
   });
 
-  it("offers OBS only with input capability and waits for its explicit connect action", () => {
+  it("offers OBS only with input capability, with its steps, its state and its next action on its own page", () => {
     setCopy({ lang: "en" });
-    let preparations = 0;
     const props = {
       nativeSources: { kind: "browser" } as const,
       onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
     };
     const unavailable = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
     expect(unavailable).not.toContain('data-source-tab="external"');
-    const supported = { ...props, onExternalInput: () => { preparations++; } };
+    const supported = { ...props, external: { steps: createElement(ObsSteps), status: "OBS state",
+      action: createElement("button", { type: "button" }, t("en", "host.sourcePicker.externalAction")) } };
     const browser = renderToStaticMarkup(createElement(CaptureSourcePicker, supported));
     expect(browser).toContain('data-source-tab="external"');
     expect(browser).not.toContain(t("en", "host.sourcePicker.externalAction"));
+    expect(browser).not.toContain("OBS state");
     const external = renderToStaticMarkup(createElement(CaptureSourcePicker, { ...supported, initialTab: "external" }));
     expect(external).toMatch(/data-source-tab="external"[^>]*aria-selected="true"/);
     expect(external).toContain(t("en", "host.sourcePicker.externalAction"));
+    expect(external).toContain(t("en", "screen.obsStepService"));
+    expect(external).toContain(t("en", "screen.obsStepFieldsPending"));
+    expect(external).toMatch(/<footer class="lr-source-picker-foot"><span role="status">OBS state<\/span>/);
     expect(external).not.toContain(t("en", "host.sourcePicker.empty"));
-    // OBS sets its own picture and sound: the tab says so, with its guide, where the options would stand.
+    // OBS sets its own picture and sound: the page lists what it must send and where the rest is set, with its guide.
+    expect(external).toContain(t("en", "screen.obsVideoEncoderValue"));
     expect(external).toContain(t("en", "screen.obsQualityHelp"));
     expect(external).toContain(t("en", "diagnosis.guide.obs"));
-    expect(preparations).toBe(0);
   });
 
   it("points a source switch to the running share's own settings, which a new share sets in the picker", () => {
@@ -278,7 +283,7 @@ describe("native capture source selection", () => {
 
   it("shows source refresh on its own tab and retains retry after native sources disappear", () => {
     const props = {
-      onBrowser: () => {}, onCamera: () => {}, onNative: () => {}, onExternalInput: () => {},
+      onBrowser: () => {}, onCamera: () => {}, onNative: () => {}, external: { steps: null, status: null, action: null },
       onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
     };
     const nativeSources = { kind: "failed" } as const;

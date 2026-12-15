@@ -105,12 +105,14 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [createdRooms, setCreatedRooms] = useState<ChannelRoom[]>([]);
   const [removedRooms, setRemovedRooms] = useState(new Set<string>());
   const extraRoomId = query.has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
-  // `obs` offers the App's OBS input in the source picker; `obs=waiting|live|error` also starts one in that state.
-  const obsState = (["waiting", "live", "error"] as const).find(state => state === query.get("obs"));
+  // `obs` offers the App's OBS input in the source picker; `obs=waiting|live|error` also starts one in that state,
+  // and `obs=stopped` is a live OBS share whose OBS stopped streaming.
+  const obsState = (["waiting", "live", "stopped", "error"] as const).find(state => state === query.get("obs"));
+  const obsPublished = obsState === "live" || obsState === "stopped";
   const obsId = "sample-obs";
   const longShareTitle = zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name";
   const [startedScreens, setStartedScreens] = useState<{ id: string; roomId: string; source: { kind: string; name: string | null } }[]>(() =>
-    obsState === "live" ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: "OBS" } }] : query.has("multi-share") ? [
+    obsPublished ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: "OBS" } }] : query.has("multi-share") ? [
       { id: "sample-share-1", roomId: "friday", source: { kind: "screen", name: longShareTitle } },
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
@@ -197,6 +199,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   useLayoutEffect(() => {
     if (picture === "ended" && !stopped.has(samplePictureId)) setStopped(previous => new Set(previous).add(samplePictureId));
   }, [picture, stopped]);
+  // An OBS input connected from the picker waits until OBS sends a picture, which a preview never does.
+  const [connectedObs, setConnectedObs] = useState<string | null>(null);
   const [mixed, setMixed] = useState(false);
   const [directLimits, setDirectLimits] = useState<Record<string, number | null>>({});
   const [titles, setTitles] = useState<Record<string, string | null>>({});
@@ -526,15 +530,20 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       } : {}),
     } : {}),
     pending,
-    externalInput: (roomId, target) => obsState && roomId === "friday" && target.id === obsId && !stopped.has(obsId)
-      ? { publicationId: obsId, state: obsState, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }
+    externalInput: (roomId, target) => roomId === "friday" && (obsState && target.id === obsId && !stopped.has(obsId) || target.id === connectedObs)
+      ? { publicationId: target.id, state: target.id === connectedObs || obsState === "stopped" ? "waiting" : obsState!, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }
       : undefined,
-    cancelExternalScreen: async () => setStopped(previous => new Set(previous).add(obsId)),
+    startExternalScreen: async (roomId, target) => { if (roomId === "friday") setConnectedObs(target.id); },
+    cancelExternalScreen: async (_roomId, target) => {
+      if (target.id === connectedObs) setConnectedObs(null);
+      else setStopped(previous => new Set(previous).add(obsId));
+    },
     shareTargets: roomId => [
       ...publications.filter(screen => screen.roomId === roomId && ownedScreens.has(screen.id)).map(screen => ({ kind: "screen" as const, id: screen.id })),
       ...(watchActivity?.roomId === roomId && watchActivity.sessionId === sample.channel.sessionId ? [{ kind: "watch" as const, id: watchActivity.id }] : []),
       ...(pendingSource?.roomId === roomId && pendingSource.target.kind === "add" ? [pendingSource.target] : []),
-      ...(obsState && obsState !== "live" && roomId === "friday" && !stopped.has(obsId) ? [{ kind: "add" as const, id: obsId }] : []),
+      ...(obsState && !obsPublished && roomId === "friday" && !stopped.has(obsId) ? [{ kind: "add" as const, id: obsId }] : []),
+      ...(connectedObs && roomId === "friday" ? [{ kind: "add" as const, id: connectedObs }] : []),
     ],
     soundCarrier: (roomId, target, source) => query.has("computer-sound") && source?.kind !== "window" &&
       publications.some(screen => screen.roomId === roomId && screen.id === "sample-share-1") && target.id !== "sample-share-1"

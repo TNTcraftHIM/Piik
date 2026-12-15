@@ -22,6 +22,7 @@ import { POSTER, SOURCES, previewCameras, previewSource } from "./preview-source
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
+import { ObsSteps } from "../channel/components/ChannelExternalInput";
 import { PeoplePreview } from "./PeoplePreview";
 import { ChannelConnectionsPreview } from "./ChannelConnectionsPreview";
 import { RemoteControlsPreview } from "./RemoteControlsPreview";
@@ -274,8 +275,11 @@ export function ControlsPreview() {
           initialTab={displayPreview ? "display" : "window"}
           onBrowser={() => { setSourceOpen(false); notify(); }}
           onCamera={() => { setSourceOpen(false); notify(); }}
-          onExternalInput={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty"
-            ? () => { setSourceOpen(false); notify(); } : undefined}
+          external={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty" ? {
+            steps: <ObsSteps />, status: t("host.sourcePicker.externalHint"),
+            action: <Btn icon="cast" size="compact" tone="primary" title="host.sourcePicker.externalAction" cap="host.sourcePicker.externalAction"
+              onClick={() => { setSourceOpen(false); notify(); }} />,
+          } : undefined}
           loadCameras={previewCameras}
           onNative={({ target, showCaptureBorder: showBorder, showCursor: cursor }) => {
             setShowCursor(cursor);

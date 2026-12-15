@@ -76,10 +76,24 @@
 .c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }
 .c3-watch-forward-settings { padding: 12px 16px 16px; }
 .c3-external-input, .c3-external-input-field { display: grid; gap: 10px; min-width: 0; }
-.c3-obs-panel-body { padding-block-start: 12px; }
+/* Connecting OBS is three steps in OBS, numbered in order; the values OBS asks for stand in the step that uses them,
+   and the steps keep a reading measure when the picker is wide. */
+.c3-obs-steps { display: grid; gap: 16px; max-inline-size: 36rem; margin: 0; padding: 0; list-style: none; counter-reset: obs-step; }
+.c3-obs-steps > li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px 12px; counter-increment: obs-step; }
+.c3-obs-steps > li::before {
+  content: counter(obs-step); display: grid; place-items: center; inline-size: 24px; block-size: 24px; border-radius: 50%;
+  background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink);
+  font-size: var(--type-badge-size); line-height: var(--type-badge-line); font-weight: var(--type-weight-strong);
+}
+.c3-obs-steps > li > * { grid-column: 2; }
+.c3-obs-steps > li > span { grid-row: 1; align-self: center; color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-obs-steps > li > p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-obs-status { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-obs-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--busy); }
 .c3-obs-status[data-tone="live"]::before { background: var(--live); }
+.c3-obs-status[data-tone="failed"]::before { background: var(--danger); }
+/* In the source picker's foot the state reads as the foot's status line, with its mark. */
+.lr-source-picker-foot .c3-obs-status { display: inline-flex; color: inherit; font-size: inherit; line-height: inherit; }
 .c3-external-input p { margin: 0; font-size: 12px; line-height: 1.7; }
 .c3-external-input p:not(.c3-settings-error) { color: var(--muted); }
 .c3-external-input-field label { font-size: 12px; font-weight: 650; }

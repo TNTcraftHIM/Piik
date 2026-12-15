@@ -29,7 +29,6 @@ import { can, viewSourceKey, type ChannelPublication } from "../channel/protocol
 import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { focusAfterShareAction, ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, useWatchSourceDialog, WatchSourceDialog } from "../channel/components/ChannelShareControl";
-import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
@@ -57,7 +56,7 @@ import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-play
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton, canSuggestApp } from "../components/living/AppConnectionButton";
-import { channelAppDiscovery, externalInputError } from "../channel/app-link";
+import { channelAppDiscovery, externalInputError, type NativeExternalInput } from "../channel/app-link";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { DEFAULT_ROOM_LAYOUT, readLastRoom, readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
@@ -85,6 +84,12 @@ function workspaceLayout(width: number) {
     picturesFitWithRoomList: width >= ROOM_LIST + PICTURE_STAGE_MIN,
     picturesFitWithRoomListAndCompanion: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
   };
+}
+
+/** What your own share's tile shows for its OBS input: nothing while OBS sends a picture or no OBS feeds it. */
+function obsTileState(input: NativeExternalInput | undefined): "waiting" | "failed" | undefined {
+  if (!input) return undefined;
+  return externalInputError(input) ? "failed" : input.state === "live" ? undefined : "waiting";
 }
 
 export function ChannelPage() {
@@ -202,15 +207,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
   const stageShareButton = useRef<HTMLButtonElement>(null);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
-  const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
-  const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
-  const currentExternalSourceScope = useRef(externalSourceScope);
-  useLayoutEffect(() => { currentExternalSourceScope.current = externalSourceScope; }, [externalSourceScope]);
-  const openExternalSource = (roomId: string, target: SourceTarget) => {
-    const input = channel.externalInput(roomId, target);
-    if (input && currentExternalSourceScope.current === externalSourceScope)
-      setExternalSource(current => current === externalSource ? { roomId, target: { kind: "screen", id: input.publicationId } } : current);
-  };
   const creatingRoom = useRef<object | null>(null);
   const { pane: mobilePane, navigate: setMobilePane, layerOpen } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string, focus: SourceFocus = null) => {
@@ -231,7 +227,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setWatchSource(null);
     }
   }, [selected, watchRoomId, watchTarget, watchCommitting, channel.cancelScreenSelection]);
-  useEffect(() => { setExternalSource(null); }, [selected]);
   useEffect(() => () => { creatingRoom.current = null; }, []);
   const { state, self, sessionId, connection, pending, streams } = channel;
   const titles = shareTitles(state, t);
@@ -765,7 +760,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "direct")); } } : undefined,
       shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} target={target} title={title}
         onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(activity.roomId, target, onOtherSources, restoreFocus)} compact disabled={!available}
-        onExternal={target => openExternalSource(activity.roomId, target)}
         startAction={shareStartAction(activity.roomId, target)} screenTitleFor={screenTitleFor} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
       hidden: activity.roomId !== roomId || (stageRoom === null && activeWatches.includes(activity)),
@@ -855,7 +849,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
       onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(roomId, target, onOtherSources, restoreFocus)}
-      onExternal={target => openExternalSource(roomId, target)} startAction={shareStartAction(roomId, target)}
+      startAction={shareStartAction(roomId, target)}
       screenTitleFor={screenTitleFor} />;
   };
   const railDock = !bar && roomListCompact;
@@ -881,8 +875,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
   </div>;
-  const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
-  const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity" key={JSON.stringify([state?.channel.id, self.id])}>
       <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
         displayName={nameOfUser(self.id)}
@@ -923,13 +915,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         <WatchEmbedPreview media={media} busy={false} onCancel={cancel} />
       </ChannelSettingsDialog>;
     })}
-    {external && externalSource && <ChannelExternalInput input={external} key={external.publicationId}
-      busy={busy("stop", external.publicationId) || channel.sourceSelectionCommitting(roomId, externalSource.target)}
-      onStop={() => {
-        if (external.state === "live") { closeExternalSource(); void stopScreen(roomId, external.publicationId); }
-        else void channel.cancelExternalScreen(roomId, { kind: "screen", id: external.publicationId })
-          .then(closeExternalSource).catch(() => {});
-      }} onClose={closeExternalSource} />}
     {watchSource && <WatchSourceDialog key={sourceActionKey(watchSource.roomId, watchSource.target)}
       channel={channel} roomId={watchSource.roomId} target={watchSource.target} operationOwner={watchSource}
       onOtherSources={watchSource.onOtherSources}
@@ -1179,13 +1164,14 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
               roomId={publication.roomId} target={{ kind: "screen", id: publication.id }} title={screenTitleFor(publication.id)}
               onWatch={(target, onOtherSources) => openWatchSource(publication.roomId, target, onOtherSources)}
-              onExternal={target => openExternalSource(publication.roomId, target)} compact
+              compact
               disabled={!connected || !rooms.find(room => room.id === publication.roomId)?.available}
               startAction={shareStartAction(publication.roomId, { kind: "screen", id: publication.id })} screenTitleFor={screenTitleFor} /> : undefined,
             paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),
             pauseAvailable: publication.sessionId === sessionId || connected,
             deliveryFailed: screenDeliveryFailed(publication, sessionId),
             pictureFailure: pictureFailure(publication.id), clearPictureFailure: () => clearPictureFailure(publication.id),
+            obs: obsTileState(channel.ownedScreens.has(publication.id) ? channel.externalInput(publication.roomId, { kind: "screen", id: publication.id }) : undefined),
             playbackError: channel.screenPlaybackError(publication.id),
             roomAdmitted: rooms.some(value => value.id === publication.roomId && can(value, "read")),
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,

@@ -3,7 +3,6 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 
 import type { NativeCaptureTarget } from "../../native/wire";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
-import { GuideLink } from "../GuideLink";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { audioApplicationKey, audioApplications, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
@@ -19,6 +18,7 @@ import { CaptureSourceCard } from "./CaptureSourceCard";
 import { WrappingSegmentedControl } from "./WrappingSegmentedControl";
 import { usePageTransition } from "./use-page-transition";
 import { AudioExclusionSelect } from "./AudioExclusionSelect";
+import { ObsFormat } from "./ObsFormat";
 import type { loadCameraPreviews } from "../../media/camera-previews";
 
 const SOURCE_TABS = ["browser", "camera", "window", "display", "picker", "external"] as const;
@@ -84,7 +84,7 @@ export function CaptureSourcePicker({
   onCamera,
   onNative,
   onOptions,
-  onExternalInput,
+  external,
   onPreview,
   onRefresh,
   onCancel,
@@ -123,7 +123,8 @@ export function CaptureSourcePicker({
   onNative: (selection: NativeCaptureSelection) => void;
   /** A switch the person changes is reported on its own, whether or not a source is picked. */
   onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
-  onExternalInput?: () => void;
+  /** OBS connects to Piik itself: its page holds the steps in OBS, and its foot where the input stands and its next action. */
+  external?: { steps: React.ReactNode; status: React.ReactNode; action: React.ReactNode };
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
@@ -155,7 +156,7 @@ export function CaptureSourcePicker({
   const [staged, setStaged] = useState<string | null>(initialCamera ? cameraKey(initialCamera) : null);
   const appDetected = nativeAppDetected(nativeSources);
   const tabs = SOURCE_TABS.filter(value => value === "browser" ? browserSupported || !!onWatch
-    : value === "external" ? !!onExternalInput
+    : value === "external" ? !!external
     : value === "camera" ? cameraSupported
     : (appDetected || nativeSources.kind === "loading") && (value === "picker") === systemPicker);
   const requestedTab = tab ?? initialTab;
@@ -250,8 +251,8 @@ export function CaptureSourcePicker({
   const optionsShown = split || onSecondPage;
   // Where the picture and sound are set when this picker does not hold them: OBS sets its own, and a running share
   // keeps its Share settings. It stands in the options column, or under the sources on a narrow panel.
-  const settingsElsewhere = activeTab === "external" ? <div className="lr-source-picker-elsewhere">
-    <p className="lr-source-picker-note">{t("screen.obsQualityHelp")}</p><GuideLink topic="obs" />
+  const settingsElsewhere = activeTab === "external" ? <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-obs`}>
+    <small id={`${pickerId}-obs`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small><ObsFormat />
   </div> : switching && <p className="lr-source-picker-note">{t("host.sourcePicker.shareSettingsElsewhere")}</p>;
   // Only a separate page takes a Back step. A wider panel shows both columns at once.
   if (settingsPage && !onSecondPage) setSettingsPage(false);
@@ -400,11 +401,7 @@ export function CaptureSourcePicker({
           </div>
           </>}
 
-          {activeTab === "external" && onExternalInput && <div className="lr-source-picker-list" data-tooltip-controls><button type="button" className="lr-source-option is-action"
-            aria-label={t("host.sourcePicker.externalAction")} disabled={selectionDisabled} onClick={onExternalInput}>
-            <span className="lr-source-option-icon" aria-hidden="true"><Glyph name="cast" size={23} /></span>
-            <span className="lr-source-option-copy"><strong>{t("host.sourcePicker.externalAction")}</strong><small>{t("host.sourcePicker.externalHint")}</small></span>
-          </button></div>}
+          {activeTab === "external" && external?.steps}
           {retryNativeTab && <p className="lr-source-picker-status" role="status">{t("channel.error.appDisconnected")}</p>}
           {nativeTab && nativeSources.kind === "loading" ? (
             <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.loading")}>
@@ -466,7 +463,9 @@ export function CaptureSourcePicker({
           {split && settingsElsewhere}
         </div>}
 
-        {staging && <footer className="lr-source-picker-foot">
+        {activeTab === "external" && external ? <footer className="lr-source-picker-foot">
+          <span role="status">{external.status}</span>{external.action}
+        </footer> : staging && <footer className="lr-source-picker-foot">
           <span role="status">{stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
             : stageable ? t("host.sourcePicker.choose") : null}</span>
           <Btn icon={switching ? "switchSource" : "cast"} size="compact" tone="primary" title={commitLabel} cap={commitLabel}

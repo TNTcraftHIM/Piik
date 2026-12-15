@@ -491,7 +491,7 @@ describe("Native sharing capabilities", () => {
       browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
       nativeCaptureSelection: () => undefined, externalInput: () => input, sourceSelectionCommitting: () => false,
     } as unknown as ChannelController;
-    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onExternal() {},
+    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, {
       startAction: idleStart, channel, roomId: "room", target: adding, row: true, disabled: false, onWatch() {} }));
     expect(render()).toContain('aria-label="OBS input failed"');
     expect(render()).not.toContain('aria-label="Waiting for OBS"');

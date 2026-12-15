@@ -1,13 +1,11 @@
+import { useId } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
-import { useId, useLayoutEffect, useRef } from "react";
-import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { externalInputError, type NativeExternalInput } from "../app-link";
-import { GuideLink } from "../../components/GuideLink";
+import { ObsFormat } from "../../components/living/ObsFormat";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
-import { FloatingPanel } from "../../components/living/FloatingPanel";
 import "./channel-share-control.css";
 
 export function ConnectionField({ label, value }: { label: string; value: string }) {
@@ -23,41 +21,43 @@ export function ConnectionField({ label, value }: { label: string; value: string
   </div>;
 }
 
-export function ChannelExternalInput({ input, busy, onStop, onClose }: {
-  input: NativeExternalInput; busy: boolean; onStop(): void; onClose(): void;
-}) {
+/** The words for where an OBS input stands while nothing has gone wrong with it. */
+export function obsStateLabel(input: Pick<NativeExternalInput, "state">) {
+  return input.state === "live" ? "screen.obsLive" : input.state === "prepared" ? "screen.obsConnecting" : "screen.obsWaitingToStart";
+}
+
+/** Where an OBS input stands, or what went wrong with it. */
+export function ObsState({ input }: { input: NativeExternalInput }) {
   const { t } = useCopy();
-  const owner = useSurfaceDocument();
-  const panelId = useId();
-  const trigger = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => {
-    if (!owner?.defaultView) return;
-    const panel = owner.getElementById(panelId);
-    trigger.current = owner.activeElement instanceof owner.defaultView.HTMLElement ? owner.activeElement : null;
-    // OBS is opened programmatically. Name its opener as the source, as the
-    // declarative tool buttons do, so the panel follows it in keyboard order;
-    // FloatingPanel returns focus to the same trigger when it closes.
-    panel?.showPopover(trigger.current ? { source: trigger.current } : undefined);
-  }, [owner, panelId]);
-  const state = input.state === "live" ? t("screen.obsLive")
-    : input.state === "prepared" ? t("screen.obsConnecting")
-      : t("screen.obsWaitingToStart");
   const error = externalInputError(input);
-  return <FloatingPanel id={panelId} trigger={trigger} title="OBS / WHIP" compact
-    onOpenChange={open => { if (!open) onClose(); }}>
-    <div className="c3-external-input c3-obs-panel-body">
-      {error ? <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed" unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />
-        : <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{state}</strong>}
-      <p>{t(input.state === "live" ? "screen.obsQualityHelp" : "screen.obsInstructions")}</p>
-      <GuideLink topic="obs" />
-      <ConnectionField label="Server" value={input.endpoint} />
-      <ConnectionField label="Bearer Token" value={input.token} />
-      <details className="c3-settings-details">
-        <DisclosureSummary>{t("screen.obsFormat")}</DisclosureSummary>
-        <p>{t("screen.obsFormatHelp")}</p>
-      </details>
-      <p>{t("screen.obsLifecycle")}</p>
-      <ChannelAction icon="stop" danger label={t(input.state === "live" ? "screen.obsStop" : "screen.obsCancel")} busy={busy} onClick={onStop} />
-    </div>
-  </FloatingPanel>;
+  if (error) return <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed"
+    unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />;
+  return <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{t(obsStateLabel(input))}</strong>;
+}
+
+/** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, once Piik has made them. */
+export function ObsSteps({ input }: { input?: NativeExternalInput }) {
+  const { t } = useCopy();
+  return <ol className="c3-obs-steps">
+    <li><span>{t("screen.obsStepService")}</span></li>
+    <li><span>{t("screen.obsStepFields")}</span>
+      {input ? <><ConnectionField label="Server" value={input.endpoint} /><ConnectionField label="Bearer Token" value={input.token} /></>
+        : <p>{t("screen.obsStepFieldsPending")}</p>}</li>
+    <li><span>{t("screen.obsStepStart")}</span></li>
+  </ol>;
+}
+
+/** An OBS share's settings: where it stands, how OBS connects, what it must send, and its cancel until it is in the room;
+ *  a share in the room stops as every share does. Once live, where the picture and sound are adjusted leads, and the
+ *  connection folds away until OBS needs it again. */
+export function ObsConnection({ input, busy, onCancel }: { input: NativeExternalInput; busy: boolean; onCancel?(): void }) {
+  const { t } = useCopy();
+  const live = input.state === "live" && !externalInputError(input);
+  return <div className="c3-external-input c3-obs-connection">
+    <ObsState input={input} />
+    {live ? <><ObsFormat /><details className="c3-settings-details"><DisclosureSummary>{t("screen.obsSettings")}</DisclosureSummary>
+      <ObsSteps input={input} /></details></> : <><ObsSteps input={input} /><ObsFormat /></>}
+    <p>{t("screen.obsLifecycle")}</p>
+    {onCancel && input.state !== "live" && <ChannelAction icon="stop" danger label={t("screen.obsCancel")} busy={busy} onClick={onCancel} />}
+  </div>;
 }

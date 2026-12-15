@@ -201,6 +201,8 @@ export interface ScreenStageSource extends StagePictureSource {
   playbackError?: ScreenPlaybackError;
   /** The last Watch or Retry picture failure, shown wherever this picture currently is. */
   pictureFailure?: string;
+  /** Your share fed by OBS while OBS sends no picture: the share stays in the room and resumes when OBS streams again. */
+  obs?: "waiting" | "failed";
   clearPictureFailure?(): void;
   roomAdmitted?: boolean;
   deliveryScope?: string;
@@ -619,7 +621,11 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
               onFocus(source.id);
             }}>
-            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div> : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
+            {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div>
+              : source.obs ? <div className="c3-monitor-wait" data-failed={source.obs === "failed" || undefined}>
+                <Glyph name={source.obs === "failed" ? "alert" : "cast"} size={24} />
+                <span role="status">{t(source.obs === "failed" ? "screen.obsFailed" : "screen.obsWaitingToStart")}</span></div>
+              : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
               onOpenConnections={!source.owned && !source.localSource && !source.hidden && !thumbnail && source.roomId === selectedRoomId ? onOpenConnections : undefined} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
               failure={source.pictureFailure} clearFailure={source.clearPictureFailure}

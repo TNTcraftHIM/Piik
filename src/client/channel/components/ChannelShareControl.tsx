@@ -33,6 +33,7 @@ import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-prese
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
+import { ObsConnection, ObsState, ObsSteps, obsStateLabel } from "./ChannelExternalInput";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
@@ -119,7 +120,7 @@ function ConfirmInApp({ request, compact, split }: CaptureConfirmation & { split
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
   compact = false, dock = false, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
-  pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
+  pickerSource, onPickerRequestHandled, onWatch, startAction, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
   compact?: boolean;
@@ -129,7 +130,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void): void;
-  onExternal?(target: SourceTarget): void;
   screenTitleFor?(id: string): string | undefined;
   startAction: ShareStartAction;
 }) {
@@ -155,6 +155,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const pickerOptions = selectedNative ?? channel.captureOptions;
   const externalInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
   const externalInputFailed = !!externalInput && !!externalInputError(externalInput);
+  const externalBusy = !!externalInput && (channel.pending.has(`stop:${externalInput.publicationId}`) || !!actionTarget && channel.sourceSelectionCommitting(roomId, actionTarget));
   const soundCarrier = (source: NativeCaptureSelection["target"], options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => {
     const carrierId = actionTarget && channel.soundCarrier(roomId, actionTarget, source, options);
     return carrierId ? screenTitleFor?.(carrierId) ?? t("screen.preparingShare") : undefined;
@@ -300,6 +301,19 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     chooser.current = null;
     startAction.run(actionTarget, operation, onSuccess, candidateTitle);
   };
+  // Connecting OBS keeps the picker open: the values OBS asks for appear on its OBS page, which follows the input
+  // and closes when OBS first sends a picture. Closed earlier, the input waits under its share's own settings.
+  const externalConnect = useSettingsAction(open, actionTarget?.id);
+  const connectExternal = () => {
+    if (actionTarget) void externalConnect.run(() => channel.startExternalScreen(roomId, actionTarget));
+  };
+  const cancelExternal = () => { if (actionTarget) void channel.cancelExternalScreen(roomId, actionTarget).catch(() => {}); };
+  const externalLive = externalInput?.state === "live";
+  const wasLive = useRef(externalLive);
+  useEffect(() => {
+    if (open && externalLive && !wasLive.current) closePicker();
+    wasLive.current = externalLive;
+  }, [open, externalLive, closePicker]);
   const inlineActions = useRef<HTMLSpanElement>(null), panelActions = useRef<HTMLDivElement>(null);
   const [actionsHost, setActionsHost] = useState<HTMLSpanElement | null>(null);
   const hasPublicationActions = !!publicationActions;
@@ -390,9 +404,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
   // A running share's button opens this card; inside the source picker the same settings are a row.
   const iconOnly = compact || liveRow;
-  const settingsControl = hasSettings && !(row && !switchSource) && <span ref={settingsTrigger} className="c3-share-control">
-    <Btn icon="sliders" title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
-      textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet
+  // While OBS sends no picture, before it starts, after it stops or when its input fails, the share's settings control
+  // names that state: the share stays in the room, and OBS resumes it with the same values.
+  const externalRow = !!externalInput && (externalInputFailed || !externalLive);
+  const externalLabel = externalInputFailed ? t("screen.obsFailed") : t("screen.obsWaiting");
+  const settingsControl = hasSettings && (!row || switchSource || externalRow) && <span ref={settingsTrigger} className="c3-share-control">
+    <Btn icon={externalRow ? externalInputFailed ? "alert" : "cast" : "sliders"}
+      title={{ text: externalRow ? externalLabel : settingsButtonTitle }} cap={iconOnly && !externalRow ? undefined : { text: externalRow ? externalLabel : settingsLabel }}
+      textTooltip={Boolean(iconOnly && !externalRow || (!panelHasActions && disabledReason))} size="compact" quiet
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
       popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
@@ -465,9 +484,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {!dockStart && settingsControl}
       {!split && !cancellable && stopButton}
     </span>
-    {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
-      label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
-      iconOnly={row && compact} textTooltip={row && compact} quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
     </span>
     {committing ? <span className={dockStart ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
       : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
@@ -487,8 +503,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
       {sharing && <div className="c3-quality-description">{t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })}</div>}
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
-      {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
-        {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
+      {externalInput ? <div className="c3-settings-panels">
+        <ObsConnection input={externalInput} busy={externalBusy} onCancel={sharing ? undefined : cancelExternal} />
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
         : sharingSettings(settingsOpen, `${id}-quality`)}</>}
@@ -513,10 +529,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         onBrowser={() => start(() => startScreen(roomId, actionTarget))}
         onWatch={openWatchSource}
         onCamera={deviceId => start(() => startScreen(roomId, actionTarget, "camera", deviceId), undefined, t("host.device.camera"))}
-        onExternalInput={channel.externalScreenInputAvailable && onExternal ? () => {
-          close();
-          if (externalInput) onExternal(actionTarget);
-          else start(() => channel.startExternalScreen(roomId, actionTarget), () => onExternal(actionTarget), "OBS");
+        external={channel.externalScreenInputAvailable ? {
+          steps: <>{externalConnect.error ? <ChannelSettingsError error={externalConnect.error} fallback="channel.error.externalInputFailed" />
+            : externalInput && externalInputFailed && <ObsState input={externalInput} />}<ObsSteps input={externalInput} /></>,
+          status: externalInput ? <span className="c3-obs-status" data-tone={externalInputFailed ? "failed" : externalLive ? "live" : "busy"}>
+            {t(externalInputFailed ? "screen.obsFailed" : obsStateLabel(externalInput))}</span> : t("host.sourcePicker.externalHint"),
+          action: externalInput ? !externalLive && <ChannelAction icon="stop" danger quiet label={t("screen.obsCancel")} busy={externalBusy} onClick={cancelExternal} />
+            : <Btn icon="cast" size="compact" tone="primary" title="host.sourcePicker.externalAction" cap="host.sourcePicker.externalAction"
+              busy={sourcePending} disabled={disabled || busy || qualityPending || microphonePending} onClick={connectExternal} />,
         } : undefined}
         onNative={selection => start(() => startNativeScreen(roomId, actionTarget, selection), undefined, selection.target.title)}
         onPreview={channel.nativePreview} onRefresh={refresh} onCancel={closePicker} />}

@@ -398,8 +398,16 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-settings > svg:last-child { flex: none; transform: rotate(-90deg); }
 .lr-source-picker-page .lr-sharing-panel { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; animation: none; }
 .lr-source-picker-page .lr-sharing-settings { width: 100%; }
-/* Where picture and sound are set when the picker does not hold them; OBS adds its guide under the sentence. */
-.lr-source-picker-elsewhere { display: grid; gap: 8px; }
+/* OBS's options are what it must send, as label and value rows read across, then where everything else is set. */
+.lr-obs-format { display: grid; gap: 8px; }
+/* Under the steps on a narrow picker, OBS's options are their own group, as far from the steps as the options
+   page's groups stand from each other. */
+.lr-source-picker-view > .lr-source-picker-body > .lr-source-picker-options { margin-block-start: 18px; }
+.lr-obs-format dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0 0 4px; }
+.lr-obs-format dl > div { display: contents; }
+.lr-obs-format :is(dt, dd) { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lr-obs-format dt { color: var(--muted); }
+.lr-obs-format dd { color: var(--ink); overflow-wrap: anywhere; }
 /* With room for both, the options stand beside the sources and the picker has one page: two columns of sources and one of options. */
 .lr-source-picker-panel[data-split] {
   display: grid;

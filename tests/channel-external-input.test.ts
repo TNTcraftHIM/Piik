@@ -4,7 +4,7 @@ import { ChannelApp } from "../src/client/channel/app-link";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChannelExternalInput } from "../src/client/channel/components/ChannelExternalInput";
+import { ObsConnection } from "../src/client/channel/components/ChannelExternalInput";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { setCopy, t } from "../src/client/ui/copy";
 
@@ -163,7 +163,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
       const input = app.externalInput(publicationId)!;
       expect(input).toMatchObject({ endpoint: permit.endpoint, token: permit.token });
       expect(input.unsupportedVideoFormat).toEqual(unsupportedVideoFormat);
-      const html = renderToStaticMarkup(createElement(ChannelExternalInput, { input, busy: false, onStop() {}, onClose() {} }));
+      const html = renderToStaticMarkup(createElement(ObsConnection, { input, busy: false, onCancel() {} }));
       expect(html).toContain("High 10"); expect(html).toContain("6e0034"); expect(html).toContain("5.2");
       expect(html).toContain("NV12");
       expect(html).toContain(`href="/docs/${lang === "zh" ? "zh/" : ""}sharing.html#share-video-and-audio-from-obs"`);
@@ -178,7 +178,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(input?.unsupportedVideoFormat).toBeUndefined();
     expect(app.hasCapture(publicationId)).toBe(false);
     expect(app.captureId(independent)).toBe(captureId);
-    const html = renderToStaticMarkup(createElement(ChannelExternalInput, { input: input!, busy: false, onStop() {}, onClose() {} }));
+    const html = renderToStaticMarkup(createElement(ObsConnection, { input: input!, busy: false, onCancel() {} }));
     expect(html).toContain(t(lang, "channel.error.externalVideoFormatUnsupported"));
     const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     socket.reply(result);
@@ -187,8 +187,8 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(app.externalInput(publicationId)?.state).toBe("prepared");
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(app.externalInput(publicationId)?.error).toBeUndefined();
-    const status = () => renderToStaticMarkup(createElement(ChannelExternalInput, {
-      input: app.externalInput(publicationId)!, busy: false, onStop() {}, onClose() {},
+    const status = () => renderToStaticMarkup(createElement(ObsConnection, {
+      input: app.externalInput(publicationId)!, busy: false, onCancel() {},
     }));
     expect(status()).toContain('role="status" data-tone="busy"');
     socket.receive({ type: "external_input_state", publicationId, state: "waiting" });

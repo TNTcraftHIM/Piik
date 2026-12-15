@@ -7,7 +7,7 @@ import { useCopy } from "../ui/copy";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { ChannelAction } from "../channel/components/ChannelAction";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
-import { ChannelExternalInput, ConnectionField } from "../channel/components/ChannelExternalInput";
+import { ConnectionField, ObsConnection } from "../channel/components/ChannelExternalInput";
 import "./channel-integration-preview.css";
 
 const textCommand = 'node --import tsx crates/browser/examples/text-participant.ts --url wss://YOUR_CHANNEL_HOST/channel --origin https://YOUR_CHANNEL_HOST --room YOUR_ROOM_ID --name "Build notices"';
@@ -75,8 +75,9 @@ export function ChannelIntegrationPreview() {
         <a href={textExample} target="_blank" rel="noopener noreferrer">{copy("查看示例与完整接入说明", "Read the example and setup instructions")}</a>
       </div>
     </ChannelSettingsDialog>}
-    {panel === "obs" && permitted && <ChannelExternalInput input={{ endpoint: obsEndpoint, token: obsKey,
-      state: state === "stopped" ? "waiting" : state, error: input.error }} busy={false}
-      onClose={close} onStop={() => { setInput({ state: "revoked" }); close(); }} />}
+    {panel === "obs" && permitted && <ChannelSettingsDialog title="OBS / WHIP" compact onClose={close}>
+      <ObsConnection input={{ endpoint: obsEndpoint, token: obsKey, state: state === "stopped" ? "waiting" : state, error: input.error }}
+        busy={false} onCancel={() => { setInput({ state: "revoked" }); close(); }} />
+    </ChannelSettingsDialog>}
   </div>;
 }
