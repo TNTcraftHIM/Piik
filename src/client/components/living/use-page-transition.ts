@@ -3,13 +3,13 @@ import { motionDuration } from "../../ui/animation";
 
 function pageMotion(element: HTMLElement) {
   const duration = motionDuration(element, "surface");
-  return duration ? { duration, easing: "cubic-bezier(.2, 0, 0, 1)" } : null;
+  return duration ? { duration, easing: "ease-in-out" } : null;
 }
 
 /** A page slides in from the side it lies on: from ahead of the page it replaces when `forward`, else from behind. */
 export function slidePage(page: HTMLElement, forward: boolean) {
   const options = pageMotion(page);
-  if (options) page.animate([{ opacity: 0, transform: `translateX(${forward ? 24 : -24}px)` }, { opacity: 1, transform: "none" }], options);
+  if (options) page.animate([{ opacity: .25, transform: `translateX(${forward ? 12 : -12}px)` }, { opacity: 1, transform: "none" }], options);
 }
 
 /**
