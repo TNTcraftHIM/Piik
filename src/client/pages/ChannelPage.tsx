@@ -476,11 +476,18 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const minimalDesktop = minimal && !phone;
   const [minimalRoomListOpen, setMinimalRoomListOpen] = useState(false);
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
-  const roomListRail = !phone && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
+  // That fold is the layout's own. Where the list is a column, one the person opens stays one beside the picture and
+  // the companion, as Minimal's pinned list does, until they fold it: neither side covers the picture or closes the other.
+  const roomListDocked = !phone && workspace.roomListFits && !minimalDesktop;
+  const [roomListBeside, setRoomListBeside] = useState(false);
+  const roomListBesidePicture = roomListDocked && roomListBeside;
+  const roomListRail = !phone && !roomListBesidePicture && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
   const roomListOpen = minimalDesktop ? minimalRoomListOpen : roomListForced && mobilePane === "rooms";
   const roomListCoversRoom = roomListOpen && !minimalDesktop;
   const roomListScrim = roomListCoversRoom && !phone;
-  const roomListExpanded = roomListForced || minimalDesktop ? roomListOpen : !roomListFolded;
+  const roomListExpanded = roomListBesidePicture || (roomListForced || minimalDesktop ? roomListOpen : !roomListFolded);
+  // Opening a pane beside a picture keeps a list that is on screen, as opening the list keeps an open pane.
+  const keepRoomListBeside = () => { if (roomListDocked && roomListExpanded && hasPictures) setRoomListBeside(true); };
   const minimalRail = minimal && roomListRail && !roomListOpen;
   const [roomListPeek, setRoomListPeek] = useState(false);
   if (!minimalRail && roomListPeek) setRoomListPeek(false);
@@ -512,18 +519,25 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setMinimalRoomListOpen(!minimalRoomListOpen);
       return;
     }
-    if (roomListForced) {
+    if (roomListForced && !roomListDocked) {
       setMobilePane(roomListOpen ? "room" : "rooms");
       return;
     }
-    const next = !roomListFolded;
-    setRoomListFolded(next);
-    saveRoomPreferences({ roomListFolded: next });
+    const open = !roomListExpanded;
+    // Beside a picture the fold is the layout's, not the person's preference: opening there lasts for this visit.
+    setRoomListBeside(open && roomListForced);
+    if (roomListForced) return;
+    setRoomListFolded(!open);
+    saveRoomPreferences({ roomListFolded: !open });
   };
   useEffect(() => {
     // Resize the workspace underneath a dialog without navigating out of its current page.
     if (layerOpen) return;
-    if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
+    // A drawer the window widened under becomes the column the list is there.
+    if (roomListDocked && roomListForced && mobilePane === "rooms") {
+      setRoomListBeside(true);
+      setMobilePane("room");
+    } else if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
     else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
       setCompanionChoice(mobilePane);
       setMobilePane("room");
@@ -531,7 +545,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setMobilePane(companionChoice);
       setCompanionChoice("none");
     }
-  }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
+  }, [roomListForced, roomListDocked, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
 
   const companionVisible = companionShown && !(phone && roomListOpen);
   const inlineChatOpen = companionVisible && companionPane === "chat";
@@ -549,7 +563,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   }, [phone, chatAside]);
   const mainChatOpen = !chatHasToggle && !overview && !roomToolOpen && !(phone && roomListOpen);
   const toggleCompanion = (kind: Exclude<Companion, "none">) => {
-    if (!phone) setCompanionChoice(companionPane === kind ? "none" : kind);
+    if (!phone) {
+      if (companionPane !== kind) keepRoomListBeside();
+      setCompanionChoice(companionPane === kind ? "none" : kind);
+    }
     else if (mobilePane !== "room" && (mobilePane === kind || baseCompanion === kind)) setMobilePane("room");
     else if (mobilePane === "room" && companionPane === kind) setCompanionChoice("none");
     else setMobilePane(kind);
@@ -805,7 +822,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
           pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
         {!phone && connectionsAvailable && <Btn id="c3-connections-in-header-trigger" icon="gauge" size="compact" quiet title="host.details" cap="connection.short" capOverflowTooltip
-          pressed={connectionsOpen} controls="c3-connections-panel" onClick={() => setCompanionChoice(connectionsOpen ? "none" : { connections: roomId })} />}
+          pressed={connectionsOpen} controls="c3-connections-panel" onClick={() => {
+            if (!connectionsOpen) keepRoomListBeside();
+            setCompanionChoice(connectionsOpen ? "none" : { connections: roomId });
+          }} />}
       </>}
     </div></div>
   </div>;
@@ -1142,6 +1162,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             diagnosticAppPort={diagnosticAppPort} selectedRoomId={roomId}
             onOpenConnections={!connectionsAvailable ? undefined : !phone ? () => {
               theaterMode[1](false);
+              if (!connectionsOpen) keepRoomListBeside();
               setCompanionChoice({ connections: roomId });
             } : connectionsTriggerHome ? () => {
               const trigger = ownerDocument?.getElementById(`${connectionsTriggerHome.id}-trigger`);
