@@ -1110,7 +1110,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
                     {lastRoom && <p>{lastRoom.name}</p>}
                     <div className="c3-quick-start-action">
-                      <Btn icon={openOnly ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
+                      <Btn icon={openOnly ? "couch" : "cast"} size="compact" tone="primary" title={quickStartLabel} cap={quickStartLabel}
                         disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
                       {joinRoom}
                       <ChannelSettingsError error={quickStart.error} />
