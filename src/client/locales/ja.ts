@@ -1225,6 +1225,7 @@ export const ja = {
   "host.sourcePicker.switch": "切り替え",
   "host.sourcePicker.options": "このソースのオプション",
   "host.sourcePicker.moreOptions": "その他のオプション",
+  "host.sourcePicker.shareSettingsElsewhere": "この共有の映像と音声は「共有設定」で調整します。",
   "host.sourcePicker.browser": "画面を共有",
   "host.sourcePicker.browserHint": "画面、アプリのウィンドウ、ブラウザーのタブから共有するものを選びます。音声共有の選択肢があればオンにできます。",
   "host.sourcePicker.browserUnavailable": "このブラウザーでは画面を共有できません。",

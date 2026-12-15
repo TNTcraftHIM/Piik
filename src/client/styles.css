@@ -396,6 +396,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-source-picker-page .lr-sharing-settings { width: 100%; }
 /* The source's own options, picture and sound are three groups of one page, each under the same kind of title. */
 .lr-source-picker-page { gap: 28px; }
+/* Where picture and sound are set when the picker does not hold them; OBS adds its guide under the sentence. */
+.lr-source-picker-elsewhere { display: grid; gap: 8px; }
 /* With room for both, the options stand beside the sources and the picker has one page: two columns of sources and one of options. */
 .lr-source-picker-panel[data-split] {
   display: grid;

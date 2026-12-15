@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from
 
 import type { NativeCaptureTarget } from "../../native/wire";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
+import { GuideLink } from "../GuideLink";
 import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-presentation";
 import { audioApplicationKey, audioApplications, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
@@ -30,10 +31,11 @@ const SOURCE_ICONS = {
   picker: "share",
   external: "cast",
 } satisfies Record<SourceTab, GlyphName>;
-/** The narrowest panel, in CSS pixels, that shows the options beside the sources. A narrower one keeps them on a second page. */
+/** The narrowest panel, in CSS pixels, that shows the options beside the sources. A narrower one keeps them on a second page.
+    The width alone decides, so a change of tab never resizes the tabs or the sources. */
 const SPLIT_WIDTH = 860;
 const unmeasured = () => 0;
-const pickerLayout = (width: number) => ({ roomy: width >= SPLIT_WIDTH });
+const pickerLayout = (width: number) => ({ split: width >= SPLIT_WIDTH });
 /** Camera ids share the staged slot with native target keys, which start with their own kind. */
 const cameraKey = (deviceId: string) => `camera:${deviceId}`;
 
@@ -166,7 +168,7 @@ export function CaptureSourcePicker({
   // What is not needed for every share stands beside the sources where the panel has room and is the picker's second page
   // elsewhere. Leaving that page returns to the same place in the list and to its row.
   const [settingsPage, setSettingsPage] = useState(false);
-  const [panelRef, { roomy }] = useElementWidthLayout(unmeasured, pickerLayout);
+  const [panelRef, { split }] = useElementWidthLayout(unmeasured, pickerLayout);
   const settingsRow = useRef<HTMLButtonElement>(null), headRef = useRef<HTMLElement>(null), rootRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLElement>(null);
   const listScroll = useRef<number>(undefined);
@@ -243,11 +245,14 @@ export function CaptureSourcePicker({
       onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
       label={audioLabel} note={audioHint} help={anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />} />
   </div> : null;
-  // Keep the sound switch in place even when turning it off hides the last device option.
-  const optionsOffered = settingsOffered || moreSourceOptions || (roomy && !!soundSwitch);
-  const split = roomy && optionsOffered;
-  const onSecondPage = !split && settingsPage && optionsOffered;
+  const pageOffered = !split && (settingsOffered || moreSourceOptions);
+  const onSecondPage = settingsPage && pageOffered;
   const optionsShown = split || onSecondPage;
+  // Where the picture and sound are set when this picker does not hold them: OBS sets its own, and a running share
+  // keeps its Share settings. It stands in the options column, or under the sources on a narrow panel.
+  const settingsElsewhere = activeTab === "external" ? <div className="lr-source-picker-elsewhere">
+    <p className="lr-source-picker-note">{t("screen.obsQualityHelp")}</p><GuideLink topic="obs" />
+  </div> : switching && <p className="lr-source-picker-note">{t("host.sourcePicker.shareSettingsElsewhere")}</p>;
   // Only a separate page takes a Back step. A wider panel shows both columns at once.
   if (settingsPage && !onSecondPage) setSettingsPage(false);
   useLayer(onSecondPage, closeSettings, true);
@@ -420,17 +425,17 @@ export function CaptureSourcePicker({
           {nativeTab && (nativeSources.kind === "failed" || (nativeSources.kind === "ready" && sources.length === 0)) &&
             <ChannelDiagnosisHelp diagnosis={nativeFailure?.diagnosis && nativeFailure.diagnosis.topic !== "permissions"
               ? nativeFailure.diagnosis : { topic: "capture" }} />}
-
+          {!split && settingsElsewhere}
         </div>
 
         {/* Only the sources scroll. Beside the commit stay the one switch people reach for, and the way to the rest. */}
         {!split && soundSwitch}
-        {!split && optionsOffered && <button ref={settingsRow} type="button" className="lr-disclosure-summary lr-source-picker-settings"
+        {pageOffered && <button ref={settingsRow} type="button" className="lr-disclosure-summary lr-source-picker-settings"
           onClick={() => { listScroll.current = bodyRef.current?.scrollTop ?? 0; setSettingsPage(true); }}>
           {t("host.sourcePicker.moreOptions")}{settingsOffered && settingsSummary}<Glyph name="chevron" size={16} />
         </button>}
         </div>
-        {optionsOffered && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!optionsShown} data-tooltip-controls>
+        {(split || pageOffered) && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!optionsShown} data-tooltip-controls>
           {(moreSourceOptions || split && soundSwitch) && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
             <small id={`${pickerId}-options`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small>
             {split && soundSwitch}
@@ -458,6 +463,7 @@ export function CaptureSourcePicker({
           </div>}
           {/* The sharing settings mount when they are shown, as they did behind a disclosure. */}
           {optionsShown && settingsOffered && settings}
+          {split && settingsElsewhere}
         </div>}
 
         {staging && <footer className="lr-source-picker-foot">

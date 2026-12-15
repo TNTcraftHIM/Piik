@@ -80,7 +80,21 @@ describe("native capture source selection", () => {
     expect(external).toMatch(/data-source-tab="external"[^>]*aria-selected="true"/);
     expect(external).toContain(t("en", "host.sourcePicker.externalAction"));
     expect(external).not.toContain(t("en", "host.sourcePicker.empty"));
+    // OBS sets its own picture and sound: the tab says so, with its guide, where the options would stand.
+    expect(external).toContain(t("en", "screen.obsQualityHelp"));
+    expect(external).toContain(t("en", "diagnosis.guide.obs"));
     expect(preparations).toBe(0);
+  });
+
+  it("points a source switch to the running share's own settings, which a new share sets in the picker", () => {
+    setCopy({ lang: "en" });
+    const props = {
+      nativeSources: { kind: "browser" } as const, initialTab: "browser" as const,
+      onBrowser() {}, onNative() {}, onCamera() {}, onPreview: async () => null, onRefresh() {}, onCancel() {},
+    };
+    const elsewhere = t("en", "host.sourcePicker.shareSettingsElsewhere").replaceAll("'", "&#x27;");
+    expect(renderToStaticMarkup(createElement(CaptureSourcePicker, { ...props, switching: true }))).toContain(elsewhere);
+    expect(renderToStaticMarkup(createElement(CaptureSourcePicker, props))).not.toContain(elsewhere);
   });
 
   it("shows one system chooser for picker-only Apps instead of duplicate desktop tabs", () => {
