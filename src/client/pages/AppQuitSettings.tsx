@@ -12,7 +12,13 @@ export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
 export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
 const stateSchema = z.object({ quitPreference: quitPreferenceSchema, quitBackgroundSupported: z.boolean() });
 
-export function AppQuitSettings({ onClose, available }: { onClose(): void; available: boolean }) {
+export function AppQuitSettings({ onClose, available, startup }: {
+  onClose(): void; available: boolean;
+  startup?: {
+    value: string; canStartOwned: boolean; sites: readonly string[]; busy: boolean;
+    error?: string; onChange(value: string): void;
+  };
+}) {
   const { lang, t } = useCopy();
   const [state, setState] = useState<z.infer<typeof stateSchema>>();
   const [saving, setSaving] = useState(false);
@@ -42,13 +48,22 @@ export function AppQuitSettings({ onClose, available }: { onClose(): void; avail
     finally { setSaving(false); }
   }
 
-  // The launcher's personal settings: the same sheet and list as a room's Personal settings.
-  return <ChannelSettingsDialog sheet dismissOnBackdrop={!saving} title={t("client.appSettings")} closeDisabled={saving} onClose={onClose}>
+  const busy = saving || startup?.busy === true;
+  return <ChannelSettingsDialog sheet dismissOnBackdrop={!busy} title={t("client.appSettings")} closeDisabled={busy} onClose={onClose}>
     <div className="c3-settings-panels">
       <div className="c3-personal-setting-list">
         <AppearanceSettings />
+        {startup && <label className="c3-setting-row"><span className="c3-setting-name">{t("client.startup.open")}</span>
+          <select className="lr-select" aria-label={t("client.startup.open")} value={startup.value} disabled={busy}
+            onChange={event => startup.onChange(event.target.value)}>
+            <option value="">{t("client.startup.launcher")}</option>
+            <option value="owned" disabled={!startup.canStartOwned}>{t("client.startup.local")}</option>
+            {startup.sites.map(origin => <option key={origin} value={origin} dir="ltr">{origin}</option>)}
+          </select>
+          {startup.error && <p role="alert" className="c3-settings-error">{startup.error}</p>}
+        </label>}
         {state ? <label className="c3-setting-row"><span className="c3-setting-name">{t("client.quit.action")}</span>
-          <select className="lr-select" value={state.quitPreference ?? ""} disabled={saving} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
+          <select className="lr-select" value={state.quitPreference ?? ""} disabled={busy} onChange={event => void save(quitChoiceSchema.parse(event.target.value))}>
             {state.quitPreference === undefined && <option value="" disabled hidden />}
             <option value="ask">{t("client.quit.ask")}</option>
             {state.quitBackgroundSupported && <option value="background">{controls.labels[lang].quitBackground}</option>}

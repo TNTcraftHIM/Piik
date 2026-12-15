@@ -19,7 +19,7 @@ test("initial Add returns focus to Add on Back and to the saved site on Save", a
         key: exit, adding: true, bookmarks: saved ? [{ id: "1", name: "", origin }] : [],
         currentOrigin: origin, sites: [], startupSite: "", ownedSites: [], busy: false,
         onSave: async () => render(true), onApprove: vi.fn(), onRevoke: vi.fn(),
-        onRemove: vi.fn(), onStartup: vi.fn(), onOpen: vi.fn(),
+        onRemove: vi.fn(), onOpen: vi.fn(),
       }));
       await act(() => render(false));
       const focus = vi.fn();
@@ -53,7 +53,7 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: false, entryURL: target => target, sites: [], startupSite: "", ownedSites: [], busy: false,
-      onApprove: onChange, onRevoke: onChange, onStartup: onChange,
+      onApprove: onChange, onRevoke: onChange,
     })));
     expect(container.textContent).toContain("Evening");
     await act(async () => { focusEvents.dispatchEvent(new Event("focus")); });
@@ -100,7 +100,7 @@ test("canceling Open leaves a newer attempt in charge of Browser navigation", as
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: false, entryURL: target => target, sites: [], startupSite: "", ownedSites: [], busy: false,
-      onApprove: change, onRevoke: change, onStartup: change,
+      onApprove: change, onRevoke: change,
     })));
     const form = container.getElementsByTagName("form")[0];
     const action = () => form.getElementsByTagName("button")[0];
@@ -139,7 +139,7 @@ test("canceling an invitation check re-enables bookmark writes", async () => {
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: false, entryURL: target => target, sites: [], startupSite: "", ownedSites: [], busy: false,
-      onApprove: change, onRevoke: change, onStartup: change,
+      onApprove: change, onRevoke: change,
     })));
     const add = Array.from(container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-label") === "Save a channel");
@@ -185,7 +185,7 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: true, entryURL: target => target, sites: [bookmark.origin, "https://approved.example"], localSite: "http://127.0.0.1:8787", startupSite: "", ownedSites: [], busy: false,
-      onApprove: change, onRevoke: change, onStartup: change,
+      onApprove: change, onRevoke: change,
       render: view => createElement("div", null,
         view.directory(false),
         view.invitationForm,
@@ -258,7 +258,7 @@ test.each(["other channel", "launcher", "owned channel", "local channel"])("My c
       windowNavigation: true, closeOnOpen: true, nativeBookmarkWindow: destination !== "other channel",
       entryURL: target => target + "#launch", sites: [bookmark.origin], startupSite: bookmark.origin,
       localSite, ownedSites: destination === "owned channel" ? [activeSite] : [], busy: false,
-      onApprove: change, onRevoke: change, onStartup: change,
+      onApprove: change, onRevoke: change,
     })));
     if (details) {
       expect(container.textContent).not.toContain("Return to launcher");
@@ -309,7 +309,7 @@ test("external Browser /app#open handoff renders inline consent and never auto-a
   try {
     await act(async () => root.render(createElement(AppSiteBookmarks, {
       windowNavigation: true, closeOnOpen: true, entryURL: value => value, sites: [], startupSite: "", ownedSites: [], busy: false,
-      onApprove: change, onRevoke: change, onStartup: change,
+      onApprove: change, onRevoke: change,
     })));
     // Inline consent card without blurred modal, and ZERO automatic POST /api/app-launcher/open!
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);

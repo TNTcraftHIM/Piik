@@ -239,7 +239,7 @@ impl Publication {
 }
 
 impl Request {
-    fn validate(&self) -> anyhow::Result<()> {
+    pub(super) fn validate(&self) -> anyhow::Result<()> {
         match (&self.mode, &self.public_origin) {
             (Mode::External, Some(origin)) => {
                 web::origin(origin)?;

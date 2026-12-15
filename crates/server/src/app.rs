@@ -1277,6 +1277,10 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> 
     Json(state)
 }
 
+fn can_start_owned(publication: Option<&hosted::Publication>) -> bool {
+    publication.is_some_and(|record| record.request(None).validate().is_ok())
+}
+
 fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     let startup = registry.sites.startup()?;
     // The site holds its own invitation: read once here, and nowhere kept beside it.
@@ -1305,6 +1309,7 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
     };
     let default_profile = registry.sites.default_profile()?;
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
+        "canStartOwned":can_start_owned(publication.as_ref()),
         "ownedSites":registry.local.as_ref().map(|local| std::iter::once(local.origin.as_str())
             .chain(invitation.as_deref()).collect::<Vec<_>>()).unwrap_or_default(),
         "defaultProfile": default_profile,
@@ -1845,7 +1850,7 @@ async fn open_window(
 }
 async fn reset_website_permissions(
     State(app): State<Arc<App>>,
-    Json(request): Json<Startup>,
+    Json(request): Json<WebsitePermissions>,
 ) -> ApiResult {
     let site = web::origin(&request.site).map_err(|_| invalid_request("Invalid web address"))?;
     let Some(reset) = &app.config.website_permission_reset else {
@@ -1919,27 +1924,35 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
     ))
 }
 #[derive(Deserialize)]
-struct Startup {
+struct WebsitePermissions {
     site: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Startup {
+    Site(String),
+    Owned(bool),
 }
 async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> ApiResult {
     let registry = app.registry.lock().await;
-    if !change.site.is_empty() && registry.permission(&change.site).is_none() {
-        return Err((
+    let intent = match change {
+        Startup::Site(site) if site.is_empty() => sites::StartupIntent::None,
+        Startup::Site(site) if registry.permission(&site).is_some() => {
+            if registry.local.as_ref().is_some_and(|local| local.origin == site || local.invitation().as_deref() == Some(site.as_str())) {
+                sites::StartupIntent::Owned
+            } else {
+                sites::StartupIntent::External(site)
+            }
+        }
+        Startup::Owned(false) => return Err(invalid_request("Expected owned to be true")),
+        Startup::Owned(true) if can_start_owned(registry.sites.publication().map_err(operation_failure(READ_LAUNCHER))?.as_ref()) => {
+            sites::StartupIntent::Owned
+        }
+        _ => return Err((
             StatusCode::CONFLICT,
             Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
-        ));
-    }
-    let intent = if change.site.is_empty() {
-        sites::StartupIntent::None
-    } else if registry
-        .local
-        .as_ref()
-        .is_some_and(|local| local.origin == change.site || local.invitation().as_deref() == Some(change.site.as_str()))
-    {
-        sites::StartupIntent::Owned
-    } else {
-        sites::StartupIntent::External(change.site.clone())
+        )),
     };
     registry
         .sites
@@ -5148,6 +5161,37 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn owned_startup_requires_a_saved_publication_and_does_not_start_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39731, sites));
+        let choose = || startup(State(app.clone()), Json(serde_json::from_value(json!({"owned":true})).unwrap()));
+        assert!(serde_json::from_value::<Startup>(json!({"owned":true,"site":""})).is_err());
+        let (status, Json(state)) = choose().await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(state["canStartOwned"], false);
+        for (record, valid) in [
+            (json!({"mode":"external"}), false),
+            (json!({"mode":"external","publicOrigin":"https://saved.example"}), true),
+        ] {
+            let publication = serde_json::from_value(record).unwrap();
+            app.registry.lock().await.sites.set_started(8787u16.try_into().unwrap(), &publication, None).unwrap();
+            if !valid {
+                let (status, Json(state)) = choose().await.unwrap_err();
+                assert_eq!(status, StatusCode::CONFLICT);
+                assert_eq!(state["canStartOwned"], false);
+                continue;
+            }
+            let Json(state) = choose().await.unwrap();
+            assert_eq!(state["canStartOwned"], true);
+            assert_eq!(state["startupMode"], "external");
+            assert_eq!(state["startupSite"], "");
+            assert!(app.launch.lock().await.is_none());
+            assert!(matches!(app.registry.lock().await.sites.startup().unwrap(), sites::StartupIntent::Owned));
+        }
+    }
+
+    #[tokio::test]
     async fn owned_startup_tracks_the_live_invitation_and_not_a_hostname() {
         let directory = tempfile::tempdir().unwrap();
         let old = "https://first.example";
@@ -5170,7 +5214,7 @@ mod lifecycle_tests {
             Arc::new(app)
         };
         let first = app(old);
-        let saved = startup(State(first.clone()), Json(Startup { site: old.into() }))
+        let saved = startup(State(first.clone()), Json(Startup::Site(old.into())))
             .await
             .unwrap()
             .0;
@@ -5201,9 +5245,7 @@ mod lifecycle_tests {
         );
         let saved = startup(
             State(restarted.clone()),
-            Json(Startup {
-                site: external.into(),
-            }),
+            Json(Startup::Site(external.into())),
         )
         .await
         .unwrap()
@@ -5212,7 +5254,7 @@ mod lifecycle_tests {
         assert!(saved["startupMode"].is_null());
         let _ = startup(
             State(restarted.clone()),
-            Json(Startup { site: fresh.into() }),
+            Json(Startup::Site(fresh.into())),
         )
         .await
         .unwrap();

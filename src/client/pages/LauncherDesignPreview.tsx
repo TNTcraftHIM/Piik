@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
@@ -51,7 +52,7 @@ export function LauncherDesignPreview() {
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1, provider: { stage: "edge-registered" } },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
-  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host">();
+  const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "settings">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(() => query.get("state") === "empty" ? [] : ["https://weekend.example"]);
   const [startupSite, setStartupSite] = useState("");
@@ -74,7 +75,6 @@ export function LauncherDesignPreview() {
         onDone={compact === undefined ? () => setDialog(undefined) : undefined} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} temporaryAddress={addressPanel} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
-        onStartup={async (origin, enabled) => setStartupSite(enabled ? origin : "")}
         onSave={async draft => { if (sites.some(site => site.id !== draft.id && site.origin === draft.origin)) throw new Error("bookmark_exists"); setSites(items => draft.id ? items.map(item => item.id === draft.id ? { ...draft, id: draft.id! } : item) : [...items, { ...draft, id: crypto.randomUUID() }]); }} onRemove={async id => setSites(items => items.filter(item => item.id !== id))} onOpen={origin => { setDialog(undefined); openSite({ id: origin, name: origin, origin }); }} />;
   return <div className="lr-app lr-launcher-page">
     <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnosticControl: null }}
@@ -92,7 +92,7 @@ export function LauncherDesignPreview() {
           }));
         },
       }}
-      ready={ready}
+      ready={ready} onSettings={() => setDialog("settings")}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
@@ -109,6 +109,8 @@ export function LauncherDesignPreview() {
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setApproved(state === "empty" ? [] : ["https://weekend.example"]); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
     {(dialog === "bookmarks" || dialog === "add") && directory()}
+    {dialog === "settings" && <AppQuitSettings available={false} onClose={() => setDialog(undefined)}
+      startup={{ value: startupSite, canStartOwned: ready, sites: approved, busy: false, onChange: setStartupSite }} />}
     {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
       <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();

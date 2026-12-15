@@ -1,7 +1,6 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
-import { AppQuitSettings } from "../../pages/AppQuitSettings";
 import { AppHeader } from "./Header";
 import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
@@ -45,7 +44,7 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
-  profile, ready, starting = false, quitSettings = false, invitationForm, localSiteAction, published, footer, children }: {
+  profile, ready, starting = false, onSettings, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnosticControl" | "appControl">;
   directory(compact: boolean): ReactNode;
   addDisabled?: boolean;
@@ -53,7 +52,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
   profile?: LauncherProfile;
   ready: boolean;
   starting?: boolean;
-  quitSettings?: boolean;
+  onSettings(): void;
   invitationForm: ReactNode;
   localSiteAction: ReactNode;
   /** How this device's site was last published, said in place of the first-run hint. */
@@ -70,7 +69,6 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
   const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   if (!narrow && drawerOpen) setDrawerOpen(false);
   const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
   useEffect(() => {
@@ -105,7 +103,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
         {directory(!sidebarOpen)}
       </nav>
-      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={() => setSettingsOpen(true)} />
+      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={onSettings} />
     </WorkspaceSidebar>
     <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
@@ -127,7 +125,6 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
         {invitationForm}
       </section>
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}
-      {settingsOpen && <AppQuitSettings available={quitSettings} onClose={() => setSettingsOpen(false)} />}
     </div>
   </div>;
 }

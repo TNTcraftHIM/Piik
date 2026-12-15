@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { DisclosureSummary, BackButton, Btn, Pill, SwitchItem } from "./primitives";
+import { DisclosureSummary, BackButton, Btn, Pill } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
@@ -52,7 +52,6 @@ export interface SiteManagementProps {
   onRemove(id: string): Promise<void>;
   onApprove(origin: string): Promise<void>;
   onRevoke(origin: string): Promise<void>;
-  onStartup(origin: string, enabled: boolean): Promise<void>;
   onResetWebsitePermissions?(origin: string): Promise<void>;
   onOpen(origin: string): void;
 }
@@ -62,7 +61,7 @@ export interface SiteManagementProps {
  * saving a new channel is a form over the launcher, and managing one is a settings sheet beside it.
  */
 export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, adding, onDone, sidebar, startupSite, ownedStartup, ownedSites, localSite,
-  temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen
+  temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
 }: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; add?(): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
@@ -177,10 +176,6 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
             }} /> : <Btn icon="check" size="compact" title="client.sites.allow" cap="client.sites.allow"
             disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
-      {siteDetails && approved && selected && <section className="lr-site-section">
-        <SwitchItem checked={opensOnStart(selected)} disabled={busy} label={t(selectedLocal ? "client.connect.openLocalOnStart" : "client.connect.openOnStart")}
-          onChange={open => accessAction(onStartup(selected, open))} />
-      </section>}
       {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
         <DisclosureSummary>{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}</DisclosureSummary>
         {bookmarkForm}
@@ -211,9 +206,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
         </div>
       </div>}
     </>}
-    {!onDone && !sidebar?.compact && siteDetails && ownedStartup && !(approved && selected && ownedSites.includes(selected)) && <div className="lr-site-owned-startup lr-site-section"><SwitchItem checked disabled={busy} label={t("client.connect.openOwnedOnStart", { mode: t(ownedStartup === "local" ? "client.launch.local" : "client.launch.link") })}
-      onChange={() => accessAction(onStartup("", false))} /></div>}
-    {siteDetails && accessError && (accessError.site === selected || accessError.site === null && ownedStartup) &&
+    {siteDetails && accessError && accessError.site === selected &&
       <Pill icon="alert" tone="bad" comic="signal-failed" alert label={accessError.message} />}
   </section>;
   if (!onDone) return page;

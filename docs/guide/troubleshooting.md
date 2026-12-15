@@ -303,10 +303,7 @@ and choose **Return to launcher**. On a phone, open the room list first.
 While connecting, choose **Return to launcher** on the page.
 Leaving ends voice, sharing and viewing on the current page. Rooms hosted by App stay online.
 
-If startup opens an expired temporary channel address, return to the App launcher,
-start your channel and select startup on its current entry again. **Open the local channel
-when App starts (mode)** saves the launch mode. For an external channel, **Open this address when App starts** uses its fixed address. Clear your channel’s startup option before restarting App to choose
-a different mode.
+If App opens an expired temporary address, return to the launcher. In **App settings → On startup**, choose **Launcher** (the default) to change the connection mode before starting, or **Local channel (last settings)** to reuse your last public or local network settings. For an external channel, **Open this address when App starts** uses its fixed address.
 
 ### If the APK won’t install on Android
 

@@ -245,7 +245,7 @@ const invitation = "https://public.example";
 const html = renderToStaticMarkup(createElement(SiteManagement, {
   bookmarks: [{ id: "public", name: "Public", origin: invitation }], sites: saved.sites,
   startupSite: "", ownedSites: [localSite, invitation], localSite, busy: false,
-  async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
+  async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, onOpen() {},
 }));
 expect(html).toContain(localSite);
 expect(html).toContain(say("client.sites.automatic"));
@@ -254,10 +254,66 @@ expect(publicRow).not.toContain(say("client.sites.automatic"));
 expect(publicRow).not.toContain(say("client.sites.allowed"));
 });
 
-it.each(["saved", "unchanged", "offline"])("reconciles a lost startup reply without closing management (%s)", async result => {
+function mountStartup(fetcher: typeof fetch) {
+  const page = mount(fetcher, "?settings=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  const select = () => Array.from(page.container.getElementsByTagName("select"))
+    .find(node => node.getAttribute("aria-label") === copy("client.startup.open"))!;
+  const option = (value: string) => Array.from(select().getElementsByTagName("option"))
+    .find(node => node.getAttribute("value") === value) as HTMLOptionElement | undefined;
+  const choose = (value: string) => act(() => page.dispatch("change", Object.assign(select(), { value })));
+  return { ...page, select, option, choose };
+}
+
+it.each([
+  { legacy: false, expected: { owned: true } },
+  { legacy: true, expected: { site: saved.siteAddress } },
+])("chooses the last local publication, an approved site and the launcher (legacy: $legacy)", async ({ legacy, expected }) => {
+  const origin = "https://weekend.example";
+  const initial = { ...saved, sites: [origin], ...(legacy
+    ? { localSite: saved.siteAddress, ownedSites: [saved.siteAddress] }
+    : { canStartOwned: true, publication: { mode: "external", publicOrigin: "https://host.example" } }) };
+  const writes: unknown[] = [];
+  const page = mountStartup(async (url, request) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url !== "/api/app-launcher/startup-site") return Response.json(initial);
+    writes.push(JSON.parse(String(request?.body)));
+    return Response.json({ ...initial, startupMode: writes.length === 1 ? "external" : null, startupSite: writes.length === 2 ? origin : "" });
+  });
+  try {
+    await page.render();
+    expect(page.option("")?.selected).toBe(true);
+    for (const value of ["owned", origin, ""]) {
+      expect(page.option(value)).toBeDefined();
+      await page.choose(value);
+      expect(page.option(value)?.selected).toBe(true);
+    }
+    expect(writes).toEqual([expected, { site: origin }, { site: "" }]);
+  } finally { await page.close(); }
+});
+
+it("adopts the App's current choices when approval disappears before startup is saved", async () => {
+  const origin = "https://weekend.example";
+  const page = mountStartup(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/startup-site") return Response.json({ ...saved, canStartOwned: false }, { status: 409 });
+    return Response.json({ ...saved, sites: [origin], canStartOwned: false });
+  });
+  try {
+    await page.render();
+    expect(page.option("owned")?.disabled ?? true).toBe(true);
+    await page.choose(origin);
+    expect(page.option(origin)).toBeUndefined();
+    expect(page.option("")?.selected).toBe(true);
+    expect(page.container.textContent).toContain(copy("client.connect.changed"));
+  } finally { await page.close(); }
+});
+
+it.each(["saved", "unchanged", "offline"])("reconciles a lost startup reply without closing App settings (%s)", async result => {
   const origin = "https://weekend.example";
   let reads = 0, writes = 0;
-  const page = mount(async url => {
+  const page = mountStartup(async url => {
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
     if (url === "/api/app-launcher/startup-site") {
       writes++;
@@ -266,18 +322,16 @@ it.each(["saved", "unchanged", "offline"])("reconciles a lost startup reply with
     reads++;
     if (reads > 1 && result === "offline") throw new Error("offline");
     return Response.json({ ...saved, sites: [origin], startupSite: writes && result === "saved" ? origin : "" });
-  }, "#site=" + encodeURIComponent(origin));
-  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
-  Object.assign(document, { body: page.container, dispatchEvent() {} });
+  });
   try {
     await page.render();
-    const toggle = page.button("client.connect.openOnStart");
-    await act(() => page.dispatch("click", toggle));
+    const toggle = page.select();
+    await page.choose(origin);
     expect(writes).toBe(1);
     expect(reads).toBe(2);
-    expect(page.button("client.connect.openOnStart")).toBe(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe(String(result === "saved"));
-    expect(page.container.textContent?.includes(copy("client.connect.startupSaveFailed"))).toBe(result !== "saved");
+    expect(page.select()).toBe(toggle);
+    expect(page.option(result === "saved" ? origin : "")?.selected).toBe(true);
+    expect(page.container.textContent?.includes(copy("client.startup.failed"))).toBe(result !== "saved");
   } finally { await page.close(); }
 });
 
@@ -286,7 +340,7 @@ it("ignores a late management read after a successful retry", async () => {
   const initial = { ...saved, sites: [origin] };
   let stale!: (response: Response) => void;
   let writes = 0;
-  const page = mount(async url => {
+  const page = mountStartup(async url => {
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
     if (url === "/api/app-launcher/startup-site") {
       if (++writes === 1) throw new Error("lost reply");
@@ -294,18 +348,17 @@ it("ignores a late management read after a successful retry", async () => {
     }
     if (!writes) return Response.json(initial);
     return new Promise<Response>(resolve => { stale = resolve; });
-  }, "#site=" + encodeURIComponent(origin));
-  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
-  Object.assign(document, { body: page.container, dispatchEvent() {} });
+  });
   try {
     await page.render();
-    const toggle = page.button("client.connect.openOnStart");
-    await act(() => page.dispatch("click", toggle));
-    await act(() => page.dispatch("click", toggle));
+    const toggle = page.select();
+    await page.choose(origin);
+    await page.choose(origin);
     await act(() => stale(Response.json(initial)));
     expect(writes).toBe(2);
-    expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(page.container.textContent).not.toContain(copy("client.connect.startupSaveFailed"));
+    expect(page.select()).toBe(toggle);
+    expect(page.option(origin)?.selected).toBe(true);
+    expect(page.container.textContent).not.toContain(copy("client.startup.failed"));
   } finally { await page.close(); }
 });
 
@@ -350,7 +403,7 @@ it("identifies local channels without hiding a saved name or the address", () =>
   const html = renderToStaticMarkup(createElement(SiteManagement, {
     bookmarks: [{ id: "friends", name: "Weekend", origin: owned }], sites: [], startupSite: "",
     localSite: saved.siteAddress, ownedSites: [owned], busy: false,
-    async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
+    async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, onOpen() {},
   }));
   expect(html).toContain("<strong>Local channel</strong>");
   expect(html).toContain("<strong>Weekend</strong>");
@@ -359,14 +412,13 @@ it("identifies local channels without hiding a saved name or the address", () =>
   expect(html).not.toContain('aria-hidden="true">1</span>');
 });
 
-it.each(["local", "link"] as const)("names the owned startup site and saved %s mode", mode => {
-const html = renderToStaticMarkup(createElement(SiteManagement, {
-  bookmarks: [], sites: saved.sites, startupSite: "", ownedStartup: mode, ownedSites: [], busy: false,
-  async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, async onStartup() {}, onOpen() {},
-}));
-expect(html).toContain("Open the local channel when App starts");
-expect(html).toMatch(mode === "local" ? /Local network|局域网使用/ : /Public address|公网地址/);
-expect(html).toContain('role="switch" aria-checked="true"');
+it("keeps the owned startup status in the list without a startup switch", () => {
+  const html = renderToStaticMarkup(createElement(SiteManagement, {
+    bookmarks: [], sites: [], startupSite: "", ownedStartup: "local", localSite: saved.siteAddress, ownedSites: [saved.siteAddress], busy: false,
+    async onSave() {}, async onRemove() {}, async onApprove() {}, async onRevoke() {}, onOpen() {},
+  }));
+  expect(html).toContain(copy("client.sites.startup"));
+  expect(html).not.toContain('role="switch"');
 });
 
 it("aborts an in-flight state read and retires focus when the launcher closes", async () => {
