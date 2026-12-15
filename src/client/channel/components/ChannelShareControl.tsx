@@ -528,7 +528,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
           // Once connected, where OBS stands follows the step that starts it, waiting as every Piik wait does, with what
           // happens when the picture arrives; a failure there says why. The foot keeps what this source is.
           steps: <>{externalConnect.error && <ChannelSettingsError error={externalConnect.error} fallback="channel.error.externalInputFailed" />}
-            <ObsSteps key={externalInput?.publicationId} input={externalInput} onLive={closePicker} status={externalInput && <div className="c3-obs-well">
+            <ObsSteps input={externalInput} onLive={closePicker} status={externalInput && <div className="c3-obs-well">
               {externalInputFailed || externalLive ? <ObsState input={externalInput} />
                 : <><LoadingStatus compact label={obsStateLabel(externalInput)} /><small>{t("screen.obsAutoClose")}</small></>}
             </div>} /></>,

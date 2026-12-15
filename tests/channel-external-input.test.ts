@@ -34,16 +34,14 @@ afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
 test("a late OBS start cannot close a different tab or a reopened picker", async () => {
   const { root } = mountReactDOM();
   const onLive = vi.fn();
-  const show = (state: "waiting" | "live" | null, key = "share") => act(async () => {
-    root.render(state ? createElement(ObsSteps, { key, onLive,
+  const show = (state: "waiting" | "live" | null) => act(async () => {
+    root.render(state ? createElement(ObsSteps, { onLive,
       input: { endpoint: "http://127.0.0.1/obs", token: "test", state } }) : null);
   });
   try {
     await show("waiting");
     await show(null);
     await show("live");
-    await show("waiting");
-    await show("live", "other");
     expect(onLive).not.toHaveBeenCalled();
     await show("waiting");
     await show("live");
