@@ -491,7 +491,6 @@ export const ja = {
   "channel.interfaceControl.minimalDescription": "サイドバーを閉じて映像に集中。",
   "channel.interfaceControl.interface": "表示形式",
   "channel.interfaceControl.chooseYourView": "表示形式",
-  "channel.interfaceControl.default": "既定",
   "channel.inviteQrCode.generationFailed": "QR コードを作成できませんでした。招待リンクをコピーしてください。",
   "channel.inviteQrCode.saveImage": "画像を保存",
   "channel.inviteQrCode.saveFailed": "画像を保存できませんでした。再試行してください。",

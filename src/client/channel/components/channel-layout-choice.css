@@ -22,9 +22,7 @@
     background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
     border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
-.c3-layout-option-label { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-layout-option-label small { color: var(--muted); font-size: var(--type-badge-size); line-height: var(--type-badge-line); font-weight: var(--type-weight-regular); }
-.c3-layout-option.is-selected small { color: inherit; }
+.c3-layout-option-label { padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 /* Size one shared line from both descriptions so a longer translation cannot move the controls. */
 .c3-layout-descriptions {
   display: grid; color: var(--muted);

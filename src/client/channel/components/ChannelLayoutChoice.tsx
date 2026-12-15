@@ -3,7 +3,7 @@ import { BrandMark } from "../../components/living/BrandMark";
 import { Pawn, SKY, YOU } from "../../components/living/Comic";
 import { CouchShape } from "../../components/living/CouchBench";
 import { useCopy } from "../../ui/copy";
-import { DEFAULT_ROOM_LAYOUT, type RoomLayout } from "../../lib/room-preferences";
+import type { RoomLayout } from "../../lib/room-preferences";
 import "./channel-layout-choice.css";
 
 const LAYOUTS = ["full", "minimal"] as const satisfies readonly RoomLayout[];
@@ -67,10 +67,7 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
         onBlur={() => setFocused(undefined)}
         onClick={() => onChange(layout)}>
         <LayoutMiniature layout={layout} />
-        <span id={`${id}-${layout}`} className="c3-layout-option-label">
-          {t(`channel.interfaceControl.${layout}`)}
-          {layout === DEFAULT_ROOM_LAYOUT && <small>{t("channel.interfaceControl.default")}</small>}
-        </span>
+        <span id={`${id}-${layout}`} className="c3-layout-option-label">{t(`channel.interfaceControl.${layout}`)}</span>
       </button>)}
     </div>
     <div className="c3-layout-descriptions">

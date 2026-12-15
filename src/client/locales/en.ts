@@ -505,7 +505,6 @@ export const en: Record<CopyKey, string> = {
   "channel.interfaceControl.minimalDescription": "Hide the sidebar to focus on the screen.",
   "channel.interfaceControl.interface": "Interface",
   "channel.interfaceControl.chooseYourView": "Layout",
-  "channel.interfaceControl.default": "Default",
   "channel.inviteQrCode.generationFailed": "Could not create a QR code. Copy the invitation link instead.",
   "channel.inviteQrCode.saveImage": "Save image",
   "channel.inviteQrCode.saveFailed": "Could not save the image. Please try again.",

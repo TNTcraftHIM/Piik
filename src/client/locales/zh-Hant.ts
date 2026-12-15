@@ -491,7 +491,6 @@ export const zhHant = {
   "channel.interfaceControl.minimalDescription": "收起側欄，專心看畫面。",
   "channel.interfaceControl.interface": "介面",
   "channel.interfaceControl.chooseYourView": "介面模式",
-  "channel.interfaceControl.default": "預設",
   "channel.inviteQrCode.generationFailed": "無法產生 QR Code，請複製邀請連結。",
   "channel.inviteQrCode.saveImage": "儲存圖片",
   "channel.inviteQrCode.saveFailed": "圖片未能儲存，請重試。",
