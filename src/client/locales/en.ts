@@ -416,7 +416,6 @@ export const en: Record<CopyKey, string> = {
   "screen.obsWaiting": "Waiting for OBS",
   "screen.obsFailed": "OBS input failed",
   "screen.shareSettingsHelp": "Changes apply to your share in {room}.",
-  "screen.shareSettingsNext": "Used when you start your next share.",
   "screen.obsQualityHelp": "Adjust resolution, frame rate, bitrate and audio in OBS.",
   "screen.obsSettings": "OBS connection settings",
   "screen.copyManually": "Select the value and copy it manually.",

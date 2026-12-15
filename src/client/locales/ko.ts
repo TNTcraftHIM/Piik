@@ -402,7 +402,6 @@ export const ko = {
   "screen.obsWaiting": "OBS 기다리는 중",
   "screen.obsFailed": "OBS 입력 실패",
   "screen.shareSettingsHelp": "{room}에서 내 공유에 적용돼요.",
-  "screen.shareSettingsNext": "다음에 공유를 시작할 때 사용해요.",
   "screen.obsQualityHelp": "해상도, 프레임 속도, 비트레이트와 오디오는 OBS에서 조정하세요.",
   "screen.obsSettings": "OBS 연결 설정",
   "screen.copyManually": "값을 선택해서 직접 복사하세요.",

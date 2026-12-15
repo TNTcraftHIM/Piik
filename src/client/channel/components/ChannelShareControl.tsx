@@ -118,11 +118,13 @@ function ConfirmInApp({ request, compact, split }: CaptureConfirmation & { split
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
-  compact = false, variant, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
+  compact = false, dock = false, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
   pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
-  compact?: boolean; variant?: "split" | "start"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
+  compact?: boolean;
+  /** The voice dock's Start sharing: one button that opens the source picker, where the next share's settings are. */
+  dock?: boolean; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
   secondaryStart?: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
@@ -230,8 +232,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => elementVisible(openedFrom.current) ? openedFrom.current : sourceButton(), [sourceButton]);
   const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: "full", side: "viewport", maxHeight: 800, returnFocus: returnPickerFocus });
-  const dockStart = !!variant && !row && !target;
-  const split = dockStart && (variant === "split" || !!captureRequest);
+  const dockStart = dock && !row && !target;
+  // A confirmation waiting in the App pairs with its Cancel.
+  const split = dockStart && !!captureRequest;
   const settingsPanelRef = useAnchoredPopover(settingsTrigger, settingsPanel, {
     phoneSheet: true, side: "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
   });
@@ -385,13 +388,11 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
-  // The first share's dropdown and a running share's button open this card; inside the source picker the same settings are a row.
-  const dropdown = split;
-  const iconOnly = compact || dockStart || liveRow;
+  // A running share's button opens this card; inside the source picker the same settings are a row.
+  const iconOnly = compact || liveRow;
   const settingsControl = hasSettings && !(row && !switchSource) && <span ref={settingsTrigger} className="c3-share-control">
-    <Btn icon={dropdown ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
-      className={dropdown ? `is-split-more ${tonal}`.trim() : undefined} tone={dropdown ? actionTone : undefined}
-      textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet={!dropdown}
+    <Btn icon="sliders" title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
+      textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet
       disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
       popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
   </span>;
@@ -461,7 +462,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     <span className={split ? "lr-btn-split" : "c3-share-action-group"}>
       {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
       {(row || split) && captureRequest && cancelButton}
-      {(!dockStart || split && !captureRequest) && settingsControl}
+      {!dockStart && settingsControl}
       {!split && !cancellable && stopButton}
     </span>
     {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
@@ -484,8 +485,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
       <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
-      <div className="c3-quality-description">{sharing ? t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })
-        : t("screen.shareSettingsNext")}</div>
+      {sharing && <div className="c3-quality-description">{t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })}</div>}
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
         {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}

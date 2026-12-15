@@ -825,7 +825,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant={publishedCount > 0 ? "start" : "split"} compact={compact}
+      dock compact={compact}
       secondaryStart={publishedCount > 0 || stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}

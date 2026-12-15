@@ -367,7 +367,7 @@ describe("sharing and release controls", () => {
     const props = { channel, roomId: "room", disabled: false, startAction: idleStart, onWatch() {} };
     const render = () => root.render(createElement("section", null,
       createElement(ChannelShareControl, { ...props, target, compact: true }),
-      createElement(ChannelShareControl, { ...props, variant: "split" })));
+      createElement(ChannelShareControl, { ...props, dock: true })));
     try {
       await act(render);
       const buttons = Array.from(container.getElementsByTagName("button"));

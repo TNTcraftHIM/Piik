@@ -496,7 +496,7 @@
   > .c3-settings-error { flex: none; }
   > div:has(> small), .lr-btn > .lr-cap { display: none; }
 }
-/* Stack the idle share shortcut (or pending confirmation and cancel) in the rail. */
+/* Stack a confirmation waiting in the App and its Cancel in the rail. */
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 999px 999px 0 0; }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
