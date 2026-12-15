@@ -1,20 +1,34 @@
-import { useEffect, useId, useRef } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
+import { Glyph, type GlyphName } from "../../ui/icons";
 import { externalInputError, type NativeExternalInput } from "../app-link";
 import { ObsFormat } from "../../components/living/ObsFormat";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-share-control.css";
 
-export function ConnectionField({ label, value }: { label: string; value: string }) {
-  const id = useId(), { t } = useCopy(), copy = useClipboardResult(value);
+/** A value another program asks for, in the field shape the launcher and remote control use, copied in one press.
+ *  Until it exists the field waits empty in its place. A secret stays masked, as OBS masks it, until it is shown. */
+export function ConnectionField({ label, value, glyph, placeholder, secret = false }: {
+  label: string; value?: string; glyph?: GlyphName; placeholder?: string; secret?: boolean;
+}) {
+  const id = useId(), { t } = useCopy(), copy = useClipboardResult(value), [shown, setShown] = useState(false);
+  const masked = secret && !shown;
   return <div className="c3-external-input-field">
     <label htmlFor={id}>{label}</label>
-    <div><input id={id} className="c3-input" readOnly value={value} onFocus={event => event.currentTarget.select()} />
-      <ChannelAction icon={copy.status === "copied" ? "check" : "copy"} quiet iconOnly textTooltip
-        label={copy.status === "copied" ? t("common.copied") : t("screen.copyField", { label })} onClick={copy.copy} /></div>
+    <span className="lr-input c3-connection-value">
+      {glyph && <Glyph name={glyph} size={18} />}
+      <input id={id} readOnly disabled={value === undefined} dir="ltr" type={masked ? "password" : "text"} value={value ?? ""}
+        placeholder={placeholder} onFocus={event => event.currentTarget.select()} />
+      {value !== undefined && <>
+        {secret && <ChannelAction icon={masked ? "eye" : "eyeOff"} quiet iconOnly textTooltip pressed={!masked}
+          label={t("screen.showField", { label })} onClick={() => setShown(!shown)} />}
+        <ChannelAction icon={copy.status === "copied" ? "check" : "copy"} quiet iconOnly textTooltip
+          label={copy.status === "copied" ? t("common.copied") : t("screen.copyField", { label })} onClick={copy.copy} />
+      </>}
+    </span>
     <p role="status" aria-atomic="true" className={copy.status === "failed" ? undefined : "visually-hidden"}>
       {copy.status === "failed" ? t("screen.copyManually") : copy.status === "copied" ? t("common.copied") : null}
     </p>
@@ -35,9 +49,11 @@ export function ObsState({ input }: { input: NativeExternalInput }) {
   return <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{t(obsStateLabel(input))}</strong>;
 }
 
-/** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, once Piik has made them. */
-export function ObsSteps({ input, onLive }: { input?: NativeExternalInput; onLive?(): void }) {
-  const { t } = useCopy();
+/** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, under OBS's own names, and
+ *  wait empty there until Piik has made them, so nothing moves when they arrive. Where OBS stands, when a surface
+ *  shows it, follows the step that starts the stream. */
+export function ObsSteps({ input, status, onLive }: { input?: NativeExternalInput; status?: ReactNode; onLive?(): void }) {
+  const { t } = useCopy(), pending = t("screen.obsStepFieldsPending");
   // Only a transition witnessed by the visible OBS page can dismiss the picker.
   const live = input?.state === "live" && !externalInputError(input);
   const wasLive = useRef(live);
@@ -48,9 +64,9 @@ export function ObsSteps({ input, onLive }: { input?: NativeExternalInput; onLiv
   return <ol className="c3-obs-steps">
     <li><span>{t("screen.obsStepService")}</span></li>
     <li><span>{t("screen.obsStepFields")}</span>
-      {input ? <><ConnectionField label="Server" value={input.endpoint} /><ConnectionField label="Bearer Token" value={input.token} /></>
-        : <p>{t("screen.obsStepFieldsPending")}</p>}</li>
-    <li><span>{t("screen.obsStepStart")}</span></li>
+      <ConnectionField label="Server" glyph="server" value={input?.endpoint} placeholder={pending} />
+      <ConnectionField label="Bearer Token" glyph="key" secret value={input?.token} placeholder={pending} /></li>
+    <li><span>{t("screen.obsStepStart")}</span>{status}</li>
   </ol>;
 }
 

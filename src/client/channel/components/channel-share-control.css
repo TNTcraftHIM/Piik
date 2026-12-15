@@ -76,10 +76,15 @@
 .c3-share-dock .c3-share-feedback[data-share-row] .c3-share-wait { margin: 0; }
 .c3-watch-forward-settings { padding: 12px 16px 16px; }
 .c3-external-input, .c3-external-input-field { display: grid; gap: 10px; min-width: 0; }
-/* Connecting OBS is three steps in OBS, numbered in order; the values OBS asks for stand in the step that uses them,
-   and the steps keep a reading measure when the picker is wide. */
-.c3-obs-steps { display: grid; gap: 16px; max-inline-size: 36rem; margin: 0; padding: 0; list-style: none; counter-reset: obs-step; }
-.c3-obs-steps > li { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px 12px; counter-increment: obs-step; }
+/* Connecting OBS is three steps in OBS, numbered in order and joined by a line from each number to the next, as a
+   vertical stepper joins them; the values OBS asks for stand in the step that uses them, and the steps keep a reading
+   measure when the picker is wide. */
+.c3-obs-steps { display: grid; gap: 20px; max-inline-size: 36rem; margin: 0; padding: 0; list-style: none; counter-reset: obs-step; }
+.c3-obs-steps > li { position: relative; display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 12px; counter-increment: obs-step; }
+.c3-obs-steps > li:not(:last-child)::after {
+  content: ""; position: absolute; inset-block: 30px -14px; inset-inline-start: 11px; inline-size: 2px; border-radius: 1px;
+  background: var(--line);
+}
 .c3-obs-steps > li::before {
   content: counter(obs-step); display: grid; place-items: center; inline-size: 24px; block-size: 24px; border-radius: 50%;
   background: color-mix(in srgb, var(--ink) 8%, transparent); color: var(--ink);
@@ -91,15 +96,27 @@
 .c3-obs-status { display: flex; align-items: center; gap: 8px; color: var(--ink); font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-obs-status::before { content: ""; flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--busy); }
 .c3-obs-status[data-tone="live"]::before { background: var(--live); }
-.c3-obs-status[data-tone="failed"]::before { background: var(--danger); }
-/* In the source picker's foot the state reads as the foot's status line, with its mark. */
-.lr-source-picker-foot .c3-obs-status { display: inline-flex; color: inherit; font-size: inherit; line-height: inherit; }
+/* In the picker, where OBS stands sits in a quiet well under the step that starts the stream. */
+.c3-obs-well {
+  display: grid; justify-items: start; gap: 6px; padding: 12px 16px;
+  border-radius: var(--c3-inset-radius); background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+.c3-obs-well > .lr-loading { align-self: start; }
+.c3-obs-well > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-external-input p { margin: 0; font-size: 12px; line-height: 1.7; }
 .c3-external-input p:not(.c3-settings-error) { color: var(--muted); }
 .c3-external-input-field label { font-size: 12px; font-weight: 650; }
-.c3-external-input-field > div { display: flex; gap: 8px; min-width: 0; }
-.c3-external-input-field input { min-width: 0; flex: 1; }
-.c3-external-input-field .lr-btn { flex: none; }
+.c3-external-input-field { gap: 8px; }
+/* A value for another program reads as code and keeps its copy and show actions inside its field's end. */
+.c3-connection-value { inline-size: 100%; padding-inline-end: 4px; }
+.c3-connection-value > :not(input) { flex: none; }
+.c3-connection-value > svg { color: var(--muted); }
+.c3-connection-value input { font-family: var(--mono); font-size: var(--type-label-size); }
+.c3-connection-value input::placeholder { color: var(--muted); font-family: var(--font); opacity: 1; }
+/* Inside a step its value's name is a caption under the step, which stays the line that leads. */
+.c3-obs-steps .c3-external-input-field > label {
+  color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular);
+}
 .c3-external-input > .lr-btn { justify-self: start; }
 .c3-watch-source-dialog .c3-settings-content > .c3-external-input { display: flex; flex-direction: column; padding-block-start: 6px; }
 .c3-watch-source-dialog .c3-settings-content > .c3-external-input > * { flex-shrink: 0; }

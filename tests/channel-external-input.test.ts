@@ -214,6 +214,10 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
       input: app.externalInput(publicationId)!, busy: false, onCancel() {},
     }));
     expect(status()).toContain('role="status" data-tone="busy"');
+    // As OBS masks its Bearer Token, the token stays masked until shown, while the Server reads in full.
+    expect(status()).toMatch(new RegExp(`<input[^>]*type="password"[^>]*value="${permit.token}"`));
+    expect(status()).toMatch(new RegExp(`<input[^>]*type="text"[^>]*value="${permit.endpoint}"`));
+    expect(status()).toMatch(/aria-pressed="false"/);
     socket.receive({ type: "external_input_state", publicationId, state: "waiting" });
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(status()).toContain('role="status" data-tone="busy"');

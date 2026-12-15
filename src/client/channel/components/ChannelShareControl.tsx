@@ -525,10 +525,14 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         onWatch={openWatchSource}
         onCamera={deviceId => start(() => startScreen(roomId, actionTarget, "camera", deviceId), undefined, t("host.device.camera"))}
         external={channel.externalScreenInputAvailable ? {
-          steps: <>{externalConnect.error ? <ChannelSettingsError error={externalConnect.error} fallback="channel.error.externalInputFailed" />
-            : externalInput && externalInputFailed && <ObsState input={externalInput} />}<ObsSteps key={externalInput?.publicationId} input={externalInput} onLive={closePicker} /></>,
-          status: externalInput ? <span className="c3-obs-status" data-tone={externalInputFailed ? "failed" : externalLive ? "live" : "busy"}>
-            {t(externalInputFailed ? "screen.obsFailed" : obsStateLabel(externalInput))}</span> : t("host.sourcePicker.externalHint"),
+          // Once connected, where OBS stands follows the step that starts it, waiting as every Piik wait does, with what
+          // happens when the picture arrives; a failure there says why. The foot keeps what this source is.
+          steps: <>{externalConnect.error && <ChannelSettingsError error={externalConnect.error} fallback="channel.error.externalInputFailed" />}
+            <ObsSteps key={externalInput?.publicationId} input={externalInput} onLive={closePicker} status={externalInput && <div className="c3-obs-well">
+              {externalInputFailed || externalLive ? <ObsState input={externalInput} />
+                : <><LoadingStatus compact label={obsStateLabel(externalInput)} /><small>{t("screen.obsAutoClose")}</small></>}
+            </div>} /></>,
+          status: t("host.sourcePicker.externalHint"),
           action: externalInput ? !externalLive && <ChannelAction icon="stop" danger quiet label={t("screen.obsCancel")} busy={externalBusy} onClick={cancelExternal} />
             : <Btn icon="cast" size="compact" tone="primary" title="host.sourcePicker.externalAction" cap="host.sourcePicker.externalAction"
               busy={sourcePending} disabled={disabled || busy || qualityPending || microphonePending} onClick={connectExternal} />,
