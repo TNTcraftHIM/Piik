@@ -438,8 +438,9 @@
 [data-layout="living"] .c3-workspace { display: flex; flex-direction: column; min-height: 0; }
 [data-layout="living"] .c3-workspace[hidden] { display: none; }
 [data-layout="living"] .c3-workspace.has-screens > .c3-monitor { flex: 1; }
-/* Discard the old horizontal footprint while the fitted tiles take their new width. */
-[data-layout="living"] .c3-monitor-grid[data-fitted]:not(.is-focused) { flex: 1 0 auto; overflow-x: clip; }
+/* A fitted grid keeps its tiles' height, a lone focused tile's too: a stage too short for them scrolls instead of a tile
+   covering the shares offered below. Discard the old horizontal footprint while the tiles take their new width. */
+[data-layout="living"] .c3-monitor-grid[data-fitted] { flex: 1 0 auto; overflow-x: clip; }
 [data-layout="living"] .c3-workspace:not(.has-screens) > .c3-monitor { flex: none; }
 [data-layout="living"] .c3-workspace .c3-conversation { flex: 1; }
 .c3-shell[data-layout="living"] > .c3-room-presence { grid-area: couch; position: relative; padding: 10px var(--room-inset) 14px; }
