@@ -757,7 +757,9 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       const tile = html.match(/<article\b[^>]*data-publication-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
       const status = tile?.match(/<span\b[^>]*\brole="status">([\s\S]*?)<\/span>/)?.[1];
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
-      expect(status!.includes(t(lang, "screen.stage.slow"))).toBe(sample === "slow");
+      // A wait that may still turn slow keeps the slow line's place hidden; the line shows once it is slow.
+      expect(status!.includes(`<small>${t(lang, "screen.stage.slow")}`)).toBe(sample === "slow");
+      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed");
       expect(status).not.toContain("-session");
       // One drawing, of this state, before the glyph it stands in for.
       expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);

@@ -524,7 +524,10 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
       break;
     case "ready": return null;
   }
-  return <span key={stage.step} className="c3-screen-stage-caption">{label}{stage.udpPreparation && <><br /><small>{t(udpPreparationCopy[stage.udpPreparation])}</small></>}{slow && !stage.udpPreparation && <><br /><small>{t("screen.stage.slow")}</small></>}</span>;
+  // Until a wait turns slow its slow line keeps its place, hidden, so the line arrives without moving the words or the actions beside them.
+  const second = stage.udpPreparation ? <small>{t(udpPreparationCopy[stage.udpPreparation])}</small>
+    : <small key={slow ? "slow" : "later"} data-later={!slow || undefined} aria-hidden={!slow || undefined}>{t("screen.stage.slow")}</small>;
+  return <span key={stage.step} className="c3-screen-stage-caption">{label}<br />{second}</span>;
 }
 
 export function ChannelVideo({ stream, owned, localSource, sourcePaused = false, waitingGame = false, waitActions, stage, label, presentation = "full", inputs, onPresentation, input, interaction = null, onPlaybackSettings, onOpenConnections, onRetryPicture, retryAvailable = true, failure, clearFailure, theaterMode, onToggleTheater }: {

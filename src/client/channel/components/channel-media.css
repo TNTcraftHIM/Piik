@@ -200,6 +200,7 @@
 .c3-screen-stage-caption:not(:lang(ja)) { word-break: keep-all; }
 .c3-screen-stage-caption:lang(ja) { word-break: auto-phrase; }
 .c3-screen-stage-caption > small { vertical-align: top; }
+.c3-screen-stage-caption > small[data-later] { visibility: hidden; }
 .c3-monitor-wait .c3-screen-stage-caption { display: block; text-align: center; }
 /* A wait whose figure is the game's shows that figure over its words, and the words stand on the stage without their chip. */
 .c3-mini-message:has(> .c3-waiting-game) { align-content: safe center; gap: 12px; }
@@ -230,8 +231,9 @@
   /* Leave room for the status and playback controls in a 16:9 picture. */
   .c3-mini-player[data-screen-wait] .c3-waiting-game .c3-picture-comic > svg { max-width: 36cqi; }
   /* The words' column is sized by the words, so a share of it as their limit would wrap them.
-     Beside the actions, the words centre in the room kept for their second line, level with the actions. */
-  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; align-items: center; }
+     Beside the actions, the words' first line stands level with them and the lines under it follow, as a list puts a trailing action beside the first of several lines, so a line that arrives later moves nothing. */
+  .c3-mini-player[data-screen-wait] > .c3-mini-message { align-items: start; }
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; padding-block-start: calc((var(--control-compact-size) - 1lh) / 2); }
 }
 /* Stacked under the words, the retry keeps the centre line and the help takes the place beside it. */
 @container media-stage (width >= 544px) {

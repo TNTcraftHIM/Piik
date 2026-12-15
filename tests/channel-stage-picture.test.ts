@@ -10,6 +10,11 @@ import { useStagePicture } from "../src/client/channel/components/use-stage-pict
 
 afterEach(() => vi.unstubAllGlobals());
 
+/** What a person reads: a line whose place is only kept for later is hidden from sight and from assistive technology. */
+const shown = (node: Node): string => node.nodeType === 3 ? node.nodeValue ?? ""
+  : (node as Element).getAttribute?.("aria-hidden") === "true" ? ""
+  : Array.from({ length: node.childNodes.length }, (_, i) => shown(node.childNodes.item(i)!)).join("");
+
 test("the slow line follows the current step across a player mount and clears on progress", async () => {
   setCopy({ lang: "en" });
   const page = new DOMImplementation().createDocument("http://www.w3.org/1999/xhtml", "div");
@@ -28,19 +33,21 @@ test("the slow line follows the current step across a player mount and clears on
     await render(connecting, "tile");
     await advance(9_999);
     await render(connecting, "player");
-    expect(container.textContent).toBe(t("en", "screen.connectingPicture"));
-    await advance(1);
+    expect(shown(container)).toBe(t("en", "screen.connectingPicture"));
+    // The slow line's place is already kept, so its arrival moves nothing.
     expect(container.textContent).toBe(t("en", "screen.connectingPicture") + t("en", "screen.stage.slow"));
-    await render({ step: "routing", since: connecting.since, waitingForCapacity: true }, "player");
-    expect(container.textContent).toBe(t("en", "screen.waitingForCapacity"));
-    await advance(LONG_WAIT_MS);
-    expect(container.textContent).toBe(t("en", "screen.waitingForCapacity"));
-    await render({ step: "connected", since: performance.now() }, "player");
-    expect(container.textContent).toBe(t("en", "screen.stage.connected"));
-    await advance(LONG_WAIT_MS - 1);
-    expect(container.textContent).toBe(t("en", "screen.stage.connected"));
     await advance(1);
-    expect(container.textContent).toBe(t("en", "screen.stage.connected") + t("en", "screen.stage.slow"));
+    expect(shown(container)).toBe(t("en", "screen.connectingPicture") + t("en", "screen.stage.slow"));
+    await render({ step: "routing", since: connecting.since, waitingForCapacity: true }, "player");
+    expect(shown(container)).toBe(t("en", "screen.waitingForCapacity"));
+    await advance(LONG_WAIT_MS);
+    expect(shown(container)).toBe(t("en", "screen.waitingForCapacity"));
+    await render({ step: "connected", since: performance.now() }, "player");
+    expect(shown(container)).toBe(t("en", "screen.stage.connected"));
+    await advance(LONG_WAIT_MS - 1);
+    expect(shown(container)).toBe(t("en", "screen.stage.connected"));
+    await advance(1);
+    expect(shown(container)).toBe(t("en", "screen.stage.connected") + t("en", "screen.stage.slow"));
   } finally { await act(() => root.unmount()); vi.useRealTimers(); }
 });
 
