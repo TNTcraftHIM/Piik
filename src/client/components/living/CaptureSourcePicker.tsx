@@ -540,7 +540,7 @@ function CaptureSourceOption({
         );
 
   return <CaptureSourceCard title={title} description={description} action={action}
-    icon={target.kind === "picker" ? "share" : target.kind}
+    icon={target.kind === "picker" ? "share" : target.kind} appIcon={target.kind === "window" ? target.appIcon ?? null : undefined}
     preview={target.kind === "picker" ? undefined : preview} nativeKey={nativeCaptureTargetKey(target)} buttonRef={buttonRef}
     disabled={disabled} selected={selected} onPreview={requestPreview} onSelect={onSelect} onCommit={onCommit} />;
 }

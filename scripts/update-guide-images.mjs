@@ -93,7 +93,7 @@ try {
       }
       if (scenes.has('source')) {
         await run('find', 'role', 'button', 'click', '--name', lang === 'en' ? 'Start sharing' : '开始分享', '--exact');
-        await run('wait', '.c3-share-picker .lr-source-picker-list img');
+        await run('wait', '.c3-share-picker .lr-source-option-preview img');
         await capture('.c3-share-picker:popover-open', `channel-source.${suffix}`);
         await run('press', 'Escape');
       }
