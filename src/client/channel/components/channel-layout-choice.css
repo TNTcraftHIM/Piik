@@ -55,10 +55,10 @@
 ::view-transition-group(c3-room-pane) { overflow: clip; border-bottom-left-radius: var(--c3-surface-radius); }
 ::view-transition-group(c3-room-pane-head) { overflow: clip; border-top-left-radius: var(--c3-surface-radius); }
 ::view-transition-old(c3-room-pane), ::view-transition-old(c3-room-pane-head) {
-  animation: c3-room-pane-leave var(--motion-surface) cubic-bezier(.2, 0, 0, 1) both;
+  animation: c3-room-pane-leave var(--workspace-pane-motion) both;
 }
 ::view-transition-new(c3-room-pane), ::view-transition-new(c3-room-pane-head) {
-  animation: c3-room-pane-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1) both;
+  animation: c3-room-pane-enter var(--workspace-pane-motion) both;
 }
 @keyframes c3-room-pane-leave { to { translate: -100% 0; } }
 @keyframes c3-room-pane-enter { from { translate: -100% 0; } }

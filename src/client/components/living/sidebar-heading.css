@@ -6,10 +6,10 @@
   --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);
   --workspace-heading-gap: 6px;
   --workspace-heading-label-start: calc(var(--workspace-rail-inset) + var(--control-dense-size) + var(--workspace-heading-gap));
+  --workspace-pane-motion: var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
 }
 @property --workspace-sidebar-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .lr-workspace-shell {
-  --workspace-pane-motion: var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   transition: --workspace-sidebar-edge var(--workspace-pane-motion);
   display: grid;
   border: 1px solid var(--line);
