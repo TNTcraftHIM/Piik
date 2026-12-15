@@ -7,7 +7,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
 import { completeSiteAddress } from "../../lib/site-address";
-import type { TemporaryAddress } from "../../native/temporary-address";
+import type { TemporaryAddress, TemporaryAddressAction } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
@@ -31,6 +31,7 @@ export function LocalConnectionDetails({ origin }: { origin: string }) {
 type AddressFailure = Omit<Extract<TemporaryAddress, { state: "unavailable" }>, "state">;
 
 const ADDRESS_REASONS: Record<string, CopyKey> = {
+  "alternative-failed": "client.launch.address.alternativeFailed",
   "tunnel-exited": "client.launch.address.reason.exited",
   "tunnel-unavailable": "client.launch.address.reason.unavailable",
 };
@@ -65,14 +66,15 @@ function useRetryCountdown(retryAt?: number, manualAt?: number) {
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
+export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel, onAlternative }: {
   address: TemporaryAddress;
+  onAlternative?(): Promise<void>;
   onReplace?(): Promise<void>;
   onRetry?(): Promise<void>;
   onCancel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const [busy, setBusy] = useState<"replace" | "retry" | "cancel">();
+  const [busy, setBusy] = useState<TemporaryAddressAction>();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -85,7 +87,7 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
   const waiting = address.state === "acquiring" && address.lastFailure ? address : undefined;
   const retry = useRetryCountdown(waiting?.retryAt, onRetry ? waiting?.manualRetryAt : undefined);
   const slowAcquiring = useLongWait(address.state === "acquiring" ? acquiringSince : undefined);
-  const run = (action: "replace" | "retry" | "cancel", task: () => Promise<void>) => {
+  const run = (action: TemporaryAddressAction, task: () => Promise<void>) => {
     setBusy(action);
     setUnconfirmed(false);
     void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
@@ -99,10 +101,14 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     if (stageKey) return t(stageKey);
     return t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
   };
+  const alternative = address.state !== "published" && address.alternativeAvailable === true && onAlternative &&
+    <Btn icon="globe" size="dense" title="client.launch.address.alternative" cap="client.launch.address.alternative"
+      busy={busy === "alternative"} disabled={!!busy} onClick={() => run("alternative", onAlternative)} />;
   if (address.state === "acquiring") {
     return <div className="lr-launcher-address" data-state="acquiring">
       <div className="lr-launcher-address-request">
-        <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
+        <LoadingStatus label={address.alternativePending ? "client.launch.address.alternativePending"
+          : address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
           vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
         {onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
@@ -110,7 +116,8 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
-      {(address.lastFailure || slowAcquiring) && <div className="lr-launcher-address-help">
+      {(address.lastFailure || slowAcquiring || alternative) && <div className="lr-launcher-address-help">
+        {alternative}
         <GuideLink topic="publicAddress" />
         {onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
           disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />}
@@ -123,9 +130,10 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
       <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
       {!stopped && <p>{explain(address)}</p>}
-      {onReplace && <div className="lr-launcher-address-actions">
-        <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
-          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
+      {(onReplace || alternative) && <div className="lr-launcher-address-actions">
+        {onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
+          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />}
+        {alternative}
       </div>}
       {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}

@@ -1,8 +1,13 @@
 use super::{AudioDevice, Target, VideoCodec};
 use anyhow::Result;
 
+#[cfg(windows)]
+mod icons;
+
 #[cfg_attr(windows, derive(serde::Serialize, serde::Deserialize))]
 pub struct Catalog {
+    #[cfg(windows)]
+    pub window_icons: std::collections::BTreeMap<String, String>,
     pub sources: Vec<Target>,
     pub codecs: Vec<VideoCodec>,
     pub software: Vec<VideoCodec>,
@@ -23,7 +28,7 @@ pub async fn catalog() -> Result<Catalog> {
 pub(super) fn enumerate(mut progress: impl FnMut(&'static str)) -> Result<Catalog> {
     progress("codecs");
     let codecs = super::video_codecs()?;
-    let sources = if codecs.is_empty() {
+    let sources: Vec<Target> = if codecs.is_empty() {
         Vec::new()
     } else {
         #[cfg(windows)]
@@ -39,6 +44,8 @@ pub(super) fn enumerate(mut progress: impl FnMut(&'static str)) -> Result<Catalo
     let cursor = super::capture_cursor_control();
     progress("audio_devices");
     Ok(Catalog {
+        #[cfg(windows)]
+        window_icons: icons::collect(&sources),
         sources,
         codecs,
         software,

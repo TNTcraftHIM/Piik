@@ -351,6 +351,7 @@ export interface ChannelActions {
   reconnect(): void;
   retryTemporaryAddress?(): Promise<void>;
   replaceTemporaryAddress?(): Promise<void>;
+  alternativeTemporaryAddress?(): Promise<void>;
   cancelTemporaryAddress?(): Promise<void>;
 }
 

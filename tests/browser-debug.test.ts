@@ -895,6 +895,7 @@ describe("Browser diagnostics", () => {
       sourceAddress: "198.51.100.1",
       destinationHost: "dest.example",
       bindPort: 4444,
+      invitationURL: "https://temporary-example.app.lhr.life/hidden-room#hidden-invitation",
       message: [
         "access_token=secret-access-val refresh_token=secret-refresh-val room_grant=secret-grant-val",
         "Proxy-Authorization: Basic secret-proxy-creds",
@@ -912,6 +913,8 @@ describe("Browser diagnostics", () => {
         "secret-refresh-val",
         "secret-grant-val",
         "secret-proxy-creds",
+        "hidden-room",
+        "hidden-invitation",
         "external_private",
         "my secret truncated value",
       ]) {
@@ -932,6 +935,7 @@ describe("Browser diagnostics", () => {
     for (const network of ["198.51.100.1", "dest.example", "4444", "relay.example", "3478", "192.0.2.8", "4567", "2001:db8::1", "fe80::2", "eth0", "fe80::1"]) {
       expect(ordinary).not.toContain(network);
     }
+    expect(ordinary).not.toContain("temporary-example.app.lhr.life");
     const parsedOrdinary = JSON.parse(ordinary);
     expect(parsedOrdinary.events[0].details.message).toContain("inline turn:?transport=tcp and [endpoint]: refused [endpoint] [endpoint] [endpoint]");
     expect(parsedOrdinary.events[0].details.truncatedQuote).toBe("[redacted credential]");

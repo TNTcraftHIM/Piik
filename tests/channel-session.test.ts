@@ -4990,10 +4990,18 @@ test("a slow source catalog resolves for its readers and reports Native failures
     const requests = app.sent.filter(command => command.type === "targets");
     expect(requests).toHaveLength(1);
     await vi.advanceTimersByTimeAsync(12_000);
-    const catalog = { sources: [{ kind: "display", sourceId: "1", title: "Fixture display" }], codecs: ["h264"],
+    const catalog = { sources: [
+      { kind: "display", sourceId: "1", title: "Fixture display" },
+      { kind: "window", sourceId: "2", title: "Fixture window", pid: 42, creationTime: "123" },
+    ], codecs: ["h264"],
       softwareEncodingCodecs: [], videoAdaptation: false, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false };
-    app.receive({ id: requests[0]!.id, result: catalog });
-    expect(await Promise.all([picker, audioApplications])).toEqual([catalog, catalog]);
+    const icon = "data:image/png;base64,iVBORw0KGgo=";
+    app.receive({ id: requests[0]!.id, result: { ...catalog, windowIcons: { 1: icon, 2: icon } } });
+    const [listed, audio] = await Promise.all([picker, audioApplications]);
+    expect([listed, audio]).toEqual([catalog, catalog]);
+    expect(listed.sources[0].appIcon).toBeUndefined();
+    expect(listed.sources[1].appIcon).toBe(icon);
+    expect(JSON.stringify(listed)).not.toContain(icon);
     expect(session.getSnapshot().appConnected).toBe(true);
     const denied = session.nativeSources();
     await vi.advanceTimersByTimeAsync(0);
@@ -6589,11 +6597,29 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(app.sent.slice(beforeCrash).filter(command => command.type === "preview")).toHaveLength(1);
     const refreshed = session.nativeSources();
     await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
-    app.receive({ id: app.sent.at(-1)!.id, result: sources });
+    app.receive({ id: app.sent.at(-1)!.id, result: { ...sources, previewConcurrency: 2 } });
     await refreshed;
+    const start = app.sent.length;
+    const visible = new AbortController(), skipped = new AbortController();
+    const first = session.nativePreview(target, visible.signal);
+    const second = session.nativePreview(excluded);
+    const offscreen = session.nativePreview(target, skipped.signal);
     const retryImage = session.nativePreview(target);
-    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("preview"));
-    app.receive({ id: app.sent.at(-1)!.id, result: image });
+    const previews = () => app.sent.slice(start).filter(command => command.type === "preview");
+    await vi.waitFor(() => expect(previews()).toHaveLength(2));
+    skipped.abort();
+    await expect(offscreen).resolves.toBeNull();
+    visible.abort();
+    expect(app.sent.at(-1)).toMatchObject({ type: "cancel_preview", requestId: previews()[0].id });
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await Promise.resolve();
+    expect(previews()).toHaveLength(2);
+    app.receive({ id: previews()[1].id, result: image });
+    await expect(second).resolves.toBe(image);
+    await vi.waitFor(() => expect(previews()).toHaveLength(3));
+    app.receive({ id: previews()[0].id, result: image });
+    await expect(first).resolves.toBeNull();
+    app.receive({ id: previews()[2].id, result: image });
     await expect(retryImage).resolves.toBe(image);
 
     const controllerSessionId = crypto.randomUUID(), intent = crypto.randomUUID().replaceAll("-", "");

@@ -9,11 +9,12 @@ const failureSchema = z.object({
 const knownAddressSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: failureSchema.optional(),
+    alternativeAvailable: z.boolean().optional(), alternativePending: z.boolean().optional(),
     retryAfterMs: z.number().int().nonnegative().optional(),
     manualRetryAfterMs: z.number().int().nonnegative().optional(),
   }),
   z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
-  failureSchema.extend({ state: z.literal("unavailable") }),
+  failureSchema.extend({ state: z.literal("unavailable"), alternativeAvailable: z.boolean().optional() }),
 ]);
 const knownStates = new Set<string>(knownAddressSchema.options.map(option => option.shape.state.value));
 
@@ -31,7 +32,7 @@ export const temporaryAddressSchema = knownAddressSchema.or(
 });
 
 export type TemporaryAddress = NonNullable<z.output<typeof temporaryAddressSchema>>;
-export type TemporaryAddressAction = "check" | "replace" | "retry" | "cancel";
+export type TemporaryAddressAction = "check" | "replace" | "retry" | "cancel" | "alternative";
 
 const addressCheck = z.object({ origin: z.string().url(), reachable: z.boolean() });
 const addressRequest = z.object({ asked: z.literal(true) });

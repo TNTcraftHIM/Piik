@@ -257,6 +257,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     activateApp: session.activateApp,
     retryTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("retry") : undefined,
     replaceTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("replace") : undefined,
+    alternativeTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("alternative") : undefined,
     cancelTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("cancel") : undefined,
     browse: session.browse, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy,
     markRead: session.markRead, loadMessage: session.loadMessage, findUnreadMessage: session.findUnreadMessage,

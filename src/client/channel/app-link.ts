@@ -103,7 +103,9 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
     if (invalid && !selectable.length) ctx.addIssue({ code: "custom", message: "invalid capture sources" });
     return selectable;
   }),
+  windowIcons: z.record(z.string(), z.unknown()).optional().catch(undefined),
   codecs: advertisedCodecs,
+  previewConcurrency: z.number().int().positive().optional(),
   softwareEncodingCodecs: advertisedCodecs,
   liveEncoding: z.boolean().optional(),
   videoAdaptation: z.boolean(),
@@ -497,7 +499,9 @@ export class ChannelApp {
   private captureCursorControl = false;
   private captureCodecs: NativeCaptureSources["codecs"] = [];
   private liveEncoding = false;
-  private previewTail: Promise<void> = Promise.resolve();
+  private previewLimit = 1;
+  private previewsInFlight = 0;
+  private readonly previewQueue = new Set<() => void>();
   private previewBatch = { stopped: false };
   private pendingSources?: { reading: AbortController; result: Promise<NativeCaptureSources>; readers: number };
   private readonly roomHosting: NativeRoomHosting;
@@ -898,7 +902,17 @@ export class ChannelApp {
     try {
       const result = await this.request({ type: "targets" }, undefined, signal);
       signal.throwIfAborted();
-      const sources = captureSourcesSchema.parse(result);
+      const { windowIcons, ...sources } = captureSourcesSchema.parse(result);
+      if (windowIcons) for (const target of sources.sources) {
+        if (target.kind !== "window") continue;
+        const icon = windowIcons[target.sourceId];
+        // Keep picker artwork out of serialized preview and capture requests.
+        if (typeof icon === "string" && icon.startsWith("data:image/png;base64,")) {
+          Object.defineProperty(target, "appIcon", { value: icon });
+        }
+      }
+      this.previewLimit = Math.min(2, sources.previewConcurrency ?? 1);
+      this.previewBatch.stopped = true;
       this.previewBatch = { stopped: false };
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
@@ -917,27 +931,46 @@ export class ChannelApp {
     }
   }
 
-  preview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> {
+  async preview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> {
     const batch = this.previewBatch;
-    const preview = this.previewTail.then(async () => {
-      if (!this.connected || signal?.aborted || target.kind === "picker" || batch.stopped) return null;
+    if (target.kind === "picker" || signal?.aborted || batch.stopped) return null;
+    if (this.previewsInFlight >= this.previewLimit) {
+      const acquired = await new Promise<boolean>(resolve => {
+        const cancel = () => {
+          this.previewQueue.delete(resume);
+          resolve(false);
+        };
+        const resume = () => {
+          this.previewQueue.delete(resume);
+          signal?.removeEventListener("abort", cancel);
+          resolve(true);
+        };
+        this.previewQueue.add(resume);
+        signal?.addEventListener("abort", cancel, { once: true });
+      });
+      if (!acquired) return null;
+    } else this.previewsInFlight++;
+    try {
+      if (!this.connected || signal?.aborted || batch.stopped) return null;
       const id = crypto.randomUUID();
       const pending = this.request({ type: "preview", target }, id);
       const cancel = () => { void this.request({ type: "cancel_preview", requestId: id }).catch(() => {}); };
       signal?.addEventListener("abort", cancel, { once: true });
       try {
         const result = previewSchema.parse(await pending);
-        return signal?.aborted ? null : result;
+        return signal?.aborted || batch.stopped ? null : result;
       } catch (error) {
         // A driver crash can repeat for every visible source. A new catalog
         // starts a fresh batch. A single closed window only loses its own image.
         if (error instanceof Error && error.message === "capture_picker_unavailable") batch.stopped = true;
         return null;
       } finally { signal?.removeEventListener("abort", cancel); }
-    });
-    // Wait for the App's stop/join acknowledgement even after local cancellation.
-    this.previewTail = preview.then(() => {});
-    return preview;
+    } finally {
+      // Hand the slot on only once the App has acknowledged stop/join.
+      const next = this.previewQueue.values().next().value;
+      if (next && this.previewsInFlight <= this.previewLimit) next();
+      else this.previewsInFlight--;
+    }
   }
 
   private cancelPreparationOnAbort(publicationId: string, requestId: string, signal?: AbortSignal): () => void {

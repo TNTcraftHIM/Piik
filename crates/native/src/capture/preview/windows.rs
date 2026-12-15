@@ -1,4 +1,4 @@
-use super::{dimensions, FRAME_TIMEOUT, MAX_PREVIEW_BYTES};
+use super::{encode_preview, FRAME_TIMEOUT, MAX_PREVIEW_BYTES};
 use crate::capture::{
     sdr::{DisplayColor, Sdr},
     Target,
@@ -145,41 +145,44 @@ pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'sta
 }
 
 fn encode(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
-    let stream = InMemoryRandomAccessStream::new()?;
-    let options = BitmapPropertySet::new()?;
-    options.Insert(
-        h!("ImageQuality"),
-        &BitmapTypedValue::Create(&PropertyValue::CreateSingle(0.7)?, PropertyType::Single)?,
-    )?;
-    let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(
-        BitmapEncoder::JpegEncoderId()?,
-        &stream,
-        &options,
-    )?
-    .join()?;
-    encoder.SetPixelData(
-        BitmapPixelFormat::Bgra8,
-        BitmapAlphaMode::Ignore,
-        width,
-        height,
-        96.0,
-        96.0,
-        bytes,
-    )?;
-    let (width, height) = dimensions(width, height);
-    let transform = encoder.BitmapTransform()?;
-    transform.SetScaledWidth(width)?;
-    transform.SetScaledHeight(height)?;
-    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
-    encoder.FlushAsync()?.join()?;
-    let size = stream.Size()?;
-    ensure!(
-        size <= MAX_PREVIEW_BYTES as u64,
-        "preview exceeds image limit"
-    );
-    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-    reader.LoadAsync(size as u32)?.join()?;
-    let mut result = vec![0; size as usize];
-    reader.ReadBytes(&mut result)?;
-    Ok(result)
+    encode_preview(width, height, |w, h, quality| {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let options = BitmapPropertySet::new()?;
+        options.Insert(
+            h!("ImageQuality"),
+            &BitmapTypedValue::Create(
+                &PropertyValue::CreateSingle(quality as f32)?,
+                PropertyType::Single,
+            )?,
+        )?;
+        let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(
+            BitmapEncoder::JpegEncoderId()?,
+            &stream,
+            &options,
+        )?
+        .join()?;
+        encoder.SetPixelData(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+            width,
+            height,
+            96.0,
+            96.0,
+            bytes,
+        )?;
+        let transform = encoder.BitmapTransform()?;
+        transform.SetScaledWidth(w)?;
+        transform.SetScaledHeight(h)?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+        encoder.FlushAsync()?.join()?;
+        let size = stream.Size()?;
+        if size > MAX_PREVIEW_BYTES as u64 {
+            return Ok(None);
+        }
+        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(size as u32)?.join()?;
+        let mut result = vec![0; size as usize];
+        reader.ReadBytes(&mut result)?;
+        Ok(Some(result))
+    })
 }

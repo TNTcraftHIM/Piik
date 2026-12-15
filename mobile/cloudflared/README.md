@@ -12,6 +12,18 @@ packages build it automatically.
 body. It passes a positive Retry-After delay in seconds to the App, which owns
 retry scheduling. The build runs the focused test on the host.
 
+The same executable handles `piik-localhost-run --url http://127.0.0.1:<port>`
+before the upstream CLI starts. It uses the pinned module's Go SSH client and
+the provider's [anonymous access](https://localhost.run/docs/faq) with a
+[pinned ED25519 host key](https://localhost.run/docs/security). The helper
+reads no user SSH configuration or keys. It forwards only to the specified
+IPv4 loopback port, with at most 64 simultaneous streams.
+
+The first valid registration writes one JSON line with `event` set to
+`ready` and `origin` set to the temporary HTTPS origin. An address change,
+loss of registration or SSH failure ends the process. The App owns recovery.
+Provider output and connection details stay out of error messages.
+
 Only Android adds `android_dns.go`. It sends stock Go Resolver DNS messages through Android API 29
 `android_res_nsend/nresult/cancel`. It keeps Android's default network, VPN and
 Private DNS handling. Go retains DNS parsing, retry and SRV ordering. The NDK

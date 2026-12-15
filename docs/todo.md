@@ -327,8 +327,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. For error 1033 after sharing starts, correlate
   the connector's last registration and exit with capture and room state.
-  Field-test the shared creation retry backoff and establish the cause of
-  frequent Quick Tunnel HTTP 429s on the reporting networks.
+  Field-test consecutive Quick Tunnel HTTP 429s and retry timing against
+  provider deadlines on the reporting networks. After an allocation failure,
+  check the [manual localhost.run fallback](./research/cross-platform-client-runtime.md#alternative-invitation-providers)
+  on real devices across independent networks. Verify that a fresh invitation
+  opens the same room and that chat and signaling recover after reconnection.
   Prepare matching final 2.x packages for the next maintenance release, including
   the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
   verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
@@ -756,9 +759,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **32-bit Windows/Linux Apps.** Deferred. There is no package or website
   option.
 - [ ] **Windows ARM64 App.** Deferred. Windows downloads are x64-only.
-- [ ] **Alternative public-invitation providers.** Deferred. Public
-  invitations use Cloudflare Quick Tunnel. The [provider assessment](./research/cross-platform-client-runtime.md#alternative-invitation-providers)
-  owns alternatives and tradeoffs.
 
 ## Parked Product Work
 

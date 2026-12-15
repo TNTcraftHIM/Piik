@@ -7,6 +7,7 @@ use std::{io::Write, time::Duration};
 use tokio::{io::AsyncReadExt, sync::oneshot};
 
 pub(super) const ARG: &str = "--piik-picker-worker";
+const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
 enum Request {
@@ -33,7 +34,15 @@ pub(super) fn run() -> Result<()> {
         }
     };
     let bytes = match request {
-        Request::Catalog => serde_json::to_vec(&super::catalog::enumerate(report)?)?,
+        Request::Catalog => {
+            let mut catalog = super::catalog::enumerate(report)?;
+            let mut bytes = serde_json::to_vec(&catalog)?;
+            if bytes.len() > MAX_CATALOG_BYTES && !catalog.window_icons.is_empty() {
+                catalog.window_icons.clear();
+                bytes = serde_json::to_vec(&catalog)?;
+            }
+            bytes
+        }
         Request::Preview(target) => super::preview::windows::capture(target, report)?,
     };
     out.write_all(&[u8::MAX])?;
@@ -48,7 +57,7 @@ async fn request(
     mut progress: impl FnMut(&'static str),
 ) -> Result<Option<Vec<u8>>> {
     let (operation, limit) = match &request {
-        Request::Catalog => ("catalog", 16 * 1024 * 1024),
+        Request::Catalog => ("catalog", MAX_CATALOG_BYTES),
         Request::Preview(_) => ("preview", MAX_PREVIEW_BYTES),
     };
     let (job, mut child, mut stdout) = worker::spawn(ARG).await.map_err(|error| {

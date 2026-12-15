@@ -97,6 +97,7 @@ impl Ready {
 /// What the launcher sends to a site that is running about its temporary public address.
 enum AddressRequest {
     Retry,
+    Alternative,
     /// The person asks for another one.
     Replace,
     Cancel,
@@ -112,6 +113,7 @@ type Asked = (AddressRequest, oneshot::Sender<()>);
 #[serde(rename_all = "snake_case")]
 pub(super) enum AddressAction {
     Retry,
+    Alternative,
     Check,
     Replace,
     Cancel,
@@ -147,6 +149,7 @@ impl AddressControl {
                 return Ok(Json(json!({"origin":origin, "reachable":reachable})));
             }
             AddressAction::Retry => AddressRequest::Retry,
+            AddressAction::Alternative => AddressRequest::Alternative,
             AddressAction::Replace => AddressRequest::Replace,
             AddressAction::Cancel => AddressRequest::Cancel,
             AddressAction::Unknown => return Err(super::invalid_request("unsupported")),
@@ -293,11 +296,13 @@ fn address_value(address: &tunnel::Address) -> Value {
     match address {
         tunnel::Address::Published { origin, reachable } =>
             json!({"state":"published", "origin":origin, "reachable":reachable}),
+        tunnel::Address::AlternativePending => json!({"state":"acquiring","attempt":1,"alternativePending":true}),
         tunnel::Address::Acquiring { attempt } => json!({"state":"acquiring", "attempt":attempt}),
         tunnel::Address::Waiting { attempt, failure, retry_at, manual_at } => json!({
             "state":"acquiring",
             "attempt":attempt,
             "lastFailure":address_failure(*failure),
+            "alternativeAvailable":true,
             "retryAfterMs":retry_at.saturating_duration_since(tokio::time::Instant::now()).as_millis(),
             "manualRetryAfterMs":manual_at.map_or(0, |at| at.saturating_duration_since(tokio::time::Instant::now())
                 .as_nanos().div_ceil(1_000_000)),
@@ -305,6 +310,9 @@ fn address_value(address: &tunnel::Address) -> Value {
         tunnel::Address::Unavailable(ended) => {
             let mut state = address_failure(*ended);
             state["state"] = json!("unavailable");
+            if !matches!(ended.reason, "tunnel-stopped" | "tunnel-unavailable") {
+                state["alternativeAvailable"] = json!(true);
+            }
             state
         }
     }
@@ -333,6 +341,7 @@ pub(super) fn routes() -> axum::Router<Arc<App>> {
         .route("/api/app-launcher/owner-entry", post(owner_entry))
         .route("/api/app-launcher/address/replace", post(replace_address))
         .route("/api/app-launcher/address/retry", post(retry_address))
+        .route("/api/app-launcher/address/alternative", post(alternative_address))
         .route("/api/app-launcher/address/cancel", post(cancel_address))
         .route("/api/app-launcher/address/check", post(check_address))
 }
@@ -354,6 +363,10 @@ async fn ask(
     let (taken, done) = oneshot::channel();
     requests.send((request, taken)).await.map_err(|_| no_temporary_address())?;
     done.await.map_err(|_| no_temporary_address())
+}
+
+async fn alternative_address(State(app): State<Arc<App>>) -> ApiResult {
+    launcher_address(&app, AddressAction::Alternative).await
 }
 
 async fn retry_address(State(app): State<Arc<App>>) -> ApiResult {
@@ -429,7 +442,7 @@ async fn publish(
     let previous = domain.invitation_origin();
     let invitation = match &address {
         tunnel::Address::Published { origin, .. } => Invitation::Available(origin.clone()),
-        tunnel::Address::Acquiring { attempt: 1 } => Invitation::Preparing,
+        tunnel::Address::AlternativePending | tunnel::Address::Acquiring { attempt: 1 } => Invitation::Preparing,
         tunnel::Address::Acquiring { .. } | tunnel::Address::Waiting { .. } => Invitation::Retrying,
         tunnel::Address::Unavailable(_) => Invitation::Unavailable,
     };
@@ -907,6 +920,7 @@ async fn run(
                         let before = link.cooldown();
                         let address = match request {
                             AddressRequest::Retry => link.retry_now(),
+                            AddressRequest::Alternative => link.use_alternative().await,
                             AddressRequest::Replace => {
                                 log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
                                 link.replace().await
@@ -1004,6 +1018,7 @@ mod tests {
         let link = tunnel::Link::acquiring("missing".into(), String::new(), Some(saved));
         let waiting = link.address();
         let state = address_value(&waiting);
+        assert_eq!(state["alternativeAvailable"], true);
         assert_eq!(state["retryAfterMs"], 96_000);
         assert_eq!(state["manualRetryAfterMs"], 21_001);
         tokio::time::advance(std::time::Duration::from_secs(22)).await;
@@ -1214,6 +1229,7 @@ mod tests {
         control.changed().await.unwrap();
         assert_eq!(control.snapshot().unwrap()["state"], "acquiring");
         assert_eq!(control.clone().request(AddressAction::Replace).await.unwrap().0, json!({"asked":true}));
+        assert_eq!(send("alternative", false).await.0, StatusCode::FORBIDDEN);
         assert_eq!(send("retry", false).await.0, StatusCode::FORBIDDEN);
         assert_eq!(ask("retry").await.0, StatusCode::OK);
         assert_eq!(send("cancel", false).await.0, StatusCode::FORBIDDEN);
@@ -1247,7 +1263,7 @@ mod tests {
         // status, and acquires nothing by itself.
         stand_in::next(programs.path(), "second-address");
         stand_in::end(programs.path());
-        becomes(json!({"state":"unavailable", "reason":"tunnel-exited", "status":3, "provider":{"stage":"edge-registered"}})).await;
+        becomes(json!({"state":"unavailable", "reason":"tunnel-exited", "alternativeAvailable":true, "status":3, "provider":{"stage":"edge-registered"}})).await;
         assert!(running().await);
         assert_eq!(domain.invitation_origin(), None);
         assert!(domain.allows_origin(domain.origin()) && !domain.allows_origin(&first));

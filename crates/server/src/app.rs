@@ -1468,7 +1468,7 @@ async fn save_bookmark(
     };
     let previous = saved(&registry)?;
     if previous.as_ref().is_none_or(|entry| entry.origin != origin) {
-        if tunnel::quick_tunnel_origin(&origin).is_some() {
+        if tunnel::quick_tunnel_origin(&origin).is_some() || tunnel::alternative_origin(&origin) {
             return Err(invalid_request("temporary_bookmark"));
         }
         drop(registry);
@@ -2322,8 +2322,9 @@ async fn connection(
             let mut metrics = None;
             let mut targets = None;
             let mut microphones = None;
-            let mut preview = None;
+            let mut previews = [None, None];
             loop {
+                let [first_preview, second_preview] = &mut previews;
                 let message = tokio::select! {
                     change = async {
                         match address.as_mut() {
@@ -2393,7 +2394,12 @@ async fn connection(
                         send_control(&mut writer, response).await?;
                         continue;
                     }
-                    response = next_reply(&mut preview) => {
+                    response = async {
+                        tokio::select! {
+                            response = next_reply(first_preview) => response,
+                            response = next_reply(second_preview) => response,
+                        }
+                    } => {
                         send_control(&mut writer, response).await?;
                         continue;
                     }
@@ -2657,11 +2663,9 @@ async fn connection(
                         continue;
                     }
                     Operation::Preview { target } => {
-                        if preview.is_some() {
-                            Err(anyhow!("preview_busy"))
-                        } else {
+                        if let Some(slot) = previews.iter_mut().find(|slot| slot.is_none()) {
                             let (cancel, cancelled) = oneshot::channel();
-                            preview = Some(PendingReply {
+                            *slot = Some(PendingReply {
                                 id: request.id,
                                 cancel: Some(cancel),
                                 work: async move {
@@ -2672,14 +2676,14 @@ async fn connection(
                                 .boxed(),
                             });
                             continue;
+                        } else {
+                            Err(anyhow!("preview_busy"))
                         }
                     }
                     Operation::CancelPreview { request_id } => {
-                        if let Some(call) = &mut preview {
-                            if call.id == request_id {
-                                if let Some(cancel) = call.cancel.take() {
-                                    let _ = cancel.send(());
-                                }
+                        if let Some(call) = previews.iter_mut().flatten().find(|call| call.id == request_id) {
+                            if let Some(cancel) = call.cancel.take() {
+                                let _ = cancel.send(());
                             }
                         }
                         Ok(Value::Null)
@@ -3021,6 +3025,7 @@ async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
         let audio = catalog.audio;
         let codecs = names(catalog.codecs);
         let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
+            "previewConcurrency": 2,
             "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
             "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
             "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
@@ -3029,6 +3034,9 @@ async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
         }
         #[cfg(target_os = "windows")]
         {
+            if !catalog.window_icons.is_empty() {
+                result["windowIcons"] = json!(catalog.window_icons);
+            }
             if catalog.cursor { result["captureCursorControl"] = json!(true); }
             result["renderEndpoints"] = json!(catalog.endpoints);
             if let Some(windows) = windows {
@@ -4477,6 +4485,7 @@ mod lifecycle_tests {
         );
         for origin in [
             "https://temporary-site.trycloudflare.com",
+            "https://temporary-site.app.lhr.life",
             "https://friend.example/#invite=secret",
             "https://user:secret@friend.example",
             "file:///private",

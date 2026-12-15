@@ -345,7 +345,9 @@ If you sent the link:
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 
-If the request fails, select **Retry** or wait for the App to try again. After **HTTP 429**, the countdown shows when **Retry** becomes available, then when the App will try automatically. Select **Stop** to cancel automatic retries. Restarting the App preserves the remaining wait.
+If the request fails, select **Retry** or wait for the App to try again. After **HTTP 429**, repeated failures increase the wait. The countdown shows when **Retry** becomes available, then when the App will try automatically. Select **Stop** to cancel automatic retries. Restarting the App preserves the remaining wait.
+
+If the request failed and you have no public address, look for **Use localhost.run**. Apps that support this option switch only when you select it. You stay in the same room. Copy the new invitation and send it to friends because old links still point to the previous address. The free service shares bandwidth and may change the address.
 
 To skip the wait, select **Open a channel or invitation** and enter an existing channel’s permanent address. If everyone can reach each other on the same network, select **Local network** instead.
 

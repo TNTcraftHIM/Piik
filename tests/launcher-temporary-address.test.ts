@@ -13,8 +13,21 @@ vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children
 const origin = "https://weekend-couch-sample.trycloudflare.com";
 // The markup with its apostrophes as a person reads them.
 const show = (address: TemporaryAddress) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
-  address, onReplace: async () => {}, onCancel: async () => {},
+  address, onReplace: async () => {}, onCancel: async () => {}, onAlternative: async () => {},
 })).replaceAll("&#x27;", "'");
+
+test("localhost.run is offered only when advertised and reports its own progress and failure", () => {
+  setCopy({ lang: "en" });
+  const label = t("en", "client.launch.address.alternative");
+  for (const state of [{ state: "acquiring", attempt: 1 }, { state: "unavailable", reason: "tunnel-exited" }]) {
+    expect(show(temporaryAddressSchema.parse(state)!)).not.toContain(label);
+    expect(show(temporaryAddressSchema.parse({ ...state, alternativeAvailable: true })!)).toContain(label);
+  }
+  const pending = show(temporaryAddressSchema.parse({ state: "acquiring", attempt: 1, alternativePending: true })!);
+  expect(pending).toContain(t("en", "client.launch.address.alternativePending"));
+  expect(pending).not.toContain(label);
+  expect(show({ state: "unavailable", reason: "alternative-failed" })).toContain(t("en", "client.launch.address.alternativeFailed"));
+});
 
 test("a temporary address is shown as on its way, there with what asking it found, or gone with the reason", () => {
   setCopy({ lang: "en" });

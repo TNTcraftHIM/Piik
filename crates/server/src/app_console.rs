@@ -124,6 +124,9 @@ impl Console {
                 eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));
                 eprintln!("  {origin}");
             }
+            Address::AlternativePending => eprintln!(
+                "\n {}", self.paint(34, &self.text("Requesting an address from localhost.run", "正在通过 localhost.run 申请地址"))
+            ),
             Address::Acquiring { attempt } => eprintln!(
                 "\n {}",
                 self.paint(34, &self.text(

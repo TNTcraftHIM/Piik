@@ -496,34 +496,30 @@ function CaptureSourceOption({
   const previewRequestRef = useRef<AbortController | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const requestPreview = useCallback(() => {
-    if (target.kind === "picker" || previewRequestRef.current) return;
+    if (target.kind === "picker" || preview || previewRequestRef.current) return;
     const request = new AbortController();
     previewRequestRef.current = request;
-    void onPreview(target, request.signal).then((value) => {
-      if (!request.signal.aborted && value) setPreview(value);
+    void onPreview(target, request.signal).catch(() => null).then((value) => {
+      if (previewRequestRef.current !== request) return;
+      if (value) setPreview(value);
+      else previewRequestRef.current = null;
     });
-  }, [onPreview, target]);
-
-  useEffect(
-    () => () => {
-      previewRequestRef.current?.abort();
-      previewRequestRef.current = null;
-    },
-    [],
-  );
+  }, [onPreview, target, preview]);
 
   useEffect(() => {
     const button = buttonRef.current;
-    if (!button) return;
+    if (!button || preview || target.kind === "picker") return;
+    const cancel = () => {
+      previewRequestRef.current?.abort();
+      previewRequestRef.current = null;
+    };
     const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        requestPreview();
-        observer.disconnect();
-      }
+      if (entries.at(-1)?.isIntersecting) requestPreview();
+      else cancel();
     });
     observer.observe(button);
-    return () => observer.disconnect();
-  }, [requestPreview]);
+    return () => { observer.disconnect(); cancel(); };
+  }, [requestPreview, preview, target.kind]);
 
   const title =
     target.kind === "picker" ? t("host.sourcePicker.system") : target.title;

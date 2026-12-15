@@ -87,7 +87,7 @@ separate from foreground activity.
 
 ## Public Invitation Startup
 
-The App starts cloudflared Quick Tunnel for a public invitation
+The App starts cloudflared Quick Tunnel by default for a public invitation
 ([`app_tunnel.rs`](../../crates/server/src/app_tunnel.rs)). The
 upstream source below was reviewed at cloudflared 2026.8.3.
 
@@ -132,24 +132,26 @@ entry is available to copy as soon as cloudflared assigns a valid origin and
 registers a connection. Registration alone cannot establish reachability
 from a friend's network.
 
-Before an address is published, the App retries a failed provider attempt with
-exponential backoff, until success or cancellation. Invitations and address
-management report that the App is retrying; address management shows the actual
-attempt and remaining wait. A missing or inaccessible helper requires local repair.
+Before publication the App retries Quick Tunnel until success, cancellation
+or a manual provider switch. Address management shows the attempt and
+remaining wait. A missing or inaccessible helper requires local repair.
 Every child restart starts a new allocation, including after an address was
-allocated but edge registration failed. All retryable acquisition failures use
+allocated but edge registration failed. Ordinary acquisition failures use
 the randomized exponential backoff from Cloudflare's own
-[Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
-5–10, 10–20, 20–40, then 30–60 seconds between ordinary failures.
+[Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2).
+The intervals are 5–10, 10–20, 20–40, then 30–60 seconds.
 For HTTP 429 the packaged helper reports the provider's
 [Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
-The App schedules an automatic retry in 60–120 seconds, or later if the
-provider requires it. A manual retry becomes available after the provider's
-delay, or after 60 seconds when the response gives no delay. Other failures
-that are waiting to retry can be retried immediately. A click can advance
-only a pending retry. An attempt already in progress and a working address
-are left alone. The App retains the remaining rate limit wait across stops
-and restarts in the same profile.
+For 429s without an indicated wait, the first three pauses are one second
+each, as in the 2.9 launcher. Further consecutive refusals use 2–4, 4–8
+and progressively longer intervals up to 120–240 seconds. Manual retry
+becomes available at the automatic deadline or after 60 seconds, whichever
+comes first. A provider wait replaces the estimate for both actions. The App
+adds up to one second of jitter to the automatic retry only. Changing failure
+classes restarts the sequence.
+Ordinary failures allow immediate manual retry. A click can advance only
+a pending retry. The same profile retains the remaining rate limit wait
+across stops and restarts.
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
@@ -186,16 +188,14 @@ and another retry cannot repair an unreachable edge. Cloudflare's
 [China Network](https://developers.cloudflare.com/china-network/) is a separate
 Enterprise subscription, not a Quick Tunnel region switch.
 
-An alternative must preserve HTTPS, the advertised origin and the signaling
-WebSocket. Its executable cannot stand in for cloudflared: the process boundary
-expects Cloudflare's readiness and origin events. A provider switch changes the
-invitation address; it cannot silently repair an active room's old link.
-A reachable Site already separates public web hosting from App capture and
-reuses the room authority and App authorization, so it is the existing
-alternative when Quick Tunnel is unavailable. The [owner hold](../todo.md#held-by-owner)
-excludes provider integration from the current phase. Changing the invitation
-provider does not repair blocked STUN or UDP; [NAT research](./nat-traversal.md)
-owns STUN redundancy.
+After a failed request, a supporting App offers **Use localhost.run** only
+while no address is published. The host chooses whether to stop Quick Tunnel
+retries and make one request to localhost.run. The App never switches
+automatically. The new HTTPS origin serves the same local channel, rooms and
+signaling WebSocket. Existing links still point to the old origin, so the host
+must send a fresh invitation. The free service shares bandwidth and may
+rotate its address. Changing the invitation provider cannot repair blocked
+STUN or UDP. See [NAT research](./nat-traversal.md) for STUN redundancy.
 
 #### localhost.run Probe
 
@@ -215,9 +215,8 @@ Ed25519 key was refused, so account-free address retention is not established.
 The [provider FAQ](https://localhost.run/docs/faq/) documents free-name rotation
 after a few hours. One cold Piik load took 18.4 seconds to DOMContentLoaded, its
 592 kB main script 17.1 seconds. Reachable TCP port 22 here does not establish
-mainland ISP coverage. Address turnover and page-load cost make it at most an
-initial invitation fallback, not a default replacement or a silent switch of an
-active room's address.
+mainland ISP coverage. Address turnover and page-load cost favor keeping
+this a manual fallback.
 
 ## 3.0 App Update Delivery
 
