@@ -1,7 +1,9 @@
 /* One track for language, settings and source tabs, including native radio
    groups. Callers own semantics, selection and content-specific proportions.
    A track holds a choice, so it is a rounded rectangle at the inset radius and
-   its selection is concentric with it: that radius less the track's edge and padding. */
+   its selection is concentric with it: that radius less the track's edge and padding.
+   A language's short mark in its menu previews the segment it would fill, so it takes the segment's shape. */
+:root { --segment-radius: calc(var(--c3-inset-radius) - var(--control-border-width) - 4px); }
 .lr-toggle, .lr-lang {
   --lr-segments: 2;
   --lr-selected-index: 0;
@@ -28,7 +30,7 @@
   position: absolute;
   top: 4px; bottom: 4px; left: 4px;
   width: calc((100% - 8px) / var(--lr-segments));
-  border-radius: calc(var(--c3-inset-radius) - var(--control-border-width) - 4px);
+  border-radius: var(--segment-radius);
   background: var(--control-selected);
   box-shadow: inset 0 0 0 var(--control-border-width) var(--action);
   transform: translateX(calc(var(--lr-selected-index) * 100%));
@@ -94,7 +96,7 @@
   min-height: var(--selection-item-size);
   padding: 0 10px;
   border: 0;
-  border-radius: calc(var(--c3-inset-radius) - var(--control-border-width) - 4px);
+  border-radius: var(--segment-radius);
   background: transparent;
   color: color-mix(in srgb, var(--ink) 68%, var(--paper));
   font-size: var(--control-label-size);

@@ -171,7 +171,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-lang-more[aria-expanded="true"] .lr-glyph:last-child { transform: rotate(180deg); }
 /* Contextual surfaces share a frame; only movable windows use panel elevation. Content stands 16 px inside the
    frame: a card pads 16 px, a menu pads 8 px and each row pads its content another 8 px, so a row's highlight
-   reaches into the margin while its icon and label stand on the card's line. Tooltips keep their tighter inset. */
+   reaches into the margin while its icon and label stand on the card's line. That highlight is a selection nested
+   in the menu, so its corners are concentric with the frame's. Tooltips keep their tighter inset. */
 :where(.lr-menu, .lr-anchored-card, .lr-floating-surface, .lr-comic-tip) {
   padding: var(--floating-inset);
   border: 1px solid var(--control-edge);
@@ -206,7 +207,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   min-height: 48px;
   padding: 6px var(--menu-row-inset, 8px);
   border: 0;
-  border-radius: 12px;
+  /* The frame's radius less its 1 px border and the menu's padding. */
+  border-radius: calc(var(--c3-surface-radius) - 1px - var(--menu-row-inset, 8px));
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -221,7 +223,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-choice-menu-item:active { transform: var(--control-press-transform); transition-duration: var(--motion-press); }
 .lr-choice-menu-item[aria-checked="true"] { background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 2px var(--action); }
 .lr-choice-menu-item[aria-checked="false"] .lr-choice-menu-check { visibility: hidden; }
-.lr-language-menu .lr-choice-menu-item { grid-template-columns: 34px minmax(0, 1fr) 16px; }
+.lr-language-menu .lr-choice-menu-item { grid-template-columns: 32px minmax(0, 1fr) 16px; }
 .lr-menu-description { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 /* A separator divides a menu's groups, so the rows take their own heights around it. */
 .lr-menu:has(> [role="separator"]) { grid-auto-rows: auto; }
@@ -256,7 +258,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   display: grid;
   place-items: center;
   height: 32px;
-  border-radius: 9px;
+  border-radius: var(--segment-radius);
   background: color-mix(in srgb, currentColor 8%, transparent);
   font-size: var(--type-caption-size);
   line-height: var(--type-caption-line);
