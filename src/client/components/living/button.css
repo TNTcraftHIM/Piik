@@ -41,7 +41,9 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   box-shadow: var(--control-shadow);
   transition: var(--control-motion), background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
 }
-.lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { transform: var(--control-hover-transform); }
+/* The pointer lifts a control; keyboard focus shows the ring and the hover fill and moves nothing, so stepping
+   through controls with Tab never sets them bobbing. */
+.lr-btn:hover:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-hover-transform); }
 .lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: var(--control-hover); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: color-mix(in srgb, var(--control-hover) 88%, var(--ink)); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-press-transform); box-shadow: none; transition-duration: var(--motion-press); }
@@ -102,7 +104,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   align-items: center;
   transition: var(--control-motion);
 }
-.lr-btn-split:has(.lr-btn:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"])) {
+.lr-btn-split:has(.lr-btn:hover:not(:disabled, [aria-disabled="true"])) {
   transform: var(--control-hover-transform);
 }
 .lr-btn-split:has(.lr-btn:active:not(:disabled, [aria-disabled="true"])) {
