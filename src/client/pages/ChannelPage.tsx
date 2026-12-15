@@ -780,6 +780,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     className={listUnread ? "c3-room-list-unread" : undefined}
     title={{ text: listUnread ? `${t("channel.previewPage.roomList")} (${t("room.item.unread")})` : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
+  const listOrdering = !roomListCompact && orderingRooms;
   const toggleRoomOrdering = () => {
     setOrderingRooms(!orderingRooms);
     setDraggedRoom(null);
@@ -985,29 +986,26 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         <div className="c3-room-list-surface" inert={roomListHidden || undefined}>
         <SidebarHeading className="is-rail-heading c3-room-list-heading lr-embedded-actions">
           {!phone && !minimal && roomListToggle}
-          <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
+          <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact || listOrdering ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
+          {/* Ordering changes the heading in place, as a list's Edit becomes Done: its note takes the title's place and
+              the same button finishes, so the rooms below and the keyboard focus stay where they are. */}
+          {listOrdering && <p className="c3-room-order-scope">{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>}
           {!roomListCompact && <div className="c3-room-list-actions">
-              {self && <Btn icon="grip" size={phone ? "compact" : "dense"} quiet textTooltip title="room.order.edit"
-                pressed={orderingRooms} disabled={!orderingRooms && !canOrderRooms} hintText={canOrderRooms ? undefined : "room.order.needTwo"}
-                onClick={toggleRoomOrdering} />}
-              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
+              {self && <Btn icon={listOrdering ? "check" : "grip"} cap={listOrdering ? "room.action.done" : undefined} size={phone ? "compact" : "dense"} quiet textTooltip
+                title={listOrdering ? "room.order.done" : "room.order.edit"} disabled={!listOrdering && !canOrderRooms}
+                hintText={listOrdering || canOrderRooms ? undefined : "room.order.needTwo"} onClick={toggleRoomOrdering} />}
+              {canCreateRoom && !listOrdering && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
               title={{ text: t("channel.previewPage.createRoom") }} hasPopup="dialog"
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
         </SidebarHeading>
         <div className="c3-sidebar-browse">
         <div className="c3-room-navigation">
-          {!roomListCompact && orderingRooms && <div className="c3-room-order-help">
-            <p>{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>
-            {/* The mode's exit stays where the mode is explained; the list heading keeps focus once the row leaves. */}
-            <Btn icon="check" size="dense" quiet cap="room.action.done" title="room.order.done" textTooltip
-              onClick={() => { toggleRoomOrdering(); focusRoomListHeading(); }} />
-          </div>}
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
           <nav className="c3-rooms" aria-label={t("channel.previewPage.rooms")}>
             {rooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}
                 selected={roomId === value.id} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
-                compact={roomListCompact} ordering={!roomListCompact && orderingRooms && canOrderRooms ? { index, total: rooms.length,
+                compact={roomListCompact} ordering={listOrdering && canOrderRooms ? { index, total: rooms.length,
                   active: !!activeDrag && activeDrag !== value.id,
                   onDrag: () => setDraggedRoom(value.id), onEnd: () => setDraggedRoom(null),
                   onDrop: () => { if (activeDrag) reorderRoom(activeDrag, value.id); setDraggedRoom(null); },
