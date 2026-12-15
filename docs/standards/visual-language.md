@@ -328,10 +328,10 @@ players retain their own transport controls.
 
 The source-information bar keeps publication, audience and leave actions
 available while playback controls hide when idle. Source selection and sharing
-settings remain directly available on the active share. Before sharing, the
-start button's arrow opens the same settings as the source picker. Once the
-person has a share in this room, their start button becomes secondary and drops its arrow;
-the rail and bottom bar group running shares behind one count, even for one share.
+settings remain directly available on the active share. **Start sharing** opens the source picker. Settings for the next share appear
+beside the sources or under **More options** on a narrow screen. Once the
+person has a share in this room, their start button becomes secondary.
+The rail and bottom bar group running shares behind one count, even for one share.
 Control groups size
 from their actual contents before the remaining width goes to source names and
 counts. A viewport breakpoint does not force an action group onto another row
