@@ -37,32 +37,6 @@
   & > :not([data-current]) { visibility: hidden; }
 }
 
-/* A press that changes the layout runs as one view transition with the workspace pane's motion: Full's room
-   column, its list and the site cell above it, enters or leaves along its edge at its final width. Only that
-   column is captured, because captured elements ignore the pointer; the page, this choice included, settles
-   once and stays live beneath it, and the pointer passes through to it. Reduced motion sets the duration to zero. */
-:active-view-transition {
-  view-transition-name: none;
-  & .c3-shell[data-overview]:not([data-minimal], [data-sidebars="phone"]) {
-    & > .c3-room-sidebar { view-transition-name: c3-room-pane; }
-    & .c3-site-identity { view-transition-name: c3-room-pane-head; }
-  }
-  /* The transition moves the pane, so the shell's edge and Minimal's list settle at once. */
-  & .c3-shell[data-overview], & .c3-shell[data-overview] .c3-room-list-surface { transition: none; }
-}
-::view-transition { pointer-events: none; }
-/* The column travels inside its own place, clipped at the shell's rounded corners. */
-::view-transition-group(c3-room-pane) { overflow: clip; border-bottom-left-radius: var(--c3-surface-radius); }
-::view-transition-group(c3-room-pane-head) { overflow: clip; border-top-left-radius: var(--c3-surface-radius); }
-::view-transition-old(c3-room-pane), ::view-transition-old(c3-room-pane-head) {
-  animation: c3-room-pane-leave var(--workspace-pane-motion) both;
-}
-::view-transition-new(c3-room-pane), ::view-transition-new(c3-room-pane-head) {
-  animation: c3-room-pane-enter var(--workspace-pane-motion) both;
-}
-@keyframes c3-room-pane-leave { to { translate: -100% 0; } }
-@keyframes c3-room-pane-enter { from { translate: -100% 0; } }
-
 .c3-layout-options:has(> [data-preview]) > :not([data-preview]) > .c3-layout-mini { opacity: .62; }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduced-motion]) .c3-layout-mini-tv { transition: transform var(--motion-surface) var(--spring); }

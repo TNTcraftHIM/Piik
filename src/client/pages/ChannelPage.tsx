@@ -4,6 +4,7 @@ import { useRoomOrder } from "../channel/room-order";
 import { hasPeerTransport } from "../webrtc/availability";
 import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
@@ -240,6 +241,12 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
   const { phone, chatInBar } = workspace;
   const minimal = layout === "minimal";
+  // Every entry changes the layout here, as one view transition: Full's room column travels along its edge
+  // while the rest of the page settles beneath it.
+  const switchLayout = (value: RoomLayout) => {
+    if (value !== layout && ownerDocument && "startViewTransition" in ownerDocument) ownerDocument.startViewTransition(() => flushSync(() => onLayoutChange(value)));
+    else onLayoutChange(value);
+  };
   const bar = phone || minimal;
   const [roomListFolded, setRoomListFolded] = useState(() => readRoomPreferences("roomListFolded"));
   const [companionChoice, setCompanionChoice] = useState<Companion | { connections: string }>();
@@ -905,7 +912,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     </div>;
   }
   return <div className="lr-app c3-app c3-living-app-frame">
-    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={onLayoutChange}
+    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={switchLayout}
       shortcuts={voiceShortcuts} entry={personalSettings} onClose={closePersonalSettings} />}
     {stageWatches.map(activity => {
       const media = channel.watchEmbedPreparation(activity.id);
@@ -945,7 +952,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
           <ChannelSiteSettings ref={siteHome} compact={phone} brief={roomListCompact} channel={channel} onClosedOutcome={reportClosedOutcome}
-            layout={layout} onLayoutChange={onLayoutChange} onOverview={() => selectRoom("")}
+            layout={layout} onLayoutChange={switchLayout} onOverview={() => selectRoom("")}
             confirmLeave={hasVoiceIntent || activeScreens.length > 0 || activeWatches.length > 0
               || rooms.some(room => room.delivery?.hostSessionId === sessionId)} />
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
@@ -1132,7 +1139,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                     }} />}
                 </div>}
               </div>
-              {connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
+              {connected && <ChannelLayoutChoice value={layout} onChange={switchLayout} />}
             </div>
           </section>}
         <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
