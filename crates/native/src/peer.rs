@@ -2899,6 +2899,7 @@ impl Driver {
         let state = Arc::new(AtomicU8::new(PeerState::New as u8));
         let reports = OutputStreams::default();
         let (demand, requested) = watch::channel(BandwidthDemand {
+            presentation: false,
             minimum_bps: 0,
             desired: Bitrate::ZERO,
         });

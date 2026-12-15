@@ -69,6 +69,7 @@ fn same_device(path: str0m::ConsentedSendPath) -> bool {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BandwidthDemand {
+    pub presentation: bool,
     pub minimum_bps: u64,
     pub desired: Bitrate,
 }
@@ -726,6 +727,7 @@ pub(crate) struct Engine {
     remote: bool,
     remote_media: HashMap<Mid, RemoteMedia>,
     linear_enabled: bool,
+    unpaced_display: bool,
     bandwidth: watch::Sender<Estimate>,
     demand: watch::Receiver<BandwidthDemand>,
     bandwidth_changed: Arc<Notify>,
@@ -1204,6 +1206,7 @@ impl Runtime {
         let (tracks, received) = mpsc::channel(2);
         let (ended, end) = watch::channel(None);
         let (_, demand) = watch::channel(BandwidthDemand {
+            presentation: false,
             minimum_bps: 0,
             desired: Bitrate::ZERO,
         });
@@ -1527,6 +1530,7 @@ impl Runtime {
             remote: false,
             remote_media: HashMap::new(),
             linear_enabled: linear,
+            unpaced_display: false,
             bandwidth,
             demand,
             bandwidth_changed: changed,
@@ -2507,6 +2511,10 @@ impl Transport {
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
                 .context("missing RTP writer")?;
+            // A negotiated or reused MID may have appeared after the path changed.
+            if out.kind == MediaKind::Video {
+                stream.set_unpaced(e.unpaced_display);
+            }
             // Padding has no media enqueue time and must yield to fresh video.
             // Keep backpressure for unsent media and actual retransmissions.
             use crate::diagnostics::{
@@ -3027,6 +3035,23 @@ impl Engine {
         }
         self.events.emit(event, &self.overflow)
     }
+    // The pacer shares one debt across streams. Switch every video writer on this
+    // connection together so a local display cannot starve its sibling preview.
+    fn sync_display_pacing(&mut self, unpaced: bool) {
+        if self.unpaced_display == unpaced { return; }
+        self.unpaced_display = unpaced;
+        let mut direct = self.rtc.direct_api();
+        for out in self.outputs.values().filter(|out| !out.retired && out.kind == MediaKind::Video) {
+            let Some(mid) = out.mid else { continue };
+            for rid in &out.rids {
+                let rid = (!rid.is_empty()).then(|| Rid::from(rid.as_str()));
+                if let Some(stream) = direct.stream_tx_by_mid(mid, rid) {
+                    stream.set_unpaced(unpaced);
+                }
+            }
+        }
+    }
+
     fn drain(&mut self) {
         self.drain_turn();
         if self.demand.has_changed().unwrap_or(false) {
@@ -3035,6 +3060,10 @@ impl Engine {
                 Bitrate::bps(demand.minimum_bps),
                 demand.desired,
             );
+            self.publish_estimate();
+        }
+        if self.unpaced_display && !self.rtc.consented_send_path().is_some_and(same_device) {
+            self.publish_estimate();
         }
         loop {
             match self.rtc.poll_output() {
@@ -3778,15 +3807,17 @@ impl Engine {
         }
     }
     fn publish_estimate(&mut self) {
+        let local = self.demand.borrow().presentation
+            && self.state.load(Ordering::Acquire) == PeerState::Connected as u8
+            && self.rtc.consented_send_path().is_some_and(same_device);
         let estimate = if !self.reported {
             Estimate::Startup(self.estimate)
-        } else if self.state.load(Ordering::Acquire) == PeerState::Connected as u8
-            && self.rtc.consented_send_path().is_some_and(same_device)
-        {
+        } else if local {
             Estimate::SameDevice(self.estimate)
         } else {
             Estimate::Feedback(self.estimate)
         };
+        self.sync_display_pacing(local);
         if self.bandwidth.send_if_modified(|v| {
             if *v == estimate {
                 false

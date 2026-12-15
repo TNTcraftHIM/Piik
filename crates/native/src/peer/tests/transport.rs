@@ -613,6 +613,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
     let data = crate::data::DataLink::new(pair, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
+        presentation: false,
         minimum_bps: 0,
         desired: Bitrate::ZERO,
     });
@@ -890,6 +891,7 @@ async fn install_retirement_pair(
     let state = Arc::new(AtomicU8::new(PeerState::Connected as u8));
     let data = crate::data::DataLink::new(id, driver.events.clone());
     let (demand, _) = watch::channel(BandwidthDemand {
+        presentation: false,
         minimum_bps: 0,
         desired: Bitrate::ZERO,
     });
@@ -1090,7 +1092,7 @@ async fn aborted_runtime_closes_in_progress_turn_tls_setup() -> Result<()> {
     };
     let mut runtime = Runtime::new(None);
     let (events, _events) = mpsc::channel(32);
-    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
+    let (_, demand) = watch::channel(BandwidthDemand { presentation: false, minimum_bps: 0, desired: Bitrate::ZERO });
     let _pair = runtime.add(
         Uuid::new_v4(), None, events, Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicU8::new(0)), demand, Arc::new(Notify::new()), &[server],
@@ -1295,7 +1297,7 @@ async fn selected_direct_pair_supersedes_preparation_with_turn_configured() -> R
     let remote = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let (events, _events) = mpsc::channel(32);
-    let (_, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
+    let (_, demand) = watch::channel(BandwidthDemand { presentation: false, minimum_bps: 0, desired: Bitrate::ZERO });
     let (local, _) = runtime.add(pair, None, events, Arc::new(AtomicBool::new(false)),
         Arc::new(AtomicU8::new(0)), demand, Arc::new(Notify::new()), &[IceServer {
             urls: vec!["turn:127.0.0.1".into()], username: String::new(), credential: String::new(),
@@ -3245,7 +3247,7 @@ fn same_device_requires_a_direct_route_back_to_the_selected_host() {
 async fn peer_stats_confirm_feedback_without_replacing_the_twcc_rate() -> Result<()> {
     let (runtime, _) = Runtime::fixed_loopback()?;
     let (events, _received) = mpsc::channel(16);
-    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
+    let (_demand, demand) = watch::channel(BandwidthDemand { presentation: false, minimum_bps: 0, desired: Bitrate::ZERO });
     let (transport, bandwidth) = runtime.add(Uuid::new_v4(), None, events, Arc::default(),
         Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[]).await?;
     transport.call(move |engine| {
@@ -3280,7 +3282,7 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
 
     let (runtime, _) = Runtime::fixed_loopback()?;
     let (events, _received) = mpsc::channel(16);
-    let (_demand, demand) = watch::channel(BandwidthDemand { minimum_bps: 0, desired: Bitrate::ZERO });
+    let (_demand, demand) = watch::channel(BandwidthDemand { presentation: false, minimum_bps: 0, desired: Bitrate::ZERO });
     let (transport, bandwidth) = runtime.add(
         Uuid::new_v4(), None, events, Arc::default(),
         Arc::new(AtomicU8::new(PeerState::New as u8)), demand, Arc::default(), &[],

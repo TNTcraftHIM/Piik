@@ -146,12 +146,10 @@ impl BandwidthPlan {
 
     fn present_original(&mut self, flow: Uuid) {
         // Only measured original feeds enter limited. Encoder budgets remain independent.
-        if self.limited.remove(&flow) == Some(true) {
-            if let Some(grant) = self.video.get_mut(&flow) {
-                if matches!(grant.forwarding, EncodingDemand::Limited(bps) if bps > 0) {
-                    grant.forwarding = EncodingDemand::Original;
-                }
-            }
+        if self.limited.remove(&flow) != Some(true) { return; }
+        let Some(grant) = self.video.get_mut(&flow) else { return };
+        if matches!(grant.forwarding, EncodingDemand::Limited(bps) if bps > 0) {
+            grant.forwarding = EncodingDemand::Original;
         }
     }
 
@@ -372,7 +370,12 @@ impl Driver {
                 let unspecified = unspecified_conversions.into_iter().any(|flow| {
                     !plan.waiting.contains(&flow) && !plan.rejected.contains(&flow)
                 });
+                let presentation = pair.plan.outgoing.iter().any(|flow| {
+                    flow.selected && flow.presentation && flow.input_flow_id.is_some()
+                        && !self.publications[&flow.publication_id].paused
+                });
                 let requested = BandwidthDemand {
+                    presentation,
                     minimum_bps: minimum,
                     // A conversion without an output ceiling can explore the link.
                     // Its encoder grant still comes from allocate above.
@@ -1530,6 +1533,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1556,6 +1560,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: original_bps,
                 desired: Bitrate::bps(original_bps),
             }
@@ -1644,6 +1649,7 @@ mod tests {
         let mut observed = f.driver.pairs[&f.sink].demand.subscribe();
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            presentation: false,
             minimum_bps: original_bps,
             desired: Bitrate::bps(original_bps + cost),
         });
@@ -1652,6 +1658,7 @@ mod tests {
         drop(reply);
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            presentation: false,
             minimum_bps: original_bps,
             desired: Bitrate::bps(original_bps),
         });
@@ -1664,6 +1671,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1680,6 +1688,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1695,6 +1704,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1943,6 +1953,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             transport::BandwidthDemand {
+                presentation: false,
                 minimum_bps: high_bps,
                 desired: Bitrate::bps(5_000_000),
             }

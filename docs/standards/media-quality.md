@@ -550,6 +550,16 @@ and its encoder budget follows the largest active remote allocation within the
 source ceiling. Local preview alone can use the ceiling, but cannot mask remote
 demand. One shared rendition cannot provide different encoded qualities to its
 children; each further encoded output has its own encoder and rate.
+
+For a linked page displaying an incoming share, Native can select the original
+compatible layer when the active UDP path sends from a host interface back to
+that same address. A relayed or server-reflexive address cannot establish
+this. While that display is active, the connection's video streams use the
+[SDK's unpaced mode](https://github.com/TNTcraftHIM/str0m/blob/18a3671eec07886f1fc415b09da80d77419fa969/src/streams/send.rs#L481)
+together because they share a pacer. Media clocks, output queues, transport
+feedback and encoder budgets remain in effect. Leaving the display or changing
+to a network path restores ordinary pacing.
+
 Recovery-probe traffic is exploration, not a reduction of committed media
 capacity. Allocation and encoder consumers retain the same budget through probe
 settling. A locally rate-controlled output has unmet demand within its current
