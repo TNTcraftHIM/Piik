@@ -121,11 +121,15 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
       {returnHome &&
         <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
           aria-label={t("client.bookmarks.returnLauncher")} aria-describedby={`${id}-launcher`}
-          onClick={() => { dismiss(); if (confirmLeave) setConfirming(true); else returnHome(); }}><Glyph name="arrowLeft" size={18} />
+          onClick={() => {
+            if (!confirmLeave) return returnHome();
+            dismiss();
+            setConfirming(true);
+          }}><Glyph name="arrowLeft" size={18} />
           <span><span className="lr-choice-menu-label">{t("client.bookmarks.returnLauncher")}</span>
             <small className="lr-menu-description" id={`${id}-launcher`}>{t("client.bookmarks.returnLauncherHint")}</small></span></button>}
     </div>
-    {confirming && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
+    {confirming && returnHome && <ChannelConfirmDialog navigates icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
       label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
       onClose={() => setConfirming(false)} onConfirm={returnHome} />}
     {/* The parts are titled sections of one page, so Save and Cancel stay the only way to finish. */}

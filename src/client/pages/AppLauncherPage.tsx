@@ -67,6 +67,10 @@ const launcherStateSchema = z.object({
 const launcherResultSchema = z.object({ target: z.string().url() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
+function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
+  return mode === "external" ? "link" : mode || undefined;
+}
+
 export function AppLauncherPage() {
   const { lang, t } = useCopy();
   // Rendered entry URLs follow theme changes before any browser link action.
@@ -77,7 +81,7 @@ export function AppLauncherPage() {
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
   const { sites = [], startupSite = "", ownedSites = [], localSite, target, localCertificate,
     controlPort, windowNavigation = false } = serverState ?? {};
-  const startupMode = serverState?.startupMode === "external" ? "link" : serverState?.startupMode || undefined;
+  const startupMode = startupModeFor(serverState?.startupMode);
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
   const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
@@ -104,7 +108,7 @@ export function AppLauncherPage() {
   const [siteBusy, setSiteBusy] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const siteRequest = useRef<AbortController | null>(null);
-  const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
+  const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean; accessEnabled?: boolean }>();
   const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() => {
     const params = new URLSearchParams(location.search);
     return !externalInvitation && !params.has("site") && params.has("settings") ? "settings" : undefined;
@@ -194,6 +198,16 @@ export function AppLauncherPage() {
           if (pollDelay !== undefined) timer = setTimeout(() => void readState(pollDelay === watchEvery ? address : undefined), pollDelay);
         };
         setServerState(state);
+        if (reconcileSite) setSiteError(failure => {
+          if (!failure) return failure;
+          if (failure.startupEnabled !== undefined) {
+            const matches = failure.startupEnabled
+              ? failure.site && isStartupSite(failure.site, state.startupSite, startupModeFor(state.startupMode), state.ownedSites)
+              : !state.startupSite && !state.startupMode;
+            return matches ? undefined : failure;
+          }
+          return failure.site && state.sites.includes(failure.site) === failure.accessEnabled ? undefined : failure;
+        });
         // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
         if (reconcileSite || watched === address) return readAgain();
         if (!restoredSettings) {
@@ -400,7 +414,7 @@ export function AppLauncherPage() {
     } catch {
       if (!controller.signal.aborted || savingStartup || starAfterApproval)
         setSiteError({ site: errorSite, key: savingStartup || controller.signal.aborted ? "client.connect.startupSaveFailed" : "client.connect.saveFailed",
-          ...(savingStartup || starAfterApproval ? { startupEnabled: enabled } : {}) });
+          ...(savingStartup || starAfterApproval ? { startupEnabled: enabled } : setting === "site" ? { accessEnabled: enabled } : {}) });
       if (requestedSite === nextSite && !bookmarksOnly) {
         // Losing the reply does not tell us whether the App saved the change.
         setLoading(true);

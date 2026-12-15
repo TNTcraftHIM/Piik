@@ -160,7 +160,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           {section === "storage" && <ChannelHostMediaCleanup channel={channel} />}
         </div>
       </div>
-      {confirmReturn && returnHome && <ChannelConfirmDialog icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
+      {confirmReturn && returnHome && <ChannelConfirmDialog navigates icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
         label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
         onClose={() => setConfirmReturn(false)} onConfirm={returnHome} />}
     </ChannelSettingsDialog>;

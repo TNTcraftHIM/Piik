@@ -487,17 +487,18 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const focusRoomListHeading = useCallback(() => ownerDocument?.getElementById("c3-room-list-heading")?.focus({ preventScroll: true }), [ownerDocument]);
   const roomSidebar = useRef<HTMLElement>(null);
   const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
-  const [joinOpen, setJoinOpen] = useState(false);
-  if (joinOpen && (!overview || unlistedRoom)) setJoinOpen(false);
+  const [joinChannel, setJoinChannel] = useState<string>();
+  const joinOpen = joinChannel !== undefined;
+  if (joinOpen && (joinChannel !== state?.channel.id || !overview || unlistedRoom)) setJoinChannel(undefined);
   const closeJoin = () => {
-    setJoinOpen(false);
+    setJoinChannel(undefined);
     ownerDocument?.getElementById("c3-join-room")?.focus();
   };
   const joining = pending.has("enter-room-code");
   useLayer(joinOpen && !joining && !roomListCoversRoom, closeJoin);
   const joinRoom = <Btn id="c3-join-room" icon="door" size="compact" title="channel.previewPage.joinRoom"
     cap="channel.previewPage.joinRoom" expanded={joinOpen} controls={joinOpen ? "c3-room-join" : undefined}
-    disabled={joining} onClick={joinOpen ? closeJoin : () => setJoinOpen(true)} />;
+    disabled={joining} onClick={joinOpen ? closeJoin : () => setJoinChannel(state?.channel.id)} />;
   useLayer(roomListPeek || (minimalDesktop && minimalRoomListOpen), () => {
     if (roomSidebar.current?.contains(ownerDocument?.activeElement ?? null)) roomListTrigger()?.focus();
     setRoomListPeek(false);

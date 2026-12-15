@@ -121,8 +121,10 @@ export function ChannelSettingsDialog({ title, caption, compact = false, sheet =
   </dialog>, ownerDocument.body);
 }
 
-export function ChannelConfirmDialog({ title, question, label, icon, danger, disabled, onClose, onConfirm }: {
+export function ChannelConfirmDialog({ title, question, label, icon, danger, disabled, navigates, onClose, onConfirm }: {
   title: string; question: string; label: string; icon: GlyphName; danger?: boolean; disabled?: boolean;
+  /** A document navigation retires the dialog. Dismissing it first would also navigate Back. */
+  navigates?: boolean;
   onClose(): void; onConfirm(): void | Promise<void>;
 }) {
   const { t } = useCopy();
@@ -138,7 +140,7 @@ export function ChannelConfirmDialog({ title, question, label, icon, danger, dis
       <ChannelAction icon={icon} danger={danger} primary={!danger} label={label} disabled={disabled} busy={busy}
         onClick={() => {
           setBusy(true);
-          void run(async () => { await onConfirm(); }, onClose).finally(() => setBusy(false));
+          void run(async () => { await onConfirm(); }, navigates ? undefined : onClose).finally(() => setBusy(false));
         }} />
     </ChannelSettingsActions>
   </ChannelSettingsDialog>;

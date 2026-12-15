@@ -254,7 +254,7 @@ expect(publicRow).not.toContain(say("client.sites.automatic"));
 expect(publicRow).not.toContain(say("client.sites.allowed"));
 });
 
-it.each([true, false])("keeps management open after a lost startup reply (read succeeds: %s)", async readable => {
+it.each(["saved", "unchanged", "offline"])("reconciles a lost startup reply without closing management (%s)", async result => {
   const origin = "https://weekend.example";
   let reads = 0, writes = 0;
   const page = mount(async url => {
@@ -264,8 +264,8 @@ it.each([true, false])("keeps management open after a lost startup reply (read s
       throw new Error("lost reply");
     }
     reads++;
-    if (reads > 1 && !readable) throw new Error("offline");
-    return Response.json({ ...saved, sites: [origin], startupSite: writes ? origin : "" });
+    if (reads > 1 && result === "offline") throw new Error("offline");
+    return Response.json({ ...saved, sites: [origin], startupSite: writes && result === "saved" ? origin : "" });
   }, "#site=" + encodeURIComponent(origin));
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
   Object.assign(document, { body: page.container, dispatchEvent() {} });
@@ -276,8 +276,8 @@ it.each([true, false])("keeps management open after a lost startup reply (read s
     expect(writes).toBe(1);
     expect(reads).toBe(2);
     expect(page.button("client.connect.openOnStart")).toBe(toggle);
-    expect(toggle.getAttribute("aria-checked")).toBe(String(readable));
-    expect(page.container.textContent).toContain(copy("client.connect.startupSaveFailed"));
+    expect(toggle.getAttribute("aria-checked")).toBe(String(result === "saved"));
+    expect(page.container.textContent?.includes(copy("client.connect.startupSaveFailed"))).toBe(result !== "saved");
   } finally { await page.close(); }
 });
 

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { BrandLoader } from "../../components/living/BrandMark";
 import { useCopy } from "../../ui/copy";
 import { CushionCatch } from "./CushionCatch";
@@ -9,7 +9,17 @@ export function WaitingGame({ canStart = true, children }: { canStart?: boolean;
   const { t } = useCopy();
   const piika = useRef<HTMLButtonElement>(null);
   const [playing, setPlaying] = useState(false);
-  const close = useCallback(() => setPlaying(false), []);
+  const returnFocus = useRef(false);
+  const close = useCallback((reason: "exit" | "hidden") => {
+    returnFocus.current = reason === "exit";
+    setPlaying(false);
+  }, []);
+  useLayoutEffect(() => {
+    if (!playing && returnFocus.current) {
+      returnFocus.current = false;
+      piika.current?.focus({ preventScroll: true });
+    }
+  }, [playing]);
   const start = useCallback(() => {
     const doc = piika.current?.ownerDocument;
     if (!doc || doc.hidden || doc.querySelector(".c3-waiting-game[data-playing]")) return;

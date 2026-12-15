@@ -7,7 +7,7 @@ import { useCopy } from "../../ui/copy";
 type Side = "left" | "right";
 const nextSide = (): Side => Math.random() < .5 ? "left" : "right";
 
-export function CushionCatch({ onClose }: { onClose(): void }) {
+export function CushionCatch({ onClose }: { onClose(reason: "exit" | "hidden"): void }) {
   const { t } = useCopy();
   const field = useRef<HTMLDivElement>(null);
   const [target, setTarget] = useState(nextSide);
@@ -19,7 +19,7 @@ export function CushionCatch({ onClose }: { onClose(): void }) {
 
   useLayoutEffect(() => {
     const doc = field.current!.ownerDocument;
-    const hide = () => { if (doc.hidden) onClose(); };
+    const hide = () => { if (doc.hidden) onClose("hidden"); };
     field.current!.focus({ preventScroll: true });
     doc.addEventListener("visibilitychange", hide);
     return () => doc.removeEventListener("visibilitychange", hide);
@@ -41,7 +41,7 @@ export function CushionCatch({ onClose }: { onClose(): void }) {
   return <div ref={field} className="c3-catch" role="group" tabIndex={-1} aria-label={t("waitingGame.play")}
     data-choice={choice} data-caught={caught || undefined} onClick={event => event.stopPropagation()}
     onKeyDown={event => {
-      if (event.key === "Escape") onClose();
+      if (event.key === "Escape") onClose("exit");
       else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
         if (!choice && !event.repeat) setChoice(event.key === "ArrowLeft" ? "left" : "right");
       } else return;
@@ -60,6 +60,6 @@ export function CushionCatch({ onClose }: { onClose(): void }) {
       aria-keyshortcuts={side === "left" ? "ArrowLeft" : "ArrowRight"}
       aria-label={t(side === "left" ? "waitingGame.left" : "waitingGame.right")}
       onClick={() => { if (!choice) setChoice(side); }}>{side === "left" ? "←" : "→"}</button>)}
-    <Btn className="c3-catch-close" icon="x" quiet size="dense" textTooltip title="waitingGame.close" onClick={onClose} />
+    <Btn className="c3-catch-close" icon="x" quiet size="dense" textTooltip title="waitingGame.close" onClick={() => onClose("exit")} />
   </div>;
 }
