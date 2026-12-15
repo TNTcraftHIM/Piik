@@ -2,13 +2,11 @@ import { useEffect } from "react";
 
 const BRAND_TITLE = "Piik";
 
+/** Every page and window title: the product name first, then what the page or window shows. */
 export function composeDocumentTitle(
   ...parts: Array<string | null | undefined>
 ): string {
-  const detail = parts.filter((part): part is string => Boolean(part));
-  return detail.length > 0
-    ? `${BRAND_TITLE} | ${detail.join(" · ")}`
-    : BRAND_TITLE;
+  return [BRAND_TITLE, ...parts.filter(Boolean)].join(" · ");
 }
 
 export function usePageTitle(title: string): void {

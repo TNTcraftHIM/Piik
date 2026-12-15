@@ -11,7 +11,7 @@ afterEach(() => {
 describe("theme preference", () => {
   it("keeps room state compact and the product name first", () => {
     expect(composeDocumentTitle("7063", "Sharing")).toBe(
-      "Piik | 7063 · Sharing",
+      "Piik · 7063 · Sharing",
     );
     expect(composeDocumentTitle()).toBe("Piik");
   });

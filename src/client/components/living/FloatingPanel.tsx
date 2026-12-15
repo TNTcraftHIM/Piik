@@ -4,6 +4,7 @@ import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "../../ui/copy";
+import { composeDocumentTitle } from "../../ui/document-title";
 import { Glyph } from "../../ui/icons";
 import { observePopover } from "../../ui/layer-history";
 import { surfaceViewport } from "../../ui/window-appearance";
@@ -148,7 +149,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
 
   useLayoutEffect(() => {
     if (!surfaceDocument) return;
-    if (surfaceDocument !== document) surfaceDocument.title = `${title} · Piik`;
+    if (surfaceDocument !== document) surfaceDocument.title = composeDocumentTitle(title);
   }, [surfaceDocument, title]);
 
   function startGesture(event: PointerEvent<HTMLElement>, kind: PanelGesture) {

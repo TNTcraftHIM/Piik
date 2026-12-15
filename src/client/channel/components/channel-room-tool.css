@@ -30,7 +30,13 @@
   .c3-room-tool .c3-voice-room-actions .lr-btn { --button-size: var(--control-dense-size); }
 }
 .c3-room-tool .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
-.c3-room-tool-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
+/* The voice controls are the window's foot bar. Like a floating panel's head bar it is a compact control's height with
+   6 px above and below, its controls stand in its middle, and the panel adds no inset below it. */
+.c3-room-tool-footer {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
+  min-height: calc(var(--control-compact-size) + 12px); padding-block: 6px; border-top: 1px solid var(--line);
+}
+.c3-room-tool:has(> .lr-floating-body > .c3-room-tool-footer:not([hidden])) { --sheet-padding-bottom: 0px; padding-block-end: env(safe-area-inset-bottom, 0px); }
 .c3-room-tool-window { display: flex; margin-inline-start: auto; border-inline-start: 1px solid var(--line); padding-inline-start: 6px; gap: 2px; }
 .c3-room-tool-footer .c3-voice-room-actions { flex-wrap: wrap; }
 
