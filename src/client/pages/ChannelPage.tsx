@@ -8,7 +8,6 @@ import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
-import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
@@ -884,7 +883,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
   const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity" key={JSON.stringify([state?.channel.id, self.id])}>
-      {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
       <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
         displayName={nameOfUser(self.id)}
         siteId={state?.channel.id} askUnnamedMemberName={Boolean(state?.channel.askUnnamedMemberName) && !unlistedRoom && (!room || can(room, "read")) && !pending.has(`enter:${selected}`)}

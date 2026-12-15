@@ -28,13 +28,11 @@
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-sites { scrollbar-width: none; padding-inline: 8px; }
 /* The face centres on the rail line and the name starts on the label line, as in the room's dock. */
 .lr-launcher-profile {
-  --profile-face: 26px;
-  display: flex; align-items: center; gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--profile-face) / 2); flex: none; margin-top: auto;
-  padding: 10px var(--room-inset, 16px) 0 calc(var(--workspace-rail) / 2 - var(--profile-face) / 2); border-top: 1px solid var(--line); min-width: 0;
+  display: flex; align-items: center; gap: 8px; flex: none; margin-top: auto;
+  padding: 10px var(--room-inset, 16px) 0 var(--workspace-rail-inset); border-top: 1px solid var(--line); min-width: 0;
 }
 .lr-launcher-shell:not([data-sidebar-collapsed]) .lr-launcher-profile > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-launcher-profile > .lr-btn:last-child { flex: none; margin-inline-start: auto; }
-.lr-launcher-profile > svg { flex: none; width: var(--profile-face); height: 34px; }
 .lr-launcher-profile[data-unnamed] .c3-profile-label strong { color: var(--muted); font-weight: var(--type-weight-regular); }
 .lr-launcher-profile .c3-profile-pawn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
 .lr-launcher-shell[data-sidebar-collapsed] .lr-launcher-profile { flex-direction: column; align-items: center; padding: 8px 4px 0; }

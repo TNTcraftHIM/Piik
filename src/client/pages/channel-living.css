@@ -115,7 +115,6 @@
 .c3-pane-back { display: none; }
 .c3-personal { grid-column: 1; grid-row: 4; min-width: 0; background: var(--paper); padding-top: 8px; }
 .c3-identity { display: flex; align-items: center; gap: 8px; padding: 12px; }
-.c3-identity > svg { flex: none; width: 32px; height: 40px; }
 .c3-identity > .lr-comic-tip-wrap { flex: none; }
 .c3-voice-entry { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .c3-voice-entry:empty { display: none; }
@@ -183,7 +182,6 @@
 .c3-room-presence { grid-column: 2; grid-row: 4; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; padding: 8px 20px; }
 .c3-room-presence[data-empty] { display: none; }
 .c3-personal .c3-identity { padding-block: 8px; }
-.c3-personal .c3-identity > svg { width: var(--dock-face); height: 34px; }
 .c3-main-body > .lr-notice { flex: none; margin: 12px var(--room-inset, 16px); }
 .lr-notice-message > .c3-settings-error { margin: 0; }
 .lr-notice-actions > .c3-diagnosis-help { width: auto; margin: 0; }
@@ -426,7 +424,6 @@
   min-height: 0;
   max-height: 65cqh;
   overflow: hidden auto;
-  --dock-face: 26px;
   --dock-inset: 12px;
   padding: 8px var(--dock-inset) 10px;
   border-inline-end: 1px solid var(--line);
@@ -468,8 +465,7 @@
    face stays put when the sidebar folds. */
 [data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity,
 [data-layout="living"][data-minimal]:not([data-sidebars="phone"]) [data-identity-only] .c3-identity {
-  padding-inline: calc(var(--workspace-rail) / 2 - var(--dock-face) / 2 - var(--dock-inset)) 4px;
-  column-gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--dock-face) / 2);
+  padding-inline: calc(var(--workspace-rail-inset) - var(--dock-inset)) 4px;
   > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 .c3-living-actions .c3-voice-entry { padding: 0; }
@@ -894,6 +890,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
   max-width: 100%;
   min-block-size: var(--control-compact-size);
   padding: 0;
+  padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset));
 }
 
 [data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; flex-wrap: wrap; }

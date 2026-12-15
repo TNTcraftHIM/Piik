@@ -61,11 +61,10 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
         <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
           aria-label={profileName && profileName !== editLabel ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
-          {triggerStyle === "pawn"
-            ? <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
-            : <span className="c3-profile-label">
-              <strong>{profileName}</strong><Glyph name="pencil" size={14} />
-            </span>}
+          <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
+          {triggerStyle === "name" && <span className="c3-profile-label">
+            <strong>{profileName}</strong><Glyph name="pencil" size={14} />
+          </span>}
         </button>
       </Tooltip>
     </span>

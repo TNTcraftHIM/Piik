@@ -3,7 +3,6 @@ import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
 import { AppQuitSettings } from "../../pages/AppQuitSettings";
 import { AppHeader } from "./Header";
-import { PawnSvg } from "./Pawn";
 import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
@@ -31,18 +30,15 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 }) {
   const { t } = useCopy();
   return <div className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
-    {profile && <>
-      {!compact && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
-      <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
-        triggerStyle={compact ? "pawn" : "name"}
-        displayName={profile.name || t("client.launcher.guest")}
-        editLabel={t("client.launcher.defaultProfile")}
-        dialogTitle={t("client.launcher.defaultProfile")}
-        hint={t("client.launcher.defaultProfileHint")}
-        name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
-        connection="connected" profileReady={profile.ready} busy={profile.busy}
-        onSave={profile.onSave} />
-    </>}
+    {profile && <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
+      triggerStyle={compact ? "pawn" : "name"}
+      displayName={profile.name || t("client.launcher.guest")}
+      editLabel={t("client.launcher.defaultProfile")}
+      dialogTitle={t("client.launcher.defaultProfile")}
+      hint={t("client.launcher.defaultProfileHint")}
+      name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
+      connection="connected" profileReady={profile.ready} busy={profile.busy}
+      onSave={profile.onSave} />}
     <Btn icon="sliders" title="client.appSettings" textTooltip quiet size="dense" hasPopup="dialog" onClick={onSettings} />
   </div>;
 }
