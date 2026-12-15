@@ -141,15 +141,15 @@ allocated but edge registration failed. All retryable acquisition failures use
 the randomized exponential backoff from Cloudflare's own
 [Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
 5–10, 10–20, 20–40, then 30–60 seconds between ordinary failures.
-For repeated allocation HTTP 429s, Piik extends that same curve to 40–80
-seconds on the fourth failure and 60–120 seconds thereafter. This gives
-the allocator a full quiet minute while staggering retries across clients.
-Piik continues until success or cancellation. The provider's cooldown is
-unknown. The delay concerns new allocations and is separate from
-reconnecting a living child to an edge without allocating another tunnel. The
-[packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
-does not surface response headers, including an optional
-[`Retry-After`](https://www.rfc-editor.org/rfc/rfc6585#section-4).
+For HTTP 429 the packaged helper reports the provider's
+[Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
+The App schedules an automatic retry in 60–120 seconds, or later if the
+provider requires it. A manual retry becomes available after the provider's
+delay, or after 60 seconds when the response gives no delay. Other failures
+that are waiting to retry can be retried immediately. A click can advance
+only a pending retry. An attempt already in progress and a working address
+are left alone. The App retains the remaining rate limit wait across stops
+and restarts in the same profile.
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)

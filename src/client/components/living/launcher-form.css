@@ -13,11 +13,13 @@
 
 .lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
 /* A temporary address: what it is, what asking it found, and what can be done, each on its own line. */
-.lr-launcher-address { display: grid; gap: 6px; padding-top: 4px; }
+.lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }
+.lr-launcher-address-help { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.lr-launcher-address-help .lr-btn { margin-inline-start: auto; font-variant-numeric: tabular-nums; }
 .lr-launcher-address p { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-address p.lr-launcher-public-address,
 .lr-launcher-address p[role="status"] { color: var(--ink); }
-.lr-launcher-address [role="timer"] { white-space: nowrap; }
+.lr-launcher-address [role="timer"] { display: inline-block; max-width: 100%; font-variant-numeric: tabular-nums; }
 .lr-launcher-address p[role="status"],
 .lr-launcher-address p[role="alert"] { display: flex; align-items: start; gap: 6px; }
 .lr-launcher-address p[role="status"] > svg,
@@ -26,4 +28,5 @@
 .lr-launcher-address p[role="alert"] > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
 .lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
-.lr-launcher-address-request .lr-loading { align-self: start; text-align: start; }
+.lr-launcher-address-request .lr-loading { align-self: center; text-align: start; }
+.lr-launcher-address-request > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }

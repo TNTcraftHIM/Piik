@@ -123,6 +123,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const addressStatus = () => {
     if (managedAddress && managedAddress.state !== "published") {
       return <LauncherTemporaryAddress address={managedAddress}
+          onRetry={channel.retryTemporaryAddress}
           onReplace={channel.replaceTemporaryAddress}
           onCancel={channel.cancelTemporaryAddress} />;
     }

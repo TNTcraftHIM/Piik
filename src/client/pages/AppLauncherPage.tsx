@@ -440,7 +440,7 @@ export function AppLauncherPage() {
     if (!await changeSite(site, setting, false, enabled)) throw new Error("Could not save App settings");
   }
   const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-    onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
+    onRetry={() => askAddress("retry")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
   const siteManagement = {
     temporaryAddress,
     sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy,

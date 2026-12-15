@@ -38,6 +38,12 @@
 /* The room name and its activity share a column. The disclosure centers on the card. */
 :is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 18px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
   --room-text-start: calc(var(--room-disclosure-width) + var(--room-icon-size) + var(--room-content-gap)); }
+/* In the sidebar a room's mark centres on the rail line and its name starts on the label line, as the heading's
+   do, so neither moves when the sidebar folds to its rail. The disclosure takes the gutter left before the mark. */
+.c3-room-navigation {
+  --room-disclosure-width: calc(var(--workspace-rail) / 2 - var(--room-list-inset, 0px) - var(--room-icon-size) / 2);
+  --room-content-gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--room-icon-size) / 2);
+}
 .c3-room-list-item > .c3-room-item { display: grid; grid-template-columns: var(--room-disclosure-width) var(--room-icon-size) minmax(0, 1fr) auto; grid-template-rows: var(--room-line) auto;
   align-items: center; padding: var(--room-row-padding) var(--room-end-inset) var(--room-row-padding) 0; }
 /* The name's button takes the row's tracks from the mark to the end, through its tooltip wrapper. */
@@ -48,6 +54,8 @@
 /* The leading and trailing controls stand over the room button. */
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) { grid-row: 1; z-index: 1; display: flex; }
 .c3-room-list-item .c3-room-lead { grid-column: 1; grid-row: 1 / -1; justify-content: flex-end; }
+/* The room's settings appear only with the row's highlight, so they keep the highlight's own inset, about its
+   vertical padding, rather than the column's end line. */
 .c3-room-manage { grid-column: 4; }
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) > .lr-comic-tip-wrap { display: flex; }
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) .lr-btn { --button-size: var(--room-line); --button-padding: 0; --button-icon-size: 16px; width: var(--room-line); min-width: var(--room-line); border: 0; border-radius: 8px; box-shadow: none; }
@@ -89,7 +97,8 @@
 
 /* Ordering has one note, in one line, over the names. */
 .c3-room-order-help { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; padding-inline: var(--room-text-start) var(--room-end-inset); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-room-order-help > p { margin: 0; }
+.c3-room-order-help > p { margin: 0; white-space: nowrap; }
+.c3-room-order-help .lr-btn { --button-padding: 4px; }
 /* moveRoom inserts at the target's original index, after it when moving down. */
 .c3-room-list-item[data-drop] > .c3-room-item::after {
   content: ""; position: absolute; inset-inline: 0; top: 0; height: 3px; border-radius: 3px; background: var(--action); pointer-events: none;
@@ -98,6 +107,10 @@
 /* A finger gets the larger target; a mouse beside a touch screen does not pay for it. */
 @media (pointer: coarse) {
   :is(.c3-room-navigation, .c3-overview-rooms) { --room-line: var(--control-compact-size); --room-disclosure-width: var(--control-compact-size); }
+  /* With the list's inset the disclosure's target is still a full 44 px; its chevron starts on the content line,
+     as the heading above and the dock below do. */
+  .c3-room-navigation { --room-disclosure-width: calc(var(--control-compact-size) - var(--room-list-inset, 0px)); }
+  .c3-room-navigation .c3-room-lead .lr-btn { justify-content: start; padding-inline-start: var(--room-inset, 16px); }
 }
 /* The control stays in the keyboard order. On touch the room's More menu carries settings. */
 .c3-room-manage { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback) ease; }

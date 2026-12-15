@@ -16,6 +16,8 @@ struct SavedCooldown {
     attempt: u64,
     saved: SystemTime,
     remaining: Duration,
+    #[serde(default)]
+    manual_remaining: Option<Duration>,
 }
 
 impl SavedCooldown {
@@ -26,7 +28,13 @@ impl SavedCooldown {
         if remaining.is_zero() || self.attempt == 0 || self.attempt == u64::MAX {
             return None;
         }
-        Some(Cooldown { attempt: self.attempt, retry_at: now.checked_add(remaining)? })
+        // Older records only know the automatic deadline, which may include Retry-After.
+        let manual = self.manual_remaining.unwrap_or(self.remaining).saturating_sub(elapsed);
+        Some(Cooldown {
+            attempt: self.attempt,
+            retry_at: now.checked_add(remaining)?,
+            manual_at: now.checked_add(manual.min(remaining))?,
+        })
     }
 }
 
@@ -83,10 +91,16 @@ impl Sites {
         Ok(cooldown.restore(SystemTime::now(), Instant::now()))
     }
 
-    pub fn set_tunnel_cooldown(&self, cooldown: Cooldown) -> Result<()> {
+    pub fn set_tunnel_cooldown(&self, cooldown: Option<Cooldown>) -> Result<()> {
+        let Some(cooldown) = cooldown else {
+            self.0.execute("DELETE FROM app_setting WHERE key='tunnel_cooldown'", [])?;
+            return Ok(());
+        };
+        let now = Instant::now();
         let saved = SavedCooldown {
             attempt: cooldown.attempt,
-            remaining: cooldown.retry_at.saturating_duration_since(Instant::now()),
+            remaining: cooldown.retry_at.saturating_duration_since(now),
+            manual_remaining: Some(cooldown.manual_at.saturating_duration_since(now)),
             saved: SystemTime::now(),
         };
         self.0.execute(
@@ -373,17 +387,19 @@ mod tests {
         let other = tempfile::tempdir()?;
         let delay = Duration::from_secs(86_400);
         let retry_at = Instant::now() + delay;
-        Sites::open(directory.path())?.set_tunnel_cooldown(Cooldown { attempt: 4, retry_at })?;
+        let manual_at = retry_at - Duration::from_secs(120);
+        Sites::open(directory.path())?.set_tunnel_cooldown(Some(Cooldown { attempt: 4, retry_at, manual_at }))?;
         assert!(Sites::open(other.path())?.tunnel_cooldown()?.is_none());
         let reopened = Sites::open(directory.path())?;
         let restored = reopened.tunnel_cooldown()?.unwrap();
         assert_eq!(restored.attempt, 4);
+        assert_eq!(restored.retry_at - restored.manual_at, Duration::from_secs(120));
         assert!(restored.retry_at > Instant::now() + Duration::from_secs(3_600));
         assert!(restored.retry_at <= Instant::now() + delay);
         assert_eq!(reopened.schema_version()?, FORMAT_VERSION);
         reopened.0.execute("UPDATE app_setting SET value='{' WHERE key='tunnel_cooldown'", [])?;
         assert!(reopened.tunnel_cooldown().is_err());
-        reopened.set_tunnel_cooldown(Cooldown { attempt: 5, retry_at: Instant::now() })?;
+        reopened.set_tunnel_cooldown(None)?;
         assert!(reopened.tunnel_cooldown()?.is_none());
         Ok(())
     }
@@ -393,7 +409,8 @@ mod tests {
         let now = Instant::now();
         let saved = SystemTime::now();
         let remaining = Duration::from_secs(90);
-        let restore = |wall| SavedCooldown { attempt: 2, saved, remaining }.restore(wall, now);
+        let restore = |wall| SavedCooldown { attempt: 2, saved, remaining, manual_remaining: None }.restore(wall, now);
+        assert_eq!(restore(saved).unwrap().manual_at, now + remaining);
         assert_eq!(restore(saved - remaining).unwrap().retry_at, now + remaining);
         assert_eq!(restore(saved + Duration::from_secs(30)).unwrap().retry_at, now + Duration::from_secs(60));
         assert!(restore(saved + remaining).is_none());

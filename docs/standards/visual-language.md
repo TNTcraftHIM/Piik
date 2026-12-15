@@ -103,6 +103,17 @@ pixel geometry, room model or exact control placement.
 
 ### Alignment And Input
 
+Use a 4 px spacing scale. Start with 8 px between related actions, 12 px
+between a control and its text, 16 px inside a panel and 24, 32 or 48 px
+between larger groups. These are Piik's defaults. Let gaps yield before
+touch targets or legible text on narrow screens.
+
+Align the visible edges of text, icons and framed controls. Titles start on
+the content line. Actions and values end on the opposite line. A quiet button
+can reach into the margin if its full target and focus ring stay inside the
+surface. A desktop sidebar centres icons on its collapsed rail and starts
+names under the heading. The launcher and room use the same two lines.
+
 Use spacing, alignment and type hierarchy to group UI facts. Write explanations
 as normal localized sentences; keep names, device labels, status and actions in
 their existing visual groups rather than joining them into dotted strings.
@@ -557,7 +568,8 @@ window. Their shared panel's ability to detach is not a reason to expose it.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. Titled contextual cards share a body-role title and a 44 px close
-control on one line, inset 16 px from the card edges, without a header rule.
+control on one line without a header rule. The title and close icon sit
+16 px inside the card edges.
 A room caption may sit above that line. Brief status popovers, such as the App
 connection card, use outside-click and Escape dismissal without a duplicate
 close control. A draft editor has a title and explicit Save and Cancel actions and
@@ -1373,6 +1385,16 @@ and a useful static pose for reduced motion.
   effects; remove additions that do not help the meaning or the gesture.
 
 ## Interaction References
+
+Start with what the person does. Check that the control suggests that
+action and that its shape fits its container. For a new shared convention,
+record the evidence here and check the rendered result at desktop and
+phone widths, including focus and touch.
+
+[Fluent layout](https://fluent2.microsoft.design/layout) gives the spacing
+scale a four-pixel base. [Apple's design system](https://developer.apple.com/videos/play/wwdc2025/356/)
+explains how nested corners share a centre. [Windows geometry](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/geometry)
+distinguishes the shapes of windows and flyouts from controls inside them.
 
 Error-presentation references reviewed on 2026-12-11:
 [Microsoft error-message guidance](https://learn.microsoft.com/en-us/windows/win32/debug/error-message-guidelines)

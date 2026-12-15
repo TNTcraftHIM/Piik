@@ -377,9 +377,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     const retryAt = performance.now() + 32_000;
     switch (addressSample) {
       case "acquiring": return { state: "acquiring", attempt: 1 };
-      case "retrying": return { state: "acquiring", attempt: 4, retryAt,
+      case "retrying": return { state: "acquiring", attempt: 4, retryAt, manualRetryAt: retryAt - 22_000,
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "allocation-http-status", httpStatus: 429 } } };
-      case "registration": return { state: "acquiring", attempt: 2, retryAt,
+      case "registration": return { state: "acquiring", attempt: 2, retryAt, manualRetryAt: performance.now(),
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } };
       case "published": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true };
       case "silent": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false };
@@ -510,6 +510,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         ...(previewAddress.state === "published" ? {
           getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: `${previewAddress.origin}/#room=${encodeURIComponent(roomId)}&invite=sample` }),
         } : {}),
+        retryTemporaryAddress: async () => setPreviewAddress(current => current?.state === "acquiring" ? { state: "acquiring", attempt: current.attempt + 1 } : current),
         cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
       } : {}),

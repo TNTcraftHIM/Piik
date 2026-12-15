@@ -2,7 +2,7 @@ import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
-import type { TemporaryAddress } from "../src/client/native/temporary-address";
+import { temporaryAddressSchema, type TemporaryAddress } from "../src/client/native/temporary-address";
 import { setCopy, t } from "../src/client/ui/copy";
 import { diagnosisGuideLabel } from "../src/client/ui/diagnosis";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
@@ -87,6 +87,37 @@ test("the countdown reaches the due state before the App confirms the next attem
   } finally {
     await act(() => dom.root.unmount());
     vi.useRealTimers();
+  }
+});
+
+test("the manual retry opens after the provider wait and closes when the next attempt starts", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const onRetry = vi.fn(async () => {});
+  const render = (address: unknown) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address: temporaryAddressSchema.parse(address)!, onRetry,
+  })));
+  const buttons = () => Array.from(dom.container.getElementsByTagName("button"));
+  const waiting = { state: "acquiring", attempt: 1, retryAfterMs: 96_000,
+    lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } };
+  try {
+    await render(waiting);
+    expect(buttons()).toHaveLength(0); // An older App offers automatic retries only.
+    await render({ ...waiting, manualRetryAfterMs: 21_000 });
+    expect(buttons()[0]!.hasAttribute("disabled")).toBe(true);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryWait", { seconds: "21" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+    expect(buttons()[0]!.hasAttribute("disabled")).toBe(false);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "75" }));
+    await act(async () => dom.dispatch("click", buttons()[0]!));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await render({ state: "acquiring", attempt: 2 });
+    expect(buttons()).toHaveLength(0);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   }
 });
 
@@ -463,11 +494,11 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       expect(readInvite).not.toHaveBeenCalled();
       return;
     }
-    // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.
+    const retryTemporaryAddress = vi.fn(async () => {});
     const retryingDialog = await openPopover({
-      ...baseChannel,
+      ...baseChannel, retryTemporaryAddress,
       temporaryAddress: {
-        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000,
+        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000, manualRetryAt: performance.now(),
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
       },
     });
@@ -475,6 +506,10 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
     expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.stage.registration"));
     expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.cancel"));
     expect(retryingDialog.querySelector('a[href*="bookmarks"]')).toBeNull();
+    const retryButton = Array.from(retryingDialog.getElementsByTagName("button"))
+      .find(button => button.textContent === t("en", "common.retry"));
+    await act(async () => { dom.dispatch("click", retryButton!); });
+    expect(retryTemporaryAddress).toHaveBeenCalledOnce();
     const cancelButton = Array.from(retryingDialog.getElementsByTagName("button"))
       .find(button => button.textContent?.includes(t("en", "client.launch.address.cancel")));
     await act(async () => { dom.dispatch("click", cancelButton!); });

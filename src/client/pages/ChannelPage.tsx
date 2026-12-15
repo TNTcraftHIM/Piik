@@ -1000,7 +1000,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           {!roomListCompact && orderingRooms && <div className="c3-room-order-help">
             <p>{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>
             {/* The mode's exit stays where the mode is explained; the list heading keeps focus once the row leaves. */}
-            <Btn icon="check" size="dense" quiet cap="room.order.done" title="room.order.done"
+            <Btn icon="check" size="dense" quiet cap="room.action.done" title="room.order.done" textTooltip
               onClick={() => { toggleRoomOrdering(); focusRoomListHeading(); }} />
           </div>}
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
@@ -1021,7 +1021,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
               error={removalRoom?.id === value.id ? roomRemoval.error : null}
               onDelete={(name, deleteData) => removeRoom({ id: value.id, name }, deleteData)} />)}
           </nav>
-          {!roomListCompact && state && !rooms.length && <p className="c3-room-list-empty">{t("channel.previewPage.noRoomsAvailableYet")}</p>}
+          {!roomListCompact && state && !rooms.length && !removableRooms.length && <p className="c3-room-list-empty">{t(canCreateRoom ? "channel.roomStart.noRoomsYet" : "channel.previewPage.noRoomsAvailableYet")}</p>}
         </div>
         </div>
         </div>

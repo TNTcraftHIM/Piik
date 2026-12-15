@@ -26,7 +26,7 @@
 .lr-sidebar-heading.is-rail-heading {
   min-height: var(--workspace-rail-heading-height);
   gap: var(--workspace-heading-gap);
-  padding-inline: var(--workspace-rail-inset) 8px;
+  padding-inline: var(--workspace-rail-inset) var(--room-inset, 16px);
 }
 .lr-sidebar-heading {
   display: flex;

@@ -84,8 +84,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 :focus-visible {
   outline: 3px solid var(--action);
   outline-offset: 2px;
-  border-radius: 8px;
 }
+/* A ring follows the corners of what it rings: what has none of its own takes the surface radius, and a
+   control keeps its shape under focus as under hover, a pill staying a pill. */
+:where(:focus-visible) { border-radius: 8px; }
 
 .visually-hidden,
 .c3-share-dock[data-density="rail"] > .c3-share-list-inline .c3-share-phase {
@@ -167,7 +169,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* Extra locales share one menu after the familiar shortcuts. */
 .lr-lang-more .lr-glyph:last-child { transition: transform var(--motion-control) var(--spring); }
 .lr-lang-more[aria-expanded="true"] .lr-glyph:last-child { transform: rotate(180deg); }
-/* Contextual surfaces share a frame; only movable windows use panel elevation. Cards inset 16 px, menus and tooltips keep their tighter insets. */
+/* Contextual surfaces share a frame; only movable windows use panel elevation. Content stands 16 px inside the
+   frame: a card pads 16 px, a menu pads 8 px and each row pads its content another 8 px, so a row's highlight
+   reaches into the margin while its icon and label stand on the card's line. Tooltips keep their tighter inset. */
 :where(.lr-menu, .lr-anchored-card, .lr-floating-surface, .lr-comic-tip) {
   padding: var(--floating-inset);
   border: 1px solid var(--control-edge);
@@ -179,11 +183,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* A surface focused as a whole keeps its own corners under the focus ring. */
 :is(.lr-menu, .lr-anchored-card, .lr-floating-surface):focus-visible { border-radius: var(--c3-surface-radius); }
 .lr-menu {
+  --menu-row-inset: 8px;
   position: fixed;
   inset: auto;
   margin: 0;
   width: min(252px, calc(100vw - 16px));
-  padding: 8px;
+  padding: var(--menu-row-inset);
   overflow: auto;
   overscroll-behavior: contain;
   font: var(--type-weight-strong) var(--control-label-size)/var(--control-label-line) var(--font);
@@ -199,7 +204,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   gap: 10px;
   width: 100%;
   min-height: 48px;
-  padding: 6px 10px;
+  padding: 6px var(--menu-row-inset, 8px);
   border: 0;
   border-radius: 12px;
   background: transparent;
@@ -219,7 +224,7 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-menu-description { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 /* A separator divides a menu's groups, so the rows take their own heights around it. */
 .lr-menu:has(> [role="separator"]) { grid-auto-rows: auto; }
-.lr-menu-separator { height: 1px; margin-inline: 10px; background: var(--line); }
+.lr-menu-separator { height: 1px; margin-inline: var(--menu-row-inset); background: var(--line); }
 .lr-menu.lr-more-menu { grid-auto-rows: auto; }
 .lr-more-menu [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
 .lr-more-menu .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }
@@ -228,7 +233,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   flex-wrap: wrap;
   align-items: center;
   column-gap: 16px;
-  margin-inline: 10px;
+  margin-inline: var(--menu-row-inset);
   padding-block: 4px;
   border-top: 1px solid var(--line);
   color: var(--muted);
@@ -398,7 +403,9 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-picker-panel[data-split] > .lr-source-picker-head { grid-area: head; }
 .lr-source-picker-panel[data-split] > .lr-source-picker-view { grid-area: view; }
-.lr-source-picker-panel[data-split] > .lr-source-picker-page { grid-area: side; margin: 0; padding: 4px 4px 4px 24px; border-inline-start: 1px solid var(--line); }
+/* The options end on the card's line: the column reaches 12 px into the margin, room for a row's last target and
+   focus ring, and its scrollbar takes room only when the options overflow. */
+.lr-source-picker-panel[data-split] > .lr-source-picker-page { grid-area: side; margin: 0 -12px 0 0; padding: 4px 12px 4px 24px; border-inline-start: 1px solid var(--line); scrollbar-gutter: auto; }
 .lr-source-picker-panel[data-split] > .lr-source-picker-foot { grid-area: foot; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
 .lr-source-picker-head {
   display: grid;
@@ -472,7 +479,6 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   flex-shrink: 0;
   align-content: start;
   gap: 8px;
-  padding: 2px;
 }
 .lr-source-picker-list[data-text-list] { grid-template-columns: minmax(0, 1fr); }
 /* A lone source takes the list's whole width, and its preview gives way before the card would run out of view. */
@@ -605,7 +611,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-source-devices .is-help-only .lr-btn { --button-size: var(--control-compact-size); }
 .lr-source-picker-option > .lr-switch-item { flex: 1; flex-direction: row-reverse; justify-content: space-between; min-width: 0; }
-.lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc(var(--control-dense-size) + 6px); }
+/* A row's help glyph ends on the line, its box reaching into the margin; a row without help keeps its switch where
+   the help's box, less that reach, and the gap leave it. */
+.lr-source-picker-option > .is-help-only > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+.lr-source-picker-option:not(:has(.is-help-only)) { padding-inline-end: calc((var(--control-dense-size) + 16px) / 2 + 6px); }
 :is(.lr-source-picker-option, .lr-source-audio-settings) .lr-switch-item .lr-cap { white-space: normal; overflow-wrap: anywhere; }
 @container source-picker (max-width: 340px) {
   .lr-source-picker-option > :is(svg, [aria-hidden="true"]) { display: none; }
@@ -706,7 +715,12 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-anchored-dialog-heading > :not(:first-child) { flex: none; }
 /* A second page leads its title with the way back. */
 .lr-anchored-dialog-heading.has-back { gap: 4px; }
-.lr-anchored-dialog-heading.has-back > :first-child { flex: none; margin-inline-start: -8px; }
+.lr-anchored-dialog-heading.has-back > :first-child { flex: none; }
+/* The way back and the close control stand their glyphs on the card's lines. */
+.lr-anchored-dialog-heading.has-back > .lr-btn.is-quiet:first-child,
+.lr-anchored-dialog-heading.has-back > :first-child > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
+.lr-anchored-dialog-heading > .lr-btn.is-quiet:last-child:not(:first-child),
+.lr-anchored-dialog-heading > :last-child:not(:first-child) > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-anchored-dialog-heading.has-back > :nth-child(2) {
   flex: 1; min-width: 0; overflow-wrap: anywhere;
   font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong);
@@ -1269,7 +1283,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line);
   font-weight: var(--type-weight-strong); cursor: pointer; list-style: none; text-align: start;
 }
-.lr-disclosure-summary { border-radius: 8px; padding-inline: 8px; }
+/* The chevron stands on the content line; the hover fill reaches 8 px into the margin. */
+.lr-disclosure-summary { border-radius: 8px; margin-inline: -8px; padding-inline: 8px; }
 .lr-disclosure-summary:hover:not([aria-disabled="true"]) { background: var(--control-hover); }
 .lr-disclosure-summary[aria-disabled="true"] { cursor: default; opacity: .55; }
 .lr-disclosure-summary::-webkit-details-marker { display: none; }

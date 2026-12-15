@@ -22,25 +22,31 @@
 /* One place menu: the mascot sits where the rail's controls are centred, then the channel and the chevron. */
 .c3-site-identity > .lr-comic-tip-wrap { min-width: 0; }
 .c3-site-name-action.lr-btn {
+  --brand-mark-size: 30px;
+  --button-edge: calc((var(--button-size) - var(--brand-mark-size)) / 2);
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 6px;
+  gap: var(--workspace-heading-gap);
   min-width: 0;
   max-width: 100%;
-  padding-inline: calc((var(--button-size) - 2 * var(--control-border-width) - 30px) / 2) 8px;
+  padding-inline: calc((var(--button-size) - 2 * var(--control-border-width) - var(--brand-mark-size)) / 2) 8px;
   text-align: start;
 }
-.c3-site-name-action.lr-btn:not(:has(.c3-site-name)) { grid-template-columns: auto auto; gap: 2px; padding-inline-end: 4px; }
+/* The mascot is centred in the heading's square on the rail line, so the channel starts after the square and the
+   heading's gap: on the label line, as the heading's title and the rooms' names do. */
+.c3-site-name-action > .c3-site-name { margin-inline-start: calc((var(--button-size) - var(--brand-mark-size)) / 2); }
+.c3-site-name-action.lr-btn:not(:has(.c3-site-name)) { grid-template-columns: auto auto; gap: 2px; padding-inline-end: calc(var(--button-edge) - var(--control-border-width)); }
 .c3-site-name-action > .lr-glyph:last-child { color: var(--muted); }
 .c3-site-name, .c3-channel-menu-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
 :is(.c3-site-name, .c3-channel-menu-heading) > strong { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-site-name-action:not(.is-on) .c3-site-name > strong { color: var(--ink); }
-.c3-channel-menu { width: min(300px, calc(100vw - 16px)); }
+/* The layout choices and the group's name start where the other items' words do: after the row's inset, the 18 px
+   icon column and the row's 10 px gap. */
+.c3-channel-menu { --menu-label-start: calc(var(--menu-row-inset) + 18px + 10px); width: min(300px, calc(100vw - 16px)); }
 .c3-channel-menu .lr-choice-menu-item { grid-template-columns: 18px minmax(0, 1fr); }
-/* The layout choices and the group's name line up with the other items' words. */
-.c3-channel-menu .lr-choice-menu-item[role="menuitemradio"] { grid-template-columns: minmax(0, 1fr) 16px; padding-inline-start: 38px; }
+.c3-channel-menu .lr-choice-menu-item[role="menuitemradio"] { grid-template-columns: minmax(0, 1fr) 16px; padding-inline-start: var(--menu-label-start); }
 .c3-channel-menu-group { display: grid; gap: 4px; }
-.c3-channel-menu-group-label { padding: 4px 10px 0 38px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-channel-menu-heading { padding: 6px 10px; color: var(--ink); }
+.c3-channel-menu-group-label { padding: 4px var(--menu-row-inset) 0 var(--menu-label-start); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-channel-menu-heading { padding: 6px var(--menu-row-inset); color: var(--ink); }
 .c3-channel-menu-heading > .c3-identity-mark { flex: none; }
 .c3-room-navigation { padding-inline: 12px; }
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); }
@@ -100,6 +106,7 @@
 .c3-room-list-heading { flex: none; }
 .c3-sidebar[hidden] { display: none; }
 .c3-room-list-actions { display: flex; align-items: center; gap: 2px; }
+.c3-room-list-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .c3-rooms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-block-start: var(--room-list-gap); }
 .c3-room-group-heading { justify-content: flex-start; align-items: baseline; min-height: 0; margin: 0; }
 .c3-room-group-heading:not(:first-child) { margin-top: 12px; }
@@ -176,8 +183,8 @@
 .c3-room-presence { grid-column: 2; grid-row: 4; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; padding: 8px 20px; }
 .c3-room-presence[data-empty] { display: none; }
 .c3-personal .c3-identity { padding-block: 8px; }
-.c3-personal .c3-identity > svg { width: 26px; height: 34px; }
-.c3-main-body > .lr-notice { flex: none; margin: 12px 20px; }
+.c3-personal .c3-identity > svg { width: var(--dock-face); height: 34px; }
+.c3-main-body > .lr-notice { flex: none; margin: 12px var(--room-inset, 16px); }
 .lr-notice-message > .c3-settings-error { margin: 0; }
 .lr-notice-actions > .c3-diagnosis-help { width: auto; margin: 0; }
 .c3-workspace-notices {
@@ -199,18 +206,21 @@
 }
 .c3-workspace-notices:empty { display: none; }
 /* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
-.c3-people-panel { grid-column: 3; grid-row: 3 / 5; display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; padding-inline: 12px; background: var(--paper); }
+.c3-people-panel { grid-column: 3; grid-row: 3 / 5; display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; padding-inline: var(--room-inset, 16px); background: var(--paper); }
 .c3-people-panel > header { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex: none; min-height: 52px; }
 .c3-people-panel h2 { display: flex; align-items: baseline; gap: 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-people-panel h2 > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
-.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 14px; overscroll-behavior: contain; scrollbar-width: thin; }
-.c3-people-body .c3-section-label { padding-inline: 8px; }
-.c3-people-group + .c3-people-group { margin-top: 18px; }
+/* The list scrolls across the whole pane: its scrollbar takes the pane's edge, and a row's last target reaches into the
+   margin inside it. */
+.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-people-body .c3-section-label { padding-inline: 0; }
+.c3-people-group + .c3-people-group { margin-top: 24px; }
 .c3-people-group h3 { margin-block: 4px 8px; }
 .c3-people-group h3 > span { font-weight: var(--type-weight-regular); }
 .c3-users { display: grid; gap: 4px; }
 .c3-user { min-width: 0; padding: 9px 6px; }
-.c3-people-panel .c3-user { padding-block: 4px; }
+.c3-people-panel .c3-user { padding: 4px 0; }
+.c3-people-panel .c3-person-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .c3-person { display: flex; align-items: center; gap: 4px 10px; min-width: 0; flex-wrap: wrap; }
 .c3-person-identity > .lr-comic-tip-wrap:has(.c3-avatar-preview) { flex: none; }
 .c3-person-identity > svg, .c3-person .c3-avatar-preview > svg { flex: none; width: 30px; height: 38px; }
@@ -256,7 +266,7 @@
 .c3-shell[data-layout="living"] {
   --room-list: 232px;
   --heading-line: max(48px, var(--surface-inset-top, 0px));
-  --heading-end-inset: 8px;
+  --heading-end-inset: var(--room-inset);
   --room-nav: var(--room-list);
   --workspace-sidebar-edge: var(--room-nav);
   --room-inset: 16px;
@@ -329,7 +339,7 @@
   gap: 0 4px;
   min-height: var(--heading-line);
   padding-block: 0;
-  padding-inline: 8px 0;
+  padding-inline: var(--room-inset) 0;
 }
 [data-layout="living"] .c3-room-name { flex: 1 1 8ch; max-inline-size: 100%; gap: 8px; }
 [data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
@@ -416,7 +426,9 @@
   min-height: 0;
   max-height: 65cqh;
   overflow: hidden auto;
-  padding: 8px 12px 10px;
+  --dock-face: 26px;
+  --dock-inset: 12px;
+  padding: 8px var(--dock-inset) 10px;
   border-inline-end: 1px solid var(--line);
   border-block-start: 1px solid var(--line);
   background: var(--surface-frame);
@@ -448,6 +460,15 @@
     > .lr-comic-tip-wrap > .lr-btn { width: 100%; }
   }
   .lr-btn-split .is-split-main { justify-content: start; }
+  /* A quiet control that ends a row ends its glyph where the share button's frame ends. */
+  .c3-voice-room-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+}
+/* The face centres on the rail line and the name starts on the label line, as a room's mark and name do, so the
+   face stays put when the sidebar folds. */
+[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
+  padding-inline: calc(var(--workspace-rail) / 2 - var(--dock-face) / 2 - var(--dock-inset)) 4px;
+  column-gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--dock-face) / 2);
+  > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 .c3-living-actions .c3-voice-entry { padding: 0; }
 .c3-living-actions .c3-voice-entry:has(> .c3-settings-error) {
@@ -498,7 +519,13 @@
 .c3-shell[data-layout="living"] .c3-workspace .c3-monitor { --stage-padding: var(--room-inset); gap: 0; padding-bottom: 4px; }
 [data-layout="living"] .c3-monitor:not(.is-theater) .c3-monitor-heading { display: none; }
 [data-layout="living"] .c3-monitor-grid { --stage-tile-min: 200px; gap: 12px; }
-[data-layout="living"] .c3-monitor-source-row { flex-wrap: nowrap; padding: 2px 8px; }
+/* The caption strip is the tile's content, so it stands 16 px inside the tile as a card's content does and its last
+   quiet action reaches into the margin. Compact captions keep their own tighter inset. */
+[data-layout="living"] .c3-monitor-source-row { flex-wrap: nowrap; padding: 2px var(--room-inset); }
+[data-layout="living"] .c3-monitor-tile:not([data-compact-caption], .is-thumbnail) {
+  & > footer > .c3-settings-error { padding-inline: var(--room-inset); }
+  & .c3-monitor-tile-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+}
 [data-layout="living"] :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
 [data-layout="living"] .c3-monitor-source-row { overflow-x: auto; scrollbar-width: thin; }
 /* The width that chooses a sidebar stays independent of the sidebar it selects. */
@@ -507,8 +534,6 @@
   .c3-living-app-frame > .c3-shell { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"] {
-  --room-inset: 12px;
-  --heading-end-inset: 4px;
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto max-content;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "top" "stage" "couch" "self";
@@ -529,12 +554,19 @@
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-sidebar {
   grid-area: 2 / 1 / -2 / -1;
   z-index: 3;
+  /* It covers the room edge to edge, so there is no pane beside it to divide from. */
+  border-inline-end: 0;
 }
 [data-layout="living"][data-sidebars="phone"] .c3-site-identity { display: none; }
 [data-layout="living"][data-sidebars="phone"] > .c3-site-bar { grid-template-columns: auto minmax(0, 1fr) max-content; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) max-content max-content; background: var(--surface-frame); }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: 4px; border: 0; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; padding-inline-start: 4px; }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: var(--room-inset); border: 0; }
+/* The phone's room list never folds to a rail, so its mascot, heading and dock stand on the content line. */
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-name-action.lr-btn { max-width: calc(100% + var(--button-edge)); margin-inline-start: calc(-1 * var(--button-edge)); }
+[data-layout="living"][data-sidebars="phone"] .c3-room-list-heading { padding-inline-start: var(--room-inset); }
+[data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; }
+/* The room list's toggle starts the bar: its glyph stands on the line and its target reaches into the margin. */
+[data-layout="living"][data-sidebars="phone"] .c3-pane-navigation .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
 [data-layout="living"][data-sidebars="phone"] .c3-room-name { flex: 1 1 0; gap: 4px; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-toolbar:not(:has(button)) { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
@@ -544,7 +576,7 @@
 /* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
-[data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px 12px; }
+[data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px var(--room-inset); }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
 [data-layout="living"][data-sidebars="phone"] > .c3-chat-panel { border-block-start: 1px solid var(--line); }
@@ -558,12 +590,16 @@
   align-items: center;
   justify-content: center;
   min-height: 56px;
-  padding: 4px 4px max(4px, env(safe-area-inset-bottom));
+  padding: 4px var(--room-inset) max(4px, env(safe-area-inset-bottom));
   border: 0;
 }
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:is(:popover-open, .\:popover-open))),
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
-[data-layout="living"][data-sidebars="phone"] .c3-identity { width: 100%; }
+[data-layout="living"][data-sidebars="phone"] .c3-identity {
+  width: 100%;
+  padding-inline-start: 0;
+  > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+}
 [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
   flex-flow: row wrap;
   width: 100%;
@@ -589,9 +625,10 @@
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
 }
-/* Seven 44px targets still fit a 320px room when the gaps yield first. */
+/* Seven 44px targets still fit a 320px room when the gaps and the insets of the dock that shows them yield first. */
 @container channel-living (width < 328px) {
   [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 4px; }
+  .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-personal { padding-inline: 4px; }
   [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
     column-gap: 2px;
     & > .c3-dock-end { gap: 2px; }
@@ -617,15 +654,18 @@
 }
 /* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
-/* The two outer corners stay clear of seats even when the couch is full. */
+/* The two outer corners stay clear of seats even when the couch is full. Their glyphs stand on the room's lines
+   and their targets reach into the margin, as the bar's do. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence {
   & > .c3-room-tool-entry, & > .c3-presence-tools > div {
     position: absolute;
     inset-block-start: 4px;
-    inset-inline-end: 4px;
+    inset-inline-end: var(--room-inset);
     z-index: 1;
   }
-  & #c3-connections-in-presence { inset-inline: 4px auto; }
+  & #c3-connections-in-presence { inset-inline: var(--room-inset) auto; }
+  & > :is(.c3-room-tool-entry, .c3-presence-tools > div:not(#c3-connections-in-presence)) .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+  & #c3-connections-in-presence .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
 }
 
 
@@ -701,6 +741,8 @@
 /* The divider separates the room's tools from the channel's; with no room tool there is nothing to separate. */
 [data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
+/* The bar ends with its More control: the glyph ends on the end line and the target reaches into the margin. */
+[data-layout="living"] .c3-global-tools .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 
 /* The divider follows the side panel. App and More stay together at the end. */
 [data-layout="living"]:not([data-sidebars="phone"]) .c3-site-bar:has(.c3-room-tools button) .c3-global-tools {

@@ -189,10 +189,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     }
   }
   const manage = (origin: string) => setManagement({ origin });
+  const add = () => setManagement({ adding: true });
   const editor = (compact?: boolean) => <>
     {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
     {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
-      sidebar={compact === undefined ? undefined : { compact, manage }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
+      sidebar={compact === undefined ? undefined : { compact, manage, add }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
       addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
         returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
       currentOrigin={activeSite}
@@ -215,7 +216,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     {inlineOpen && openError && <p id={promptId} role="alert">{t(openError)}</p>}
   </>;
   return <>
-    {render ? render({ addDisabled: busy || opening || !bookmarks, add: () => setManagement({ adding: true }), directory: editor, invitationForm })
+    {render ? render({ addDisabled: busy || opening || !bookmarks, add, directory: editor, invitationForm })
       : externalURL ? <section className="lr-client-approval" aria-labelledby={externalTitleId}>
         <header className="lr-client-approval-heading">
           <BrandMark size={48} motion="once" />

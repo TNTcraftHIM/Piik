@@ -55,8 +55,16 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn > .lr-glyph { width: var(--button-icon-size, var(--control-icon-size)); height: var(--button-icon-size, var(--control-icon-size)); pointer-events: none; }
 .lr-btn.is-compact { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .lr-btn.is-dense { --button-size: var(--control-dense-size); --button-padding: 8px; --button-icon-size: 16px; }
+/* How far inside its box a control's glyph stands: centred in the square, or after the border and padding
+   beside a caption. A quiet control that starts or ends a row lets its box reach this far past the content
+   line, so the glyph stands on the line and only the hover fill and the target reach into the margin. */
+.lr-btn { --button-edge: calc((var(--button-size, var(--control-size)) - var(--button-icon-size, var(--control-icon-size))) / 2); }
+.lr-btn:where(:has(> .lr-cap)) { --button-edge: calc(var(--control-border-width) + var(--button-padding, 14px)); }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger) { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger):is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { background: var(--control-hover); border-color: transparent; color: var(--ink); }
+/* A quiet control has no edge at rest: its shape is the fill that hover and focus show, and its ring traces that
+   fill from inside, as list rows do. A quiet control that reaches into the margin keeps its whole ring. */
+.lr-btn.is-quiet:where(:not(.is-on, .is-primary)):focus-visible { outline-offset: -3px; }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger):active:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--control-hover) 88%, var(--ink));
 }

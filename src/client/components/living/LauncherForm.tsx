@@ -43,28 +43,35 @@ const PROVIDER_STAGES: Record<string, CopyKey> = {
   "edge-registered": "client.launch.address.stage.disconnected",
 };
 
-function RetryCountdown({ retryAt }: { retryAt: number }) {
+/** Show the next action available to the person, then the automatic retry. */
+function useRetryCountdown(retryAt?: number, manualAt?: number) {
   const { t } = useCopy();
-  const [now, setNow] = useState(() => performance.now());
-  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const now = performance.now();
+  const locked = manualAt !== undefined && manualAt > now;
+  const manual = locked && retryAt !== undefined && manualAt < retryAt;
+  const deadline = manual ? manualAt : retryAt;
+  const seconds = deadline === undefined ? 0 : Math.max(0, Math.ceil((deadline - now) / 1000));
+  const [tick, refresh] = useState(0);
   useEffect(() => {
-    if (!seconds) return;
-    const timer = setTimeout(() => setNow(performance.now()), Math.max(1, Math.ceil(retryAt - (seconds - 1) * 1000 - performance.now())));
+    if (!seconds || deadline === undefined) return;
+    const next = deadline - (seconds - 1) * 1000;
+    const timer = setTimeout(() => refresh(n => n + 1), Math.max(1, Math.ceil(next - performance.now())));
     return () => clearTimeout(timer);
-  }, [retryAt, now, seconds]);
-  return <span role="timer">{seconds > 0
-    ? t(seconds === 1 ? "client.launch.address.retryInOne" : "client.launch.address.retryIn", { seconds: String(seconds) })
-    : t("client.launch.address.retryDue")}</span>;
+  }, [deadline, seconds, tick]);
+  const label = !seconds ? "client.launch.address.retryDue" : manual ? "client.launch.address.retryWait"
+    : seconds === 1 ? "client.launch.address.retryInOne" : "client.launch.address.retryIn";
+  return { text: t(label, { seconds: String(seconds) }), enabled: !locked && seconds > 0 };
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onReplace, onCancel }: {
+export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
   address: TemporaryAddress;
   onReplace?(): Promise<void>;
+  onRetry?(): Promise<void>;
   onCancel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const [busy, setBusy] = useState<"replace" | "cancel">();
+  const [busy, setBusy] = useState<"replace" | "retry" | "cancel">();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   const [unconfirmed, setUnconfirmed] = useState(false);
@@ -74,8 +81,10 @@ export function LauncherTemporaryAddress({ address, onReplace, onCancel }: {
   useEffect(() => {
     setAcquiringSince(current => address.state === "acquiring" ? (current ?? performance.now()) : undefined);
   }, [address.state]);
+  const waiting = address.state === "acquiring" && address.lastFailure ? address : undefined;
+  const retry = useRetryCountdown(waiting?.retryAt, onRetry ? waiting?.manualRetryAt : undefined);
   const slowAcquiring = useLongWait(address.state === "acquiring" ? acquiringSince : undefined);
-  const run = (action: "replace" | "cancel", task: () => Promise<void>) => {
+  const run = (action: "replace" | "retry" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
     setUnconfirmed(false);
     void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
@@ -98,9 +107,13 @@ export function LauncherTemporaryAddress({ address, onReplace, onCancel }: {
           busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
       </div>
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
-        {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
+        {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
-      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
+      {(address.lastFailure || slowAcquiring) && <div className="lr-launcher-address-help">
+        <GuideLink topic="publicAddress" />
+        {onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
+          disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />}
+      </div>}
       {requestNotice}
     </div>;
   }

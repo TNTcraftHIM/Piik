@@ -131,7 +131,7 @@ impl Console {
                     &format!("正在第 {attempt} 次申请公网地址"),
                 ))
             ),
-            Address::Waiting { attempt, retry_at, failure } => {
+            Address::Waiting { attempt, retry_at, failure, .. } => {
                 let reason = address_failure(self.language, &failure.provider().unwrap_or_default());
                 let remaining = retry_at.saturating_duration_since(tokio::time::Instant::now());
                 let seconds = remaining.as_secs() + u64::from(remaining.subsec_nanos() != 0);

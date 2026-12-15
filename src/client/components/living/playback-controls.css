@@ -61,6 +61,9 @@
 /* The way to the wider settings stays in sight while the groups scroll. */
 .lr-playback-settings-more { position: sticky; bottom: calc(-1 * var(--floating-inset)); z-index: 1; margin: 0 calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)); padding: 8px var(--floating-inset); background: var(--surface-floating); border-top: 1px solid var(--line); }
 .lr-playback-settings-more .lr-btn { width: auto; }
+/* A quiet control that starts or ends a row stands its glyph on the card's line. */
+:is(.lr-playback-settings-more, .lr-viewer-settings section) > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
+.lr-playback-settings-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
 .lr-viewer-settings .lr-row-group:has(.lr-switch-item) { display: flex; align-items: center; }

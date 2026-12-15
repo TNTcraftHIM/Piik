@@ -345,7 +345,7 @@ If you sent the link:
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
 
-If Cloudflare returns **HTTP 429** while the App requests a public address, the App pauses and retries automatically when the countdown ends. Select **Stop** to cancel automatic retries. Retrying manually or restarting the App won’t shorten the wait. The countdown shows when the App will try again. Cloudflare decides when to accept requests.
+If the request fails, select **Retry** or wait for the App to try again. After **HTTP 429**, the countdown shows when **Retry** becomes available, then when the App will try automatically. Select **Stop** to cancel automatic retries. Restarting the App preserves the remaining wait.
 
 To skip the wait, select **Open a channel or invitation** and enter an existing channel’s permanent address. If everyone can reach each other on the same network, select **Local network** instead.
 

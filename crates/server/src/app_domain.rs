@@ -96,6 +96,7 @@ impl Ready {
 }
 /// What the launcher sends to a site that is running about its temporary public address.
 enum AddressRequest {
+    Retry,
     /// The person asks for another one.
     Replace,
     Cancel,
@@ -110,6 +111,7 @@ type Asked = (AddressRequest, oneshot::Sender<()>);
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum AddressAction {
+    Retry,
     Check,
     Replace,
     Cancel,
@@ -144,6 +146,7 @@ impl AddressControl {
                 ask(self.requests, AddressRequest::Checked { origin: origin.clone(), reachable }).await?;
                 return Ok(Json(json!({"origin":origin, "reachable":reachable})));
             }
+            AddressAction::Retry => AddressRequest::Retry,
             AddressAction::Replace => AddressRequest::Replace,
             AddressAction::Cancel => AddressRequest::Cancel,
             AddressAction::Unknown => return Err(super::invalid_request("unsupported")),
@@ -291,11 +294,13 @@ fn address_value(address: &tunnel::Address) -> Value {
         tunnel::Address::Published { origin, reachable } =>
             json!({"state":"published", "origin":origin, "reachable":reachable}),
         tunnel::Address::Acquiring { attempt } => json!({"state":"acquiring", "attempt":attempt}),
-        tunnel::Address::Waiting { attempt, failure, retry_at } => json!({
+        tunnel::Address::Waiting { attempt, failure, retry_at, manual_at } => json!({
             "state":"acquiring",
             "attempt":attempt,
             "lastFailure":address_failure(*failure),
             "retryAfterMs":retry_at.saturating_duration_since(tokio::time::Instant::now()).as_millis(),
+            "manualRetryAfterMs":manual_at.map_or(0, |at| at.saturating_duration_since(tokio::time::Instant::now())
+                .as_nanos().div_ceil(1_000_000)),
         }),
         tunnel::Address::Unavailable(ended) => {
             let mut state = address_failure(*ended);
@@ -327,6 +332,7 @@ pub(super) fn routes() -> axum::Router<Arc<App>> {
         .route("/api/app-launcher/reopen", post(reopen))
         .route("/api/app-launcher/owner-entry", post(owner_entry))
         .route("/api/app-launcher/address/replace", post(replace_address))
+        .route("/api/app-launcher/address/retry", post(retry_address))
         .route("/api/app-launcher/address/cancel", post(cancel_address))
         .route("/api/app-launcher/address/check", post(check_address))
 }
@@ -350,8 +356,11 @@ async fn ask(
     done.await.map_err(|_| no_temporary_address())
 }
 
-/// The person asks the running site for another public address. Its present one, if any, ends,
-/// and with it the links and the visits that used it.
+async fn retry_address(State(app): State<Arc<App>>) -> ApiResult {
+    launcher_address(&app, AddressAction::Retry).await
+}
+
+/// Replacing a working address also ends the visits that used it.
 async fn replace_address(State(app): State<Arc<App>>) -> ApiResult {
     launcher_address(&app, AddressAction::Replace).await
 }
@@ -589,8 +598,8 @@ struct OwnedSite {
 }
 
 async fn save_cooldown(app: &App, before: Option<tunnel::Cooldown>, after: Option<tunnel::Cooldown>) {
-    let Some(cooldown) = after.filter(|value| Some(*value) != before) else { return };
-    if let Err(error) = app.registry.lock().await.sites.set_tunnel_cooldown(cooldown) {
+    if before == after { return; }
+    if let Err(error) = app.registry.lock().await.sites.set_tunnel_cooldown(after) {
         log::warn!(target: "piik.app", "Failed to save temporary address cooldown: {error:#}");
     }
 }
@@ -897,6 +906,7 @@ async fn run(
                     if let Some(link) = guard.as_mut().and_then(|owned| owned.link.as_mut()) {
                         let before = link.cooldown();
                         let address = match request {
+                            AddressRequest::Retry => link.retry_now(),
                             AddressRequest::Replace => {
                                 log::info!(target: "piik.app", "{}", json!({"event":"address_replace"}));
                                 link.replace().await
@@ -982,6 +992,23 @@ async fn local_https(selected: Option<&str>, port: u16) -> Result<web::LanHttps,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_wait_rounds_up_independently_of_the_automatic_retry() {
+        let now = tokio::time::Instant::now();
+        let saved = tunnel::Cooldown {
+            attempt: 1,
+            retry_at: now + std::time::Duration::from_secs(96),
+            manual_at: now + std::time::Duration::from_micros(21_000_001),
+        };
+        let link = tunnel::Link::acquiring("missing".into(), String::new(), Some(saved));
+        let waiting = link.address();
+        let state = address_value(&waiting);
+        assert_eq!(state["retryAfterMs"], 96_000);
+        assert_eq!(state["manualRetryAfterMs"], 21_001);
+        tokio::time::advance(std::time::Duration::from_secs(22)).await;
+        assert_eq!(address_value(&waiting)["manualRetryAfterMs"], 0);
+    }
 
     fn fixture_app(data: &std::path::Path, cloudflared: std::path::PathBuf) -> Arc<App> {
         use super::super::{CaptureTargetReader, Config, Desktop, Registry};
@@ -1187,6 +1214,8 @@ mod tests {
         control.changed().await.unwrap();
         assert_eq!(control.snapshot().unwrap()["state"], "acquiring");
         assert_eq!(control.clone().request(AddressAction::Replace).await.unwrap().0, json!({"asked":true}));
+        assert_eq!(send("retry", false).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(ask("retry").await.0, StatusCode::OK);
         assert_eq!(send("cancel", false).await.0, StatusCode::FORBIDDEN);
         assert_eq!(control.clone().request(AddressAction::Cancel).await.unwrap().0, json!({"asked":true}));
         control.changed().await.unwrap();

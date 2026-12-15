@@ -59,7 +59,7 @@ export interface SiteManagementProps {
 /** One site identity, with independent bookmark, device-consent and startup effects. */
 export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin, adding, onDone, sidebar, startupSite, ownedStartup, ownedSites, localSite,
   temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onStartup, onResetWebsitePermissions, onOpen
-}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
+}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; add?(): void }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
@@ -193,12 +193,14 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, initialOrigin,
               {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
             </span>} />
         </li>;
-      })}</ul> : !sidebar?.compact && <p className="lr-site-empty">
-        {sidebar ? <>
-          <span className="lr-launcher-empty-mark" aria-hidden="true"><Glyph name="couch" size={42} /><Glyph name="star" size={14} /></span>
-          <span className="visually-hidden">{t("client.sites.empty")}</span>
-        </> : t("client.sites.empty")}
-      </p>}
+      })}</ul> : !sidebar ? <p className="lr-site-empty">{t("client.sites.empty")}</p> : !sidebar.compact && <div className="lr-site-empty is-slot">
+        <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="star" size={16} /></span>
+        <div>
+          <strong>{t("client.sites.empty")}</strong>
+          <p>{t("client.sites.emptyHint")}</p>
+          {sidebar.add && <Btn icon="plus" quiet size="dense" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={sidebar.add} />}
+        </div>
+      </div>}
     </>}
     {!onDone && !sidebar?.compact && siteDetails && ownedStartup && !(approved && selected && ownedSites.includes(selected)) && <div className="lr-site-owned-startup lr-site-section"><SwitchItem checked disabled={busy} label={t("client.connect.openOwnedOnStart", { mode: t(ownedStartup === "local" ? "client.launch.local" : "client.launch.link") })}
       onChange={() => accessAction(onStartup("", false))} /></div>}

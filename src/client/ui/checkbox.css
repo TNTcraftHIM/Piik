@@ -1,4 +1,5 @@
 .c3-check:where(:not([hidden])) { display: flex; align-items: center; gap: 8px; cursor: pointer; line-height: 1.5; }
-.c3-check input { flex: none; accent-color: var(--action); cursor: pointer; }
+/* The box stands on the content line; the browser's own margin would push it 4 px in. */
+.c3-check input { flex: none; margin: 0; accent-color: var(--action); cursor: pointer; }
 /* A checkbox row is one target; on a coarse pointer it reaches the compact control height, as radio rows do. */
 @media (pointer: coarse) { .c3-check { min-height: var(--control-compact-size); } }
