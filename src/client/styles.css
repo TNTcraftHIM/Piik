@@ -215,7 +215,8 @@ ul { margin: 0; padding: 0; list-style: none; }
   overflow-wrap: anywhere;
   transition: background-color var(--motion-feedback) ease, color var(--motion-feedback) ease, transform var(--motion-control) var(--spring);
 }
-.lr-choice-menu-item:is(:hover, :focus-visible) { background: var(--control-hover); transform: translateY(-1px); }
+/* A menu is a list of rows: the pointer and the arrow keys light a row and never move it. */
+.lr-choice-menu-item:is(:hover, :focus-visible) { background: var(--control-hover); }
 .lr-choice-menu-item:focus-visible { outline-offset: -3px; }
 .lr-choice-menu-item:active { transform: var(--control-press-transform); transition-duration: var(--motion-press); }
 .lr-choice-menu-item[aria-checked="true"] { background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 2px var(--action); }
