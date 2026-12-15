@@ -108,6 +108,17 @@ export class SourceFollowing {
     const nextScreens: ChannelPublication[] = [], nextWatches: WatchActivity[] = [];
     const matches: [NonNullable<Intent["confirmed"]>, string][] = [];
     for (const next of [...state.publications, ...state.watchActivities]) {
+      // A fresh viewer session can outlive its subscription while the original screen stays live.
+      if ("kind" in next && next.kind === "screen") {
+        const prior = this.intents.get(next.id);
+        if (prior?.confirmed?.recovering && prior.confirmed.kind === "screen" &&
+          prior.roomId === next.roomId && prior.confirmed.userId === next.userId &&
+          canFollowInRoom(state, next.roomId) && !declined(next) && !this.isWatching(next.id) &&
+          !state.subscriptions.includes(next.id)) {
+          nextScreens.push(next);
+          continue;
+        }
+      }
       if (!("predecessor" in next) || !next.predecessor) continue;
       const id = next.predecessor.id;
       const anchor = matchingAnchor(next, id, this.intents.get(id));

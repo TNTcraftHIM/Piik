@@ -23671,7 +23671,7 @@ test.each(["admit", "leave", "deny", "rebind", "ended"] as const)("fresh Browser
   } finally { session.close(); }
 });
 
-test.each(["confirmed", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
+test.each(["confirmed", "same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
   "fresh viewer follows only its exact confirmed screen intent (%s)", async outcome => {
     const { session, socket } = await setup(1000, false);
     const base = session.getSnapshot().state!;
@@ -23712,8 +23712,21 @@ test.each(["confirmed", "pending", "wrong author", "wrong room", "left", "left w
       const successor = { ...prior, id: "successor-screen", sessionId: "new-owner",
         userId: outcome === "wrong author" ? "another-author" : prior.userId,
         roomId: outcome === "wrong room" ? "second" : prior.roomId, predecessor: { kind: "screen", id: prior.id } };
-      fresh.receive({ type: "state", state: { ...state, publications: [successor] } });
       const follows = () => fresh.sent.filter(command => command.type === "subscribe" && command.enabled === true);
+      if (outcome !== "confirmed" && outcome !== "denied successor") {
+        const continuing = { ...state, publications: [{ ...prior, userId: successor.userId, roomId: successor.roomId }] };
+        fresh.receive({ type: "state", state: continuing });
+        if (outcome === "same screen") {
+          await vi.waitFor(() => expect(follows()).toMatchObject([{ publicationId: prior.id }]));
+          fresh.receive({ type: "reply", requestId: follows()[0].requestId, result: { type: "done" } });
+          fresh.receive({ type: "state", state: { ...continuing, subscriptions: [prior.id] } });
+          expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
+          expect(follows()).toHaveLength(1);
+          return;
+        }
+        expect(follows()).toEqual([]);
+      }
+      fresh.receive({ type: "state", state: { ...state, publications: [successor] } });
       if (outcome === "confirmed" || outcome === "denied successor")
         await vi.waitFor(() => expect(follows()).toMatchObject([{ publicationId: successor.id }]));
       else expect(follows()).toEqual([]);
