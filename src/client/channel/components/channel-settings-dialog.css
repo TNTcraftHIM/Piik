@@ -119,6 +119,9 @@
   --selection-item-size: calc(var(--control-compact-size) - 8px - 2 * var(--control-border-width));
   inline-size: max-content; max-inline-size: 100%; margin: 0;
 }
+/* A menu is as wide as its longest option, as the segments are; the field rule's growth would leave it only the
+   row's spare space. */
+.c3-setting-row > .lr-select { flex: none; inline-size: max-content; max-inline-size: 100%; }
 @media (max-width: 400px) {
   .c3-setting-row > .lr-toggle:has(> label:nth-child(3) .lr-glyph) > label > span { flex-direction: column; gap: 2px; padding: 4px 8px; }
 }
