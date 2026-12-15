@@ -360,7 +360,10 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-The overview keeps both layout miniatures available. Full shows the last
+The overview shows two landscape miniatures side by side at every width.
+Keep their height steady when people switch layouts. Reserve one space for
+the description of the hovered, keyboard-focused or selected option.
+Full shows the last
 room the member entered if it remains accessible. A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
 puts **Start sharing** in the television when sharing is available.

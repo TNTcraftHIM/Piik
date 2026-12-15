@@ -21,11 +21,11 @@ function MiniCouch() {
   </svg>;
 }
 
-/** The room layout drawn from its own parts: the stylesheet arranges them for this device's form. */
+/** Both previews use the same landscape scene to show how much room the screen gets. */
 function LayoutMiniature({ layout }: { layout: RoomLayout }) {
   const full = layout === "full";
   return <span className="c3-layout-mini" data-layout={layout} aria-hidden="true">
-    <span className="c3-layout-mini-top"><BrandMark /><span className="c3-layout-mini-toggle" /><span className="c3-layout-mini-title" /></span>
+    <span className="c3-layout-mini-top"><BrandMark /><span className="c3-layout-mini-title" /></span>
     {full && <span className="c3-layout-mini-rail">
       <span className="c3-layout-mini-room is-current"><span /><i style={who(SKY)} /><i style={who(FRIEND)} /><i style={who(YOU)} /></span>
       <span className="c3-layout-mini-room"><span /></span>
