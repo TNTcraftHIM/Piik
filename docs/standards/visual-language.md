@@ -43,6 +43,8 @@ Trusted application and native-window surfaces share the system/CJK and monospac
 | heading | 20 / 28 px | Room and panel headings |
 | title | 24 / 32 px | Page titles |
 
+Balance multiline headings and keep short words from dangling at the end of paragraphs. In centered status messages, prefer breaks at word or phrase boundaries. Allow long names and addresses to wrap within the panel.
+
 Allow user-adjusted text spacing without losing content or controls. [Fluent typography](https://fluent2.microsoft.design/typography) and [W3C text spacing](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html)
 
 ## Layout And Input
@@ -489,9 +491,12 @@ Dialog text, number and select fields share the compact 44 px height, body-role
 text, inset corners and control edge. Disclosures use the same target height
 with a label-role title; they keep native keyboard and expansion behavior.
 Settings use heading-role group titles, label-role option names and caption-role
-supporting copy. A switch sits at the row end; wide controls such as device
-selectors and sliders sit below their label. Compact selectors keep their
-content width, stacking below the label on narrow surfaces. Tabs remain
+supporting copy. A switch follows its label at the end of the row. Place help
+next to the label and a policy lock just before the switch. Wide controls
+such as device selectors and sliders sit below their label. A compact selector
+keeps its natural width if at least half the row remains for the label. When
+space runs out, or on a phone, move it below the label and align their
+leading edges. Measure the space in the panel itself. Tabs remain
 distinct from the options inside their panels. A settings dialog with one
 draft saves its edited tabs together through one Save action.
 

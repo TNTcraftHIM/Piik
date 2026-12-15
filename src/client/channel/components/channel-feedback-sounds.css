@@ -2,5 +2,5 @@
 .c3-feedback-sounds p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
 .c3-feedback-sounds output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .c3-feedback-clip { display: grid; gap: 4px; min-width: 0; padding-top: 6px; }
-.c3-feedback-clip-actions { display: grid; grid-template-columns: max-content repeat(2, var(--control-compact-size)); align-items: center; justify-content: start; gap: 4px; }
+.c3-feedback-clip-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .c3-feedback-sounds p.c3-feedback-error { color: var(--danger-ink); }
