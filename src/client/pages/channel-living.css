@@ -449,6 +449,12 @@
   border-inline-start: 1px solid var(--line);
   background: var(--surface-room-aside);
 }
+/* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place
+   whether or not a companion is open. It holds nothing and takes no input. A phone's sheet fills the screen. */
+.c3-shell[data-layout="living"] > .c3-sheet-slot { grid-area: side; pointer-events: none; }
+/* An identity shown without its bar leaves the bottom row open, so the place reaches the frame's bottom. */
+.c3-shell[data-layout="living"][data-minimal]:has(.c3-personal[data-identity-only]) > .c3-sheet-slot { grid-row-end: -1; }
+.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-sheet-slot { display: none; }
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-conversation { padding: 0; gap: 12px; }
 [data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading, .c3-message-log) { margin-inline: var(--room-inset); }
 [data-layout="living"] .c3-chat-panel .c3-chat-history-layout > .c3-message-log { margin-inline: 0; }

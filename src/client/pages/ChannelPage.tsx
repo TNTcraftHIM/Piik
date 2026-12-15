@@ -1248,6 +1248,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           ownerDocument?.getElementById("c3-connections-in-header-trigger")?.focus({ preventScroll: true });
         } }}
         triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
+      {/* The companion's place, where a settings sheet opened in the room docks. */}
+      <div className="c3-sheet-slot" data-sheet-slot aria-hidden="true" />
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
         {phone && <div className="c3-presence-tools" data-tooltip-controls>{can(room, "read") && <div id="c3-connections-in-presence" ref={setConnectionsTriggerHome} />}<div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}

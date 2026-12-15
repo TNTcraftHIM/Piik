@@ -2,14 +2,26 @@
 /* A task dialog keeps its top edge while its content grows or its tab changes; a confirmation and an image stay centred. */
 .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) { --dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
-/* Above a phone, a settings page the person works through and returns to is a sheet docked to the window's end edge at
-   the full available height: the room stays in view beside it, the rounded side faces the room, and it slides in from that edge.
-   Match the room's companion column, including when the dialog is portalled to the document body. */
+/* Above a phone, a settings page the person works through and returns to is a sheet in the companion's place of the
+   workspace that opened it: below its header, above its bar if it has one, at its frame's end edge, at the companion's
+   width, including when the dialog is portalled to the document body. What opens beside the content takes that one
+   place, the resident column or this sheet, so opening settings covers neither the room's identity nor its voice
+   controls. A page without a workspace docks the sheet to the window's end edge at the full available height.
+   The rounded side faces the content and the docked sides are square, except a corner the frame rounds, which follows
+   the frame's inner curve. The sheet slides in from its edge without leaving the frame, and its shadow falls only on
+   the content. */
 @media (width > 600px) {
   .c3-settings-dialog[data-sheet] {
-    --dialog-gutter: 0px; width: var(--room-companion); height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
-    margin-inline: auto 0; border-inline-end: 0; border-start-end-radius: 0; border-end-end-radius: 0;
+    --dialog-gutter: 0px; --sheet-away: 100%;
+    --sheet-clip: inset(0 0 0 -100% round 0 0 var(--sheet-corner, 0px) 0); --sheet-clip-away: inset(0 100% 0 -100% round 0 0 var(--sheet-corner, 0px) 0);
+    width: var(--room-companion); height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
+    margin-inline: auto 0; border-block: 0; border-inline-end: 0;
+    border-start-end-radius: 0; border-end-end-radius: var(--sheet-corner, 0px); box-shadow: var(--panel-cast); clip-path: var(--sheet-clip);
     animation: c3-sheet-enter var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
+  }
+  .c3-settings-dialog[data-sheet]:dir(rtl) {
+    --sheet-away: -100%;
+    --sheet-clip: inset(0 -100% 0 0 round 0 0 0 var(--sheet-corner, 0px)); --sheet-clip-away: inset(0 -100% 0 100% round 0 0 0 var(--sheet-corner, 0px));
   }
   /* Dismissed, an undimmed sheet leaves along the same edge in the same time. One that dims the room holds a draft or
      unfinished work whose result belongs to the page once it is dismissed, so it closes at once, with its dim and the
@@ -19,8 +31,9 @@
   .c3-settings-dialog[data-sheet] > .c3-settings-content { flex: 1 1 auto; }
   .c3-settings-dialog[data-sheet] :is(.c3-settings-dialog-heading, .c3-settings-panels, .c3-settings-footer) { padding-inline: 16px; }
 }
-@keyframes c3-sheet-enter { from { translate: 100%; } }
-@keyframes c3-sheet-exit { to { translate: 100%; } }
+/* The clip stays on the edge the sheet slides through, rounded where the frame is, so no part of the sheet shows past it. */
+@keyframes c3-sheet-enter { from { translate: var(--sheet-away); clip-path: var(--sheet-clip-away); } }
+@keyframes c3-sheet-exit { to { translate: var(--sheet-away); clip-path: var(--sheet-clip-away); } }
 .c3-settings-dialog[open] { display: flex; flex-direction: column; }
 /* The close control shares the title's line; a caption takes the line above. */
 .c3-settings-dialog-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 16px; flex: none; padding: 22px 24px 18px; }
@@ -43,6 +56,9 @@
   min-block-size: calc(2 * var(--control-compact-size));
   overflow-y: auto;
   scrollbar-width: thin;
+  /* What scrolls here stays here: a positioned part without a positioned parent, such as a visually hidden label,
+     would otherwise lengthen the dialog's own scrolling and give a short sheet a second scrollbar. */
+  position: relative;
 }
 /* A confirmation's question keeps its own height; the dialog scrolls if the window is shorter. */
 .c3-settings-dialog[role="alertdialog"] > .c3-settings-content { flex: none; min-block-size: 0; }

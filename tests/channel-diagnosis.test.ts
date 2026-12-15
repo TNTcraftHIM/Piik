@@ -543,7 +543,7 @@ describe("diagnosis using the current operation", () => {
       innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
       requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
     });
-    Object.assign(page, { body: container, defaultView: view, querySelectorAll: () => [] });
+    Object.assign(page, { body: container, defaultView: view, querySelector: () => null, querySelectorAll: () => [] });
     Object.assign(page.documentElement!, { dataset: {} });
     vi.stubGlobal("window", Object.assign(view, { document: page }));
     vi.stubGlobal("document", page);

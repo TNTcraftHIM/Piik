@@ -105,7 +105,8 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
       </nav>
       <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={onSettings} />
     </WorkspaceSidebar>
-    <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
+    {/* The content's place is where a settings sheet docks: below the header, at the frame's end edge. */}
+    <div ref={main} className="lr-launcher-main" data-sheet-slot inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
         <div className="lr-launcher-welcome-mark"><BrandMark size={80} motion="once" /></div>
         <p className="lr-launcher-eyebrow">{t("client.launcher.eyebrow")}</p>

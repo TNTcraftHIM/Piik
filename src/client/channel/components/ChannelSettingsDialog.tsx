@@ -6,6 +6,7 @@ import type { UnsupportedVideoFormat } from "../../native/wire";
 import type { GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
+import { PHONE_WIDTH } from "../../lib/use-element-width";
 import type { ChannelView } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
@@ -33,6 +34,27 @@ export function ChannelSettingsActions({ lead, children }: { lead?: ReactNode; c
 
 export interface SettingsDialogControl { close(): void }
 
+/**
+ * Where a sheet docks in a workspace: the part of its slot the person sees, inside the frame's borders and scrollbars
+ * (a frame that scrolls its content can cut the slot off) and inside the window's bounds. Where the sheet's bottom-end
+ * corner is the frame's rounded inner corner, its radius is the frame's less the frame's border, so the two curves
+ * share a centre and no square corner shows past the frame; anywhere else that corner is square.
+ */
+function dock(view: Window, slot: Element, frame: Element, bounds: ReturnType<typeof surfaceViewport>, rtl: boolean) {
+  const box = slot.getBoundingClientRect(), outer = frame.getBoundingClientRect(), style = view.getComputedStyle(frame);
+  const left = outer.left + frame.clientLeft, top = outer.top + frame.clientTop;
+  const edges = {
+    top: Math.max(box.top, top, bounds.top), bottom: Math.min(box.bottom, top + frame.clientHeight, bounds.bottom),
+    end: rtl ? Math.max(box.left, left, bounds.left) : Math.min(box.right, left + frame.clientWidth, bounds.right),
+  };
+  if (edges.bottom <= edges.top) return null;
+  const border = parseFloat(style.borderBlockEndWidth), side = parseFloat(style.borderInlineEndWidth);
+  // Layout positions are fractional: edges less than half a pixel apart are one line on screen.
+  const inCorner = Math.abs(outer.bottom - border - edges.bottom) < .5
+    && Math.abs((rtl ? outer.left + side : outer.right - side) - edges.end) < .5;
+  return { ...edges, corner: inCorner ? Math.max(0, parseFloat(style.borderEndEndRadius) - border) : 0 };
+}
+
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
 export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onBack, onClose, children }: {
   /** Dismisses the dialog the way its close control does, for a task action that also finishes it. */
@@ -40,9 +62,11 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
   /**
-   * A settings page the person works through and returns to docks to the window's end edge, beside the room rather
-   * than over its middle. The room is dimmed exactly when a click on it does not close the sheet. An undimmed sheet
-   * leaves along that edge before it closes.
+   * A settings page the person works through and returns to is a sheet beside the content rather than over its middle.
+   * Above a phone it takes the place the workspace around it declares with `data-sheet-slot`, the companion's: below
+   * the header, above any bar, at the frame's end edge. Without a workspace it docks to the window's end edge. The room
+   * is dimmed exactly when a click on it does not close the sheet. An undimmed sheet leaves along its edge before it
+   * closes.
    */
   sheet?: boolean;
   /**
@@ -79,23 +103,42 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     const view = element?.ownerDocument.defaultView;
     if (!element || !view) return;
     const viewport = view.visualViewport;
+    // The workspace's layout is the only writer of the slot's geometry; the sheet reads it.
+    const slot = sheet ? element.ownerDocument.querySelector("[data-sheet-slot]") : null;
+    const frame = slot?.closest("[data-app-shell]");
     const place = () => {
-      const bounds = surfaceViewport(element.ownerDocument);
-      element.style.setProperty("--dialog-available-height", `${bounds.height}px`);
-      element.style.insetBlock = `${bounds.top}px ${Math.max(0, view.innerHeight - bounds.bottom)}px`;
+      const bounds = surfaceViewport(element.ownerDocument), rtl = element.matches(":dir(rtl)");
+      // A phone's sheet is the whole screen. Above one, the part of the slot the person sees holds the sheet: never
+      // the integrated caption.
+      const docked = slot && frame && view.innerWidth > PHONE_WIDTH ? dock(view, slot, frame, bounds, rtl) : null;
+      const top = docked?.top ?? bounds.top, bottom = docked?.bottom ?? bounds.bottom;
+      element.style.setProperty("--dialog-available-height", `${bottom - top}px`);
+      element.style.insetBlock = `${top}px ${Math.max(0, view.innerHeight - bottom)}px`;
+      element.style.insetInlineEnd = !docked ? ""
+        : `${rtl ? docked.end : element.ownerDocument.documentElement.clientWidth - docked.end}px`;
+      element.style.setProperty("--sheet-corner", docked ? `${docked.corner}px` : "");
     };
     place();
     element.showModal();
     view.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
     viewport?.addEventListener("scroll", place);
+    // The slot moves with its workspace: a header or bar that changes height, a switch of layout, a page that scrolls.
+    let follow: ResizeObserver | undefined;
+    if (slot) {
+      follow = new view.ResizeObserver(place);
+      follow.observe(slot);
+      view.addEventListener("scroll", place);
+    }
     return () => {
       view.removeEventListener("resize", place);
       viewport?.removeEventListener("resize", place);
       viewport?.removeEventListener("scroll", place);
+      follow?.disconnect();
+      view.removeEventListener("scroll", place);
       if (element.open) element.close();
     };
-  }, [ownerDocument]);
+  }, [ownerDocument, sheet]);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!closing || !element) return;
