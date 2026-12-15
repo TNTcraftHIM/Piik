@@ -6,14 +6,15 @@ import { useCopy } from "../../ui/copy";
 import { absoluteURL } from "../../lib/absolute-url";
 import "./site-row.css";
 
-/** The row opens a site. Its trailing action opens that site's details. */
-export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled, compact = false, onOpen, onManage }: {
+/** The row opens a site. Its trailing action opens that site's details, and the row stays marked while they are open. */
+export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled, compact = false, settingsOpen = false, onOpen, onManage }: {
   name?: string;
   local?: boolean;
   origin: string;
   statuses?: ReactNode;
   disabled?: boolean;
   compact?: boolean;
+  settingsOpen?: boolean;
   onOpen(): void;
   onManage(): void;
 }) {
@@ -25,7 +26,7 @@ export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled,
   const initial = Array.from(name?.trim() || url?.hostname || origin)[0];
   const symbol = local ? <Glyph name="display" size={20} />
     : !name && /^[0-9\[]/.test(initial) ? <Glyph name="globe" size={20} /> : initial;
-  return <div className="lr-site-row lr-embedded-actions" data-compact={compact || undefined}>
+  return <div className="lr-site-row lr-embedded-actions" data-compact={compact || undefined} data-settings-open={settingsOpen || undefined}>
     <Tooltip className="lr-site-row-entry" {...(compact ? { text: local ? name + "\n" + address : name || address } : { overflow: { text: address, selector: ".lr-site-row-address" } })}>
       <button className="lr-site-row-open" type="button" disabled={disabled} onClick={onOpen}
         aria-label={`${t("client.bookmarks.open")} ${name ? `${name}, ${origin}` : origin}`} aria-describedby={!compact && statuses ? statusId : undefined}>
@@ -38,6 +39,6 @@ export function SiteRow({ name: bookmarkName, local, origin, statuses, disabled,
       </button>
     </Tooltip>
     {!compact && <Btn className="lr-site-row-manage" icon="sliders" size="compact" quiet textTooltip disabled={disabled}
-      title={{ text: `${t("client.sites.manage")} ${name || origin}` }} onClick={onManage} />}
+      title={{ text: `${t("client.sites.manage")} ${name || origin}` }} expanded={settingsOpen} hasPopup="dialog" onClick={onManage} />}
   </div>;
 }

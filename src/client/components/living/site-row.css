@@ -5,7 +5,7 @@
   --site-row-padding: 8px;
   position: relative; display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; border-radius: 12px;
   transition: var(--control-motion), background-color var(--motion-feedback) ease; }
-.lr-site-row:not(:has(.lr-site-row-open:disabled)):is(:hover, :focus-within) { background: var(--row-hover); }
+.lr-site-row:not(:has(.lr-site-row-open:disabled)):is(:hover, :focus-within, [data-settings-open]) { background: var(--row-hover); }
 /* A press is answered by what is pressed: the row when it opens, the settings alone when they open. */
 .lr-site-row:has(.lr-site-row-open:active:not(:disabled)) { transform: var(--control-press-transform); transition-duration: var(--motion-press); }
 .lr-site-row .lr-btn { --control-hover: var(--row-action-hover); }

@@ -1,4 +1,6 @@
 :root {
+  /* The room's companion column, and the settings sheet that opens beside either workspace's content. */
+  --room-companion: 320px;
   --workspace-rail: 72px;
   --workspace-rail-heading-height: 46px;
   --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);

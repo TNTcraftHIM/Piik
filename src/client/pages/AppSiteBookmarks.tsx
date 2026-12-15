@@ -190,15 +190,17 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   }
   const manage = (origin: string) => setManagement({ origin });
   const add = () => setManagement({ adding: true });
+  // With the launcher around it, one channel's management is its own dialog; the directory stays in the sidebar.
+  const directory = (compact?: boolean) => bookmarks && <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks}
+    initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
+    sidebar={compact === undefined ? undefined : { compact, manage, add, managing: management?.origin }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
+    addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
+      returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
+    currentOrigin={activeSite}
+    onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />;
   const editor = (compact?: boolean) => <>
     {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
-    {bookmarks ? <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks} initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
-      sidebar={compact === undefined ? undefined : { compact, manage, add }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
-      addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
-        returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
-      currentOrigin={activeSite}
-      onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />
-      : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
+    {bookmarks ? directory(compact) : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
   </>;
   const invitationForm = <>
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
@@ -251,7 +253,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         </div>
         {!addressOrigin && appSettings}
       </section>}
-    {render && management && <ChannelSettingsDialog title={t(management.adding ? "client.bookmarks.add" : "client.sites.manage")} closeDisabled={busy} onClose={() => setManagement(undefined)}>{editor()}</ChannelSettingsDialog>}
+    {render && management && directory()}
     {pending && <ChannelSettingsDialog compact alert describedBy={!opening ? `${originId} ${promptId}` : originId}
       title={t(returning ? "client.bookmarks.returnLauncher" : "client.bookmarks.switchTitle")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{returning ? activeSite : pending.origin}</strong>
