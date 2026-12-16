@@ -8,7 +8,8 @@
     .mascot{stroke:url(#ink)}
     .eye{fill:url(#ink)}
     @media(prefers-color-scheme:dark){.mascot{stroke:url(#ink-dark)}.eye{fill:url(#ink-dark)}}
-    @media(max-width:24px){.mascot{stroke-width:11.6}.eye{r:10.6px}.sparkle{display:none}}
+    /* Chrome rasterizes a favicon once at 32 px and scales it down for smaller tabs. */
+    @media(max-width:32px){.mascot{stroke-width:11.6}.eye{r:10.6px}.sparkle{display:none}}
   </style>
   <g class="mascot" stroke-width="9.2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M40 7 64 26.5 88 7"/>
