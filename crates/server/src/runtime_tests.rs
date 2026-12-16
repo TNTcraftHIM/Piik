@@ -802,7 +802,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let request = |packet| {
         Request::parse(&json!({"type":"conversation","packet":packet}).to_string()).unwrap()
     };
-    assert!(dispatch_request(&domain, reader.id, request(history.clone())).now_or_never().is_some());
+    dispatch_request(&domain, reader.id, request(history.clone())).await;
     let expiry = host.drain();
     assert!(expiry.iter().any(|event| event["type"] == "host_input"));
     assert!(expiry.iter().any(|event| event["type"] == "state"));
@@ -810,12 +810,12 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert!(observer.drain().iter().any(|event| event["type"] == "state"));
     reader.drain();
 
-    assert!(dispatch_request(&domain, host.id, request(confirmation)).now_or_never().is_some());
+    dispatch_request(&domain, host.id, request(confirmation)).await;
     assert!(!*closing.borrow());
     host.drain();
     let update = dispatch_request(&domain, observer.id, Request::parse(
         &json!({"type":"set_profile","avatar":null,"name":"Updated"}).to_string()).unwrap());
-    assert!(update.now_or_never().is_some());
+    update.await;
     let names: Vec<_> = observer.take_events().into_iter().filter_map(|event| match event {
         Event::State { state } => state.users.into_iter().find(|user| user.id == observer.user).map(|user| user.name),
         _ => None,
@@ -823,10 +823,10 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert_eq!(names, ["Friend", "Updated"]);
     host.drain();
     let page_reply = dispatch_request(&domain, host.id, request(page));
-    assert!(page_reply.now_or_never().is_some());
+    page_reply.await;
     // The writer is still in the registry while its socket drains previously accepted output.
     domain.hub.lock().unwrap().clients[&host.id].close.send_replace(true);
-    assert!(dispatch_request(&domain, reader.id, request(history)).now_or_never().is_some());
+    dispatch_request(&domain, reader.id, request(history)).await;
     assert!(host.take_events().is_empty());
     assert!(reader.drain().iter().any(|event| event["type"] == "conversation"
         && event["packet"]["requestId"] == "history" && event["packet"]["record"]["type"] == "history_page"));
@@ -4014,13 +4014,15 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         }
     }).to_string()).unwrap();
 
-    // Simulate the initiating socket retiring before it takes its reservation snapshot.
-    // The actual writer must already have received the work.
+    // Cancel after handoff, before the writer settles the reservation.
     {
         let mut creating = Box::pin(create_room(&domain, owner.id, request()));
-        assert!(creating.as_mut().now_or_never().is_none());
+        let handoff = tokio::select! {
+            _ = &mut creating => panic!("finished before the room writer replied"),
+            command = commands.recv() => command.expect("room writer is live"),
+        };
         drop(creating);
-        let HostCommand::Open(open) = commands.try_recv().expect("handed off before delivery") else {
+        let HostCommand::Open(open) = handoff else {
             panic!("expected room open");
         };
         let id = open.room.id;
@@ -4035,9 +4037,12 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         owner.drain();
         let request = Request::parse(&json!({"type":"delete_room","roomId":room_id,"deleteData":true,"requestId":"delete"}).to_string()).unwrap();
         let mut deleting = Box::pin(delete_room(&domain, owner.id, request, room_id.into()));
-        assert!(deleting.as_mut().now_or_never().is_none());
+        let handoff = tokio::select! {
+            _ = &mut deleting => panic!("finished before the room writer replied"),
+            command = commands.recv() => command.expect("room writer is live"),
+        };
         drop(deleting);
-        let HostCommand::DeleteRetired { id, creator, result } = commands.recv().await.expect("deletion handed off before delivery") else {
+        let HostCommand::DeleteRetired { id, creator, result } = handoff else {
             panic!("expected data retirement");
         };
         assert_eq!((id.as_str(), creator), (room_id, owner.user));
@@ -4229,6 +4234,33 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     assert_eq!(outcomes, ["create", "profile"], "commands remain ordered");
 }
 
+#[tokio::test]
+async fn a_cancelled_caller_does_not_interrupt_a_commit_or_block_the_runtime() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let (entered, started) = oneshot::channel();
+    let (finish, release) = std::sync::mpsc::channel();
+    let (record, mut completed) = oneshot::channel();
+    let state = domain.clone();
+    let writer = tokio::spawn(async move {
+        state.turn(move |_| {
+            entered.send(std::thread::current().id()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).expect("runtime stayed responsive");
+            record.send(()).unwrap();
+        }).await
+    });
+    assert_ne!(started.await.unwrap(), std::thread::current().id());
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    let mut cancelled = Box::pin(domain.turn(|_| panic!("cancelled before admission")));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut next = Box::pin(domain.turn(move |_| completed.try_recv().is_ok()));
+    assert!(futures_util::poll!(&mut next).is_pending());
+    finish.send(()).unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(5), next).await.unwrap());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     use piik_core::wire::RoomAccess;
@@ -4365,7 +4397,7 @@ async fn queued_profile_reply_does_not_block_the_next_command_or_overtake_its_st
         ] { dispatch_request(&domain, author_id, request(command)).await; }
     };
     // No socket is draining. Both commands must still commit in order.
-    assert!(submits.now_or_never().is_some());
+    tokio::time::timeout(Duration::from_secs(5), submits).await.expect("no socket drain needed");
     assert!(observer.drain().iter().any(|v| v["type"] == "state"));
     let events = author.drain();
     let state = events.iter().position(|v| v["type"] == "state").unwrap();

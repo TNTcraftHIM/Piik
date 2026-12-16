@@ -640,15 +640,15 @@ impl Authority {
                     now,
                 );
                 match result {
-                    Ok((events, replies)) => {
+                    Ok((events, registration)) => {
                         effects.checkpoint = before.map(Checkpoint::Header);
-                        for (room, reply) in replies {
+                        for (room, reply) in registration.replies {
                             self.room_reply(&room, reply, &mut effects);
                         }
                         for (session, event) in events {
                             self.deliver(session, event, &mut effects);
                         }
-                        self.broadcast(None, &mut effects);
+                        self.broadcast_host_state(&room.id, registration.state_change, &mut effects);
                         effects.done(connection, request.request_id);
                     }
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -967,21 +967,28 @@ impl Authority {
             self.deliver(session, event, effects);
         }
         if accepted.projection_applied {
-            self.publish_input_states(None, effects);
-            match accepted.state_change {
-                channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
-                channel::HostStateChange::Readers { reading_changed } =>
-                    self.broadcast_readers(room_id, &reading_changed, effects),
-                channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
-                    matches!(session.snapshot_form, SnapshotForm::Full)
-                        && channel.remote[room_id].projection().is_some_and(|room|
-                            channel.service_relay(room, session.id).is_some())
-                }, effects),
-                channel::HostStateChange::None => {}
-            }
+            self.broadcast_host_state(room_id, accepted.state_change, effects);
         }
         for reply in accepted.replies {
             self.room_reply(room_id, reply, effects);
+        }
+    }
+
+    fn broadcast_host_state(&mut self, room_id: &str, change: channel::HostStateChange, effects: &mut Effects) {
+        use channel::HostStateChange;
+        self.publish_input_states(None, effects);
+        match change {
+            HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+            HostStateChange::Room { users } =>
+                self.broadcast_state(|_, session| users.contains(&session.user_id), effects),
+            HostStateChange::Readers { reading_changed } =>
+                self.broadcast_readers(room_id, &reading_changed, effects),
+            HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
+                matches!(session.snapshot_form, SnapshotForm::Full)
+                    && channel.remote[room_id].projection().is_some_and(|room|
+                        channel.service_relay(room, session.id).is_some())
+            }, effects),
+            HostStateChange::None => {}
         }
     }
 
