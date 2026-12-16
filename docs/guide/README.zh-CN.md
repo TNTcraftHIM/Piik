@@ -76,4 +76,12 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 
 </section>
 
+<section class="help-resources">
+
+## 关于
+
+- [隐私说明](./privacy.zh-CN.md) 了解使用 Piik 时设备会发送和保存哪些数据。
+
+</section>
+
 </div>

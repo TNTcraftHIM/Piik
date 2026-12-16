@@ -5,7 +5,8 @@ export const sectionAnchors = {
     ["start-here", "开始使用"],
     ["fix-a-problem", "遇到问题"],
     ["in-the-room", "房间里可以做什么"],
-    ["run-your-own-site", "自建和管理站点", ["run-your-own-channel", "自建和管理频道"]]
+    ["run-your-own-site", "自建和管理站点", ["run-your-own-channel", "自建和管理频道"]],
+    ["about", "关于"]
   ],
   "getting-started.md": [
     ["your-first-piik-room", "第一次用-piik", ["get-started-with-piik", "开始使用-piik"]],
@@ -119,6 +120,16 @@ export const sectionAnchors = {
     ["the-gamepad-does-not-respond","手柄没有响应",["if-a-gamepad-doesnt-respond","如果手柄没有响应"]],
     ["advanced-network-checks","局域网自有域名与已有站点",["local-networks-your-own-domain-and-existing-channels","局域网自有域名与已有频道"]],
     ["reporting-a-problem","反馈问题"]
+  ],
+  "privacy.md": [
+    ["privacy", "隐私说明"],
+    ["room-access-and-sharing", "加入房间与分享内容"],
+    ["network-connections", "网络连接"],
+    ["update-checks", "更新检查"],
+    ["diagnostic-reports", "诊断报告"],
+    ["local-storage-and-backups", "本地存储与备份"],
+    ["website", "项目网站"],
+    ["contact", "联系方式"]
   ],
   "network.md": [
     ["use-an-existing-public-address", "使用已有公网地址"],

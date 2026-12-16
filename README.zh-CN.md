@@ -106,6 +106,8 @@ Piik 默认跟随浏览器语言，支持简体中文、English、繁體中文�
 
 Piik 自有代码采用 [MIT 许可](./LICENSE)，依赖保留各自的[许可与声明](./licenses/README.md)。
 
+有关使用 Piik 时设备发送和保存的数据，请参阅[隐私说明](./docs/guide/privacy.zh-CN.md)。
+
 ## 项目动态
 
 <p align="center">

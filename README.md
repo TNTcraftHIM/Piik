@@ -118,6 +118,8 @@ See [ways to contribute](./CONTRIBUTING.md#ways-to-help) or
 Piik-owned code is [MIT licensed](./LICENSE). Dependencies retain their own
 [licenses and notices](./licenses/README.md).
 
+The [privacy statement](./docs/guide/privacy.md) explains what your device sends and stores when you use Piik.
+
 ## Project activity
 
 <p align="center">

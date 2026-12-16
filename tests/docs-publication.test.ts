@@ -30,6 +30,31 @@ describe("reader documentation publication", () => {
     }
   });
 
+  it.each([
+    ["docs/guide/privacy.md", "privacy.md", "About"],
+    ["docs/guide/privacy.zh-CN.md", "zh/privacy.md", "关于"],
+  ])("publishes %s with connection and update endpoints", (source, path, group) => {
+    expect(pages.find(page => page.path === path)).toMatchObject({ source, group });
+    const markdown = readFileSync(new URL("../" + source, import.meta.url), "utf8");
+    const body = documentBody(markdown, source);
+    expect(body).not.toMatch(/English.*简体中文/);
+    for (const endpoint of [
+      "stun:stun.cloudflare.com:3478",
+      "stun:stun.l.google.com:19302",
+      "stun:stun.nextcloud.com:443",
+      "https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest",
+      "https://api.atomgit.com/api/v5/repos/TNTcraftHIM/Piik/releases",
+    ]) {
+      expect(body).toContain(endpoint);
+    }
+  });
+
+  it("links the privacy statement from the website footer", () => {
+    const homepage = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
+    const footer = homepage.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0];
+    expect(footer).toContain('data-doc-page="privacy.html"');
+  });
+
   it("uses the shared appearance key before the native documentation runtime starts", () => {
     const config = readFileSync(new URL("../site/docs/.vitepress/config.mjs", import.meta.url), "utf8");
     const template = config.match(/appearance\[2\] = (`[\s\S]*?`);/)?.[1];

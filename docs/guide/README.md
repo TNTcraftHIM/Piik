@@ -76,4 +76,12 @@ If the problem persists, [report it](./troubleshooting.md#reporting-a-problem).
 
 </section>
 
+<section class="help-resources">
+
+## About
+
+- [Privacy](./privacy.md) explains what your device sends and stores when you use Piik.
+
+</section>
+
 </div>
