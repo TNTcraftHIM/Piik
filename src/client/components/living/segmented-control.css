@@ -3,7 +3,7 @@
    A track holds a choice, so it is a rounded rectangle at the inset radius and
    its selection is concentric with it: that radius less the track's edge and padding.
    A language's short mark in its menu previews the segment it would fill, so it takes the segment's shape. */
-:root { --segment-radius: calc(var(--c3-inset-radius) - var(--control-border-width) - 4px); }
+:root { --segment-radius: calc(var(--control-radius) - var(--control-border-width) - 4px); }
 .lr-toggle, .lr-lang {
   --lr-segments: 2;
   --lr-selected-index: 0;
@@ -14,7 +14,7 @@
   grid-auto-columns: 1fr;
   padding: 4px;
   border: var(--control-border-width) solid var(--control-edge);
-  border-radius: var(--c3-inset-radius);
+  border-radius: var(--control-radius);
   background: var(--paper);
   box-shadow: var(--control-shadow);
 }
