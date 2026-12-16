@@ -359,7 +359,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const tonal = dockStart && secondaryStart ? "is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
-  const sourcePickerButton = <Btn id={dockStart ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
+  // A picture's quick tools carry their words for its settings card; the row shows them as icons.
+  const sourcePickerButton = <Btn id={dockStart ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }}
+      cap={(compact || liveRow) && !hasPublicationActions ? undefined : { text: label }}
       className={split ? `is-split-main ${tonal}`.trim() : tonal} size="compact" tone={actionTone} quiet={!dockStart && compact}
       textTooltip={Boolean(compact || liveRow || disabledReason)}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
@@ -487,7 +489,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     </span>
     {committing ? <span className={dockStart ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
       : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
-    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker" data-compact={!!externalInput || undefined}
+    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
       onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
       <header>
         <div className="lr-anchored-dialog-heading">
@@ -501,7 +503,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
       <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
-      {sharing && <div className="c3-quality-description">{t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })}</div>}
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput ? settingsOpen && <div className="c3-settings-panels">
         {/* The waiting tile owns setup and status, even if OBS goes live before the room lists the share. */}

@@ -762,8 +762,21 @@
 }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 .c3-global-tools #c3-companion-trigger > svg { scale: -1 1; }
-.c3-global-tools #c3-companion-trigger,
-.c3-global-tools:not(:has(#c3-companion-trigger)) .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+/* The toggle sits on the room side of the rail. The divider stays put when the rail closes. */
+.c3-global-tools:has(#c3-companion-trigger) > .lr-top-right {
+  position: relative;
+  padding-inline-start: 6px;
+  margin-inline-start: 4px;
+}
+.c3-global-tools:has(#c3-companion-trigger) > .lr-top-right::before {
+  content: ""; position: absolute; inset-block: calc(50% - 10px); inset-inline-start: 0;
+  width: 1px; background: var(--line);
+}
+.c3-shell:not([data-sidebars="phone"]) .c3-site-bar:not([data-unaligned]) .c3-global-tools:has(#c3-companion-trigger) > .lr-top-right {
+  min-inline-size: calc(var(--room-companion) - var(--heading-end-inset) - var(--heading-caption, 0px));
+}
+
+.c3-global-tools .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 
 html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
   display: flex;

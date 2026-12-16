@@ -163,7 +163,7 @@ function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; 
     <AudioVolumeMenu volume={sound.level} onVolume={level => void action.run(() => sound.onChange({ level, muted: false }))}
       label="host.shareVolume" heading={t("screen.sharedSound", { title })}
       disabled={!available || sound.busy}>
-      <Btn icon={!sound.hasAudio || silent ? "speakerOff" : "speaker"} quiet size="dense"
+      <Btn icon={!sound.hasAudio || silent ? "speakerOff" : "speaker"} quiet size="dense" cap="host.settings.sound"
         title={!sound.hasAudio ? "playback.noAudio" : !sound.available ? "host.shareVolume.unavailable"
           : silent ? "host.shareVolume.unmute" : "host.shareVolume.mute"}
         textTooltip={!available}
@@ -635,8 +635,8 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
           // The share's sound and commentary microphone; a compact tile keeps them in its settings card.
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
-            {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}
-              quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
+            {microphone && <VoiceMicrophoneButton title="host.commentary.device" cap="host.commentary.device" capOverflowTooltip
+              draw="voice-microphone" active={microphone.enabled} quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
           </>;

@@ -193,7 +193,7 @@ export function ChannelRoomPage(props: RoomPageProps) {
 }
 
 // Keep room actions in reach as the title runs out of space.
-const headerSteps = [["condensed", true], ["inviteIcon", true]] as const;
+const headerSteps = [["unaligned", true], ["condensed", true], ["inviteIcon", true]] as const;
 
 function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
@@ -962,11 +962,11 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         </div>
         {roomHeading}
         <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
-          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }} />
           {!overview && !(phone && roomListOpen) && <SidebarToggle id="c3-companion-trigger" size="compact"
             className={unreadChat ? "c3-room-list-unread" : undefined} controls="c3-companion"
             title={{ text: unreadChat ? panelLabel + " (" + t("room.item.unread") + ")" : panelLabel }}
             expanded={companionShown} onClick={togglePanel} />}
+          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }} />
         </div>
       </header>
       <div className="c3-workspace-notices">

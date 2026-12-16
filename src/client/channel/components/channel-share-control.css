@@ -121,8 +121,8 @@
 .c3-watch-source-dialog .c3-external-input > .lr-btn { align-self: start; }
 .c3-watch-source-dialog :is(.c3-external-input, .c3-private-watch-content) > [tabindex="-1"]:focus { outline: none; }
 .c3-watch-source-list { gap: 12px; }
-.lr-anchored-card.c3-quality-picker { width: min(640px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
-.lr-anchored-card.c3-quality-picker[data-compact] { width: 384px; }
+/* A share's settings are one column, as wide as a single-column playback settings card. */
+.lr-anchored-card.c3-quality-picker { width: min(360px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
 /* While OBS sends no picture, your share's tile shows OBS's steps where the picture will be. The television is dark in
    both themes, so the fields on it take the dark surface's colours, as the quick start's controls do, and the steps read
    from the start. A thumbnail keeps only where OBS stands, in the text every waiting thumbnail uses. */
@@ -140,7 +140,6 @@
 /* OBS's panel lines up with the card's heading and title as every share's settings panel does. */
 .c3-quality-picker .c3-settings-panels { padding: var(--floating-inset); }
 .c3-quality-picker > header .c3-settings-error { margin: 8px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); overflow-wrap: anywhere; }
-.c3-quality-description { margin: 0; padding: var(--floating-inset) var(--floating-inset) 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 /* Choosing a source is a task of its own: the room behind is set back as behind a dialog. */
 .lr-anchored-card.c3-share-picker {
   width: min(1200px, calc(100vw - 48px));

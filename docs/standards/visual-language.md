@@ -237,11 +237,11 @@ The left list contains the site's rooms. The Piik mark and site name open
 the channel menu with the room overview and site settings. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
 dots sit beside the site identity. Place Invite before the room name and the
-room window control after it. The room sidebar toggle follows App and More
-options, ahead of any native window controls. Keep these controls in place
-when opening the sidebar. On desktop, keep the header on one line. Give
-App and More options only the space they need. Use an icon for App, then
-for Invite before shortening the room name. Reveal a truncated name on
+room window control after it. The room sidebar toggle sits just before the divider. App, More options and
+any native window controls follow it. Keep these controls in place when opening
+the sidebar. On desktop, align the divider with the sidebar while the title
+fits. Keep one row. Release that alignment first, then use an icon for App
+and finally for Invite before shortening the room name. Reveal a truncated name on
 hover or focus.
 
 The right sidebar has one tab list for Chat, People and Connections. Show
@@ -338,7 +338,8 @@ In a picture's caption, group source, audio, microphone, sharing settings and
 remote access before Pause and Stop. Pause is a toggle with a stable name.
 Keep it beside Stop when shown. Stop is the last action and gives up its
 caption when the title needs the space. Keep the row on one line. A compact
-picture moves source and sound adjustments into sharing settings.
+picture moves source and sound adjustments into sharing settings. Label
+these actions in the single-column settings card.
 
 In full-size synchronized playback, the timeline takes the width of the playback
 bar and the time readout sits beside the transport controls. The sharer can
