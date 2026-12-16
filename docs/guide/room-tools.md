@@ -71,7 +71,7 @@ Use the controls for the room you joined to do one of the following:
 - **Pause listening:** Select the headphones button. Select it again to hear the room.
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
-- **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
+- **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced noise reduction** where it is available.
 - **Adjust one person's volume.** In the room list on the left, expand the room where you’re listening. Hover over the person's speaker button or press and hold it on a touchscreen. Select it to mute them for yourself.
 - **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice**, then choose a **Playback device** at the top of the page. You can also open **Voice settings** from the voice controls and scroll up to the playback device. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
