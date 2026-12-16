@@ -779,7 +779,9 @@ fn invitation_status(state: &Value, language: Language) -> (Option<(Tone, String
     }
 }
 
-fn troubleshooting_steps(view: &View, feedback_error: Option<&str>, language: Language, is_windows: bool) -> Vec<String> {
+fn troubleshooting_steps(
+    view: &View, feedback_error: bool, language: Language, is_windows: bool, port: Option<u16>,
+) -> Vec<String> {
     let mut steps = Vec::new();
     if view.has_notice {
         steps.push(language.say(
@@ -795,7 +797,7 @@ fn troubleshooting_steps(view: &View, feedback_error: Option<&str>, language: La
     }
     match view.reason_code.as_deref() {
         Some("local-port") => {
-            let command = match (is_windows, view.site_port) {
+            let command = match (is_windows, port) {
                 (true, Some(port)) => format!(
                     "{}{port}",
                     language.say("Check port use: netstat -ano | findstr :", "排查占用：netstat -ano | findstr :")
@@ -869,7 +871,7 @@ fn troubleshooting_steps(view: &View, feedback_error: Option<&str>, language: La
             ).into()),
         }
     }
-    if feedback_error.is_some() && steps.is_empty() {
+    if feedback_error && steps.is_empty() {
         steps.push(language.say(
             "Press c to copy the details or d to export a diagnostic report.",
             "按 c 复制故障详情，或按 d 导出诊断报告。",
@@ -1072,12 +1074,7 @@ impl Model {
     fn copy_payload(&self) -> Option<CopyPayload> {
         let view = self.view.as_ref()?;
         if self.details_open {
-            return Some(CopyPayload::Details(format_details_copy(
-                view,
-                self.feedback.as_ref(),
-                &self.logs,
-                self.language,
-            )));
+            return Some(CopyPayload::Details(report_lines(self, ReportText::Clipboard).join("\n")));
         }
         view.primary_url().map(|(place, url)| CopyPayload::Url(place, url.to_owned()))
     }
@@ -1119,49 +1116,62 @@ impl Model {
     }
 }
 
-// Reuse the export policy for text that leaves the interactive screen.
-fn report_text(message: String) -> String {
-    let report = diagnostics::project_report(serde_json::json!({ "message": message }), Default::default());
-    report["message"].as_str().unwrap_or_default().to_owned()
-}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportText { Clipboard, Scrollback }
 
-fn format_details_copy(view: &View, feedback: Option<&Message>, logs: &[LogEntry], language: Language) -> String {
-    let mut lines = vec![
-        format!("Piik App {}", view.build),
-        status_text(view, language),
-    ];
-    for (tone, text) in &view.details {
-        let mark = tone.mark().unwrap_or("-");
-        lines.push(format!("{mark} {text}"));
-    }
-    if let Some(technical) = &view.technical {
-        lines.push(format!("{}: {technical}", language.say("Detail", "详情")));
-    }
-    if let Some(message) = feedback.filter(|message| message.tone() == Tone::Bad) {
-        lines.push(format!("! {}", message.text(language)));
-    }
-    let bad_feedback = feedback.filter(|message| message.tone() == Tone::Bad).map(|m| m.text(language));
-    let steps = troubleshooting_steps(view, bad_feedback.as_deref(), language, cfg!(windows));
-    if !steps.is_empty() {
-        lines.push(language.say("Next steps:", "建议：").into());
-        for step in steps {
-            lines.push(format!("  - {step}"));
+// Project the complete set before adding labels. A prefix would turn a JSON
+// event into plain text, and joining lines would lose the record boundaries.
+fn report_lines(model: &Model, destination: ReportText) -> Vec<String> {
+    let language = model.language;
+    let copying = destination == ReportText::Clipboard;
+    let mut lines = Vec::new();
+    let mut fields = Vec::new();
+    let mut add = |prefix: &str, message: &str| {
+        fields.push(serde_json::json!({ "prefix": prefix, "message": message }));
+    };
+    let feedback = model.feedback.as_ref().filter(|message| message.tone() == Tone::Bad);
+    if let Some(view) = &model.view {
+        lines.push(format!("Piik App {}", view.build));
+        lines.push(status_text(view, language));
+        for (tone, text) in &view.details {
+            if copying || *tone == Tone::Bad {
+                add(&format!("{} ", tone.mark().unwrap_or("-")), text);
+            }
+        }
+        if let Some(technical) = &view.technical {
+            add(if copying { language.say("Detail: ", "详情：") } else { "  " }, technical);
         }
     }
-    let error_logs: Vec<_> = logs.iter().rev().filter(|entry| entry.is_failure()).take(20).collect();
-    if !error_logs.is_empty() {
-        lines.push(language.say("Recent warnings & errors:", "近期警告与错误：").into());
-        for entry in error_logs {
-            lines.push(format!(
-                "  {} {} {}  {}",
-                entry.elapsed_label(),
-                entry.short_level(),
-                clean(&entry.target),
-                clean(&entry.message),
-            ));
+    if let Some(message) = feedback {
+        add("! ", &message.text(language));
+    }
+    if let Some(view) = model.view.as_ref().filter(|_| copying) {
+        // Keep the port-specific command on the interactive screen only.
+        let steps = troubleshooting_steps(view, feedback.is_some(), language, cfg!(windows), None);
+        if !steps.is_empty() {
+            add("", language.say("Next steps:", "建议："));
+            for step in steps { add("  - ", &step); }
         }
     }
-    report_text(lines.join("\n"))
+    if copying || model.troubled() {
+        let limit = if copying { 20 } else { FAREWELL_LOG_LINES };
+        for (index, entry) in model.logs.iter().rev().filter(|entry| entry.is_failure()).take(limit).enumerate() {
+            if copying && index == 0 {
+                add("", language.say("Recent warnings & errors:", "近期警告与错误："));
+            }
+            add(&format!("  {} {} {}  ", entry.elapsed_label(), entry.short_level(), clean(&entry.target)), &entry.message);
+        }
+    }
+    if !fields.is_empty() {
+        let origins: Vec<_> = model.view.iter().flat_map(|view| view.addresses.iter().map(|(_, url)| url)).collect();
+        let report = diagnostics::project_report(serde_json::json!({ "lines": fields, "origins": origins }), Default::default());
+        for field in report["lines"].as_array().expect("terminal report lines") {
+            let prefix = field["prefix"].as_str().unwrap_or_default();
+            let message = field["message"].as_str().unwrap_or_default();
+            lines.push(format!("{prefix}{}", clean(message)));
+        }
+    }
+    lines
 }
 
 /// What the input thread passes on; Ctrl+C goes to the App's stop instead.
@@ -1592,28 +1602,7 @@ impl Drop for Terminal {
 /// recent tail warnings/errors when troubled, and any saved report path.
 fn farewell(model: &Model, report: Option<&PathBuf>) -> Vec<String> {
     let language = model.language;
-    let mut lines = Vec::new();
-    if let Some(view) = &model.view {
-        lines.push(format!("Piik App {}", view.build));
-        lines.push(status_text(view, language));
-        lines.extend(view.details.iter().filter(|(tone, _)| *tone == Tone::Bad).map(|(_, text)| format!("! {text}")));
-        lines.extend(view.technical.as_ref().map(|technical| format!("  {technical}")));
-    }
-    if let Some(message) = model.feedback.as_ref().filter(|message| message.tone() == Tone::Bad) {
-        lines.push(format!("! {}", message.text(language)));
-    }
-    if model.troubled() {
-        for entry in model.logs.iter().rev().filter(|entry| entry.is_failure()).take(FAREWELL_LOG_LINES) {
-            lines.push(format!(
-                "  {} {} {}  {}",
-                entry.elapsed_label(),
-                entry.short_level(),
-                clean(&entry.target),
-                clean(&entry.message),
-            ));
-        }
-        lines = lines.into_iter().map(report_text).collect();
-    }
+    let mut lines = report_lines(model, ReportText::Scrollback);
     if let Some(path) = report {
         let saved = Message::ReportSaved(path.clone()).text(language);
         lines.push(format!("{saved}{}{}", language.say(": ", "："), clean(&path.display().to_string())));
@@ -2197,7 +2186,7 @@ fn details_lines(model: &Model, view: &View, width: u16, theme: Theme) -> Vec<Li
                 width,
             );
         }
-        let steps = troubleshooting_steps(view, bad_feedback.as_deref(), language, cfg!(windows));
+        let steps = troubleshooting_steps(view, bad_feedback.is_some(), language, cfg!(windows), view.site_port);
         if !steps.is_empty() {
             lines.push(Line::styled(language.say("Next steps", "建议操作"), theme.link()));
             for step in steps {
@@ -2874,10 +2863,31 @@ mod tests {
         assert!(scrolled.contains("rows ") && scrolled.contains(" / "), "{scrolled}");
 
         // Platform-specific port inspection command guidance.
-        let win_steps = troubleshooting_steps(&port, None, Language::Zh, true);
+        let win_steps = troubleshooting_steps(&port, false, Language::Zh, true, port.site_port);
         assert!(win_steps.iter().any(|s| s.contains("netstat -ano | findstr :8787")));
-        let unix_steps = troubleshooting_steps(&port, None, Language::En, false);
+        let unix_steps = troubleshooting_steps(&port, false, Language::En, false, port.site_port);
         assert!(unix_steps.iter().any(|s| s.contains("lsof -i :8787")));
+    }
+
+    #[test]
+    fn exported_terminal_text_redacts_before_formatting_each_record() {
+        let mut model = scene("details-error").model(Language::En);
+        let log = |message: &str| LogEntry { message: message.into(), ..model.logs[3].clone() };
+        model.logs = vec![
+            log(r#"{"remoteAddress":"198.51.100.7","remotePort":4567,"state":"interrupted"}"#),
+            log("dial relay.example:443 refused"),
+            log("retry https://relay.example/"),
+        ];
+        let Some(CopyPayload::Details(copied)) = model.copy_payload() else { panic!() };
+        for output in [copied, farewell(&model, None).join("\n")] {
+            for endpoint in ["127.0.0.1", "8787", "198.51.100.7", "4567", "relay.example"] {
+                assert!(!output.contains(endpoint), "{output}");
+            }
+            assert!(output.contains("10048") && output.contains("interrupted") && output.contains("refused"));
+        }
+        model.view.as_mut().unwrap().technical = Some("unexpected v=0".into());
+        let Some(CopyPayload::Details(copied)) = model.copy_payload() else { panic!() };
+        assert!(copied.contains("Next steps") && copied.contains("interrupted"));
     }
 
     #[test]
