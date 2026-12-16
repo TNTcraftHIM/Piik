@@ -51,7 +51,7 @@ If you’re both in the room but the picture won’t connect, try connecting Pii
 - Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
 - [Download Piik App](https://piik.tv/#download). Choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
 
-If you’re already connected or staying in the browser, continue below. Select **Retry picture** if it appears.
+If you’re already connected or staying in the browser, continue below. Select **Reconnect video** if it appears.
 
 If you’re watching:
 
@@ -78,7 +78,7 @@ If you’re watching:
 
 If you’re sharing:
 
-- Lower the resolution or frame rate in **Share settings → Picture**. For supported App sources, try another [encoding method](./sharing.md) under **Fine-tune picture**.
+- Lower the resolution or frame rate in **Share settings → Video**. For supported App sources, try another [encoding method](./sharing.md) under **Fine-tune video**.
 - Close other programs that are putting the computer under load.
 - If it happens only with a particular source, try sharing the window or screen another way.
 
@@ -96,7 +96,7 @@ Include the game and window mode in your [report](#reporting-a-problem).
 
 ### If an HDR picture looks too bright or washed out
 
-Windows App capture through **Apps / Windows** or **Screens** converts HDR to SDR
+Windows App capture through **Windows** or **Screens** converts HDR to SDR
 for viewers. The **Browser** picker uses browser capture instead; some HDR sources
 can look overexposed. Try the App categories above,
 or temporarily turn off HDR in Windows display settings and select the source again.
@@ -108,21 +108,20 @@ comparison pictures. See [HDR capture notes](../research/media-fidelity.md#hdr-t
 ### If Windows shows a yellow capture border
 
 Windows draws this outline to identify the window or display being captured.
-When the App's capture runtime supports it, the source picker offers **Show capture border**,
+When the App's capture runtime supports it, the source picker offers **Show sharing border**,
 off by default. Windows permissions or another active capture can still require
 the border. Windows 10 does not provide this control for its capture API.
 
 #### Windows 11: the border is still visible
 
-1. Select **Apps / Windows** or **Screens** in Piik and leave **Show capture border**
+1. Select **Windows** or **Screens** in Piik and leave **Show sharing border**
    off. A Browser-selected source uses the browser's own capture indicator.
 2. Stop other apps or tabs capturing the same window/display, then restart sharing.
 3. If Windows denied borderless capture, review **Screenshot borders** in Windows
    privacy settings. Its settings page can also be opened with
    `ms-settings:privacy-graphicscapturewithoutborder` from **Win+R**, when available.
 
-Windows requires consent and can retain the border when another capture requests
-it ([Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)).
+See [Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired) for the underlying system rule.
 If it persists, include the Windows version and a [diagnostic report](#reporting-a-problem).
 
 <details>
@@ -151,8 +150,8 @@ this mod, remove that entry too.
   video player. Exit fullscreen and use **Theater mode** to keep Piik's playback
   controls, chat overlay and remote input on the page.
 - **Phone fullscreen has black bars:** video preserves its proportions. Try
-  landscape, or use **Switch picture fit** on the playback bar to select **Fill**
-  or **Stretch**. Exit the browser's native video player to use Piik's picture-fit
+  landscape, or use **Switch video fit** on the playback bar to select **Fill**
+  or **Stretch**. Exit the browser's native video player to use Piik's video-fit
   controls. See [viewing controls](./getting-started.md#join-a-friends-room).
 - **Sharing stops after sleep or suspension:** wake the device and return to the
   sharing tab. Start sharing again if needed; browser and OS suspension can
@@ -188,7 +187,7 @@ If you can’t hear a friend:
 If friends can’t hear you:
 
 - Turn on your microphone in the room voice controls. If the browser asks for permission, allow it.
-- Open **Personal settings → Audio & voice** (or **Voice settings** in the voice controls) and choose your **Room voice microphone**.
+- Open **Personal settings → Audio & voice** (or **Voice settings** in the voice controls) and choose your **Voice microphone**.
 
 If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
 
@@ -199,7 +198,7 @@ If a viewer hears their own voice coming back through the stream, keep room voic
 1. Ask the viewer to turn just that stream's playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, check the microphones and monitoring settings below.
 2. Have the sharer temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the sharer can still hear the viewer in the call, the share is capturing room voices.
 
-To keep both game audio and the conversation, select the game under **Apps / Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
+To keep both game audio and the conversation, select the game under **Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
 
 On a phone, first turn off the **share microphone** and keep room voice on, so the microphone is not sent through both the stream and the call. If source audio is available and turning it off removes the echo, share only the picture; use another device for the call when you also need content sound. Headphones can reduce speaker sound picked up by a microphone, but cannot prevent system recording from capturing the call directly.
 
@@ -253,7 +252,7 @@ If sharing still won’t start, [report the problem](#reporting-a-problem) and i
 
 ### If H264 sharing fails on Windows
 
-1. **Compare codecs on the same source.** In **Share settings → Picture → Fine-tune picture**, change the
+1. **Compare codecs on the same source.** In **Share settings → Video → Fine-tune video**, change the
    video codec from **H264** to **Auto** or **VP8**, then start sharing again.
    If VP8 works, you can keep using it while checking the H264 path.
 2. **Update and restart.** Update Piik App and Chrome, and install the appropriate
@@ -324,7 +323,9 @@ If macOS cannot verify the developer or check the App for malicious software, fi
 
 After trying to open the App, go to **System Settings → Privacy & Security → Open Anyway** and confirm only if you trust this copy. If the option is unavailable, contact the provider or your Mac administrator. [Apple’s instructions for opening an app](https://support.apple.com/102445)
 
-If macOS reports malware, says the App is damaged or will damage your computer, or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
+If macOS says the App is damaged, leave it closed. Check the ZIP against the SHA-256 in the [release notes](https://github.com/TNTcraftHIM/Piik/releases) for your version and processor. If the values differ, download the ZIP again. If they match, [report the exact alert](#reporting-a-problem) with the macOS version, ZIP filename and download link.
+
+If macOS reports malware, says the App will damage your computer or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
 
 ### If a friend's link won't open
 
@@ -354,7 +355,7 @@ Select **Stop** to cancel automatic retries. If you request an address again or 
 - If everyone can join the same networking tool, select **Local network** in the launcher with a [virtual LAN](./network.md#optional-a-virtual-lan).
 - Select **Open a channel or invitation** and enter an existing channel’s permanent address, or set up [your own public address](./network.md#use-an-existing-public-address) or a [fixed frp address](./frp.md).
 
-**If the page opens but voice or video won’t connect**, check that both friends are in the room and can exchange chat messages. The temporary tunnel doesn’t carry media. If the network blocks P2P, try a [virtual LAN](./network.md#optional-a-virtual-lan) or a channel whose server offers forwarding for the affected traffic. The room manager must also allow **Use server forwarding** under **Room settings → Network**.
+**If the page opens but voice or video won’t connect**, check that both friends are in the room and can exchange chat messages. The temporary tunnel doesn’t carry media. If the network blocks P2P, try a [virtual LAN](./network.md#optional-a-virtual-lan) or a channel whose server offers forwarding for the affected traffic. The room owner must also allow **Use server forwarding** under **Room settings → Network**.
 
 If the link uses a permanent domain, ask the channel operator to check it.
 
@@ -392,7 +393,7 @@ its public rooms. Use the same
 browser profile to retain your existing identity; private/incognito profiles
 have separate saved credentials.
 
-If Piik asks you to refresh, click **Refresh page**. If Piik reports that the
+If Piik asks you to refresh, click **Reload page**. If Piik reports that the
 channel needs a newer version, ask the channel administrator to update the Piik
 App or Server hosting it.
 

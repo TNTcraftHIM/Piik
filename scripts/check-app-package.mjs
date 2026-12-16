@@ -4,9 +4,9 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appPackageTarget, appPackageDirectory, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
+import { appPackageTarget, appPackagePaths, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
 import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { checkWebSourceIdentity } from "./container-web-identity.mjs";
 import { spawnProcess, requestShutdown } from "./process-shutdown.mjs";
@@ -127,8 +127,7 @@ async function stopSmokeChild(child) {
   await waitForExit(child, 5_000).catch(() => undefined);
 }
 
-async function verifyLocalPackage(root, target, version, revision, temporaryRoot) {
-  const app = join(root, target.appName);
+async function verifyLocalPackage({ app, resources }, version, revision, temporaryRoot) {
   const port = await reservePort();
   const origin = `http://127.0.0.1:${port}`;
   const discoveryURL = `${origin}/connect-discovery`;
@@ -189,7 +188,7 @@ async function verifyLocalPackage(root, target, version, revision, temporaryRoot
       fail("Packaged App build identity mismatch");
     const html = await (await request("/app")).text();
     await checkWebSourceIdentity(html, revision, async asset => (await request(asset)).text());
-    const wasm = readdirSync(join(root, "web", "assets")).find(name => name.endsWith(".wasm"));
+    const wasm = readdirSync(join(resources, "web", "assets")).find(name => name.endsWith(".wasm"));
     if (!wasm) fail("Packaged App frontend has no Rust/WASM adapter");
     const wasmBytes = new Uint8Array(await (await request(`/assets/${wasm}`)).arrayBuffer());
     if (!Buffer.from(wasmBytes.subarray(0, 4)).equals(Buffer.from([0, 0x61, 0x73, 0x6d])))
@@ -233,8 +232,7 @@ function macLifecycle(probe, args, root) {
   return facts;
 }
 
-async function verifyMacLifecycle(root, target, version, revision, temporaryRoot, probe) {
-  const app = join(root, target.appName);
+async function verifyMacLifecycle({ app, bundle }, version, revision, temporaryRoot, probe) {
   const emptyWeb = join(temporaryRoot, "empty-web");
   mkdirSync(emptyWeb);
   const alive = (pid) => {
@@ -246,21 +244,20 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
     while (alive(pid) && Date.now() < deadline) await delay(100);
     if (alive(pid)) fail("LaunchServices App did not finish ordered shutdown");
   };
-  for (const web of [join(root, "web"), emptyWeb]) {
+  for (const missingWeb of [false, true]) {
     const port = await reservePort();
     const origin = `http://127.0.0.1:${port}`;
     const environment = join(temporaryRoot, "mac-lifecycle-env.json");
     writeFileSync(environment, JSON.stringify({
       PIIK_APP_DATA_DIR: join(temporaryRoot, "smoke-app-data"),
-      PIIK_APP_WEB_DIR: web, PIIK_APP_PORT: String(port),
+      PIIK_APP_WEB_DIR: missingWeb ? emptyWeb : undefined, PIIK_APP_PORT: String(port),
       PIIK_APP_NO_BROWSER: "1", PIIK_ICE_SERVERS: "[]",
-      PIIK_CLOUDFLARED: join(root, "runtime", "tunnel", target.tunnelName),
     }));
     let launched;
     try {
-      launched = macLifecycle(probe, ["launch", dirname(dirname(root)), environment, app], root);
+      launched = macLifecycle(probe, ["launch", bundle, environment, app], temporaryRoot);
       if (!Number.isFinite(launched.launchDate)) fail("App bundle was not started by LaunchServices");
-      if (web !== emptyWeb) {
+      if (!missingWeb) {
         const deadline = Date.now() + 15_000;
         let ready = false;
         while (alive(launched.pid) && Date.now() < deadline) {
@@ -280,7 +277,7 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
         })).json();
         if (identity.version !== version || identity.revision !== revision)
           fail("LaunchServices App build identity mismatch");
-        const quit = macLifecycle(probe, ["quit", String(launched.pid), app], root);
+        const quit = macLifecycle(probe, ["quit", String(launched.pid), app], temporaryRoot);
         if (quit.preflight === -1744 && quit.quitSent === false) continue;
       }
       await waitForStop(launched.pid);
@@ -288,7 +285,7 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
         signal: AbortSignal.timeout(500),
       }).then(async response => { await response.body?.cancel(); return true; }, () => false);
       if (stillListening) fail("LaunchServices App left its loopback listener running");
-      process.stderr.write(`macOS App lifecycle ${web === emptyWeb ? "early-core-error" : "quit"}: exited, port closed\n`);
+      process.stderr.write(`macOS App lifecycle ${missingWeb ? "early-core-error" : "quit"}: exited, port closed\n`);
     } finally {
       // Retire our bundle after a failed or unexecuted case. SIGTERM cleanup
       // is never accepted as evidence that the Quit AppleEvent worked.
@@ -300,7 +297,7 @@ async function verifyMacLifecycle(root, target, version, revision, temporaryRoot
   }
 }
 
-function verifyPlatformAssets(root, target) {
+function verifyPlatformAssets(root, target, { app, bundle, resources }) {
   if (target.goos === "windows") {
     const vswhere = join(process.env["ProgramFiles(x86)"], "Microsoft Visual Studio", "Installer", "vswhere.exe");
     const dumpbin = run(vswhere, ["-latest", "-products", "*",
@@ -308,7 +305,7 @@ function verifyPlatformAssets(root, target) {
       "-find", "VC/Tools/MSVC/*/bin/Hostx64/x64/dumpbin.exe"], root)
       .split(/\r?\n/).find(Boolean);
     if (!dumpbin) fail("Visual Studio dumpbin was not found");
-    const dependencies = run(dumpbin, ["/nologo", "/dependents", join(root, target.appName)], root);
+    const dependencies = run(dumpbin, ["/nologo", "/dependents", app], root);
     if (/\b(?:VCRUNTIME|MSVCP|MSVCR|CONCRT)\d[\w-]*\.dll\b/i.test(dependencies)) {
       fail("Windows App requires an external Visual C++ runtime");
     }
@@ -337,18 +334,17 @@ function verifyPlatformAssets(root, target) {
       fail("Linux App icon is not PNG");
     }
   }
-  if (target.goos === "darwin") {
-    const bundle = join(root, "Piik App.app");
-    const executable = join(bundle, "Contents", "MacOS", target.appName);
+  if (bundle) {
     const plist = join(bundle, "Contents", "Info.plist");
-    const icon = join(bundle, "Contents", "Resources", "piik.icns");
-    if (!existsSync(executable) || !existsSync(plist) || !existsSync(icon)) {
+    const icon = join(resources, "piik.icns");
+    if (!existsSync(plist) || !existsSync(icon)) {
       fail("macOS App bundle is incomplete");
     }
+    run("codesign", ["--verify", "--deep", "--strict", "--verbose=2", bundle], root);
     if (!readFileSync(icon).subarray(0, 4).equals(Buffer.from("icns"))) {
       fail("macOS App icon is not ICNS");
     }
-    const minimumVersion = run("otool", ["-l", executable], root)
+    const minimumVersion = run("otool", ["-l", app], root)
       .match(/^\s*minos\s+(\S+)\s*$/m)?.[1];
     if (minimumVersion !== MACOS_MIN_VERSION) {
       fail("macOS App deployment target does not match its minimum system version");
@@ -371,36 +367,37 @@ function verifyPlatformAssets(root, target) {
 /** Inspect an existing package without executing its App or bundled helper. */
 export async function checkAppPackageStatic(root, target, revision) {
   if (!/^[0-9a-f]{40}$/.test(revision)) fail("App package check requires a full source revision");
-  const runtimeRoot = join(root, appPackageDirectory(target));
-  collectAppBundleLayout(root, [appPackageDirectory(target), target.appName].filter(Boolean).join("/"));
-  if (readFileSync(join(runtimeRoot, "REVISION"), "ascii").trim() !== revision) fail("App package revision mismatch");
+  const paths = appPackagePaths(root, target);
+  const { app, tunnel, resources } = paths;
+  collectAppBundleLayout(root, relative(root, app).replaceAll("\\", "/"));
+  if (readFileSync(join(resources, "REVISION"), "ascii").trim() !== revision) fail("App package revision mismatch");
   for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt", "runtime/tunnel/THIRD-PARTY-NOTICES.txt", "web/third-party-licenses.txt"]) {
-    if (!existsSync(join(runtimeRoot, file)) || readFileSync(join(runtimeRoot, file)).length === 0)
+    if (!existsSync(join(resources, file)) || readFileSync(join(resources, file)).length === 0)
       fail("App package license text is missing: " + file);
   }
-  assertTargetExecutable(join(runtimeRoot, target.appName), target, "App executable");
-  assertTargetExecutable(join(runtimeRoot, "runtime", "tunnel", target.tunnelName), target, "Public tunnel runtime");
-  const web = join(runtimeRoot, "web");
+  assertTargetExecutable(app, target, "App executable");
+  assertTargetExecutable(tunnel, target, "Public tunnel runtime");
+  const web = join(resources, "web");
   await checkWebSourceIdentity(readFileSync(join(web, "index.html"), "utf8"), revision,
     async asset => readFileSync(join(web, asset.slice(1)), "utf8"));
   const wasm = readdirSync(join(web, "assets")).find(name => name.endsWith(".wasm"));
   if (!wasm || !bytesAt(join(web, "assets", wasm), 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d])))
     fail("Packaged App frontend has no Rust/WASM adapter");
-  verifyPlatformAssets(root, target);
+  verifyPlatformAssets(root, target, paths);
 }
 
 /** Native acceptance remains mandatory before a candidate gains release metadata. */
 export async function checkAppPackageRuntime(root, target, version, revision, temporaryRoot, repositoryRoot) {
   if (process.platform !== target.nodePlatform || process.arch !== target.nodeArch)
     fail("App candidate " + target.id + " requires its native runner");
-  const runtimeRoot = join(root, appPackageDirectory(target));
-  run(join(runtimeRoot, "runtime", "tunnel", target.tunnelName), ["--version"], root);
-  if (target.goos === "darwin") {
+  const paths = appPackagePaths(root, target);
+  run(paths.tunnel, ["--version"], root);
+  if (paths.bundle) {
     const probe = join(temporaryRoot, "mac-app-lifecycle");
     run("xcrun", ["swiftc", "-parse-as-library", join(repositoryRoot, "scripts", "mac-app-lifecycle.swift"), "-o", probe], root);
-    await verifyMacLifecycle(runtimeRoot, target, version, revision, temporaryRoot, probe);
+    await verifyMacLifecycle(paths, version, revision, temporaryRoot, probe);
   }
-  await verifyLocalPackage(runtimeRoot, target, version, revision, temporaryRoot);
+  await verifyLocalPackage(paths, version, revision, temporaryRoot);
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

@@ -111,7 +111,7 @@ impl NativeService {
                     Some((session, acknowledged)) = admitted.recv() => {
                         // Only this owned Native Welcome supplies the service identity.
                         // Its actual socket retirement clears registration in Domain.
-                        if service_domain.register_service(session, seeds) {
+                        if service_domain.register_service(session, seeds).await {
                             seeds = &[];
                             let _ = acknowledged.send(());
                         }
@@ -191,7 +191,7 @@ pub async fn serve_server(
             }
             Some(request) = restores.recv() => {
                 if request.result.is_closed() { continue; }
-                if !domain.is_owner_credential(&request.credential) {
+                if !domain.is_owner_credential(&request.credential).await {
                     let _ = request.result.send(Err("forbidden".into()));
                     continue;
                 }
@@ -201,7 +201,7 @@ pub async fn serve_server(
                 }
                 // Keep the closed sender until its replacement is installed. Only
                 // channels without a Server lack a room service altogether.
-                let result = domain.restore(request.metadata, &request.credential);
+                let result = domain.restore(request.metadata, request.credential).await;
                 // A failed durable replacement keeps the old authority and restarts
                 // its same saved rooms; neither branch recreates missing histories.
                 match NativeService::start(&domain, address, &directory, udp.clone(), false) {

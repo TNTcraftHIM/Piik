@@ -5,8 +5,7 @@ Use the brand for people and predictable lowercase identifiers for tools.
 
 ## Voice And Terminology
 
-Use the same role and action vocabulary in the App, Browser, website and guides.
-Role labels describe permission; a person's chosen nickname stays unchanged.
+Use the same role labels across the product and guides. Preserve chosen nicknames.
 
 Use **Channel → Room → Activity** (**频道 → 房间 → 业务**) for the 3.0
 product hierarchy in the interface, code, guides and diagrams. A channel
@@ -28,6 +27,16 @@ or server that runs its writer, and the person who created the room is its
 owner. A **relay** is a participant that forwards for another. Forwarding by a
 server is called **server forwarding**. Its placement is owned by the
 [network model](../research/channel-network-design.md).
+
+| 3.x context | Client wording |
+| --- | --- |
+| Roles | A room owner (房主) manages the room. A channel owner (频道所有者) manages the channel. A channel administrator (频道管理员) maintains the server. |
+| People | Use member (成员), viewer (观众) and guest (访客) for participation, watching and guest identity. Address friends in invitations. |
+| Sharing | Use 分享 for actions, 分享者 for the person sharing and 屏幕共享 for the capability in guides and product descriptions. Match OBS menu labels in OBS instructions. |
+| Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Keep 公网地址 and 局域网 in hosting settings. |
+| Windows | Use picture-in-picture (画中画) for the browser feature and pop-out window (小窗) for Piik's own windows, such as the room window and pop-out keyboard. Reserve App for Piik App. Call other programs 应用. |
+| Settings | Use 本机 for this device, 布局 for the interface layout and 声音 for everyday controls. Keep 音频 in technical settings such as 音频码率. |
+| Playback | Use video for the received picture and screen for a screen source. Retain picture for still images. |
 
 **Remote control** (远程控制) is the feature. **Allow simultaneous control**
 (允许多人同时控制) lets several approved viewers operate the same share.
@@ -130,15 +139,15 @@ in both languages and at the smallest supported width. Check the actual rendered
 headline after rotation and animation settle: all meaningful words need room
 inside the frame. Oversized background lettering may crop; primary copy may not.
 
-Download/availability labels, platform requirements, instructions, permission
-prompts, status and errors stay plain and specific. Use the exact visible action
-names in tutorials; a playful caption never replaces “Download”, “Join a room”
-or a platform/connection limitation. Explain what happened, what the user can do
+Use plain, specific language for downloads, requirements, instructions,
+permissions, status and errors. Use the exact visible action names in tutorials.
+Keep actions and limitations explicit. Explain what happened, what the user can do
 next, and any real limitation. Keep inline errors to the observed problem and
 one useful next action; put longer checks in the existing help dialog or guide.
-Automatic recovery states describe progress, not a request to reload. Do not
-soften a failure into a joke, invent connection progress or promise guaranteed
-connectivity or absolute privacy.
+Describe automatic recovery as progress. When an outcome is unknown, ask the
+person to check the result before retrying. Give a direct retry for safe reads.
+Quote labels with “…” in Simplified Chinese and 「…」 in Traditional Chinese.
+Keep errors literal and avoid promises of guaranteed connectivity or absolute privacy.
 
 Playfulness belongs in optional welcome and waiting lines, empty-state captions
 and illustration reactions; it does not rename the control that performs the
@@ -183,7 +192,8 @@ language uses concise copy.
 | Surface | Convention | Example |
 | --- | --- | --- |
 | Product and repository | `Piik` | `TNTcraftHIM/Piik` |
-| Standalone application | `Piik App` | Window title, documentation, shortcuts |
+| Standalone application | `Piik App` | Launcher, documentation, shortcuts |
+| App web video window | Web origin with `https://` omitted, then ` - Piik`. Use `Piik` before navigation. | `watch.example - Piik`, `http://media.example:8080 - Piik` |
 | Hosted service in prose | `Piik Server` | Deployment instructions |
 | Executables | Lowercase, hyphen-separated | `piik-app[.exe]`, `piik-server[.exe]` |
 | Download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip`, `piik-server-linux-amd64.tar.gz` |

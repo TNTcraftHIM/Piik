@@ -6,7 +6,6 @@ import { RemoteKeyboardPresses } from "../../remote-control/keyboard";
 import { readRoomPreferences, saveRoomPreferences, REMOTE_KEYBOARD_PAGES, type RoomPreferences } from "../../lib/room-preferences";
 import { onDocumentInactive } from "../../ui/document-active";
 import { isCopyKey, useCopy } from "../../ui/copy";
-import { composeDocumentTitle } from "../../ui/document-title";
 import { Glyph } from "../../ui/icons";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
@@ -91,7 +90,7 @@ export function RemoteKeyboard({ input, close, mouseControl, inputSurface, touch
     };
   }, [presses, owner, inputSurface, reset]);
   useEffect(() => {
-    if (owner !== document) owner.title = composeDocumentTitle(t("remote.keyboard"));
+    if (owner !== document) owner.title = t("remote.keyboard");
   }, [owner, t]);
   const rows = page === "text" ? [] : mac && page === "functions"
     ? ROWS.functions.slice(0, 2)

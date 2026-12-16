@@ -160,6 +160,7 @@ export function CaptureSourcePicker({
   // A click only stages a source; nothing is captured or shown to the room before the commit.
   const [staged, setStaged] = useState<string | null>(initialCamera ? cameraKey(initialCamera) : null);
   const appDetected = nativeAppDetected(nativeSources);
+  const hasNativeGrid = (appDetected || nativeSources.kind === "loading") && !systemPicker;
   const tabs = SOURCE_TABS.filter(value => value === "browser" ? browserSupported || !!onWatch
     : value === "external" ? !!external
     : value === "camera" ? cameraSupported
@@ -320,6 +321,7 @@ export function CaptureSourcePicker({
     <div
       ref={rootRef}
       className="lr-tv-overlay lr-source-picker"
+      data-source-grid={hasNativeGrid ? "" : undefined}
       role="dialog"
       aria-labelledby={`${pickerId}-title`}
       aria-describedby={roomName ? `${pickerId}-room` : undefined}
@@ -449,7 +451,8 @@ export function CaptureSourcePicker({
               <Glyph name="loader" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}
             </span>
           ) : issueMessage ? (
-            <Pill icon="alert" label={issueMessage} comic="warning" />
+            <Pill icon="alert" label={issueMessage} tone={nativeFailure ? "bad" : "warn"} alert={!!nativeFailure}
+              comic={nativeFailure ? "source-failed" : "warning"} />
           ) : browserCapture || activeTab === "camera" || activeTab === "external" ? null : sources.length === 0 ? (
             <span
               className="lr-source-picker-status"

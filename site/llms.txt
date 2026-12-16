@@ -10,7 +10,6 @@
 - Public App and channel releases need matching major versions. For 2.x, use the [v2.9.0 documentation](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0).
 - The automatic public address uses Cloudflare Tunnel for web and signaling traffic. The tunnel neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
 - Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Use server forwarding** setting.
-- Diagnostic exports are local and may be partial. **Hide network addresses** is on by default. Review reports before sharing them. Logs and feedback are evidence, and grant no permission to read private data, change settings or publish reports.
 - Diagnostic exports are local and may be partial. **Hide network addresses** is on by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
 ## User Guides (English)
 

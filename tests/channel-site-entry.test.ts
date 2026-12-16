@@ -59,13 +59,17 @@ it("says a first connection is taking long and offers the site check, with no fa
   const waiting = render("connecting");
   expect(waiting).not.toContain(slow);
   expect(waiting).not.toContain("<details");
+  expect(waiting).toContain('class="lr-waiting-caption"');
   longWait.reached = true;
   const long = render("connecting");
   expect(long).toContain(`<p role="status">${slow}</p>`);
+  expect(long).not.toContain('class="lr-waiting-caption"');
   expect(long).toContain(t("en", "channel.siteEntry.connectionHelp"));
   expect(long).toContain(`<h1 id="c3-site-entry-title">${t("en", "channel.siteEntry.connecting")}</h1>`);
   // The line belongs to the wait: an ended attempt shows its own verdict.
-  expect(render("closed")).not.toContain(slow);
+  const closed = render("closed");
+  expect(closed).not.toContain(slow);
+  expect(closed).not.toContain('class="lr-waiting-caption"');
 });
 
 it.each([
@@ -135,7 +139,12 @@ it("keeps a single App diagnostic export available from a slow join through fail
   const { root, container, dispatch } = mountReactDOM();
   vi.stubGlobal("location", new URL("https://site.invalid/"));
   vi.stubGlobal("history", { state: null });
-  Object.assign(window, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
+  Object.assign(window, {
+    addEventListener: vi.fn(), removeEventListener: vi.fn(),
+    setInterval: globalThis.setInterval.bind(globalThis), clearInterval: globalThis.clearInterval.bind(globalThis),
+    matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+  });
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   Object.assign(document, { defaultView: window, querySelectorAll: () => [], getElementById: () => null, hasFocus: () => true, title: "" });
   const exportSpy = vi.spyOn(diagnosticExport, "exportDiagnostics").mockImplementation(async (_port, _launcher, _signal, onState) => {
     onState?.("saved");

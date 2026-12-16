@@ -263,3 +263,31 @@ test("join form exit handles rapid reopen without stale cleanup and collapses in
     vi.restoreAllMocks();
   }
 });
+
+test("returning overview with existing rooms but no lastRoom keeps welcome and Create room alongside Join a room", () => {
+  phase = "left";
+  setCopy({ lang: "zh" });
+  const stale = JSON.stringify({ lastRoomByIdentity: { [JSON.stringify(["sample", "sample-ada"])]: "deleted-room" } });
+  vi.stubGlobal("window", { localStorage: { getItem: (key: string) => key === "piik:room-preferences:v1" ? stale : null } });
+
+  vi.stubGlobal("location", new URL("https://room.test/?screens=0&layout=full"));
+  const fullHtml = renderToStaticMarkup(createElement(ChannelRoomPreview));
+  const zhWelcome = locales.zh.playful.welcome.map(entry => entry.text);
+  expect(zhWelcome.some(line => fullHtml.includes(`<h2>${line}</h2>`))).toBe(true);
+  expect(fullHtml).toContain(say("channel.previewPage.createRoom"));
+  expect(fullHtml).toContain(say("channel.previewPage.joinRoom"));
+
+  // Minimal mode with a stale lastRoom also retains its primary Start sharing CTA beside Join a room.
+  vi.stubGlobal("location", new URL("https://room.test/?screens=0&layout=minimal"));
+  const minimalHtml = renderToStaticMarkup(createElement(ChannelRoomPreview));
+  expect(minimalHtml).toContain(say("host.start"));
+  expect(minimalHtml).toContain(say("channel.previewPage.joinRoom"));
+  setCopy({ lang: "en" });
+});
+
+test("collapsed minimal sidebar rail reserves header height for overview notices too", async () => {
+  const { readFileSync } = await import("node:fs");
+  const css = readFileSync(new URL("../src/client/pages/channel-living.css", import.meta.url), "utf8");
+  expect(css).toContain('.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }');
+  expect(css).not.toContain(':not([data-room-list-open], [data-overview]) .c3-main-body');
+});

@@ -41,7 +41,7 @@ While watching, select **Show chat on screen** on the playback bar. To change th
 
 Earlier messages aren't replayed over the picture. System video fullscreen and video picture in picture don't show these messages.
 
-To react to a picture, select an existing reaction beside its viewer count, or select **React to this picture** to choose another. Those counts belong to that share and disappear when it stops.
+To react to a picture, select an existing reaction beside its viewer count, or select **React to this share** to choose another. Those counts belong to that share and disappear when it stops.
 
 </details>
 
@@ -71,7 +71,7 @@ Use the controls for the room you joined to do one of the following:
 - **Pause listening:** Select the headphones button. Select it again to hear the room.
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
-- **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
+- **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced noise reduction** where it is available.
 - **Adjust one person's volume.** In the room list on the left, expand the room where you’re listening. Hover over the person's speaker button or press and hold it on a touchscreen. Select it to mute them for yourself.
 - **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice**, then choose a **Playback device** at the top of the page. You can also open **Voice settings** from the voice controls and scroll up to the playback device. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
@@ -95,14 +95,14 @@ On macOS, use Command instead of Ctrl. With voice joined in several rooms, the s
 </details>
 
 <details>
-<summary>Use push to talk or voice activation</summary>
+<summary>Use push to talk or voice activity</summary>
 
 1. Open **Voice settings**.
-2. Under **Microphone mode**, choose **Push to talk** or **Voice activation**.
+2. Under **Microphone mode**, choose **Push to talk** or **Voice activity**.
 
 For push to talk, hold Ctrl+Shift+V while speaking, or Command+Shift+V on macOS. Change the combination under **Keyboard shortcuts**. This key works while Piik or its room window has focus.
 
-For voice activation, speak while watching the level meter and adjust the threshold. Sound is sent when it reaches the level you choose. Turning the microphone off stops your sound in either mode.
+For voice activity, speak while watching the level meter and adjust the threshold. Sound is sent when it reaches the level you choose. Turning the microphone off stops your sound in either mode.
 
 </details>
 
@@ -148,12 +148,12 @@ While watching, you can also switch to **Chat** or **Connections** in the sideba
 
 ## Choose your interface
 
-You can switch layouts at any time. Open the channel menu at the top left and choose a layout under **Interface**.
+You can switch layouts at any time. Open the channel menu at the top left and choose a layout under **Layout**.
 
 - **Full:** Keep rooms, chat and sharing visible together.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
+Changing the layout keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
 
 ## Leave a private room
 
@@ -170,7 +170,7 @@ Room owners can change room information, access and records. In the room list, s
 Do one of the following:
 
 - **Change the room's name, image or access:** Make the changes under **Room**, then select **Save**.
-- **Hide a private room:** Under **Room**, turn on **Hide from users without access**, then select **Save**.
+- **Hide a private room:** Under **Room**, turn on **Hide from people without access**, then select **Save**.
 - **Allow server forwarding:** If **Use server forwarding** appears under **Network**, turn it on and select **Save**. This lets the server help deliver this room's pictures, voice and files.
 - **Export chat text:** Under **Records**, select **Export chat text (TXT)** to save the messages currently loaded on the page.
 - **Clear this device's attachment cache:** Under **Records**, select **Clear local room cache**. Chat history and saved downloads are kept.
@@ -180,16 +180,16 @@ Do one of the following:
 To remove a person's room access and prevent re-entry with an old invitation:
 
 1. Make the room private, reset its invitation and change or remove its password.
-2. Under **Room → Users with access**, select **Remove room access** for that person.
+2. Under **Room → Approved members**, select **Remove room access** for that person.
 
 Their access and activities in this room end. For invitation options, see [Invite friends](./getting-started.md#invite-friends).
 
 <details>
 <summary>Replace a room invitation</summary>
 
-In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the invitation link.
+In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the **Invite link (no password)**.
 
-For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
+For a room with a password, **No password** is the default. Choose **Password needed** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 
 Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
 
@@ -198,7 +198,7 @@ Making a room public keeps its private invitation. People who enter while it is 
 <details>
 <summary>Change forwarding limits</summary>
 
-In **Room settings → Network**, change **Direct recipients** or **Room voice bitrate**, then select **Save**.
+In **Room settings → Network**, change **Max direct viewers per sender** or **Room voice bitrate**, then select **Save**.
 
 To change what your own device forwards for others, open **Personal settings** beside your name → **Playback & connections**. Under **Forwarding for others**, choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
 

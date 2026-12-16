@@ -934,7 +934,7 @@ async fn run(
             }
             Some(request) = restores.recv() => {
                 if request.result.is_closed() { continue; }
-                if !domain.is_owner_credential(&request.credential) {
+                if !domain.is_owner_credential(&request.credential).await {
                     let _ = request.result.send(Err("forbidden".into()));
                     continue;
                 }
@@ -950,7 +950,7 @@ async fn run(
                     .map(|(key, host)| ((key, host.credential.clone()), host))
                     .unzip();
                 stop_hosts(hosts).await;
-                let result = domain.restore(request.metadata, &request.credential);
+                let result = domain.restore(request.metadata, request.credential).await;
                 drop(creation);
                 if result.is_err() {
                     // Restore the retained runtimes; their remote readiness must not

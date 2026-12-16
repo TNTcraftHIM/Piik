@@ -4,6 +4,7 @@ import { withBrowserDebug } from "../../lib/debug";
 import { useLongWait } from "../../ui/long-wait";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { PageStatus } from "../../components/living/PageStatus";
+import { WaitingCaption } from "../../components/living/WaitingStatus";
 import { DiagnosticsButton } from "../../components/living/Header";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
@@ -89,6 +90,7 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom
         {(!connecting || slow || retried) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
       </>}>
       <p className="c3-site-entry-address">{location.host}</p>
+      {connecting && !showFailure && !slow && <WaitingCaption />}
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
       {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
         : !browserBlocked && <>

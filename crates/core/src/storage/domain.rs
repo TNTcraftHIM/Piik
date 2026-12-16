@@ -1,5 +1,8 @@
 use super::{StorageDataError, StoreResult};
-use crate::{backup::DomainMetadata, channel::DurableState, Authority, Checkpoint};
+use crate::{
+    backup::DomainMetadata, channel::{Channel, DirectoryRoom, DomainStateHeader, DurableState},
+    identity::User, wire::Request, AdmissionWrite, Authority, Checkpoint, Effects,
+};
 use rusqlite::{Connection, OptionalExtension};
 use std::cell::Cell;
 use std::path::Path;
@@ -83,12 +86,35 @@ impl DomainStorage {
         Ok(Some(metadata))
     }
 
+    /// Save new identities and registrations before admitting their live endpoints.
+    /// The caller still owns any post-command checkpoint in the returned effects.
+    pub fn handle(&mut self, authority: &mut Authority, connection: Uuid, request: Request, now: u64) -> Effects {
+        authority.handle_with(connection, request, now, Some(&mut |channel, change| {
+            self.save_admission(channel, change).map_err(|error| {
+                super::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
+                "storage_failed"
+            })
+        }))
+    }
+
+    fn save_admission(&mut self, channel: &Channel, change: AdmissionWrite<'_>) -> StoreResult<()> {
+        match change {
+            AdmissionWrite::User(user) => self.save_member(channel, user),
+            AdmissionWrite::Room(room, installation) => {
+                let mut header = channel.export_header();
+                header.hosted_rooms.insert(room.id.clone(), DirectoryRoom {
+                    summary: room.clone(), installation: Some(installation),
+                });
+                self.write_header(channel, header)
+            }
+        }
+    }
+
     /// Apply checkpoints in order for a single authority. A failed site edit
     /// rolls back in memory, but a host's committed room policy cannot.
     pub fn save_checkpoint(&mut self, authority: &Authority, checkpoint: &Checkpoint) -> StoreResult<()> {
         match checkpoint {
-            Checkpoint::User(id, _) if !self.header_pending.get() => Self::write_user(&self.connection, authority, *id),
-            Checkpoint::User(id, _) => self.save_user(authority, *id),
+            Checkpoint::User(id, _) => self.save_member(&authority.channel, &authority.channel.identity.users[id]),
             Checkpoint::Header(_) => self.save_header(authority),
             Checkpoint::HostedSummary => {
                 self.header_pending.set(true);
@@ -97,44 +123,59 @@ impl DomainStorage {
         }
     }
 
-    fn write_user(db: &Connection, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
-        let user = &authority.channel.identity.users[&user_id];
+    fn write_user(db: &Connection, user: &User) -> StoreResult<()> {
         db.execute(USER, [serde_json::to_string(&user.stored())?])?;
         Ok(())
     }
 
+    fn save_member(&mut self, channel: &Channel, user: &User) -> StoreResult<()> {
+        if self.header_pending.get() {
+            self.save_with_header(channel, user)
+        } else {
+            Self::write_user(&self.connection, user)
+        }
+    }
+
     pub fn save_user(&mut self, authority: &Authority, user_id: Uuid) -> StoreResult<()> {
+        self.save_with_header(&authority.channel, &authority.channel.identity.users[&user_id])
+    }
+
+    fn save_with_header(&mut self, channel: &Channel, user: &User) -> StoreResult<()> {
         let tx = self.connection.transaction()?;
-        tx.execute(HEADER, [Self::header(authority)?])?;
-        Self::write_user(&tx, authority, user_id)?;
+        tx.execute(HEADER, [Self::encode_header(channel, channel.export_header())?])?;
+        Self::write_user(&tx, user)?;
         tx.commit()?;
         self.header_pending.set(false);
         Ok(())
     }
 
-    fn header(authority: &Authority) -> StoreResult<String> {
+    fn encode_header(channel: &Channel, header: DomainStateHeader) -> StoreResult<String> {
         let metadata = DomainMetadata {
             version: DomainMetadata::VERSION,
             state: DurableState {
                 version: DurableState::VERSION,
-                header: authority.channel.export_header(),
+                header,
                 users: vec![],
             },
-            owner_key: authority.owner_admission_key().into(),
+            owner_key: channel.identity.owner_key.clone(),
         };
         Ok(serde_json::to_string(&metadata)?)
     }
 
     pub fn save_header(&self, authority: &Authority) -> StoreResult<()> {
+        self.write_header(&authority.channel, authority.channel.export_header())
+    }
+
+    fn write_header(&self, channel: &Channel, header: DomainStateHeader) -> StoreResult<()> {
         self.connection
-            .execute(HEADER, [Self::header(authority)?])?;
+            .execute(HEADER, [Self::encode_header(channel, header)?])?;
         self.header_pending.set(false);
         Ok(())
     }
 
     pub fn replace(&mut self, authority: &Authority) -> StoreResult<()> {
         let tx = self.connection.transaction()?;
-        tx.execute(HEADER, [Self::header(authority)?])?;
+        tx.execute(HEADER, [Self::encode_header(&authority.channel, authority.channel.export_header())?])?;
         tx.execute("DELETE FROM domain_user", [])?;
         {
             let mut insert = tx.prepare("INSERT INTO domain_user(body) VALUES(?1)")?;
@@ -157,7 +198,8 @@ mod tests {
     fn load_refuses_incomplete_policy_and_unknown_directory_fields_without_rewriting() {
         let store = DomainStorage::open(Path::new(":memory:")).unwrap();
         let authority = Authority::new("owner".into(), vec![]).unwrap();
-        let mut header: Value = serde_json::from_str(&DomainStorage::header(&authority).unwrap()).unwrap();
+        let encoded = DomainStorage::encode_header(&authority.channel, authority.channel.export_header()).unwrap();
+        let mut header: Value = serde_json::from_str(&encoded).unwrap();
         let state = &mut header["state"];
         state["roomCreationPolicy"] = json!("owner_only");
         state["hostingMode"] = json!("hosted");

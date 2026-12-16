@@ -4,7 +4,6 @@ import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
 import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "../../ui/copy";
-import { composeDocumentTitle } from "../../ui/document-title";
 import { Glyph } from "../../ui/icons";
 import { observePopover } from "../../ui/layer-history";
 import { surfaceViewport } from "../../ui/window-appearance";
@@ -149,7 +148,8 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
 
   useLayoutEffect(() => {
     if (!surfaceDocument) return;
-    if (surfaceDocument !== document) surfaceDocument.title = composeDocumentTitle(title);
+    // A window opened from the main one carries only its own name.
+    if (surfaceDocument !== document) surfaceDocument.title = title;
   }, [surfaceDocument, title]);
 
   function startGesture(event: PointerEvent<HTMLElement>, kind: PanelGesture) {
@@ -304,7 +304,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         }} />}
       </header>
       <div className="lr-floating-body lr-floating-scroll">
-        {panelWindow.failed && <p className="lr-floating-error" role="status">{directWindow
+        {panelWindow.failed && <p className={directWindow ? "lr-floating-note" : "lr-floating-error"} role="status">{directWindow
           ? t("floating.openedInPage")
           : t("floating.detachFailed")}</p>}
         {children}

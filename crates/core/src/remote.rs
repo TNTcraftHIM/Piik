@@ -349,8 +349,8 @@ pub(crate) struct RemoteRoom {
     summary: RoomSummary,
     reservation: Option<Uuid>,
     known_sessions: BTreeSet<Uuid>,
-    binding: Option<Binding>,
-    projection: Option<RoomProjection>,
+    binding: Option<Box<Binding>>,
+    projection: Option<Box<RoomProjection>>,
 }
 
 enum DirectoryView<'a> {
@@ -503,7 +503,7 @@ impl RemoteRoom {
         has_pair: impl Fn((Uuid, Uuid)) -> bool,
     ) {
         let host = self.binding().map(Binding::session);
-        let Some(projection) = self.projection.as_mut() else { return; };
+        let Some(projection) = self.projection.as_deref_mut() else { return; };
         projection
             .views
             .retain(|session, _| endpoints.contains_key(session));
@@ -721,8 +721,8 @@ impl RemoteRoom {
         Self {
             installation: Some(projection.history_lineage),
             summary: projection.summary.clone(),
-            projection: Some(projection),
-            binding: Some(binding),
+            projection: Some(Box::new(projection)),
+            binding: Some(Box::new(binding)),
             reservation: None,
             known_sessions: Default::default(),
         }
@@ -730,7 +730,7 @@ impl RemoteRoom {
 
     #[cfg(test)]
     pub(crate) fn replace_projection(&mut self, projection: RoomProjection) {
-        self.projection = Some(projection);
+        self.projection = Some(Box::new(projection));
     }
 
     pub(crate) fn known_installation_changed(&mut self, installation: Uuid) {
@@ -743,7 +743,7 @@ impl RemoteRoom {
     }
 
     pub(crate) fn projection(&self) -> Option<&RoomProjection> {
-        self.projection.as_ref()
+        self.projection.as_deref()
     }
 
     pub(crate) fn advance_history(&mut self, seq: u64) -> bool {
@@ -755,11 +755,11 @@ impl RemoteRoom {
     }
 
     pub(crate) fn binding(&self) -> Option<&Binding> {
-        self.binding.as_ref()
+        self.binding.as_deref()
     }
 
     pub(crate) fn binding_mut(&mut self) -> Option<&mut Binding> {
-        self.binding.as_mut()
+        self.binding.as_deref_mut()
     }
 
     pub(crate) fn is_bound(&self) -> bool {
@@ -770,6 +770,12 @@ impl RemoteRoom {
     /// have a directory row alongside the creator. See directory_view.
     pub(crate) fn creator_only(&self) -> bool {
         self.binding.is_none() && (self.projection.is_none() || self.known_sessions.is_empty())
+    }
+
+    /// A hidden room can affect a non-creator's snapshot through a retained
+    /// directory row or a projected view, including a transit-only view.
+    pub(crate) fn directory_sessions(&self) -> impl Iterator<Item = &Uuid> {
+        self.known_sessions.iter().chain(self.projection.iter().flat_map(|p| p.views.keys()))
     }
 
     fn hosted_by(&self, session: Uuid) -> bool {
@@ -812,7 +818,7 @@ impl RemoteRoom {
                 self.projection = None;
             }
         } else {
-            self.binding = Some(Binding {
+            self.binding = Some(Box::new(Binding {
                 id: Uuid::new_v4(),
                 session,
                 connection,
@@ -827,7 +833,7 @@ impl RemoteRoom {
                 replies: BTreeMap::new(),
                 unadmitted: BTreeMap::new(),
                 failed_pairs: BTreeMap::new(),
-            });
+            }));
             self.projection = None;
         }
         self.summary = summary;
@@ -913,7 +919,13 @@ impl RemoteRoom {
                             .any(|plan| plan.receiving || plan.source_id == Some(*id))))
                 .then_some(*id)
             }));
-        self.projection.replace(next).filter(|_| read_policy_current)
+        if let Some(current) = self.projection.as_deref_mut() {
+            let previous = std::mem::replace(current, next);
+            read_policy_current.then_some(previous)
+        } else {
+            self.projection = Some(Box::new(next));
+            None
+        }
     }
 
     pub(crate) fn planning_sessions(
@@ -921,8 +933,7 @@ impl RemoteRoom {
         service: Option<ServiceEndpoint>,
         actor: Option<Uuid>,
     ) -> BTreeSet<Uuid> {
-        let Some((binding, projection)) = self.binding.as_ref().zip(self.projection.as_ref())
-        else {
+        let Some((binding, projection)) = self.projected_binding() else {
             return BTreeSet::new();
         };
         if !binding.routes_current() {
@@ -1001,7 +1012,7 @@ impl RemoteRoom {
             HostAction::Command { context, .. } | HostAction::RedeemRoomCode { context, .. } => Some(context.session_id),
             _ => None,
         };
-        let sessions = match self.binding.as_ref().zip(self.projection.as_ref()) {
+        let sessions = match self.projected_binding() {
             Some((binding, projection)) if binding.scope_current() => {
                 Self::projected_sessions(binding, projection, service_endpoint, actor)
             }
@@ -1150,7 +1161,7 @@ impl RemoteRoom {
     }
 
     pub(crate) fn projected_binding(&self) -> Option<(&Binding, &RoomProjection)> {
-        self.binding.as_ref().zip(self.projection.as_ref())
+        self.binding().zip(self.projection())
     }
 
     pub(crate) fn conversation_snapshot(

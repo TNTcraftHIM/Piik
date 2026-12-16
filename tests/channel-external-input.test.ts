@@ -299,7 +299,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(app.hasCapture(publicationId)).toBe(false);
     expect(app.captureId(independent)).toBe(captureId);
     const html = renderToStaticMarkup(createElement(ObsConnection, { input: input!, busy: false, onCancel() {} }));
-    expect(html).toContain(t(lang, "channel.error.externalVideoFormatUnsupported"));
+    expect(html).toContain(t(lang, "channel.error.externalVideoFormatUnsupported").replaceAll(">", "&gt;"));
     const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     socket.reply(result);
     await expect(capacity).resolves.toEqual(result);

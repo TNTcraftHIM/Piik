@@ -481,11 +481,11 @@ impl Place {
 /// The reasons a launch fails, in the launcher's words: `client.launch.failure.<reason>` in
 /// `src/client/locales`.
 const LAUNCH_FAILURES: [(&str, &str, &str); 5] = [
-    ("configuration", "App settings could not be applied. Check the technical details.", "无法应用 App 设置，请查看技术详情。"),
+    ("configuration", "Couldn’t apply App settings. Check the technical details.", "没能应用 App 设置，请查看技术详情。"),
     (
         "different-channel",
         "This address points to a different Piik channel. To join it, return to the launcher and choose “Open a channel or invitation”.",
-        "这个地址指向另一个 Piik 频道。要加入该频道，请返回启动页，选择「打开频道或邀请」。",
+        "这个地址指向另一个 Piik 频道。要加入那个频道，请返回启动页，选择“打开频道或邀请”。",
     ),
     (
         "local-network",
@@ -494,10 +494,10 @@ const LAUNCH_FAILURES: [(&str, &str, &str); 5] = [
     ),
     (
         "local-port",
-        "The listening port is in use or cannot be opened. Close the program using it, or choose another port and retry.",
-        "监听端口被占用或无法打开。请关闭占用程序，或更换端口后重试。",
+        "The port is in use or can’t be opened. Close the app using it, or choose another port and try again.",
+        "端口被占用或打不开。请关掉占用它的应用，或换个端口再试。",
     ),
-    ("local-server", "The local room service is unavailable. Check the technical details.", "本地房间服务不可用，请查看技术详情。"),
+    ("local-server", "The local room service is unavailable. Check the technical details.", "本机房间服务不可用，请查看技术详情。"),
 ];
 
 fn launch_failure(reason: &str, language: Language) -> Option<&'static str> {
@@ -2736,7 +2736,7 @@ mod tests {
             assert!(buffer.content.iter().any(|cell| cell.symbol() == mark && cell.fg == color), "{name} colour");
         }
         let unavailable = text(&scene("unavailable").model(Language::Zh), 80, 24);
-        assert!(unavailable.contains("! 监听端口被占用或无法打开。") && unavailable.contains("o 打开启动页重试"), "{unavailable}");
+        assert!(unavailable.contains("! 端口被占用或打不开。") && unavailable.contains("o 打开启动页重试"), "{unavailable}");
         let standby = View::new(&json!({}), QuitImpact::default(), None, None, Language::Zh);
         assert_eq!(status_text(&standby, Language::Zh), "· 待命");
         let unread = View::new(&json!({"controlPort": 39721}), QuitImpact::default(), None, Some("Settings unavailable"), Language::En);
@@ -2819,7 +2819,7 @@ mod tests {
             View::new(&json!({"reason": reason, "sitePort": 8787, "detail": detail}), QuitImpact::default(), None, None, Language::Zh)
         };
         let port = failed("local-port", IN_USE);
-        assert_eq!(port.details, [(Tone::Bad, "监听端口被占用或无法打开。请关闭占用程序，或更换端口后重试。".into())]);
+        assert_eq!(port.details, [(Tone::Bad, "端口被占用或打不开。请关掉占用它的应用，或换个端口再试。".into())]);
         assert_eq!(port.technical.as_deref(), Some(IN_USE));
         let unknown = failed("reason-from-a-newer-build", "");
         assert_eq!((unknown.details, unknown.technical), (vec![(Tone::Bad, "reason-from-a-newer-build".into())], None));

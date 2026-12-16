@@ -411,13 +411,13 @@ describe("diagnosis using the current operation", () => {
       ...stageProps, sources: [{ ...baseSource, stage: { step: "connecting", since: performance.now() } }],
     }));
     // Before the long wait the help only holds its place: hidden and inert, so its arrival moves nothing.
-    expect(fresh).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No picture\?"/s);
+    expect(fresh).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No video\?"/s);
 
     for (const step of ["connecting", "connected"] as const) {
       const slow = renderToStaticMarkup(createElement(ChannelStage, {
         ...stageProps, sources: [{ ...baseSource, stage: { step, since: performance.now() - LONG_WAIT_MS } }],
       }));
-      expect(slow).toContain('aria-label="No picture?"');
+      expect(slow).toContain('aria-label="No video?"');
       expect(slow).not.toContain("data-later");
       expect(slow).toContain(t("en", "screen.troubleConnecting"));
     }

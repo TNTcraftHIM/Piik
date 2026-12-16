@@ -196,6 +196,28 @@ struct Discovery<'a> {
     transports: &'a TransportBook,
     confirmed: BTreeSet<Pair>,
 }
+
+fn scoped_pairs(pairs: &BTreeSet<Pair>, peers: &BTreeSet<Uuid>) -> BTreeSet<Pair> {
+    if peers.is_empty() || pairs.is_empty() {
+        return BTreeSet::new();
+    }
+    // Each ordered pair belongs to exactly one first-endpoint range. When
+    // there are fewer edges than peers, scan those edges directly instead.
+    if peers.len() >= pairs.len() {
+        return pairs
+            .iter()
+            .copied()
+            .filter(|(a, b)| peers.contains(a) && peers.contains(b))
+            .collect();
+    }
+    peers
+        .iter()
+        .flat_map(|&a| pairs.range((a, Uuid::nil())..=(a, Uuid::max())))
+        .filter(|(_, b)| peers.contains(b))
+        .copied()
+        .collect()
+}
+
 fn confirmed_prefix(
     confirmed: &BTreeSet<Pair>,
     scope: &BTreeSet<Uuid>,
@@ -275,15 +297,23 @@ impl Discovery<'_> {
 
     // Keep proven paths beyond the sparse standby graph, and let eligible
     // attempts finish. Neither operation starts a new attempt.
-    fn retain_existing(&self, within: impl Fn(Pair) -> bool, interest: Interest, plan: &mut DiscoveryPlan) {
-        for &pair in &self.confirmed {
-            if within(pair) {
-                plan.keep(self.proposal(pair), interest);
-            }
+    fn retain_existing(
+        &self,
+        confirmed: impl IntoIterator<Item = Pair>,
+        pending: impl IntoIterator<Item = Pair>,
+        online: &BTreeSet<Uuid>,
+        interest: Interest,
+        plan: &mut DiscoveryPlan,
+    ) {
+        let both_online = |&(a, b): &Pair| online.contains(&a) && online.contains(&b);
+        for pair in confirmed.into_iter().filter(both_online) {
+            plan.keep(self.proposal(pair), interest);
         }
-        for edge in self.transports.pending_edges() {
-            if within(edge.endpoints) && self.current(edge) {
-                plan.keep(edge.clone(), Interest::Idle);
+        for pair in pending.into_iter().filter(both_online) {
+            if let Some(edge) = DiscoveryEdge::current(pair, self.identity)
+                .filter(|edge| self.transports.pending(edge))
+            {
+                plan.keep(edge, Interest::Idle);
             }
         }
     }
@@ -475,12 +505,7 @@ impl Discovery<'_> {
             let view = std::cell::LazyCell::new(|| {
                 let eligible: BTreeSet<_> =
                     scope.iter().copied().filter(|id| allowed(*id)).collect();
-                let links: BTreeSet<_> = self
-                    .confirmed
-                    .iter()
-                    .copied()
-                    .filter(|(a, b)| eligible.contains(a) && eligible.contains(b))
-                    .collect();
+                let links = scoped_pairs(&self.confirmed, &eligible);
                 (eligible, links)
             });
             if request.waiting_route {
@@ -702,9 +727,16 @@ impl Channel {
         let prepare_alternatives = self.standby_scope != StandbyScope::Activity;
         let both_online = |(a, b): Pair| online.contains(&a) && online.contains(&b);
         if channel_standby {
-            discovery.retain_existing(both_online, Interest::Channel, &mut plan);
+            discovery.retain_existing(
+                discovery.confirmed.iter().copied(),
+                self.transports.pending_edges().map(|edge| edge.endpoints),
+                &online, Interest::Channel, &mut plan,
+            );
             discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
         }
+        let pending = std::cell::LazyCell::new(|| {
+            self.transports.pending_edges().map(|edge| edge.endpoints).collect::<BTreeSet<_>>()
+        });
         for room in self
             .remote
             .values()
@@ -741,23 +773,24 @@ impl Channel {
                     &mut plan,
                 );
             }
-            let graph: BTreeSet<_> = discovery
-                .confirmed
-                .iter()
-                .copied()
-                .filter(|(a, b)| scope.contains(a) && scope.contains(b))
-                .collect();
+            let graph = scoped_pairs(&discovery.confirmed, &scope);
             // A suspended projection can retain in-flight delivery but cannot open new links.
             if peer_standby && self.standby_scope == StandbyScope::Room {
                 let retained = room.binding().filter(|_| scope.is_empty())
                     .map(|binding| RemoteRoom::projected_sessions(binding, projection, service, None));
                 let peers = retained.as_ref().unwrap_or(&scope);
-                discovery.retain_existing(|pair @ (a, b)| {
-                    both_online(pair) && peers.contains(&a) && peers.contains(&b)
-                }, Interest::Room, &mut plan);
+                let retained_graph = retained.as_ref().map(|ids| scoped_pairs(&discovery.confirmed, ids));
+                discovery.retain_existing(
+                    retained_graph.as_ref().unwrap_or(&graph).iter().copied(),
+                    scoped_pairs(&pending, peers),
+                    &online, Interest::Room, &mut plan,
+                );
             } else if scope.is_empty() && self.standby_scope == StandbyScope::Activity {
-                discovery.retain_existing(|pair| both_online(pair) && demand.contains(&pair),
-                    Interest::Delivery, &mut plan);
+                discovery.retain_existing(
+                    discovery.confirmed.intersection(&demand).copied(),
+                    demand.iter().copied(),
+                    &online, Interest::Delivery, &mut plan,
+                );
             }
             if peer_standby && self.standby_scope != StandbyScope::Activity {
                 discovery.standby(&scope, &graph, Interest::Room, &mut plan);
@@ -843,6 +876,56 @@ impl Channel {
 mod tests {
     use super::*;
     use crate::identity::{Admission, PeerCapabilities};
+
+    #[test]
+    fn scoped_pairs_match_full_filter_for_every_room_subset() {
+        let ids = [Uuid::nil(), Uuid::from_u128(1), Uuid::from_u128(2), Uuid::max()];
+        let [a, b, c, d] = ids;
+        let pairs = [(a, b), (a, d), (b, d), (c, d)].into();
+        for mask in 0..16 {
+            let peers: BTreeSet<_> = ids.iter().enumerate()
+                .filter_map(|(i, &id)| (mask & (1 << i) != 0).then_some(id))
+                .collect();
+            let actual = scoped_pairs(&pairs, &peers);
+            let expected = pairs.iter().copied()
+                .filter(|(x, y)| peers.contains(x) && peers.contains(y))
+                .collect::<BTreeSet<_>>();
+            assert_eq!(actual, expected);
+        }
+    }
+
+    #[test]
+    fn retention_keeps_only_current_online_attempts_at_idle_priority() {
+        let mut identity = Identity::new(String::new());
+        let [a, b, c, offline, stale] = join(&mut identity, ["a", "b", "c", "offline", "stale"]);
+        let mut book = TransportBook::default();
+        let pending = [pair(a, c), pair(a, offline), pair(b, stale)];
+        let attempts = pending.map(|p| (DiscoveryEdge::current(p, &identity).unwrap(), Interest::Activity));
+        book.reconcile_with_standby(
+            [], [], &attempts.into(), &[], &BTreeSet::new(), &BTreeSet::new(), &BTreeSet::new(), 0,
+        );
+        assert_eq!(book.pending_edges().count(), pending.len());
+        identity.sessions.get_mut(&stale).unwrap().connection = Some(Uuid::new_v4());
+        let discovery = Discovery {
+            identity: &identity,
+            transports: &book,
+            confirmed: [pair(a, b), pair(b, offline)].into(),
+        };
+        for interest in [Interest::Channel, Interest::Room, Interest::Delivery] {
+            let mut plan = DiscoveryPlan::default();
+            discovery.retain_existing(
+                discovery.confirmed.iter().copied(),
+                pending.into_iter().chain([pair(b, c)]),
+                &[a, b, c, stale].into(),
+                interest,
+                &mut plan,
+            );
+            assert!(plan.interests == [
+                (discovery.proposal(pair(a, b)), interest),
+                (discovery.proposal(pair(a, c)), Interest::Idle),
+            ].into());
+        }
+    }
 
     #[test]
     fn repair_reserves_the_trial_prefix_without_pinning_idle_neighbors() {

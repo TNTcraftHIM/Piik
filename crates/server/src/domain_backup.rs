@@ -16,7 +16,6 @@ use piik_native::{
     backup::{self as native_backup, RoomSnapshot, StagedBackup},
     session::{self, ExistingRoomRestore, HostCommand},
 };
-use std::sync::MutexGuard;
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 use uuid::Uuid;
 
@@ -28,46 +27,47 @@ pub(crate) struct RestoreDomain {
     pub result: oneshot::Sender<Result<Uuid, String>>,
 }
 
-fn authorized<'a>(
-    domain: &'a Domain,
+async fn authorized<T: Send + 'static>(
+    domain: &Domain,
     headers: &HeaderMap,
-    permits: impl FnOnce(&Authority, Uuid) -> bool,
-) -> Result<(OwnCredential, MutexGuard<'a, Hub>), ApiError> {
+    permits: impl FnOnce(&Authority, Uuid) -> bool + Send + 'static,
+    read: impl FnOnce(&Hub, OwnCredential) -> Result<T, ApiError> + Send + 'static,
+) -> Result<T, ApiError> {
     let forbidden = || backup::error(StatusCode::FORBIDDEN, "forbidden");
-    let credential = backup::bearer(headers).ok_or_else(forbidden)?;
-    if headers.get(header::ORIGIN).is_some_and(|value| {
-        value
-            .to_str()
-            .ok()
-            .is_none_or(|origin| !domain.allows_origin(origin))
-    }) {
-        return Err(forbidden());
-    }
-    let hub = domain.hub.lock().unwrap();
-    let user_id = hub
-        .authority
-        .user_for_credential(credential)
-        .ok_or_else(forbidden)?
-        .id;
-    if !permits(&hub.authority, user_id) {
-        return Err(forbidden());
-    }
-    Ok((
-        OwnCredential {
-            user_id,
-            credential: credential.into(),
-        },
-        hub,
-    ))
+    let credential = backup::bearer(headers).ok_or_else(forbidden)?.to_owned();
+    let origin = headers.get(header::ORIGIN).cloned();
+    let local = domain.origin.clone();
+    domain
+        .turn(move |hub| {
+            if origin.is_some_and(|value| {
+                value
+                    .to_str()
+                    .ok()
+                    .is_none_or(|origin| !hub.invitation.borrow().allows(&local, origin))
+            }) {
+                return Err(forbidden());
+            }
+            let user_id = hub
+                .authority
+                .user_for_credential(&credential)
+                .ok_or_else(forbidden)?
+                .id;
+            if !permits(&hub.authority, user_id) {
+                return Err(forbidden());
+            }
+            read(
+                hub,
+                OwnCredential {
+                    user_id,
+                    credential,
+                },
+            )
+        })
+        .await
 }
 
-fn owner<'a>(
-    domain: &'a Domain,
-    headers: &HeaderMap,
-) -> Result<(OwnCredential, MutexGuard<'a, Hub>), ApiError> {
-    authorized(domain, headers, |authority, user| {
-        authority.identity().1 == user
-    })
+fn owner(authority: &Authority, user: Uuid) -> bool {
+    authority.identity().1 == user
 }
 
 fn room_commands(hub: &Hub) -> Result<mpsc::Sender<HostCommand>, ApiError> {
@@ -81,15 +81,26 @@ fn owns_room_backup(authority: &Authority, user: Uuid, room: &str) -> bool {
         && (authority.hosting_mode() == HostingMode::Hosted || authority.identity().1 == user)
 }
 
-fn room_creator(
+fn room_access(
+    hub: &Hub,
+    credential: OwnCredential,
+) -> Result<(mpsc::Sender<HostCommand>, OwnCredential), ApiError> {
+    Ok((room_commands(hub)?, credential))
+}
+
+async fn room_creator(
     domain: &Domain,
     headers: &HeaderMap,
     room: &str,
 ) -> Result<(mpsc::Sender<HostCommand>, OwnCredential), ApiError> {
-    let (credential, hub) = authorized(domain, headers, |authority, user| {
-        owns_room_backup(authority, user, room)
-    })?;
-    Ok((room_commands(&hub)?, credential))
+    let room = room.to_owned();
+    authorized(
+        domain,
+        headers,
+        move |authority, user| owns_room_backup(authority, user, &room),
+        room_access,
+    )
+    .await
 }
 
 pub(super) async fn export(
@@ -97,12 +108,12 @@ pub(super) async fn export(
     Path(room): Path<String>,
     headers: HeaderMap,
 ) -> ApiResult {
-    let (commands, credential) = room_creator(&domain, &headers, &room)?;
+    let (commands, credential) = room_creator(&domain, &headers, &room).await?;
     backup::export(commands, room, Some(credential.user_id), credential).await
 }
 
 pub(super) async fn clear_media(State(domain): State<Domain>, headers: HeaderMap) -> ApiResult {
-    let commands = room_commands(&owner(&domain, &headers)?.1)?;
+    let commands = authorized(&domain, &headers, owner, room_access).await?.0;
     backup::clear_media(commands).await
 }
 
@@ -117,19 +128,26 @@ pub(super) async fn describe(
     headers: HeaderMap,
 ) -> ApiResult {
     let Some(room) = query.room else {
-        let commands = room_commands(&owner(&domain, &headers)?.1)?;
+        let commands = authorized(&domain, &headers, owner, room_access).await?.0;
         return backup::describe(commands).await;
     };
-    let commands = {
-        let (_, hub) = authorized(&domain, &headers, |authority, user| {
-            authority.identity().1 == user || owns_room_backup(authority, user, &room)
-        })?;
-        hub.room_commands.clone()
-            .ok_or_else(|| backup::error(StatusCode::NOT_FOUND, "hosting_not_configured"))?
-    };
+    let target = room.clone();
+    let commands = authorized(
+        &domain,
+        &headers,
+        move |authority, user| owner(authority, user) || owns_room_backup(authority, user, &target),
+        |hub, _| {
+            hub.room_commands
+                .clone()
+                .ok_or_else(|| backup::error(StatusCode::NOT_FOUND, "hosting_not_configured"))
+        },
+    )
+    .await?;
     let mut description = backup::hosting_description(commands).await?;
     description.room_ids.retain(|id| id == &room);
-    description.unavailable.retain(|entry| entry.room_id == room);
+    description
+        .unavailable
+        .retain(|entry| entry.room_id == room);
     Ok(Json(description).into_response())
 }
 
@@ -155,10 +173,7 @@ pub(super) async fn restore(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let (commands, credential) = {
-        let (credential, hub) = owner(&domain, &headers)?;
-        (room_commands(&hub)?, credential)
-    };
+    let (commands, credential) = authorized(&domain, &headers, owner, room_access).await?;
     let scratch = domain
         .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
@@ -171,7 +186,7 @@ pub(super) async fn restore_existing(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let (commands, credential) = room_creator(&domain, &headers, &room)?;
+    let (commands, credential) = room_creator(&domain, &headers, &room).await?;
     let scratch = domain
         .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
@@ -201,20 +216,23 @@ pub(super) async fn create_copy(
         .get("x-piik-session")
         .and_then(|value| value.to_str().ok()?.parse().ok())
         .ok_or_else(|| creation_error("forbidden"))?;
-    let (connection, mut closing) = {
-        let (creator, hub) = authorized(&domain, &headers, |auth, _| {
-            auth.hosting_mode() == HostingMode::Hosted
-        })?;
-        let connection = hub
-            .authority
-            .creation_connection(session, creator.user_id)
-            .map_err(creation_error)?;
-        let client = hub
-            .clients
-            .get(&connection)
-            .ok_or_else(|| creation_error("disconnected"))?;
-        (connection, client.close.subscribe())
-    };
+    let (connection, mut closing) = authorized(
+        &domain,
+        &headers,
+        |auth, _| auth.hosting_mode() == HostingMode::Hosted,
+        move |hub, creator| {
+            let connection = hub
+                .authority
+                .creation_connection(session, creator.user_id)
+                .map_err(creation_error)?;
+            let client = hub
+                .clients
+                .get(&connection)
+                .ok_or_else(|| creation_error("disconnected"))?;
+            Ok((connection, client.close.subscribe()))
+        },
+    )
+    .await?;
     let scratch = domain
         .room_restore
         .clone()
@@ -266,27 +284,37 @@ pub(super) async fn create_copy(
     .await
     .map_err(|cause| backup::error(StatusCode::INTERNAL_SERVER_ERROR, cause))??;
 
-    let commands = room_commands(&domain.hub.lock().unwrap())?;
+    let commands = domain.turn(|hub| room_commands(hub)).await?;
     let writer = tokio::select! {
         biased;
         _ = closing.wait_for(|closed| *closed) => return Err(creation_error("disconnected")),
-        slot = commands.reserve() => slot.map_err(|_| creation_error("hosting_unavailable"))?,
+        slot = commands.reserve_owned() => slot.map_err(|_| creation_error("hosting_unavailable"))?,
     };
-    let response = {
-        let mut hub = domain.hub.lock().unwrap();
-        hub.authority
-            .reserve_hosted_creation(&creation)
-            .map_err(creation_error)?;
-        session::request(Ok(writer), |result| HostCommand::CreateCopy {
-            snapshot,
-            scratch,
-            result,
-        })
-    };
-    // After handoff, the room writer's outcome owns the reservation even if the HTTP client leaves.
-    tokio::spawn(async move {
+    // The same task must settle the reservation even if HTTP is cancelled during the turn.
+    let state = domain.clone();
+    domain.tasks.spawn(async move {
+        let mut stopping = state.closing.subscribe();
+        let (creation, response) = state.turn(move |hub| {
+            if !hub.client_is_open(connection) {
+                return Err(creation_error("disconnected"));
+            }
+            if !hub.current_writer(&writer) {
+                return Err(creation_error("hosting_unavailable"));
+            }
+            hub.authority
+                .reserve_hosted_creation(&creation)
+                .map_err(creation_error)?;
+            let (result, response) = oneshot::channel();
+            writer.send(HostCommand::CreateCopy { snapshot, scratch, result });
+            Ok::<_, ApiError>((creation, response))
+        }).await?;
         let room_id = &creation.summary().id;
-        match response.await {
+        let result = tokio::select! {
+            biased;
+            result = response => result,
+            _ = super::wait_closing(&mut stopping) => return Err(creation_error("hosting_unavailable")),
+        };
+        match result {
             Ok(Ok(room)) => Ok((
                 StatusCode::CREATED,
                 Json(serde_json::json!({ "room": room })),
@@ -297,9 +325,10 @@ pub(super) async fn create_copy(
                 Json(serde_json::json!({ "error": code.reason(), "roomId": room_id })),
             )),
             Ok(Err(code)) if code.reason() != "room_creation_unconfirmed" => {
-                let mut hub = domain.hub.lock().unwrap();
-                let effects = hub.authority.cancel_hosted_creation(&creation);
-                hub.apply(effects);
+                state.turn(move |hub| {
+                    let effects = hub.authority.cancel_hosted_creation(&creation);
+                    hub.apply(effects);
+                }).await;
                 Err(creation_error(code.reason()))
             }
             Ok(Err(_)) | Err(_) => Err((
@@ -315,14 +344,13 @@ pub(super) async fn create_copy(
 }
 
 pub(super) async fn export_domain(State(domain): State<Domain>, headers: HeaderMap) -> ApiResult {
-    let metadata: DomainMetadata = {
-        let (_, hub) = owner(&domain, &headers)?;
-        hub
-            .storage
+    let metadata: DomainMetadata = authorized(&domain, &headers, owner, |hub, _| {
+        hub.storage
             .load()
-            .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
-            .expect("opened domain has a checkpoint")
-    };
+            .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))
+            .map(|metadata| metadata.expect("opened domain has a checkpoint"))
+    })
+    .await?;
     Ok(backup::archive("piik-channel-backup.zip", move |writer| {
         piik_native::backup::write_domain(&metadata, writer)
     }))
@@ -333,7 +361,7 @@ pub(super) async fn restore_domain(
     headers: HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let credential = owner(&domain, &headers)?.0.credential;
+    let credential = authorized(&domain, &headers, owner, |_, owner| Ok(owner.credential)).await?;
     let commands = domain.restores.clone().ok_or_else(|| {
         backup::error(
             StatusCode::CONFLICT,

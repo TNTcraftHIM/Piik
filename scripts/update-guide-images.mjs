@@ -48,7 +48,7 @@ async function capture(selector, name) {
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   })()`);
   const isolation = selector === '.c3-room-preview' ? null : (await evaluate(`(() => {
-    const guide = document.querySelector('#channel-guide-preview');
+    const guide = document.querySelector('#channel-guide-preview') ?? document.querySelector('.c3-room-preview');
     const target = document.querySelector(${JSON.stringify(selector)});
     const previous = [guide, target].map(node => [node.style.getPropertyValue('visibility'), node.style.getPropertyPriority('visibility')]);
     guide.style.visibility = 'hidden'; target.style.visibility = 'visible';
@@ -58,7 +58,7 @@ async function capture(selector, name) {
     await run('screenshot', selector, join(output, `${name}.png`));
   } finally {
     if (isolation) await evaluate(`(() => {
-      const nodes = [document.querySelector('#channel-guide-preview'), document.querySelector(${JSON.stringify(selector)})];
+      const nodes = [document.querySelector('#channel-guide-preview') ?? document.querySelector('.c3-room-preview'), document.querySelector(${JSON.stringify(selector)})];
       ${JSON.stringify(isolation)}.forEach(([value, priority], index) => nodes[index]?.style.setProperty('visibility', value, priority));
     })()`);
   }
@@ -97,10 +97,6 @@ try {
         await capture('.c3-share-picker:popover-open', `channel-source.${suffix}`);
         await run('press', 'Escape');
       }
-      if (scenes.has('quality')) {
-        await run('find', 'role', 'button', 'click', '--name', lang === 'en' ? 'Share settings' : '分享设置', '--exact');
-        await capture('.c3-quality-picker:popover-open', `channel-quality.${suffix}`);
-      }
       if (scenes.has('room')) {
         await run('set', 'viewport', '1280', '760');
         await run('open', roomPreview.href);
@@ -110,6 +106,14 @@ try {
         await run('wait', '#c3-people-tab[aria-selected=true]');
         await capture('.c3-room-preview', `channel-room.${suffix}`);
         await run('set', 'viewport', '1280', '900');
+      }
+      if (scenes.has('quality')) {
+        const qualityPreview = new URL('?channel-room&multi-share', preview);
+        await run('open', qualityPreview.href);
+        await run('wait', '.c3-monitor-tile button[popovertarget$="-settings"]');
+        await run('click', '.c3-monitor-tile button[popovertarget$="-settings"]');
+        await run('wait', '.c3-quality-picker:popover-open');
+        await capture('.c3-quality-picker:popover-open', `channel-quality.${suffix}`);
       }
     }
   }

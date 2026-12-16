@@ -2,11 +2,10 @@ import { useEffect } from "react";
 
 const BRAND_TITLE = "Piik";
 
-/** Every page and window title: the product name first, then what the page or window shows. */
-export function composeDocumentTitle(
-  ...parts: Array<string | null | undefined>
-): string {
-  return [BRAND_TITLE, ...parts.filter(Boolean)].join(" · ");
+/** A main window names the one thing it shows, then the product, as in "Document - App".
+ * Tabs and taskbars cut a title from its end, so the part that tells windows apart leads. */
+export function composeDocumentTitle(name?: string | null): string {
+  return name && name !== BRAND_TITLE ? `${name} - ${BRAND_TITLE}` : BRAND_TITLE;
 }
 
 export function usePageTitle(title: string): void {

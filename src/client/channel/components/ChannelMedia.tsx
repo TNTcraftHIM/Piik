@@ -512,11 +512,12 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   let label: string;
   switch (stage.step) {
     case "requesting": case "routing": label = t("screen.connectingPicture"); break;
-    case "connected":
-      label = t("screen.stage.connected");
-      if (stage.peer === "site") label += ` · ${t("connection.siteForwarding")}`;
-      else if (stage.peer) label += ` · ${t(stage.peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: stage.peer.name })}`;
+    case "connected": {
+      const route = stage.peer === "site" ? t("connection.siteForwarding")
+        : stage.peer ? t(stage.peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: stage.peer.name }) : undefined;
+      label = route ? t("screen.stage.connectedVia", { route }) : t("screen.stage.connected");
       break;
+    }
     case "connecting":
       if (stage.peer === "site") label = t("screen.stage.connectingSite");
       else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });
@@ -570,6 +571,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const [pictureRotation, setPictureRotation] = useState<VideoRotation>(0);
   const [previewAutoPause, setPreviewAutoPause] = useState(() => readRoomPreferences("previewAutoPause"));
   const [remoteTouchMode, setRemoteTouchMode] = useState(() => readRoomPreferences("remoteTouchMode"));
+  const [remoteControlEnabled, setRemoteControlEnabled] = useState(false);
   const output = useRef<ViewerAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [browserUpdateRequired, setBrowserUpdateRequired] = useState(false);
@@ -808,6 +810,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {!owned && <PlaybackControlsAttention.Provider value={visibility.setAttention}>
         <RemoteControl channel={input ?? null} videoRef={playbackRef} available={interactive && ready && !sourcePaused && !!selected && displayed?.flowId === selected.flowId}
         pictureFit={pictureFit} pictureRotation={pictureRotation} touchMode={remoteTouchMode}
+        onAvailableChange={setRemoteControlEnabled}
         readStickPositions={readStickPositions} onStickPositionChange={(side, position) => {
           saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
         }} />
@@ -836,7 +839,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
         }} preview={owned ? { playback: { enabled: !paused || backgroundPaused, disabled: previewSuspended || !displayed, toggle: togglePlayback },
           autoPause: previewAutoPause, onChange: autoPause => {
           setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
-        } } : undefined} remoteTouch={!owned && input ? { mode: remoteTouchMode, onChange: mode => {
+        } } : undefined} remoteTouch={!owned && input && remoteControlEnabled ? { mode: remoteTouchMode, onChange: mode => {
           setRemoteTouchMode(mode); saveRoomPreferences({ remoteTouchMode: mode });
         } } : undefined} overlaySettings={interaction && <RoomChatOverlaySettings session={interaction} />} reconnect={!owned && !localSource && onRetryPicture ? <Btn icon="refresh"
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {

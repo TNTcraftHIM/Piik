@@ -33,6 +33,10 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
     for scoped in [true, false] {
         channel.room_scoped_presence = scoped;
         let directory = channel.broadcast_directory();
+        let candidates = |id: Uuid| directory.for_user(channel.identity.sessions[&id].user_id)
+            .iter().map(|room| room.summary().id.clone()).collect::<Vec<_>>();
+        assert_eq!(candidates(creator), if scoped { vec!["a", "d"] } else { vec!["a", "c", "d"] });
+        assert_eq!(candidates(reader), ["c", "e"]);
         for session in channel.identity.sessions.values() {
             for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
                 let mut recipient = session.clone();
@@ -43,6 +47,57 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
             }
         }
     }
+}
+
+#[test]
+fn only_the_registered_lightweight_writer_skips_other_owners_inventory() {
+    use crate::host::ServiceEndpoint;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    authority.set_hosting_mode(HostingMode::Lightweight);
+    authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    authority.set_room_scoped_presence(true);
+    let [service, page, guest] = [Some("owner"), Some("owner"), None].map(|key| {
+        let socket = Uuid::new_v4();
+        let request = serde_json::json!({"type":"join","name":"Guest","major":crate::PRODUCT_VERSION.major,
+            "minor":crate::PRODUCT_VERSION.minor,"ownerKey":key,"canUsePeerTransport":true});
+        authority.handle(socket, Request::parse(&request.to_string()).unwrap(), 0);
+        ServiceEndpoint { connection_id: socket,
+            session_id: authority.channel.identity.session_for_connection(socket).unwrap() }
+    });
+    authority.set_room_writer(service).unwrap();
+    let channel = &mut authority.channel;
+    for (id, creator, reserved) in [("own", service, false), ("seed", service, true), ("hidden", guest, false)] {
+        let mut room = RemoteRoom::restored(RoomSummary {
+            id: id.into(), name: id.into(), icon: RoomIcon::default(),
+            creator_id: channel.identity.sessions[&creator.session_id].user_id,
+            access: RoomAccess::Private, hidden: true, has_password: false,
+            voice_bitrate: crate::DEFAULT_VOICE_BITRATE, relay_capacity: None,
+        });
+        if reserved { room.reserve_for(creator.session_id); }
+        channel.remote.insert(id.into(), room);
+    }
+    channel.restorable_rooms.insert("left".into(), channel.identity.sessions[&guest.session_id].user_id);
+    let expected = channel.snapshot(page.session_id);
+    assert_eq!(expected.channel.managed_room_ids, ["hidden", "own", "seed", "left"]);
+    assert!(expected.channel.removable_rooms.iter().any(|row| row.id == "hidden"));
+    let own = channel.snapshot(service.session_id);
+    assert_eq!(own.channel.managed_room_ids, ["own", "seed"]);
+    assert!(own.channel.removable_rooms.is_empty());
+    assert!(own.channel.rooms.iter().any(|row| row.id == "own"));
+    assert_eq!(own.channel.can, expected.channel.can);
+    assert!(channel.snapshot(guest.session_id).channel.managed_room_ids.is_empty());
+    for (endpoint, state) in [(service, own), (page, expected)] {
+        let session = &channel.identity.sessions[&endpoint.session_id];
+        let direct = Event::State { state };
+        assert_eq!(serde_json::to_vec(&channel.broadcast_event(session, &channel.broadcast_directory())).unwrap(),
+            serde_json::to_vec(&direct).unwrap());
+    }
+    // A resumed socket has no service role before its own registration.
+    channel.identity.sessions.get_mut(&service.session_id).unwrap().connection = Some(Uuid::new_v4());
+    assert_eq!(channel.snapshot(service.session_id).channel.managed_room_ids.len(), 4);
+    channel.identity.sessions.get_mut(&service.session_id).unwrap().connection = Some(service.connection_id);
+    channel.hosting_mode = HostingMode::Hosted;
+    assert_eq!(channel.snapshot(service.session_id).channel.managed_room_ids.len(), 4);
 }
 
 #[test]
@@ -89,7 +144,7 @@ fn malformed_confirmation_replies_to_the_readers_request() {
     })).unwrap(), false).unwrap();
     let mut host = crate::host::RoomHost::new(room.new_policy(None, None, None).unwrap());
     let (events, _) = authority.channel.register_host(
-        writer_session, writer, room.clone(), host.installation(), None, 0,
+        writer_session, writer, room.clone(), host.installation(), None, 0, |_, _, _| Ok(()),
     ).unwrap();
     let input = events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input),
@@ -205,11 +260,11 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
     let mut channel = Channel::new("owner".into(), vec![]);
     let sessions: Vec<_> = (0..20)
         .map(|index| {
-            channel
+            let (admitted, _) = channel
                 .join(
                     Admission {
                         app_forwarding_limit: None,
-                app_forwarding_seq: 0,
+                        app_forwarding_seq: 0,
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         capabilities: PeerCapabilities {
@@ -225,8 +280,8 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                     Uuid::new_v4(),
                     0,
                 )
-                .unwrap()
-                .session_id
+                .unwrap();
+            admitted.session_id
         })
         .collect();
     let owner = channel.identity.sessions[&sessions[0]].user_id;
@@ -537,7 +592,7 @@ fn malformed_known_command_preserves_request_id() {
 #[test]
 fn text_limits_match_browser_utf16_and_room_history() {
     let mut channel = Channel::new("owner".into(), vec![]);
-    let owner = channel
+    let (owner, _) = channel
         .join(
             Admission {
                 app_forwarding_limit: None,
@@ -645,7 +700,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
 #[test]
 fn consecutive_profile_and_domain_patches_merge_before_projection() {
     let mut channel = Channel::new("owner".into(), vec![]);
-    let owner = channel
+    let (owner, _) = channel
         .join(
             Admission {
                 app_forwarding_limit: None,
@@ -742,7 +797,7 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
     let mut channel = Channel::new("owner".into(), vec![]);
     let admit = |ch: &mut Channel, name: &str, owner_key: Option<&str>, credential: Option<&str>, app_limit: Option<Option<u32>>| {
         let conn = Uuid::new_v4();
-        let res = ch.join(
+        let (res, _) = ch.join(
             Admission {
                 app_forwarding_limit: app_limit,
                 app_forwarding_seq: 0,

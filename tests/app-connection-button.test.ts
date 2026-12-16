@@ -506,12 +506,12 @@ describe("Native sharing capabilities", () => {
     const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 3, publishedCount: 2, compact: true, children: null,
     }));
-    expect(html).toContain('aria-label="Sharing controls · Shares: 2"');
+    expect(html).toContain('aria-label="Sharing controls (Shares: 2)"');
     expect(html).not.toContain("Shares: 3");
     const single = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 1, publishedCount: 1, compact: true, children: "Current share",
     }));
-    expect(single).toContain('aria-label="Sharing controls · Shares: 1"');
+    expect(single).toContain('aria-label="Sharing controls (Shares: 1)"');
     expect(single).toContain('popover="auto"');
     expect(single).toContain('class="c3-share-list-trigger"');
   });
@@ -543,7 +543,7 @@ describe("Native sharing capabilities", () => {
     }));
     const [outside, inside] = html.split(' popover="auto"');
     expect(inside).toContain(message);
-    expect(outside).toContain(`aria-label="${t("en", "host.shareControls")} · ${failure}"`);
+    expect(outside).toContain(`aria-label="${t("en", "host.shareControlsState", { state: t("en", "host.shareStartFailed") })}"`);
     const announcement = outside.match(/aria-live="polite"[^>]*>(?:<[^>]+>)*([^<]+)/)?.[1];
     expect(announcement).toBe(`${failure} ${message}`);
   });

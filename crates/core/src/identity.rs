@@ -147,6 +147,14 @@ pub struct Admitted {
     pub credential: String,
     pub replaced_connection: Option<Uuid>,
     pub invalidate_projection: bool,
+    pub relisted: bool,
+}
+
+pub(crate) struct AdmissionPlan {
+    user_id: Uuid,
+    credential: String,
+    relisted: bool,
+    pub change: Option<User>,
 }
 
 /// The authenticated user of an endpoint; room rights follow room ownership.
@@ -302,24 +310,7 @@ impl Identity {
             .collect()
     }
 
-    pub fn admission_changes_user(&self, credential: Option<&str>, owner_key: Option<&str>) -> bool {
-        if let Some(key) = owner_key {
-            return key == self.owner_key
-                && self.users.get(&self.owner_id).is_none_or(|user| {
-                    user.credential != digest(&self.owner_credential()) || user.unlisted
-                });
-        }
-        // A supplied personal credential must already belong to a stored user;
-        // returning while unlisted restores directory visibility and persists.
-        match credential {
-            None => true,
-            Some(value) => self
-                .user_for_credential(value)
-                .and_then(|id| self.users.get(&id))
-                .is_some_and(|user| user.unlisted),
-        }
-    }
-
+    #[cfg(test)]
     pub fn admit(
         &mut self,
         witnessed: &BTreeSet<Uuid>,
@@ -327,6 +318,24 @@ impl Identity {
         connection: Uuid,
         now: u64,
     ) -> Result<Admitted, &'static str> {
+        self.admit_with(witnessed, input, connection, now, |_| Ok(()))
+    }
+
+    #[cfg(test)]
+    fn admit_with(
+        &mut self,
+        witnessed: &BTreeSet<Uuid>,
+        input: Admission<'_>,
+        connection: Uuid,
+        now: u64,
+        store: impl FnOnce(&User) -> Result<(), &'static str>,
+    ) -> Result<Admitted, &'static str> {
+        let plan = self.prepare_admission(&input)?;
+        if let Some(user) = &plan.change { store(user)?; }
+        Ok(self.admit_prepared(witnessed, input, connection, now, plan))
+    }
+
+    pub(crate) fn prepare_admission(&self, input: &Admission<'_>) -> Result<AdmissionPlan, &'static str> {
         let name = input.name.trim();
         if !valid_member_name(name) {
             return Err("invalid_name");
@@ -337,23 +346,51 @@ impl Identity {
         {
             return Err("invalid_identity_image");
         }
-        let existing = input
-            .credential
-            .and_then(|value| self.user_for_credential(value));
-        let owner = input.owner_key == Some(self.owner_key.as_str());
-        if input.owner_key.is_some() && !owner {
-            return Err("invalid_owner_key");
-        }
-        if !owner && input.credential.is_some() && existing.is_none() {
-            return Err("invalid_credential");
-        }
-        let user_id = if owner {
-            self.owner_id
-        } else if let Some(user) = existing {
-            user
+        let (user_id, credential, existing) = if let Some(key) = input.owner_key {
+            if key != self.owner_key {
+                return Err("invalid_owner_key");
+            }
+            (self.owner_id, self.owner_credential(), self.users.get(&self.owner_id))
+        } else if let Some(value) = input.credential {
+            let user = self.credential_user(value).ok_or("invalid_credential")?;
+            (user.id, value.to_owned(), Some(user))
         } else {
-            Uuid::new_v4()
+            (Uuid::new_v4(), Uuid::new_v4().to_string(), None)
         };
+        let relisted = existing.is_some_and(|user| user.unlisted);
+        let change = if let Some(user) = existing {
+            let hash = if input.owner_key.is_some() { digest(&credential) } else { user.credential };
+            (relisted || user.credential != hash).then(|| User {
+                unlisted: false,
+                credential: hash,
+                ..user.clone()
+            })
+        } else {
+            let avatar = input.avatar.map(str::to_owned);
+            Some(User {
+                id: user_id,
+                name: name.to_owned(),
+                version: profile_version(name, &avatar),
+                avatar,
+                unlisted: false,
+                credential: digest(&credential),
+            })
+        };
+        Ok(AdmissionPlan { user_id, credential, relisted, change })
+    }
+
+    pub(crate) fn admit_prepared(
+        &mut self,
+        witnessed: &BTreeSet<Uuid>,
+        input: Admission<'_>,
+        connection: Uuid,
+        now: u64,
+        plan: AdmissionPlan,
+    ) -> Admitted {
+        let AdmissionPlan { user_id, credential, relisted, change } = plan;
+        if let Some(user) = change {
+            self.users.insert(user_id, user);
+        }
         let resumed = input
             .resume
             .and_then(|value| Uuid::parse_str(value).ok())
@@ -363,29 +400,6 @@ impl Identity {
                     .filter(|session| session.user_id == user_id && !session.expired(now, witnessed))
                     .map(|session| session.id)
             });
-        let credential = if owner {
-            self.owner_credential()
-        } else if existing.is_some() {
-            input.credential.unwrap().to_owned()
-        } else {
-            Uuid::new_v4().to_string()
-        };
-        let user = self.users.entry(user_id).or_insert_with(|| {
-            let avatar = input.avatar.map(str::to_owned);
-            let version = profile_version(name, &avatar);
-            User {
-                id: user_id,
-                name: name.to_owned(),
-                avatar,
-                version,
-                unlisted: false,
-                credential: digest(&credential),
-            }
-        });
-        user.unlisted = false;
-        if owner {
-            user.credential = digest(&credential);
-        }
         let session_id = resumed.unwrap_or_else(Uuid::new_v4);
         let session = self.sessions.entry(session_id).or_insert_with(|| Session {
             id: session_id,
@@ -429,20 +443,24 @@ impl Identity {
                 }
             }
         }
-        Ok(Admitted {
+        Admitted {
             session_id,
             credential,
             replaced_connection,
+            relisted,
             invalidate_projection: peer_transport_withdrawn || relay_blocked,
-        })
+        }
     }
 
     pub fn user_for_credential(&self, credential: &str) -> Option<Uuid> {
+        self.credential_user(credential).map(|user| user.id)
+    }
+
+    fn credential_user(&self, credential: &str) -> Option<&User> {
         let hash = digest(credential);
         self.users
             .values()
             .find(|user| user.credential == hash)
-            .map(|user| user.id)
     }
 
     pub fn export_users(&self) -> Vec<StoredUser> {
@@ -581,7 +599,10 @@ mod tests {
         let mut returning = input(None, Some(&first.credential), None);
         returning.name = "Changed";
         returning.avatar = Some(second_png);
-        let second = identity.admit(&BTreeSet::new(), returning, Uuid::new_v4(), 10).unwrap();
+        let second = identity.admit_with(&BTreeSet::new(), returning, Uuid::new_v4(), 10, |_| {
+            panic!("unchanged user")
+        }).unwrap();
+        assert!(!second.relisted);
         assert_eq!(user(&identity, &second), uid);
         assert_eq!(identity.users[&uid].name, "Ada");
         assert_eq!(identity.users[&uid].avatar.as_deref(), Some(valid_png));
@@ -622,19 +643,96 @@ mod tests {
     }
 
     #[test]
+    fn new_identity_store_failure_does_not_admit_a_user_or_session() {
+        for key in [None, Some("owner")] {
+            let mut identity = Identity::new("owner".into());
+            let mut calls = 0;
+            let failed = identity.admit_with(
+                &BTreeSet::new(), input(key, None, None), Uuid::new_v4(), 0,
+                |candidate| {
+                    calls += 1;
+                    assert!(!candidate.unlisted);
+                    assert_eq!(candidate.name, "Friend");
+                    Err("store_failed")
+                },
+            );
+            assert_eq!(failed.err(), Some("store_failed"));
+            assert_eq!(calls, 1);
+            assert!(identity.users.is_empty());
+            assert!(identity.sessions.is_empty());
+
+            let admitted = identity.admit_with(
+                &BTreeSet::new(), input(key, None, None), Uuid::new_v4(), 1,
+                |_| { calls += 1; Ok(()) },
+            ).unwrap();
+            assert_eq!(calls, 2);
+            assert!(!admitted.relisted);
+            assert_eq!(identity.users.len(), 1);
+            assert_eq!(identity.sessions.len(), 1);
+            assert_eq!(identity.user_for_credential(&admitted.credential), Some(user(&identity, &admitted)));
+        }
+    }
+
+    #[test]
+    fn failed_relisting_keeps_the_saved_profile_hidden_and_the_session_untouched() {
+        let mut identity = Identity::new("owner".into());
+        let witnessed = BTreeSet::new();
+        let connection = Uuid::new_v4();
+        let first = identity.admit(&witnessed, input(None, None, None), connection, 0).unwrap();
+        assert!(!first.relisted);
+        let id = user(&identity, &first);
+        identity.users.get_mut(&id).unwrap().unlisted = true;
+        let resume = first.session_id.to_string();
+        let returning = || input(None, Some(&first.credential), Some(&resume));
+        let next = Uuid::new_v4();
+        let failed = identity.admit_with(&witnessed, returning(), next, 1, |candidate| {
+            assert_eq!(candidate.id, id);
+            assert!(!candidate.unlisted);
+            Err("store_failed")
+        });
+        assert_eq!(failed.err(), Some("store_failed"));
+        assert!(identity.users[&id].unlisted);
+        assert_eq!(identity.sessions[&first.session_id].connection, Some(connection));
+
+        let admitted = identity.admit(&witnessed, returning(), next, 2).unwrap();
+        assert!(admitted.relisted);
+        assert_eq!(admitted.replaced_connection, Some(connection));
+        assert!(!identity.users[&id].unlisted);
+    }
+
+    #[test]
     fn owner_admission_only_saves_a_new_or_changed_personal_credential() {
         let mut identity = Identity::new("owner".into());
-        assert!(identity.admission_changes_user(None, Some("owner")));
+        let needs_save = |identity: &Identity| identity.prepare_admission(&input(Some("owner"), None, None)).unwrap().change.is_some();
+        assert!(needs_save(&identity));
         let owner = identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 0).unwrap();
-        assert!(!identity.admission_changes_user(None, Some("owner")));
+        assert!(!needs_save(&identity));
 
         let mut restored = identity.export_users();
         restored[0].credential = digest("former credential");
         identity.restore_users(identity.owner_id, restored).unwrap();
-        assert!(identity.admission_changes_user(None, Some("owner")));
-        identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 1).unwrap();
+        assert!(needs_save(&identity));
+        let failed = identity.admit_with(
+            &BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 1,
+            |candidate| {
+                assert_eq!(candidate.credential, digest(&owner.credential));
+                Err("store_failed")
+            },
+        );
+        assert_eq!(failed.err(), Some("store_failed"));
+        assert_eq!(identity.user_for_credential("former credential"), Some(identity.owner_id));
+        assert_eq!(identity.sessions.len(), 1);
+        let updated = identity.admit(&BTreeSet::new(), input(Some("owner"), None, None), Uuid::new_v4(), 2).unwrap();
+        assert!(!updated.relisted);
         assert_eq!(identity.user_for_credential(&owner.credential), Some(identity.owner_id));
-        assert!(!identity.admission_changes_user(None, Some("owner")));
+        assert!(!needs_save(&identity));
+        let unchanged = identity.admit_with(
+            &BTreeSet::new(), input(Some("owner"), Some("invalid"), None), Uuid::new_v4(), 3,
+            |_| panic!("unchanged owner must not be stored"),
+        ).unwrap();
+        assert_eq!(user(&identity, &unchanged), identity.owner_id);
+        assert_eq!(unchanged.credential, owner.credential);
+        assert!(!unchanged.relisted);
     }
 
     #[test]

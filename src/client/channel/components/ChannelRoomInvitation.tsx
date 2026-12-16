@@ -152,21 +152,24 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
       label={t(resetsBoth ? "invite.room.resetBoth" : "invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
       question={t(supportsCode && codeFromInvitation ? "invite.room.resetNoteCode" : "invite.room.resetNote")} onConfirm={generate} />;
   return <>
-    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={passwordLink ? t("invite.room.passwordLink")
-      : room.access === "public" ? t("invite.room.publicLink")
-        : t(room.hasPassword ? "invite.room.invitationLink" : "invite.room.privateLink")}
+    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={t(passwordLink ? "invite.room.passwordLink"
+      : room.access === "private" && room.hasPassword ? "invite.room.invitationLink" : "invite.room.link")}
       copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
     {room.access === "private" && !passwordLink && (!manage ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
       : !available ? <p role="status">{t("invite.room.unavailable")}</p>
         : <>
           {(invitation.state === "loading" || (busy && invitation.state === "available")) && <p role="status">{t("invite.room.loading")}</p>}
-          {invitation.state === "failed" && <><p role="status">{t("invite.room.failed")}</p>
+          {invitation.state === "failed" && <><p className="c3-settings-error" role="alert">{t("invite.room.failed")}</p>
             <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && <ChannelAction icon="link" label={t("invite.room.generate")} busy={busy} onClick={generate} />}
         </>)}
-    {/* A code made from the invitation changes with it. */}
-    {showCode && <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
-      requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />}
+    {/* A room code only joins rooms inside this channel, so keep it collapsed when the universal invite link is available. */}
+    {showCode && <details name={detailsGroup} className="c3-settings-details c3-room-code-details" open={!link || undefined}>
+      <DisclosureSummary>{t(codeRequiresPassword ? "invite.room.passwordCode" : "invite.room.code")}</DisclosureSummary>
+      <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
+        requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />
+      <p className="c3-room-code-note">{t("invite.room.codeScopeNote")}</p>
+    </details>}
     {resetsBoth && reset}
     {link && <ChannelInviteQrCode url={link} group={detailsGroup} label={t("channel.invitationLink.qrCode")} />}
     {!roomURL && !link && addressStatus()}

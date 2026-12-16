@@ -401,7 +401,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "watch_media_credentials_unavailable" }));
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Could not read this video source");
+    expect(html).toContain("Couldn’t read this video source");
     expect(html).not.toMatch(/sign-in|original webpage|Connect Piik App/);
     expect(html).not.toContain("identity");
   });
@@ -442,7 +442,7 @@ describe("Webpage watch presentation", () => {
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
       receiving: { peerAvailable: true, mode: "peer", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
-    expect(html).toContain("could not decode"); expect(html).not.toContain("Check the room connection");
+    expect(html).toContain("This browser couldn’t play the video."); expect(html).not.toContain("Check the room connection");
     expect(channelErrorPresentation("https://media.test/private?grant=secret", key => locales.en.copy[key]).message).not.toContain("secret");
   });
 
@@ -616,7 +616,7 @@ describe("Webpage watch presentation", () => {
       expect(action({ pending: true })).not.toContain("disabled");
     }
     expect(render({ ...source, subscribed: true, reactions: { revision: 1, counts: { heart: 2 } } }))
-      .toContain('aria-label="React to this picture"');
+      .toContain('aria-label="React to this share"');
     const program = render({ ...source, onAppWatch: undefined, originalPageAvailable: false });
     expect(program).not.toContain("Connect Piik App");
     expect(program).not.toContain('aria-label="Open webpage and select video"');
@@ -662,11 +662,11 @@ function audienceGroups(html: string) {
 it("counts watch joins without claiming screen delivery readiness", () => {
   setCopy({ lang: "en" });
   const joined = renderAudience([{ userId: "idle", name: "Ada", state: "notWatching" }, { userId: "friend", name: "Bo", state: "joined" }], true);
-  expect(joined).toContain('aria-label="Joined this watch: 1"');
+  expect(joined).toContain('aria-label="1 watching together"');
   expect(joined).toContain("Joined this watch");
   expect(joined).not.toContain("Connecting");
   expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard" })) + '<span aria-hidden="true">1</span>');
-  expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching this", 1, "idle"]]);
+  expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching", 1, "idle"]]);
   expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard", size: 14 })) + "Joined this watch");
   expect(joined).not.toContain("lr-spin");
 });
@@ -681,16 +681,16 @@ it("groups a screen's people in delivery order and says each state once, in its 
   const buttons = html.match(/<button\b.*?<\/button>/gs) ?? [];
   expect(buttons).toHaveLength(1);
   const [trigger] = buttons;
-  expect(trigger).toContain('aria-label="Picture received: 2. Waiting for picture: 1. Unavailable: 1."');
+  expect(trigger).toContain('aria-label="2 watching, 1 waiting, 1 can’t see it"');
   expect(trigger).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">2</span>');
   expect(trigger?.replace(/<[^>]+>/g, "")).toBe("211");
   expect(html.split('role="dialog"')[0]).toContain('role="tooltip"');
   expect(audienceGroups(html)).toEqual([
-    ["Picture received", 2, "first", "second"], ["Waiting for picture", 1, "pending"],
-    ["Picture unavailable", 1, "failed"], ["In the room, not watching this", 1, "idle"],
+    ["Video received", 2, "first", "second"], ["Waiting for video", 1, "pending"],
+    ["Video unavailable", 1, "failed"], ["In the room, not watching", 1, "idle"],
   ]);
-  for (const [name, label] of [["eye", "Picture received"], ["loader", "Waiting for picture"],
-    ["alert", "Picture unavailable"], ["eyeOff", "In the room, not watching this"]] as const) {
+  for (const [name, label] of [["eye", "Video received"], ["loader", "Waiting for video"],
+    ["alert", "Video unavailable"], ["eyeOff", "In the room, not watching"]] as const) {
     const glyph = renderToStaticMarkup(createElement(Glyph, { name, size: 14, className: name === "loader" ? "lr-spin" : undefined }));
     expect(html).toContain(glyph + label);
     if (name === "loader" || name === "alert") expect(trigger).toContain(glyph + "1");
@@ -698,9 +698,9 @@ it("groups a screen's people in delivery order and says each state once, in its 
 });
 
 it.each([
-  ["en", "Picture received: 0. Waiting for picture: 1. Unavailable: 0.", "Picture received: 0. Waiting for picture: 0. Unavailable: 1."],
-  ["zh", "已收到画面：0 人；等待画面：1 人；画面不可用：0 人", "已收到画面：0 人；等待画面：0 人；画面不可用：1 人"],
-] as const)("names all delivery counts in %s and only shows nonzero extra counts", (lang, preparing, failed) => {
+  ["en", "0 watching, 1 waiting", "0 watching, 1 can’t see it"],
+  ["zh", "0 人在看、1 人在等", "0 人在看、1 人看不到"],
+] as const)("names the watching count and only nonzero waiting or unavailable counts in %s", (lang, preparing, failed) => {
   setCopy({ lang });
   for (const [state, title] of [["preparing", preparing], ["failed", failed], ["active", t(lang, "screen.pictureReceivedCount", { count: "1" })]] as const) {
     const html = renderAudience([{ userId: "friend", name: "Bo", state }, { userId: "idle", name: "Ada", state: "notWatching" }]);
@@ -741,16 +741,16 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
   setCopy({ lang });
   try {
     for (const [sample, english, chinese, comic] of [
-      ["requesting", "Connecting picture", "正在连接画面", "signal-connecting"],
-      ["no-route", "Connecting picture", "正在连接画面", "signal-connecting"],
+      ["requesting", "Connecting…", "正在连接画面", "signal-connecting"],
+      ["no-route", "Connecting…", "正在连接画面", "signal-connecting"],
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
       ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
       ["connecting&picture-peer=site", "Connecting through the server", "正在通过服务器连接", "connecting-sfu"],
-      ["connected", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
-      ["connected&picture-peer=friend", "Connected. Waiting for picture · Forwarded by Dora", "已连接，正在等待画面 · 由 Dora 转发", "connecting-p2p"],
-      ["connected&picture-peer=site", "Connected. Waiting for picture · Server forwarding", "已连接，正在等待画面 · 服务器转发", "connecting-sfu"],
-      ["slow", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
-      ["failed", "Couldn’t receive the shared screen.", "未能接收共享画面。", "recovering"],
+      ["connected", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for video…", "由 Dora 转发，正在等待画面", "connecting-p2p"],
+      ["connected&picture-peer=site", "Server forwarding. Waiting for video…", "服务器转发，正在等待画面", "connecting-sfu"],
+      ["slow", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
+      ["failed", "Couldn’t receive the shared screen.", "没收到分享的画面。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
@@ -852,7 +852,7 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
   const asked = 'aria-label="' + t("en", "screen.troubleConnecting") + '"';
   expect(waiting).not.toContain(asked);
   expect(connecting).not.toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
-  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No picture\?"/s);
+  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No video\?"/s);
   const long = performance.now() - LONG_WAIT_MS;
   expect(render("routing", long)).toContain(asked);
   expect(render("connecting", long)).toContain(asked);

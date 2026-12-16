@@ -62,12 +62,12 @@ test("an offline person's row retains simultaneous activities and local playback
   };
   const html = renderToStaticMarkup(createElement(ChannelUser, person));
   expect(html).toContain('class="c3-user is-offline"');
-  const label = "Joined voice; Microphone off; Sharing; Sending and receiving files; Waiting for picture";
+  const label = "Joined voice; Microphone off; Sharing; Sending and receiving files; Waiting for video";
   expect(activityButtonGlyphs(html, label)).toEqual([
     glyph("microphoneOff"), glyph("cast"), glyph("fileTransfer"), glyph("eye"), glyph("loader", 10, "lr-spin"),
   ]);
   expect(html).toContain('data-viewing="preparing"');
-  expect(html).not.toContain("Picture received");
+  expect(html).not.toContain("Video received");
   expect(html).not.toContain("Watching;");
   expect(html).toContain('aria-pressed="false"');
   expect(html).toContain('aria-valuetext="60%"');
@@ -123,7 +123,7 @@ test.each([
   expect(html).toContain("--voice-level:");
   const description = ["Joined voice", "Microphone on", "Listening paused",
     ...(collaboration ? ["Participating in remote control"] : []),
-    ...(sharing ? ["Sharing"] : []), ...(sendingFiles ? ["Sending and receiving files"] : []), "Waiting for picture"];
+    ...(sharing ? ["Sharing"] : []), ...(sendingFiles ? ["Sending and receiving files"] : []), "Waiting for video"];
   expect(html).toContain(`aria-description="${description.join("; ")}"`);
   expect(html).not.toContain("c3-couch-activity");
   expect(html).toContain('data-emblem=""');
@@ -141,7 +141,7 @@ test.each([["active", "eye"], ["failed", "alert"], ["joined", "clapperboard"]] a
   });
 
 test.each([
-  { viewing: "active", sharing: false, primary: "eye", secondary: true, label: "Picture received" },
+  { viewing: "active", sharing: false, primary: "eye", secondary: true, label: "Video received" },
   { viewing: "failed", sharing: true, primary: "cast", secondary: true, label: "Sharing" },
   { viewing: "failed", sharing: false, primary: "alert", secondary: false, label: "" },
 ] as const)("the seat and member row identify the unavailable share beside $primary", ({ viewing, sharing, primary, secondary, label }) => {

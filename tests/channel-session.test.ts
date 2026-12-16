@@ -844,6 +844,80 @@ test("profile versions refresh names and clear avatars while a new Welcome reset
   } finally { session.close(); }
 });
 
+test("same-channel same-identity reconnect reuses verified profiles but drops cross-channel, switched-identity, revoked and stale entries", async () => {
+  const { session, socket } = await setup(1000, false); socket.autoProfiles = false;
+  const picture = "data:image/png;base64,YWJj";
+  const countProfileReads = () => socket.sent.filter(command => command.type === "profiles").length;
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const friend = { id: "friend", name: "Ada", version: profileVersion };
+    state.users.push(friend); state.channel.userCount++;
+    state.sessions.push({ ...state.sessions[0], id: "friend-endpoint", userId: friend.id });
+    state.channel.rooms[1].participantSessionIds.push("friend-endpoint");
+    socket.receive({ type: "state", state });
+    expect(countProfileReads()).toBe(1);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...friend, avatar: picture }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+
+    // 1. Same channel, same identity resumed Welcome with matching version reuses profile without refetching.
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+    expect(countProfileReads()).toBe(1);
+
+    // 2. Server restart (!resumed) omits friend at Welcome (hidden until room rebinds), then rehydrates on matching State without refetching.
+    const restartWelcome = structuredClone(state);
+    restartWelcome.users = [restartWelcome.users[0]];
+    restartWelcome.sessions = [{ ...restartWelcome.sessions[0], id: "endpoint-2" }];
+    restartWelcome.channel.rooms[1].participantSessionIds = [];
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-2", state: restartWelcome });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    expect(countProfileReads()).toBe(1);
+    const afterRebind = structuredClone(state);
+    afterRebind.sessions[0] = { ...afterRebind.sessions[0], id: "endpoint-2" };
+    socket.receive({ type: "state", state: afterRebind });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+    expect(countProfileReads()).toBe(1);
+
+    // 3. Version change while offline evicts stale cache and triggers a fresh profile read.
+    const changed = structuredClone(afterRebind);
+    changed.users[1] = { ...friend, name: "Ada 2", version: "2".repeat(64) };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-2", state: changed });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(2));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.get(friend.id)?.name).toBe("Ada 2");
+
+    // 4. Live room access revocation evicts the peer from both view.profiles and cache.
+    const revoked = structuredClone(changed);
+    revoked.channel.rooms[1].can = [];
+    revoked.channel.rooms[1].participantSessionIds = [];
+    revoked.users = [revoked.users[0]];
+    revoked.sessions = [revoked.sessions[0]];
+    socket.receive({ type: "state", state: revoked });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    socket.receive({ type: "state", state: changed });
+    await vi.waitFor(() => expect(countProfileReads()).toBe(3));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+
+    // 5. Cross-channel Welcome clears the profile cache even if peer UUID and version match.
+    const otherChannel = structuredClone(changed);
+    otherChannel.channel.id = "other-channel";
+    otherChannel.sessions[0] = { ...otherChannel.sessions[0], id: "endpoint-3" };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-3", state: otherChannel });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(4));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+
+    // 6. Switched identity in the same channel clears the profile cache.
+    const otherUser = structuredClone(otherChannel);
+    otherUser.users[0] = { id: "other-self", name: "Other", version: profileVersion };
+    otherUser.sessions[0] = { ...otherUser.sessions[0], id: "endpoint-4", userId: "other-self" };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential-2", sessionId: "endpoint-4", selfProfile: { ...otherUser.users[0], avatar: null }, state: otherUser });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(5));
+  } finally { session.close(); }
+});
+
 test("losing the live summary cannot revive a superseded offline author profile", async () => {
   const { session, socket } = await setup(1000, false);
   socket.autoProfiles = false;
@@ -1696,7 +1770,7 @@ test("an ordinary Welcome does not consume an owner bootstrap", async () => {
 });
 
 test.each(["invalid_room_id", "room_not_found", "room_unavailable"])("%s presents an unavailable room instead of a password failure", error => {
-  expect(channelErrorPresentation(error, key => en[key]).message).toBe("The room does not exist or is no longer available.");
+  expect(channelErrorPresentation(error, key => en[key]).message).toBe("This room doesn’t exist or is no longer available.");
 });
 
 test("opening the site creates identity before independently applying a room invitation", async () => {
@@ -7578,6 +7652,41 @@ test("pending Native capture stays page-owned through same-page stop and close",
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
   } finally { session.close(); }
+});
+
+test("hands off pending Android screen capture from an external browser while user activation is active", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session } = await setup();
+  const app = await startFixtureApp(session);
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 16) EdgA/140", userActivation: { isActive: true } });
+  const activate = vi.spyOn(nativeActivation, "activateNativePicker").mockImplementation(() => {});
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const target = { kind: "display" as const, sourceId: "1", title: "Phone screen" };
+    const activationURL = "intent://media#Intent;scheme=piik;package=tv.piik.android.test;end";
+    const capabilities = session.nativeSources();
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
+    app.receive({ id: app.sent.at(-1)!.id, result: {
+      sources: [target], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"],
+      videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: true, captureBorderControl: false, activationURL,
+    } });
+    await capabilities;
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
+    const request = app.sent.at(-1)!;
+    const captureId = crypto.randomUUID();
+    const expected = activationURL.replace("media#", `media/${captureId}#`);
+    app.receive({ type: "picker_ready", requestId: request.id, captureId, picker: "system" });
+    expect(activate).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toEqual({ publicationId: request.publicationId, activationURL: expected });
+    session.close();
+    await starting;
+  } finally {
+    vi.unstubAllGlobals();
+    session.close();
+  }
 });
 
 test.each(["before start", "after start", "cancel replacement", "replace", "restart during transfer", "stop during commit", "stop before room update"] as const)("OBS picker keeps input local until Start: %s", async order => {
@@ -16608,7 +16717,7 @@ test("Browser capture titles use original metadata and confirmed overrides witho
     expect(overlongTitle).toMatchObject({ type: "set_title", publicationId: publication.id, title: "x".repeat(65) });
     socket.receive({ type: "reply", requestId: overlongTitle.requestId, result: { type: "error", code: "invalid_title" } });
     await expect(overlong).rejects.toThrow("invalid_title");
-    expect(channelErrorPresentation("invalid_title", key => en[key]).message).toBe("The title cannot exceed 64 characters.");
+    expect(channelErrorPresentation("invalid_title", key => en[key]).message).toBe("The title can’t be longer than 64 characters.");
     expect(channelErrorPresentation("invalid_title", key => zh[key]).message).toBe("标题不能超过 64 个字符。");
     const sentBeforeInvalid = socket.sent.length;
     for (const value of [NaN, Infinity, 1.5]) {

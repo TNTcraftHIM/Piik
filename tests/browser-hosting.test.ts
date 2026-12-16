@@ -288,3 +288,34 @@ test.each(["missing", "damaged", "other-user", "hosted"])("offline room entry pr
   else expect(failures).not.toHaveBeenCalled();
   expect(runtime).toHaveBeenCalledTimes(mode === "missing" || mode === "damaged" ? 1 : 0);
 });
+
+test("restore opens and registers prioritized active rooms before idle stored rooms", async () => {
+  const ids = ["idle-a", "idle-b", "active-room", "voice-room"];
+  const writers = new Map(ids.map(roomId => [roomId, {
+    roomId,
+    installation: crypto.randomUUID(),
+    summary: () => ({ id: roomId, creatorId: "self" }),
+    close: vi.fn(async () => {}),
+  }]));
+  const opened: string[] = [];
+  const registered: string[] = [];
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => ids,
+    openExisting: async (_database: string, id: string) => { opened.push(id); return writers.get(id); },
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const request = vi.fn<HostingSession["request"]>(async command => {
+    if (command.type === "host_register") registered.push(command.room.id);
+  });
+  const owner = new BrowserHosting({
+    view: () => ({
+      state: { channel: { id: "site", hostingMode: "lightweight", rooms: ids.map(id => ({ id, creatorId: "self" })) } },
+      self: { id: "self" },
+    }) as unknown as ChannelView,
+    socket: () => null, request, write: vi.fn(), report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn(),
+  });
+  await owner.restore("session", () => true, undefined, ["active-room", "not-stored", "voice-room", "active-room"]);
+  expect(opened).toEqual(["active-room", "voice-room", "idle-a", "idle-b"]);
+  expect(registered).toEqual(["active-room", "voice-room", "idle-a", "idle-b"]);
+  owner.release();
+});

@@ -93,11 +93,13 @@ node scripts/assemble-app.mjs \
   --with-tunnel
 ```
 
-组装脚本会拒绝脏工作区或提交不一致的状态，输出包含 App 可执行文件、同级 `web/`、公网链接辅助程序、许可声明及匹配 `REVISION` 的单一目录。必填 `--target` 必须是 `windows-amd64`、`linux-amd64`、`linux-arm64`、`darwin-arm64` 或 `darwin-amd64` 之一。组装不生成安装器、发布标签或兼容包。
+组装脚本会拒绝脏工作区或提交不一致的状态，输出包含 App 可执行文件、`web/`、可选的公网链接辅助程序、许可声明及匹配 `REVISION` 的单一目录。必填 `--target` 必须是 `windows-amd64`、`linux-amd64`、`linux-arm64`、`darwin-arm64` 或 `darwin-amd64` 之一。组装不生成安装器、发布标签或兼容包。
 
 macOS App 组装需要对应原生 SDK；Linux App 组装需要发行版的 GStreamer 开发库和运行时插件。仅作转发的 Server 无需采集或转码依赖。
 
-各平台包均携带原生桌面呈现元数据：Windows 将现有图标资源嵌入 Rust 可执行文件；Linux 在 `share/` 下输出 freedesktop 桌面入口和图标；macOS 生成自包含的 `.app` 应用包与 ICNS 图标资源。macOS 的 `CFBundleExecutable` 指向 `Contents/MacOS` 中真正的 Mach-O App 二进制文件，相对路径的 `runtime/`、许可声明与 `REVISION` 位于同目录。单独移动 `.app` 后仍保留全部运行时依赖。该布局遵循 [Apple 的应用包重定位建议](https://developer.apple.com/forums/thread/724969)，避免壳脚本引用包外文件。打包校验会执行解包后的入口与辅助程序；Finder/Gatekeeper 及系统桌面权限仍需在真实 macOS 环境下验收。
+Windows 将图标嵌入 Rust 可执行文件。Linux 在 `share/` 下生成 freedesktop 桌面入口和图标。macOS 遵循 [Apple 的应用包布局](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle)，将 Mach-O 主程序和辅助程序放在 `Contents/MacOS/`，将图标、`web/`、许可声明与 `REVISION` 放在 `Contents/Resources/`。单独移动 `.app` 即可保留全部运行时依赖。
+
+Mac 构建先为本地编译的辅助程序签名，再为整个应用包签名。静态检查对解压后的应用包执行 `codesign --verify --deep --strict`。这种临时签名（ad hoc）用于验证完整性，不提供开发者身份认证或 Apple 公证。首次打开的体验须在 Mac 上用浏览器下载并保留隔离属性，从 Finder 启动验收。
 
 CI 与本地发布候选构建均在目标原生操作系统上使用同一封装脚本：
 
@@ -107,7 +109,7 @@ node scripts/package-app-candidate.mjs \
   /outside/repository/app-candidate
 ```
 
-该脚本会下载固定版本的公网链接伴随程序并校验摘要，编译集成原生采集的目标 App，在解包后的 ZIP 目录中实际运行每个打包组件，最终输出单个 `.zip` 及其 SHA-256 文件。
+该脚本会校验固定版本的 cloudflared 源码包，编译辅助程序和集成原生采集的目标 App，在解压后的目录中实际运行每个打包组件，最终输出单个 `.zip` 及其 SHA-256 文件。
 
 已组装或已解压的 App 目录也可单独检验：
 

@@ -7,6 +7,21 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Large channel recovery.** An isolated four-vCPU Linux VM ran the
+  3.1.0 Server and the change at `728887228` with room-scoped presence,
+  room standby and service forwarding off. The synthetic directory held
+  12,222 identities, 5,409 offline rooms and 1,187 restorable entries.
+  With 470 clients reconnecting up to 96 at a time, 100 writers rebound
+  private rooms. All 470 sessions resumed and the 270 outsiders saw no
+  other group's members or rooms. The 95th percentile from socket start
+  to Welcome was 6.47 s on 3.1.0 and 1.03–1.20 s in three candidate runs.
+  The candidate's HTTP probes all finished within 42 ms in those runs.
+  After a process restart the same identities received fresh sessions.
+  An upgrade check rejected a revoked visitor's old invitation and
+  accepted a new one. These loopback tests measure admission and room
+  recovery. They exclude live media at this scale and public network paths.
+  [Remaining load checks](./todo.md#30-maintenance)
+
 - **Forwarded HTTP requests.** A Windows loopback test finished writing an
   HTTP/1.1 GET and kept reading the response. Before the channel listener
   accepted half-close, none of 80 script and stylesheet requests reached

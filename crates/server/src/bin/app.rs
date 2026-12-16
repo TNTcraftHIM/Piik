@@ -131,7 +131,8 @@ async fn run(
 
 fn configuration() -> Result<(Config, Option<u16>)> {
     let executable = env::current_exe().context("Locate the App executable")?;
-    let resources = executable.parent().context("Locate the App directory")?;
+    let bin = executable.parent().context("Locate the App directory")?;
+    let (web, tunnel) = app_cli::bundled_paths(bin);
     let config = Config {
         data_root: match env::var_os("PIIK_APP_DATA_DIR") {
             Some(directory) => PathBuf::from(directory),
@@ -142,7 +143,7 @@ fn configuration() -> Result<(Config, Option<u16>)> {
         },
         assets: env::var_os("PIIK_APP_WEB_DIR")
             .map(PathBuf::from)
-            .unwrap_or_else(|| resources.join("web")),
+            .unwrap_or(web),
         open_browser: !app_cli::no_browser(),
         terminal_notice: None,
         page_player: None,
@@ -150,12 +151,7 @@ fn configuration() -> Result<(Config, Option<u16>)> {
         window_navigation: None,
         cloudflared: env::var_os("PIIK_CLOUDFLARED")
             .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                resources
-                    .join("runtime")
-                    .join("tunnel")
-                    .join(format!("cloudflared{}", env::consts::EXE_SUFFIX))
-            }),
+            .unwrap_or(tunnel),
         ice_servers: piik_server::ice_servers_from_environment()?,
     };
     anyhow::ensure!(

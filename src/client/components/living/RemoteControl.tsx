@@ -24,7 +24,7 @@ import "./remote-control.css";
 
 // The video keeps its existing media owner. This temporary surface handles
 // input only while its current routed endpoint holds a local App grant.
-export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange }: {
+export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange, onAvailableChange }: {
   channel: InputTransport | null; videoRef: RefObject<HTMLVideoElement | null>;
   available: boolean;
   pictureFit?: VideoFit;
@@ -32,6 +32,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   touchMode?: RoomPreferences["remoteTouchMode"];
   readStickPositions?(): RoomPreferences["stickPositions"];
   onStickPositionChange?(side: "left" | "right", position: { x: number; y: number }): void;
+  onAvailableChange?(enabled: boolean): void;
 }) {
   const { t } = useCopy();
   const [state, setState] = useState<RemoteInputState | null>(null);
@@ -267,11 +268,17 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     return () => setAttention?.(null);
   }, [attention, setAttention]);
 
+  const remoteEnabled = Boolean(channel && channel.readyState === "open" && state && state.mode !== "off");
+  useEffect(() => {
+    onAvailableChange?.(remoteEnabled);
+    return () => onAvailableChange?.(false);
+  }, [remoteEnabled, onAvailableChange]);
+
   const endedNotice = interruption && <Pill icon="mouse"
     label={t(interruption === "control-ended" ? "remote.ended" :
       interruption === "request-not-approved" ? "remote.notApproved" : "remote.requestEnded")}
     onDismiss={() => setInterruption(null)} />;
-  if (!channel || channel.readyState !== "open" || !state || state.mode === "off") return endedNotice;
+  if (!remoteEnabled || !state) return endedNotice;
   const point = (clientX: number, clientY: number) => {
     const video = videoRef.current;
     return video ? picturePoint(video, clientX, clientY) : null;

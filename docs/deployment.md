@@ -215,7 +215,7 @@ node scripts/assemble-app.mjs \
 ```
 
 Assembly refuses a dirty or different revision and emits one directory with the
-App executable, its sibling `web/`, the public-link helper, notices, and matching
+App executable, `web/`, the optional public-link helper, notices, and matching
 `REVISION`. Its required target
 is one of `windows-amd64`, `linux-amd64`, `linux-arm64`, `darwin-arm64` or `darwin-amd64`.
 Assembly does not create an installer, release tag or
@@ -225,16 +225,16 @@ macOS App assembly requires its native SDK. Linux App assembly requires the
 distribution's GStreamer development libraries and runtime plugins. The
 forwarding-only Server builds without capture or transcoding dependencies.
 
-The platform package also carries its native presentation metadata: Windows
-embeds the existing icon resource in the Rust executable, Linux emits a freedesktop desktop entry
-under `share/`, and macOS emits a self-contained `.app` with an ICNS resource.
-The macOS `CFBundleExecutable` names the real Mach-O App binary in
-`Contents/MacOS`; its relative `runtime/`, license notices and `REVISION` live
-beside it. Moving the `.app` must retain every runtime dependency. This follows
-[Apple's bundle relocation guidance](https://developer.apple.com/forums/thread/724969)
-and avoids a shell entry that reaches outside the bundle. Package checks execute
-the extracted entry and helpers; Finder/Gatekeeper and desktop permissions still
-need macOS acceptance.
+Windows embeds the icon in the Rust executable. Linux emits a freedesktop
+desktop entry under `share/`. On macOS, [Apple's bundle layout](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle)
+keeps the Mach-O App and its helper in `Contents/MacOS/` and the icon, `web/`,
+notices and `REVISION` in `Contents/Resources/`. Moving the `.app` keeps them together.
+
+The Mac build applies an ad hoc signature to the locally built helper, then
+to the complete app. The static check runs `codesign --verify --deep --strict`
+on the extracted bundle. This checks integrity. It provides no Developer ID
+or Apple notarization. Check the first Finder launch separately on a Mac
+using a browser download with its quarantine attribute intact.
 
 CI and local release-candidate builds use the same wrapper on the target's
 native operating system:
@@ -245,8 +245,8 @@ node scripts/package-app-candidate.mjs \
   /outside/repository/app-candidate
 ```
 
-The wrapper downloads the pinned public-link sidecar, verifies its digest,
-builds the target App with its integrated capture adapter, executes every packaged
+The wrapper verifies the pinned cloudflared source archive, builds the helper
+and the target App with its integrated capture adapter, executes every packaged
 runtime from the extracted ZIP, and emits one `.zip` plus its SHA-256 file.
 
 Existing assembled or extracted App directories can be inspected independently:

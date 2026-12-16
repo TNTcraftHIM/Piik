@@ -77,6 +77,16 @@ pub enum Checkpoint {
     HostedSummary,
 }
 
+/// Validated directory entries that can be saved before they change any
+/// sessions, writer bindings or routes. Other edits keep their rollback.
+#[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "Only the SQLite adapter reads admission writes"))]
+enum AdmissionWrite<'a> {
+    User(&'a identity::User),
+    Room(&'a host::RoomSummary, Uuid),
+}
+
+type SaveAdmission<'a> = &'a mut dyn FnMut(&Channel, AdmissionWrite<'_>) -> Result<(), &'static str>;
+
 pub struct Rollback {
     before: Box<Channel>,
     prior_events: usize,
@@ -443,9 +453,15 @@ impl Authority {
 
     /// Apply a validated request only through its current connection binding.
     pub fn handle(&mut self, connection: Uuid, request: Request, now: u64) -> Effects {
+        self.handle_with(connection, request, now, None)
+    }
+
+    fn handle_with(
+        &mut self, connection: Uuid, request: Request, now: u64, store: Option<SaveAdmission<'_>>,
+    ) -> Effects {
         let mut effects = self.expire(now);
         let Some(session_id) = self.channel.identity.session_for_connection(connection) else {
-            self.join(connection, request, now, &mut effects);
+            self.join(connection, request, now, &mut effects, store);
             return effects;
         };
         // Transport completion can arrive after its last lease has retired.
@@ -628,9 +644,7 @@ impl Authority {
                 room,
                 resume_binding,
             } => {
-                let before = self.channel.remote.get(&room.id)
-                    .filter(|current| current.is_reserved() || current.summary() != room)
-                    .map(|_| Rollback::new(&self.channel, &effects, connection, request.request_id.clone(), None));
+                let mut before = None;
                 let result = self.channel.register_host(
                     session_id,
                     connection,
@@ -638,17 +652,25 @@ impl Authority {
                     *installation,
                     *resume_binding,
                     now,
+                    |channel, room, installation| {
+                        if let Some(save) = store {
+                            save(channel, AdmissionWrite::Room(room, installation))
+                        } else {
+                            before = Some(Rollback::new(channel, &effects, connection, request.request_id.clone(), None));
+                            Ok(())
+                        }
+                    },
                 );
                 match result {
-                    Ok((events, replies)) => {
+                    Ok((events, registration)) => {
                         effects.checkpoint = before.map(Checkpoint::Header);
-                        for (room, reply) in replies {
+                        for (room, reply) in registration.replies {
                             self.room_reply(&room, reply, &mut effects);
                         }
                         for (session, event) in events {
                             self.deliver(session, event, &mut effects);
                         }
-                        self.broadcast(None, &mut effects);
+                        self.broadcast_host_state(&room.id, registration.state_change, &mut effects);
                         effects.done(connection, request.request_id);
                     }
                     Err(code) => Self::error(connection, request.request_id, code, &mut effects),
@@ -754,9 +776,9 @@ impl Authority {
             for (room, reply) in self.channel.retire_host_connection_replies(connection) {
                 self.room_reply(&room, reply, &mut effects);
             }
-            self.channel.reconcile(now);
+            let only_user = self.channel.reconcile_presence(session_id, now);
             self.sync_after_connection_change(&mut effects, HostSync::ConnectionRetired(session_id), false, service, now);
-            self.broadcast(None, &mut effects);
+            self.broadcast_presence(None, only_user, &mut effects);
         }
         effects
     }
@@ -794,7 +816,7 @@ impl Authority {
         effects
     }
 
-    fn join(&mut self, connection: Uuid, request: Request, now: u64, effects: &mut Effects) {
+    fn join(&mut self, connection: Uuid, request: Request, now: u64, effects: &mut Effects, store: Option<SaveAdmission<'_>>) {
         let Command::Join {
             version,
             snapshot_form,
@@ -826,76 +848,77 @@ impl Authority {
             effects.close.push(connection);
             return;
         }
-        let before = self.channel.identity.admission_changes_user(credential.as_deref(), owner_key.as_deref())
-            .then(|| Rollback::new(&self.channel, effects, connection, None, None));
-        let service = self.channel.service_transit;
-        match self.channel.join(
-            Admission {
-                app_forwarding_limit,
-                app_forwarding_seq,
-                version,
-                snapshot_form,
-                name: &name,
-                avatar: avatar.as_deref(),
-                credential: credential.as_deref(),
-                owner_key: owner_key.as_deref(),
-                resume: session_id.as_deref(),
-                capabilities: PeerCapabilities {
-                    can_use_peer_transport,
-                    can_prepare_udp,
-                    can_receive_video_layers,
-                    can_receive_large_h264,
-                },
+        let input = Admission {
+            app_forwarding_limit,
+            app_forwarding_seq,
+            version,
+            snapshot_form,
+            name: &name,
+            avatar: avatar.as_deref(),
+            credential: credential.as_deref(),
+            owner_key: owner_key.as_deref(),
+            resume: session_id.as_deref(),
+            capabilities: PeerCapabilities {
+                can_use_peer_transport,
+                can_prepare_udp,
+                can_receive_video_layers,
+                can_receive_large_h264,
             },
-            connection,
-            now,
-        ) {
-            Ok(admitted) => {
-                let session_id = admitted.session_id;
-                let cause = if let Some(old) = admitted.replaced_connection {
-                    effects.close.push(old);
-                    for (room, reply) in self.channel.retire_host_connection_replies(old) {
-                        self.room_reply(&room, reply, effects);
-                    }
-                    HostSync::ConnectionRetired(session_id)
-                } else {
-                    HostSync::Endpoint(session_id)
-                };
-                let user_id = self.channel.identity.sessions[&session_id].user_id;
-                effects.checkpoint = before.map(|rollback| Checkpoint::User(user_id, rollback));
-                let welcome = match snapshot_form {
-                    SnapshotForm::Full => Event::Welcome {
-                        version: PRODUCT_VERSION,
-                        self_profile: self.channel.identity.users[&user_id].profile(),
-                        credential: admitted.credential,
-                        session_id,
-                        connection_id: connection,
-                        state: self.channel.snapshot(session_id),
-                    },
-                    SnapshotForm::Conversation => Event::ConversationWelcome {
-                        version: PRODUCT_VERSION,
-                        self_profile: ProfileId { id: user_id },
-                        credential: admitted.credential,
-                        session_id,
-                        connection_id: connection,
-                        state: self.channel.conversation_snapshot(session_id),
-                    },
-                };
-                effects.events.push((connection, welcome));
-                self.sync_after_connection_change(effects, cause, admitted.invalidate_projection, service, now);
-                self.broadcast(Some(admitted.session_id), effects);
-            }
+        };
+        let plan = match self.channel.identity.prepare_admission(&input) {
+            Ok(plan) => plan,
             Err(code) => {
-                effects.events.push((
-                    connection,
-                    Event::Error {
-                        code: code.into(),
-                        room_id: None,
-                    },
-                ));
+                Self::error(connection, None, code, effects);
                 effects.close.push(connection);
+                return;
+            }
+        };
+        if let Some(user) = &plan.change {
+            if let Some(save) = store {
+                if let Err(code) = save(&self.channel, AdmissionWrite::User(user)) {
+                    Self::error(connection, None, code, effects);
+                    return;
+                }
+            } else {
+                effects.checkpoint = Some(Checkpoint::User(user.id,
+                    Rollback::new(&self.channel, effects, connection, None, None)));
             }
         }
+        let service = self.channel.service_transit;
+        let (admitted, only_user) = self.channel.admit_prepared(input, connection, now, plan);
+        let session_id = admitted.session_id;
+        let cause = if let Some(old) = admitted.replaced_connection {
+            effects.close.push(old);
+            for (room, reply) in self.channel.retire_host_connection_replies(old) {
+                self.room_reply(&room, reply, effects);
+            }
+            HostSync::ConnectionRetired(session_id)
+        } else {
+            HostSync::Endpoint(session_id)
+        };
+        let user_id = self.channel.identity.sessions[&session_id].user_id;
+        let welcome = match snapshot_form {
+            SnapshotForm::Full => Event::Welcome {
+                version: PRODUCT_VERSION,
+                self_profile: self.channel.identity.users[&user_id].profile(),
+                credential: admitted.credential,
+                session_id,
+                connection_id: connection,
+                state: self.channel.snapshot(session_id),
+            },
+            SnapshotForm::Conversation => Event::ConversationWelcome {
+                version: PRODUCT_VERSION,
+                self_profile: ProfileId { id: user_id },
+                credential: admitted.credential,
+                session_id,
+                connection_id: connection,
+                state: self.channel.conversation_snapshot(session_id),
+            },
+        };
+        effects.events.push((connection, welcome));
+        self.sync_after_connection_change(effects, cause, admitted.invalidate_projection, service, now);
+        let only_user = only_user.filter(|_| !admitted.relisted && !admitted.invalidate_projection);
+        self.broadcast_presence(Some(session_id), only_user, effects);
     }
 
     fn deliver(&self, session_id: Uuid, event: Event, effects: &mut Effects) {
@@ -964,21 +987,28 @@ impl Authority {
             self.deliver(session, event, effects);
         }
         if accepted.projection_applied {
-            self.publish_input_states(None, effects);
-            match accepted.state_change {
-                channel::HostStateChange::All => self.broadcast_state(|_, _| true, effects),
-                channel::HostStateChange::Readers { reading_changed } =>
-                    self.broadcast_readers(room_id, &reading_changed, effects),
-                channel::HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
-                    matches!(session.snapshot_form, SnapshotForm::Full)
-                        && channel.remote[room_id].projection().is_some_and(|room|
-                            channel.service_relay(room, session.id).is_some())
-                }, effects),
-                channel::HostStateChange::None => {}
-            }
+            self.broadcast_host_state(room_id, accepted.state_change, effects);
         }
         for reply in accepted.replies {
             self.room_reply(room_id, reply, effects);
+        }
+    }
+
+    fn broadcast_host_state(&mut self, room_id: &str, change: channel::HostStateChange, effects: &mut Effects) {
+        use channel::HostStateChange;
+        self.publish_input_states(None, effects);
+        match change {
+            HostStateChange::All => self.broadcast_state(|_, _| true, effects),
+            HostStateChange::Room { users } =>
+                self.broadcast_state(|_, session| users.contains(&session.user_id), effects),
+            HostStateChange::Readers { reading_changed } =>
+                self.broadcast_readers(room_id, &reading_changed, effects),
+            HostStateChange::ServiceRelay => self.broadcast_state(|channel, session| {
+                matches!(session.snapshot_form, SnapshotForm::Full)
+                    && channel.remote[room_id].projection().is_some_and(|room|
+                        channel.service_relay(room, session.id).is_some())
+            }, effects),
+            HostStateChange::None => {}
         }
     }
 
@@ -1005,9 +1035,14 @@ impl Authority {
     }
 
     fn broadcast(&mut self, welcomed: Option<Uuid>, effects: &mut Effects) {
+        self.broadcast_presence(welcomed, None, effects);
+    }
+
+    fn broadcast_presence(&mut self, welcomed: Option<Uuid>, only_user: Option<Uuid>, effects: &mut Effects) {
         // Welcome includes the public state, but not the source's input registrations.
         self.publish_input_states(welcomed, effects);
-        self.broadcast_state(|_, session| Some(session.id) != welcomed, effects);
+        self.broadcast_state(|_, session| Some(session.id) != welcomed
+            && only_user.is_none_or(|user| session.user_id == user), effects);
     }
 
     fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {

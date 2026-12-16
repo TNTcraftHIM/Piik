@@ -78,7 +78,7 @@ thread_local! {
     static APP_ICON: RefCell<Option<Icon>> = const { RefCell::new(None) };
 }
 
-/// The standalone application's display name, on every window, dialog and the tray.
+/// The standalone application's display name for its launcher, dialogs and tray.
 const APP_NAME: &str = "Piik App";
 
 pub(super) fn window_builder() -> Result<WindowBuilder> {

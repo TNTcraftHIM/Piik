@@ -347,6 +347,9 @@ struct CaptureCounts {
     silent_packets: u64,
     discontinuity_packets: u64,
     timestamp_error_packets: u64,
+    timestamp_reanchored_packets: u64,
+    max_timestamp_lag_ms: u64,
+    max_timestamp_lead_ms: u64,
     assembled_frames: u64,
     queued_frames: u64,
     dropped_frames: u64,
@@ -362,6 +365,18 @@ impl CaptureCounts {
         self.discontinuity_packets += u64::from(flags.data_discontinuity);
         self.timestamp_error_packets += u64::from(flags.timestamp_error);
     }
+    fn timing(&mut self, packet_time: Instant, now: Instant, reanchored: bool) {
+        self.timestamp_reanchored_packets += u64::from(reanchored);
+        if packet_time <= now {
+            self.max_timestamp_lag_ms = self
+                .max_timestamp_lag_ms
+                .max(now.duration_since(packet_time).as_millis() as u64);
+        } else {
+            self.max_timestamp_lead_ms = self
+                .max_timestamp_lead_ms
+                .max(packet_time.duration_since(now).as_millis() as u64);
+        }
+    }
     fn delivery(
         &mut self,
         result: &std::result::Result<(), mpsc::error::TrySendError<AudioFrame>>,
@@ -374,9 +389,10 @@ impl CaptureCounts {
         }
     }
     fn finish(self, mode: &str, ok: bool) {
-        log::warn!(target: "piik.capture", "WASAPI capture summary: mode={mode} stream_started={} result={} packets={} input_frames={} silent_packets={} discontinuity_packets={} timestamp_error_packets={} assembled_frames={} queued_frames={} dropped_frames={} closed_queue_frames={}",
+        log::warn!(target: "piik.capture", "WASAPI capture summary: mode={mode} stream_started={} result={} packets={} input_frames={} silent_packets={} discontinuity_packets={} timestamp_error_packets={} timestamp_reanchored_packets={} max_timestamp_lag_ms={} max_timestamp_lead_ms={} assembled_frames={} queued_frames={} dropped_frames={} closed_queue_frames={}",
             self.stream_started, if ok { "ok" } else { "error" }, self.packets, self.input_frames,
             self.silent_packets, self.discontinuity_packets, self.timestamp_error_packets,
+            self.timestamp_reanchored_packets, self.max_timestamp_lag_ms, self.max_timestamp_lead_ms,
             self.assembled_frames, self.queued_frames, self.dropped_frames, self.closed_queue_frames);
     }
 }
@@ -414,6 +430,8 @@ fn sample_duration(frames: usize) -> Duration {
     Duration::from_nanos(frames as u64 * 1_000_000_000 / 48_000)
 }
 
+const TIMESTAMP_ERROR_MAX_DRIFT: Duration = Duration::from_millis(100);
+
 impl PacketAssembly {
     fn packet(
         &mut self,
@@ -421,7 +439,8 @@ impl PacketAssembly {
         data: &[u8],
         info: &BufferInfo,
         mut deliver: impl FnMut(AudioFrame) -> bool,
-    ) -> bool {
+    ) -> (bool, Instant, bool) {
+        let now = Instant::now();
         if info.flags.data_discontinuity {
             self.samples.clear();
             self.first = None;
@@ -429,13 +448,33 @@ impl PacketAssembly {
             self.position.discontinuity();
         }
         let duration = sample_duration(data.len() / BYTES_PER_FRAME);
+        let estimated = now.checked_sub(duration).unwrap_or(now);
+        let mut reanchored = false;
         let packet_time = if !info.flags.timestamp_error {
             clock.instant(info.timestamp as i64)
         } else {
-            // Continue the sample clock. For an unanchored segment, estimate
-            // the first sample from the current monotonic time and packet length.
-            self.next_packet
-                .unwrap_or_else(|| Instant::now() - duration)
+            // Continue the sample clock across brief jitter, but re-anchor if an
+            // unannounced silence or stall gap pushed the projected time far off now
+            // so WebRTC A/V sync does not add matching delay to video.
+            match self.next_packet {
+                Some(projected) => {
+                    let drift = if estimated >= projected {
+                        estimated.duration_since(projected)
+                    } else {
+                        projected.duration_since(estimated)
+                    };
+                    if drift > TIMESTAMP_ERROR_MAX_DRIFT {
+                        reanchored = true;
+                        self.samples.clear();
+                        self.first = None;
+                        self.position.discontinuity();
+                        estimated
+                    } else {
+                        projected
+                    }
+                }
+                None => estimated,
+            }
         };
         self.next_packet = Some(packet_time + duration);
 
@@ -453,11 +492,11 @@ impl PacketAssembly {
                     self.first.take().unwrap(),
                 );
                 if deliver(frame) {
-                    return true;
+                    return (true, packet_time, reanchored);
                 }
             }
         }
-        false
+        (false, packet_time, reanchored)
     }
 }
 
@@ -589,11 +628,12 @@ fn run_capture(
                 let (count, info) = capture.read_from_device(&mut packet)?;
                 counts.packet(count, &info.flags);
                 let data = &packet[..count as usize * BYTES_PER_FRAME];
-                let closed = assembly.packet(&clock, data, &info, |frame| {
+                let (closed, packet_time, reanchored) = assembly.packet(&clock, data, &info, |frame| {
                     let result = frames.try_send(frame);
                     counts.delivery(&result);
                     matches!(result, Err(mpsc::error::TrySendError::Closed(_)))
                 });
+                counts.timing(packet_time, Instant::now(), reanchored);
                 if closed {
                     return Ok(());
                 }
@@ -689,10 +729,12 @@ mod tests {
             let frame = stereo.map(f32::to_le_bytes).concat();
             let data = frame.repeat(count);
             let info = BufferInfo::new(flags, 0, timestamp);
-            assert!(!assembly.packet(&clock, &data, &info, |frame| {
-                output.push(frame);
-                false
-            }));
+            assert!(!assembly
+                .packet(&clock, &data, &info, |frame| {
+                    output.push(frame);
+                    false
+                })
+                .0);
         };
         packet([0.25; 2], 480, 0, qpc as u64);
         packet([0.5; 2], 480, timestamp_error, u64::MAX);
@@ -723,6 +765,23 @@ mod tests {
         assert_eq!((reset.segment, reset.sample_position), (1, 0));
         assert!(reset.samples.chunks_exact(2).all(|stereo| stereo == [1.0, -1.0]));
         assert!((earliest..=latest).contains(&reset.presentation_time));
+
+        // An unannounced silence gap during timestamp_error must re-anchor rather
+        // than leaving audio permanently stamped in the past.
+        assembly.next_packet = Some(Instant::now() - Duration::from_millis(500));
+        let stale_data = [0.5_f32; 2].map(f32::to_le_bytes).concat().repeat(960);
+        let stale_info = BufferInfo::new(timestamp_error, 0, u64::MAX);
+        let before_reanchor = Instant::now() - Duration::from_millis(20);
+        let (closed, _, reanchored) = assembly.packet(&clock, &stale_data, &stale_info, |frame| {
+            output.push(frame);
+            false
+        });
+        let after_reanchor = Instant::now() - Duration::from_millis(20);
+        assert!(!closed);
+        assert!(reanchored);
+        let recovered = output.last().unwrap();
+        assert_eq!((recovered.segment, recovered.sample_position), (2, 0));
+        assert!((before_reanchor..=after_reanchor).contains(&recovered.presentation_time));
         Ok(())
     }
 

@@ -167,7 +167,8 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
           aria-label={previewLabel} onClick={() => onPreviewAvatar ? onPreviewAvatar() : setPreview(true)}>{pawn}</button></Tooltip> : pawn}
         <div className="c3-person-copy">
           <strong><Tooltip overflow={{ text: name, selector: ".c3-person-name" }}><span className="c3-person-name">{name}</span></Tooltip>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>
-          {(description || owner) && <small>{description || t("channel.user.roomOwner")}</small>}
+          {owner && <small>{t("channel.user.roomOwner")}</small>}
+          {description && <small>{description}</small>}
         </div>
       </div>}
       {(roomActivity || listen || actions) && <div className="c3-person-actions">

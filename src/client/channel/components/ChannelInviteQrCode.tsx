@@ -56,7 +56,7 @@ export function ChannelInviteQrCode({ url, group, disabled = false, label }: {
     <InvitationCode key={url} value={url} label={label} failure={t("channel.inviteQrCode.generationFailed")}>
       <footer><ChannelAction icon="save" label={t("channel.inviteQrCode.saveImage")} busy={saving} onClick={() => { void save(); }} /></footer>
     </InvitationCode>
-    {saveFailed && <p role="alert">{t("channel.inviteQrCode.saveFailed")}</p>}
+    {saveFailed && <p className="c3-settings-error" role="alert">{t("channel.inviteQrCode.saveFailed")}</p>}
   </>;
   return <details name={group} className="c3-invite-qr-details" open={open}
     onToggle={event => setOpen(event.currentTarget.open)}>

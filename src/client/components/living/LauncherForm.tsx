@@ -283,7 +283,7 @@ export function SiteStartControls({
               aria-describedby={`${accessHintId}-lan`} onChange={event => lan.onChange(event.target.value)}>
               <option value="" disabled>{t("client.launch.chooseAddress")}</option>
               {lan.addresses.map(({ address, name }) => (
-                <option key={address} value={address}>{address} · {name}</option>
+                <option key={address} value={address}>{t("client.launch.addressOption", { address, name })}</option>
               ))}
             </select> : <p className="lr-client-lan-value" dir="ltr">{lan.selected}<span>{lan.addresses[0]?.name}</span></p>}
             {chooseLAN && <small id={`${accessHintId}-lan`}>{t("client.launch.lanHint")}</small>}

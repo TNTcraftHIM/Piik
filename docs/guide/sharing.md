@@ -8,7 +8,7 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
 
 1. In the room, select **Start sharing**. If the compact toolbar shows a share count, select that button first.
 2. Choose what you want to share:
-   - **An application window:** In Piik App, choose **Apps / Windows**, then select the window.
+   - **An application window:** In Piik App, choose **Windows**, then select the window.
    - **A whole screen:** In Piik App, choose **Screens**, then select the screen.
    - **A browser tab or a browser-selected window:** Choose **Browser → Share a screen**, then use the browser's chooser.
    - **A camera:** Choose **Camera**, allow camera access, then select its preview.
@@ -65,14 +65,14 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 ## Change share settings
 
 1. Select **Start sharing**. The right column shows the source options, picture and sound settings. On phones and narrow screens, look below the source list for the sound switch and select **More options** for the other settings. To adjust an active share, use **Share settings** on that picture.
-2. Under **Picture**, choose a quality preset.
+2. Under **Video**, choose a quality preset.
 
 Piik adjusts picture quality within your chosen settings as the content and network change.
 
 
-Expand **Fine-tune picture** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
+Expand **Fine-tune video** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
 
-For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware** or **Software** where available. If hardware encoding is unavailable, Piik may use software. If the setting is locked, choose it before starting your next share.
+For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware**, or **Software** (falling back to software if hardware encoding is unavailable). If the setting is locked during a share, adjust it before your next share.
 
 ### Name your share
 
@@ -185,7 +185,7 @@ For OBS Virtual Camera, start the virtual camera in OBS before selecting it in P
 
 ## Exclude a voice app from screen audio
 
-Sharing system sound can include your friends' voices and send them back as an echo. When possible, choose only the game or player under **Apps / Windows**, with its own **Application sound**.
+Sharing system sound can include your friends' voices and send them back as an echo. When possible, choose only the game or player under **Windows**, with its own **Application sound**.
 
 To share the whole screen with a voice application excluded on Windows:
 
@@ -198,9 +198,9 @@ You can adjust available sound options later under **Share settings → Sound**.
 **Note:** If voice and the content you want to share play in the same application, excluding that application removes both. Use a separate application or playback device for voice.
 
 <details>
-<summary>Share sound from one playback device</summary>
+<summary>Share sound from one sound source</summary>
 
-Under **Screens**, turn on **Share device audio**, then choose the playback device under **Share sound from**. **Default device** follows Windows.
+Under **Screens**, turn on **Share device audio**, then choose the playback device under **Sound source**. **Default device** follows Windows.
 
 A selected device shares only its own sound. If it disconnects, picture and microphone sharing continue without that source sound. To exclude an application, choose **Default device** first.
 

@@ -58,6 +58,12 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Engineering and delivery
 
+- [ ] **macOS first launch (#601).** On an Apple silicon Mac, download the
+  arm64 ZIP in a browser, extract it and keep the quarantine attribute intact.
+  Verify the bundle signature and record the first Finder launch prompt and
+  outcome on the reported macOS 27.2 setup. Check bundle integrity separately
+  from Gatekeeper approval. An ad hoc signature supplies neither Developer ID
+  nor Apple notarization.
 - [ ] **Windows capture cadence.** Compare the [low capture rate](./verification-status.md#current-evidence)
   on a physical display and a virtual display with the same moving window.
   Check the system capture rate before attributing losses to encoding or delivery.
@@ -447,6 +453,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   the reported path. Compare capture, encoded, received and decoded cadence;
   identify the displayed statistic. Controlled worker measurements stay in the
   [encoder assessment](./research/webrtc-encoder-pool.md#rust-worker-cadence-control).
+- [ ] **Voice crackling under game load (#597).** Start with two Browser
+  participants and enhanced suppression enabled. Listen at the receiver
+  before and during a game on the affected laptop. Repeat with the sender
+  in the App WebView and with default processing in each runtime. Compare
+  audible gaps with audio processing time, packet loss and playback stalls.
 - [ ] **3.0 Windows shared-sound noise.** One setup hears crackling in 3.0 and
   not in 2.x. Excluding the window titled Piik removes it; excluding a silent
   unrelated window does not. Its selected process identity is unconfirmed. The
@@ -510,9 +521,14 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Compare capability-based relay ties and grandparent standby reuse. Remotely
   collected telemetry needs its own decision under the privacy
   [invariants](../AGENTS.md#invariants).
-- [ ] **Public Demo capacity.** Track anonymous admission, persisted identity
-  growth, room-host recovery and individual queue delays through peak traffic.
-  [Local package control](./verification-status.md#current-evidence)
+- [ ] **Public Demo capacity.** Compare peak traffic with the
+  [isolated recovery test](./verification-status.md#current-evidence).
+  Vary retained identities, offline rooms and active writers independently.
+  Measure wait, directory encoding, SQLite commit, delivery and time to
+  first usable media. Compare the current directory checkpoint with grouped
+  commits and per-room storage. Exercise write failure, restart, revocation,
+  invitation reset and backup restore before choosing a storage change.
+  Define recovery that preserves newer grants and revocations.
 - [ ] **Physical camera orientation.** Check portrait capture on a phone through
   Native and pooled Browser paths. Compare the orientation of the source and
   the decoded viewer picture after a device rotation.
@@ -562,6 +578,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Planned implementation and acceptance
 
+- [ ] **Frontend responsibilities.** Split large components by responsibility,
+  starting with source selection, live share controls and webpage playback.
+  Keep one owner for each pending action. Check cancellation, source changes
+  and closing a panel while an action is in flight.
 - [ ] **Original files held by the App.** The linked Native helper relays live
   file transfers but does not originate a readable file; the uploader page
   currently supplies the original. Implement App origination through an explicit
@@ -685,9 +705,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   [#552](https://github.com/TNTcraftHIM/Piik/issues/552) ·
   [Device evidence](./verification-status.md#device-evidence-boundary) ·
   [Local OBS input](../crates/server/README.md#local-obs-input)
-- [ ] **Enhanced microphone suppression on physical devices (#518).** Compare
-  matched-level voice clarity, acoustic echo and mobile runtime cost for the
-  optional RNNoise mode.
+- [ ] **Microphone suppression on physical devices (#518).** Compare default
+  processing, the synchronous RNNoise v0.1 model shared by Browser and App
+  WebView, and a newer experimental RNNoise build. Use the same speech and
+  fan noise at matched levels. Compare residual noise, speech clarity,
+  acoustic echo, processing time and mobile runtime cost.
   [Microphone assessment](./research/media-fidelity.md#stronger-microphone-suppression)
 
 ### Non-blocking interface refinement
@@ -699,10 +721,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Images in chat.** Review inline images and previews of attachments
   and links in the message flow, including mobile layout, consent to load
   external resources and what remains available after the sender leaves.
-- [ ] **Browser tab icon.** During the interface review after 3.0.2,
-  compare the current icon with transparent versions of the mascot with
-  and without feet. Review actual tab sizes in light and dark themes with
-  the owner before switching.
+- [ ] **Wide-screen sharing settings.** Evaluate a settings drawer beside
+  the source preview. Verify that resizing preserves the selected source
+  and settings, controls stay reachable and closing returns keyboard focus.
 - [ ] **Announcements and pinned messages.** Support more than one pin
   without crowding the conversation. Distinguish a channel announcement
   from a room pin, including who may post, dismiss or remove it.
@@ -718,10 +739,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   interactions in chat, lists and on the couch. Separate self edits and common
   actions from room and channel moderation. Before offering removal, identify
   the affected person and scope and distinguish it from hiding an offline row.
-- [ ] **Channel navigation.** Give App users a visible way back to the
-  launcher after choosing the wrong channel, including while a connection
-  stalls. Keep the channel's room overview distinct from the App's home.
-  Test expired temporary links separately from saved channels. Distinguish
+- [ ] **App navigation on devices.** Test **Return to launcher** during a
+  stalled connection and after entering the wrong channel. Check expired
+  temporary links separately from saved channels. Distinguish
   closing the window, staying in the tray, returning to the launcher and
   quitting the App.
   Test with an active voice call and a room hosted by the App. Include an

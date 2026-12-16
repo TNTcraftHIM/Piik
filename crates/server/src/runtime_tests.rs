@@ -180,6 +180,122 @@ fn previous_domain_sqlite_format_is_rejected_without_modification() {
 }
 
 #[test]
+fn failed_admission_publishes_neither_a_user_nor_a_room_binding() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut hub = domain.hub.lock().unwrap();
+    let mut owner = Endpoint::join(&mut hub, "owner");
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    let initial = serde_json::to_value(hub.authority.export_backup()).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_member BEFORE INSERT ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    let mut guest = Endpoint::connect(&mut hub);
+    guest.request(&mut hub, json!({"type":"join","name":"Guest"}));
+    assert_eq!(guest.drain(), [json!({"type":"error","code":"storage_failed"})]);
+    assert_eq!(hub.authority.session_for_connection(guest.id), None);
+    assert!(owner.drain().is_empty());
+    assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), initial);
+    assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), initial);
+    db.execute_batch("DROP TRIGGER reject_member").unwrap();
+    guest.request(&mut hub, json!({"type":"join","name":"Guest"}));
+    assert!(guest.drain().iter().any(|e| e["type"] == "welcome"));
+    owner.drain();
+
+    guest.request(&mut hub, json!({"type":"create_room","requestId":"create",
+        "room":{"name":"Studio","icon":"couch","access":"private","hidden":true}}));
+    let room = guest.drain().into_iter().find(|e| e["requestId"] == "create").unwrap()["result"]["room"].clone();
+    let id = room["id"].as_str().unwrap();
+    owner.drain();
+    let mut prior = serde_json::to_value(hub.authority.export_backup()).unwrap();
+    assert!(prior["state"]["hostedRooms"].get(id).is_none());
+    let mut registration = json!({"type":"host_register","requestId":"register","room":room,"installation":Uuid::new_v4()});
+    let mut sync: Option<Value> = None;
+    for name in ["Studio", "Renamed"] {
+        registration["room"]["name"] = json!(name);
+        db.execute_batch("CREATE TRIGGER reject_registration BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        guest.request(&mut hub, registration.clone());
+        assert_eq!(guest.drain(), [json!({"type":"reply","requestId":"register",
+            "result":{"type":"error","code":"storage_failed"}})]);
+        assert!(owner.drain().is_empty());
+        assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), prior);
+        assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), prior);
+        if let Some(input) = sync {
+            // A response to the original sync must still match the live binding.
+            guest.request(&mut hub, json!({"type":"host_unsupported","roomId":id,
+                "bindingId":input["bindingId"],"revision":input["revision"]}));
+            assert!(guest.drain().is_empty());
+        }
+        db.execute_batch("DROP TRIGGER reject_registration").unwrap();
+        guest.request(&mut hub, registration.clone());
+        let replies = guest.drain();
+        assert!(replies.iter().any(|e| e["type"] == "host_bound"));
+        assert_eq!(replies.last().unwrap()["result"]["type"], "done");
+        sync = Some(replies.iter().find(|e| e["type"] == "host_input").unwrap()["input"].clone());
+        owner.drain();
+        prior = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+        assert_eq!(prior["state"]["hostedRooms"][id]["summary"]["name"], name);
+        assert_eq!(prior, serde_json::to_value(hub.authority.export_backup()).unwrap());
+    }
+}
+
+#[test]
+fn failed_relisting_and_owner_credential_refresh_preserve_the_live_session() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut hub = domain.hub.lock().unwrap();
+    let owner = Endpoint::join(&mut hub, "owner");
+    let guest = Endpoint::join(&mut hub, "invite");
+    guest.request(&mut hub, json!({"type":"leave"}));
+    owner.request(&mut hub, json!({"type":"hide_offline_member","userId":guest.user}));
+
+    // Restore with a new bootstrap key while the saved personal credential still works.
+    let mut saved = hub.authority.export_backup();
+    saved.owner_key = "new-owner".into();
+    hub.clients.clear();
+    hub.authority = saved.into_authority(vec![]).unwrap();
+    let Hub { authority, storage, .. } = &mut *hub;
+    storage.replace(authority).unwrap();
+    let mut live = Endpoint::connect(&mut hub);
+    live.request(&mut hub, json!({"type":"join","name":"Friend","credential":owner.credential}));
+    let session = live.drain().into_iter().find(|e| e["type"] == "welcome").unwrap()["sessionId"].clone();
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    for join in [
+        json!({"type":"join","name":"Friend","credential":guest.credential}),
+        json!({"type":"join","name":"Friend","ownerKey":"new-owner","sessionId":session}),
+    ] {
+        let prior = serde_json::to_value(hub.authority.export_backup()).unwrap();
+        let mut next = Endpoint::connect(&mut hub);
+        db.execute_batch("CREATE TRIGGER reject_update BEFORE UPDATE ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        next.request(&mut hub, join.clone());
+        assert_eq!(next.drain(), [json!({"type":"error","code":"storage_failed"})]);
+        assert!(live.drain().is_empty());
+        assert_eq!(hub.authority.session_for_connection(next.id), None);
+        assert_eq!(json!(hub.authority.session_for_connection(live.id)), session);
+        assert!(hub.clients.contains_key(&live.id));
+        assert!(hub.authority.is_owner_credential(&owner.credential));
+        assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), prior);
+        assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), prior);
+        db.execute_batch("DROP TRIGGER reject_update").unwrap();
+        next.request(&mut hub, join.clone());
+        let welcome = next.drain().into_iter().find(|e| e["type"] == "welcome").unwrap();
+        let committed = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+        assert_ne!(committed, prior);
+        assert_eq!(committed, serde_json::to_value(hub.authority.export_backup()).unwrap());
+        if join.get("ownerKey").is_some() {
+            assert_eq!(welcome["sessionId"], session);
+            assert!(!hub.authority.is_owner_credential(&owner.credential));
+            assert!(hub.authority.is_owner_credential(welcome["credential"].as_str().unwrap()));
+        } else {
+            assert_eq!(welcome["credential"], guest.credential);
+            let user = committed["state"]["users"].as_array().unwrap().iter()
+                .find(|user| user["id"] == json!(guest.user)).unwrap();
+            assert!(user.get("unlisted").is_none());
+        }
+        live.drain();
+    }
+    assert!(!hub.clients.contains_key(&live.id));
+}
+
+#[test]
 fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open(
@@ -292,7 +408,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
-        invitation: super::Invitation::None,
+        invitation: watch::channel(super::Invitation::None).0,
         room_commands: None,
         storage: storage::DomainStorage::open(&path).unwrap(),
     };
@@ -376,7 +492,7 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
         _directory_owner: None,
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
-        invitation: super::Invitation::None,
+        invitation: watch::channel(super::Invitation::None).0,
         room_commands: None,
         storage: storage::DomainStorage::open(Path::new(":memory:")).unwrap(),
     };
@@ -485,7 +601,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         authority: Authority::new("owner".into(), vec![]).unwrap(),
         clients: BTreeMap::new(),
         storage: directory_store,
-        invitation: super::Invitation::None,
+        invitation: watch::channel(super::Invitation::None).0,
         room_commands: None,
     };
     hub.storage.save_header(&hub.authority).unwrap();
@@ -654,9 +770,16 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
             .len(),
         admitted_users
     );
-    database
-        .execute_batch("DROP TRIGGER reject_checkpoint;")
-        .unwrap();
+    // If the header write now succeeds but the member write fails, neither
+    // may commit. The next admission must still repair the stale directory.
+    database.execute_batch("DROP TRIGGER reject_checkpoint;
+        CREATE TRIGGER reject_member BEFORE INSERT ON domain_user
+        BEGIN SELECT RAISE(ABORT,'member unavailable'); END;").unwrap();
+    failed.request(&mut hub, json!({"type":"join","name":"New visitor"}));
+    assert_eq!(failed.drain(), [json!({"type":"error","code":"storage_failed"})]);
+    assert_eq!(hub.authority.session_for_connection(failed.id), None);
+    assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), stale);
+    database.execute_batch("DROP TRIGGER reject_member;").unwrap();
     let mut invited = Endpoint::join(&mut hub, "invite");
     let recovered = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
     assert_eq!(recovered["state"]["hostedRooms"]["hosted"]["summary"]["access"], "private");
@@ -802,7 +925,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let request = |packet| {
         Request::parse(&json!({"type":"conversation","packet":packet}).to_string()).unwrap()
     };
-    assert!(dispatch_request(&domain, reader.id, request(history.clone())).now_or_never().is_some());
+    dispatch_request(&domain, reader.id, request(history.clone())).await;
     let expiry = host.drain();
     assert!(expiry.iter().any(|event| event["type"] == "host_input"));
     assert!(expiry.iter().any(|event| event["type"] == "state"));
@@ -810,12 +933,12 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert!(observer.drain().iter().any(|event| event["type"] == "state"));
     reader.drain();
 
-    assert!(dispatch_request(&domain, host.id, request(confirmation)).now_or_never().is_some());
+    dispatch_request(&domain, host.id, request(confirmation)).await;
     assert!(!*closing.borrow());
     host.drain();
     let update = dispatch_request(&domain, observer.id, Request::parse(
         &json!({"type":"set_profile","avatar":null,"name":"Updated"}).to_string()).unwrap());
-    assert!(update.now_or_never().is_some());
+    update.await;
     let names: Vec<_> = observer.take_events().into_iter().filter_map(|event| match event {
         Event::State { state } => state.users.into_iter().find(|user| user.id == observer.user).map(|user| user.name),
         _ => None,
@@ -823,10 +946,10 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     assert_eq!(names, ["Friend", "Updated"]);
     host.drain();
     let page_reply = dispatch_request(&domain, host.id, request(page));
-    assert!(page_reply.now_or_never().is_some());
+    page_reply.await;
     // The writer is still in the registry while its socket drains previously accepted output.
     domain.hub.lock().unwrap().clients[&host.id].close.send_replace(true);
-    assert!(dispatch_request(&domain, reader.id, request(history)).now_or_never().is_some());
+    dispatch_request(&domain, reader.id, request(history)).await;
     assert!(host.take_events().is_empty());
     assert!(reader.drain().iter().any(|event| event["type"] == "conversation"
         && event["packet"]["requestId"] == "history" && event["packet"]["record"]["type"] == "history_page"));
@@ -1250,6 +1373,32 @@ async fn wildcard_listeners_host_native_rooms_and_retire_on_stop() {
             "public listener must be released"
         );
     }
+}
+
+#[tokio::test]
+async fn invitation_checks_do_not_wait_for_an_unrelated_commit() {
+    let folder = tempfile::tempdir().unwrap();
+    let invited = "https://invite.example";
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(),
+        Some(invited.into()), vec![]).unwrap();
+    let (entered, ready) = oneshot::channel();
+    let (finish, done) = std::sync::mpsc::channel();
+    let worker = domain.clone();
+    let task = tokio::spawn(async move {
+        worker.turn(move |_| {
+            entered.send(()).unwrap();
+            done.recv_timeout(Duration::from_secs(5)).expect("origin reads waited for a commit");
+        }).await;
+    });
+    ready.await.unwrap();
+    assert!(domain.allows_origin(invited));
+    assert!(!domain.allows_origin("https://elsewhere.example"));
+    assert_eq!(domain.invitation_origin().as_deref(), Some(invited));
+    finish.send(()).unwrap();
+    task.await.unwrap();
+    domain.set_invitation(super::Invitation::Preparing).unwrap();
+    assert!(!domain.allows_origin(invited));
+    assert!(domain.allows_origin(domain.origin()));
 }
 
 #[test]
@@ -3874,6 +4023,51 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
 }
 
 #[tokio::test]
+async fn copy_rechecks_the_client_and_room_writer_at_handoff() {
+    use axum::{body::Body, extract::State};
+    for failure in ["closed client", "replaced writer", "closed writer"] {
+        let folder = tempfile::tempdir().unwrap();
+        let domain = Domain::open_with_options(
+            folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+            RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+        ).unwrap();
+        let (writer, mut commands) = mpsc::channel(1);
+        domain.set_room_commands(Some(writer.clone()));
+        let (creator, headers) = copy_creator(&domain);
+        let archive = copy_archive(&json!({"kind":"room_copy","version":2,"authors":{},"retainedFiles":[]}), "",
+            &json!({"type":"create_room","room":{"name":"Queued","icon":"couch","access":"public","hidden":false}}));
+        let held = writer.reserve().await.unwrap();
+        let handles = writer.strong_count();
+        let request = tokio::spawn(backup::create_copy(State(domain.clone()), headers, Body::from(archive)));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while writer.strong_count() == handles {
+                assert!(!request.is_finished());
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        // Hold the commit turn while the writer grants its last slot.
+        let turn = domain.turns.acquire().await.unwrap();
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while writer.capacity() != 0 { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let (replacement, _receiver) = mpsc::channel(1);
+        match failure {
+            "closed client" => { domain.hub.lock().unwrap().clients[&creator.id].close.send_replace(true); }
+            "replaced writer" => domain.set_room_commands(Some(replacement)),
+            _ => commands.close(),
+        }
+        drop(turn);
+        let (_, error) = tokio::time::timeout(Duration::from_secs(5), request)
+            .await.expect("retired handoff must settle").unwrap().unwrap_err();
+        let expected = if failure == "closed client" { "disconnected" } else { "hosting_unavailable" };
+        assert_eq!(error.0["error"], expected);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(domain.room_restore.available_permits(), 1);
+    }
+}
+
+#[tokio::test]
 async fn owner_room_backup_rejects_busy_restore_before_reading_upload() {
     use axum::{body::{Body, Bytes}, extract::State, http::{header, HeaderMap, StatusCode}};
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -3994,6 +4188,53 @@ fn seed_offline_hosted_room(domain: &Domain, id: &str) {
 }
 
 #[tokio::test]
+async fn hosted_creation_rechecks_the_room_writer_at_handoff() {
+    for replace in [true, false] {
+        let folder = tempfile::tempdir().unwrap();
+        let domain = Domain::open_with_options(
+            folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+            RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+        ).unwrap();
+        let (writer, mut commands) = mpsc::channel(1);
+        domain.set_room_commands(Some(writer.clone()));
+        let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+        let request = Request::parse(&json!({
+            "type":"create_room","requestId":"create",
+            "room":{"name":"Queued","icon":"couch","access":"public","hidden":false}
+        }).to_string()).unwrap();
+        let occupied = writer.reserve().await.unwrap();
+        let mut creation = Box::pin(create_room(&domain, owner.id, request));
+        // Start the first turn, then hold the next one until creation has its writer slot.
+        assert!(futures_util::poll!(&mut creation).is_pending());
+        let turn = domain.turns.acquire().await.unwrap();
+        drop(occupied);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                assert!(futures_util::poll!(&mut creation).is_pending());
+                if writer.capacity() == 0 { break; }
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        let (replacement, mut other) = mpsc::channel(1);
+        if replace {
+            domain.set_room_commands(Some(replacement));
+        } else {
+            commands.close();
+        }
+        drop(turn);
+        tokio::time::timeout(Duration::from_secs(5), creation).await.unwrap();
+        assert!(commands.try_recv().is_err());
+        assert!(other.try_recv().is_err());
+        let events = owner.drain();
+        let mut replies = events.iter().filter(|e| e["requestId"] == "create");
+        assert_eq!(replies.next().unwrap()["result"], json!({"type":"error","code":"hosting_unavailable"}));
+        assert!(replies.next().is_none());
+        let last = events.iter().rev().find(|e| e["type"] == "state").unwrap();
+        assert!(last["state"]["channel"].get("managedRoomIds").is_none());
+    }
+}
+
+#[tokio::test]
 async fn hosted_creation_reservation_follows_writer_outcome() {
     use piik_native::{hosted_room::HostedRoom, session::HostCommand};
 
@@ -4014,13 +4255,15 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         }
     }).to_string()).unwrap();
 
-    // Simulate the initiating socket retiring before it takes its reservation snapshot.
-    // The actual writer must already have received the work.
+    // Cancel after handoff, before the writer settles the reservation.
     {
         let mut creating = Box::pin(create_room(&domain, owner.id, request()));
-        assert!(creating.as_mut().now_or_never().is_none());
+        let handoff = tokio::select! {
+            _ = &mut creating => panic!("finished before the room writer replied"),
+            command = commands.recv() => command.expect("room writer is live"),
+        };
         drop(creating);
-        let HostCommand::Open(open) = commands.try_recv().expect("handed off before delivery") else {
+        let HostCommand::Open(open) = handoff else {
             panic!("expected room open");
         };
         let id = open.room.id;
@@ -4035,9 +4278,12 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
         owner.drain();
         let request = Request::parse(&json!({"type":"delete_room","roomId":room_id,"deleteData":true,"requestId":"delete"}).to_string()).unwrap();
         let mut deleting = Box::pin(delete_room(&domain, owner.id, request, room_id.into()));
-        assert!(deleting.as_mut().now_or_never().is_none());
+        let handoff = tokio::select! {
+            _ = &mut deleting => panic!("finished before the room writer replied"),
+            command = commands.recv() => command.expect("room writer is live"),
+        };
         drop(deleting);
-        let HostCommand::DeleteRetired { id, creator, result } = commands.recv().await.expect("deletion handed off before delivery") else {
+        let HostCommand::DeleteRetired { id, creator, result } = handoff else {
             panic!("expected data retirement");
         };
         assert_eq!((id.as_str(), creator), (room_id, owner.user));
@@ -4229,6 +4475,56 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     assert_eq!(outcomes, ["create", "profile"], "commands remain ordered");
 }
 
+#[tokio::test]
+async fn a_cancelled_caller_does_not_interrupt_a_commit_or_block_the_runtime() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let (entered, started) = oneshot::channel();
+    let (finish, release) = std::sync::mpsc::channel();
+    let (record, mut completed) = oneshot::channel();
+    let state = domain.clone();
+    let writer = tokio::spawn(async move {
+        state.turn(move |_| {
+            entered.send(std::thread::current().id()).unwrap();
+            release.recv_timeout(Duration::from_secs(5)).expect("runtime stayed responsive");
+            record.send(()).unwrap();
+        }).await
+    });
+    assert_ne!(started.await.unwrap(), std::thread::current().id());
+    writer.abort();
+    assert!(writer.await.unwrap_err().is_cancelled());
+    let mut cancelled = Box::pin(domain.turn(|_| panic!("cancelled before admission")));
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    drop(cancelled);
+    let mut next = Box::pin(domain.turn(move |_| completed.try_recv().is_ok()));
+    assert!(futures_util::poll!(&mut next).is_pending());
+    finish.send(()).unwrap();
+    assert!(tokio::time::timeout(Duration::from_secs(5), next).await.unwrap());
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_cancels_expiry_waiting_for_the_domain_writer() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let writer = domain.turns.acquire().await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let mut service = Box::pin(domain.clone().serve(listener, Router::new(), async {
+        stopped.await.unwrap();
+    }));
+
+    // Hold the writer until both the expiry tick and shutdown have requested it.
+    assert!(futures_util::poll!(&mut service).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(futures_util::poll!(&mut service).is_pending());
+    stop.send(()).unwrap();
+    assert!(futures_util::poll!(&mut service).is_pending());
+    drop(writer);
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(5), service).await
+        .expect("stopped expiry must release its place ahead of shutdown").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     use piik_core::wire::RoomAccess;
@@ -4365,7 +4661,7 @@ async fn queued_profile_reply_does_not_block_the_next_command_or_overtake_its_st
         ] { dispatch_request(&domain, author_id, request(command)).await; }
     };
     // No socket is draining. Both commands must still commit in order.
-    assert!(submits.now_or_never().is_some());
+    tokio::time::timeout(Duration::from_secs(5), submits).await.expect("no socket drain needed");
     assert!(observer.drain().iter().any(|v| v["type"] == "state"));
     let events = author.drain();
     let state = events.iter().position(|v| v["type"] == "state").unwrap();
@@ -4528,8 +4824,8 @@ fn creator_installation_is_confirmed_after_checkpoint_and_reopens() {
         v["state"]["channel"]["rooms"].as_array().unwrap().iter().any(|r| r["id"] == room && r["available"] == true)));
 }
 
-#[test]
-fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
+#[tokio::test]
+async fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
     use piik_core::{
         conversation::ConversationResult, history::HistoryResult, host::RoomSummary,
         RoomBackup, StoredRoomHost,
@@ -4601,7 +4897,7 @@ fn superseded_installation_cannot_restore_revoked_grants_or_purged_history() {
         (summary.id, guest.user, original, current, old_directory, owner.credential)
     };
     // Restoring the channel directory does not restore the writer's room data.
-    site.restore(old_directory, &credential).unwrap();
+    site.restore(old_directory, credential).await.unwrap();
     drop(site);
 
     // Both stores and the directory are reopened. Ordinary registration must not
@@ -4688,7 +4984,7 @@ async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pendi
         serde_json::to_value(&backup).unwrap()["state"]["pendingRoomDeletions"][room_id],
         json!(owner.user),
     );
-    domain.restore(before_deletion, &owner.credential).unwrap();
+    domain.restore(before_deletion, owner.credential.clone()).await.unwrap();
     assert!(!domain.hub.lock().unwrap().authority.is_room_creator(room_id, owner.user));
 
     // Completing the stale pre-restore writer reply must not clear the restored backup's pending deletion.
@@ -4730,7 +5026,7 @@ async fn stale_hosted_deletion_settlement_after_restore_preserves_restored_pendi
         hub.storage.save_header(&hub.authority).unwrap();
         owner
     };
-    reopened.restore(backup, &owner.credential).unwrap();
+    reopened.restore(backup, owner.credential).await.unwrap();
     assert_eq!(reopened.hub.lock().unwrap().authority.offline_hosted_creator(room_id), None);
 }
 
@@ -4767,7 +5063,7 @@ async fn stale_hosted_creation_settlement_after_restore_does_not_mutate_restored
         panic!("expected HostCommand::Open");
     };
 
-    domain.restore(backup, &owner.credential).unwrap();
+    domain.restore(backup, owner.credential).await.unwrap();
     assert_eq!(domain.hub.lock().unwrap().generation, 1);
 
     let _ = open.result.send(Err("room_busy".into()));

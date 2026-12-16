@@ -139,11 +139,11 @@ export class BrowserHosting {
    * retires hosts whose room is no longer stored, and withdraws this session's bindings that no host
    * serves. `current` holds while the connection and session that asked are live.
    */
-  async restore(sessionId: string, current: () => boolean, skipRoom?: string): Promise<void> {
+  async restore(sessionId: string, current: () => boolean, skipRoom?: string, prioritize?: readonly string[]): Promise<void> {
     this.observe();
     const complete = debugOperation("storage", "browser-hosting-restore", { sessionId });
     try {
-      await this.restoreStoredRooms(sessionId, current, skipRoom);
+      await this.restoreStoredRooms(sessionId, current, skipRoom, prioritize);
       if (current()) this.setRestoreFailure();
       complete(current() ? "completed" : "cancelled", { opened: this.rooms.size, unavailable: this.failed.size });
     } catch (error) {
@@ -165,6 +165,7 @@ export class BrowserHosting {
     if (!current() || !room || room.creatorId !== self.id || room.available) return;
     const refused = await this.restoreRoom(roomId, storage, self.id, current);
     if (refused) throw refused;
+    if (current()) this.setRestoreFailure();
   }
 
   private setRestoreFailure(failure?: string): void {
@@ -173,7 +174,7 @@ export class BrowserHosting {
     this.session.restoreChanged();
   }
 
-  private async restoreStoredRooms(sessionId: string, current: () => boolean, skipRoom?: string): Promise<void> {
+  private async restoreStoredRooms(sessionId: string, current: () => boolean, skipRoom?: string, prioritize?: readonly string[]): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     await this.cleanup;
     if (!current()) return;
@@ -188,8 +189,11 @@ export class BrowserHosting {
       this.rooms.delete(id);
       await hosted.host.close();
     }
+    const preferred = [...new Set(prioritize ?? [])].filter(id => retained.has(id));
+    const preferredSet = new Set(preferred);
+    const ordered = [...preferred, ...[...retained].filter(id => !preferredSet.has(id))];
     let firstFailure: Error | undefined;
-    for (const id of retained) {
+    for (const id of ordered) {
       if (!current()) return;
       if (id === skipRoom) continue;
       const listed = this.session.view().state?.channel.rooms.find(room => room.id === id);
