@@ -78,7 +78,6 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-dialog[data-paged] .c3-settings-dialog-heading { grid-template-columns: minmax(0, 1fr); padding-inline-end: calc(var(--heading-inline) + var(--control-compact-size) + 4px); }
 .c3-settings-dialog-heading > div { display: contents; }
 /* A page leads its title with the way back, its arrow on the content's edge. */
-.c3-settings-dialog-heading:has(.c3-settings-back) { grid-template-columns: auto minmax(0, 1fr) auto; }
 .c3-settings-dialog[data-paged] .c3-settings-dialog-heading:has(.c3-settings-back) { grid-template-columns: auto minmax(0, 1fr); }
 .c3-settings-back { display: flex; margin-inline: var(--heading-offset) -8px; }
 /* The way back and the close control keep to the title's line, so the title stands at one height on every page. */
@@ -164,9 +163,10 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 /* On a narrow window every selector stacks under its name, so the rows of a page share one shape. */
 @media (max-width: 520px) { .c3-setting-row:not(.c3-setting-wide) > :first-child { flex-basis: 100%; } }
 .c3-setting-row :is(h3, .c3-setting-name),
-.c3-settings-panels .lr-quality-heading :is(.lr-cap, .lr-field-cap) { color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); opacity: 1; }
-/* A quality heading reused in settings names one option among others; its share-panel glyph stays in the share panel. */
-.c3-settings-panels .lr-quality-heading .lr-door-glyph > svg { display: none; }
+:is(.c3-settings-panels, .lr-sharing-section) .lr-quality-heading :is(.lr-cap, .lr-field-cap) { color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); opacity: 1; }
+/* A quality heading names one option among others, as the sound devices beside it are named: the switch, section or tab
+   it stands with carries the glyph. */
+:is(.c3-settings-panels, .lr-sharing-section) .lr-quality-heading .lr-door-glyph > svg { display: none; }
 .c3-setting-row p { margin-block-start: 4px; }
 /* Equal segments as wide as the longest option needs, so no option's glyph or word is clipped. */
 .c3-setting-row > :is(.lr-lang, .lr-toggle) {

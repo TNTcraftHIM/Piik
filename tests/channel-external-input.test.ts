@@ -92,12 +92,17 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
       .toBeGreaterThan(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]!);
     await toggle(panel, "toggle", "closed");
 
-    // The waiting tile still owns the fields when the App goes live before the room lists the share.
+    // The picker is gone. Its instructions are available in settings before the first picture.
     const screen = { kind: "screen" as const, id: "p" };
-    input = { ...input, started: true, state: "live" };
+    input = { ...input, started: true, state: "waiting" };
     await render(screen);
     const settings = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-quality-picker"))!;
     await toggle(settings, "toggle", "open");
+    expect(settings.textContent).toContain(t("en", "screen.obsWaitingToStart"));
+    expect(settings.textContent).toContain(t("en", "screen.obsStepFields"));
+    // The App can go live before the room lists the share.
+    input = { ...input, state: "live" };
+    await render(screen);
     expect(settings.textContent).toContain("Opus");
     expect(settings.textContent).not.toContain("Bearer Token");
     expect(settings.textContent).not.toContain(t("en", "screen.obsLive"));
@@ -109,15 +114,16 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
     await render(screen);
     expect(settings.textContent).toContain("Bearer Token");
     expect(settings.textContent).toContain(t("en", "screen.obsLive"));
+    // Once the room lists the share, its settings hold the steps and where OBS stands; the tile keeps only the values.
     input = { ...input, state: "waiting" };
     await render(screen);
-    expect(settings.textContent).not.toContain("Bearer Token");
-    expect(settings.textContent).not.toContain(t("en", "screen.obsWaitingToStart"));
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "screen.obsWaitingToStart"));
     input = { ...input, state: "error" };
     await render(screen);
     expect(settings.textContent).toContain("Opus");
-    expect(settings.textContent).not.toContain("Bearer Token");
-    expect(settings.textContent).not.toContain(t("en", "channel.error.externalInputFailed"));
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "channel.error.externalInputFailed"));
     input = { ...input, replacing: true };
     await render(screen);
     expect(settings.textContent).toContain("Bearer Token");
@@ -126,14 +132,17 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
   } finally { await act(async () => root.unmount()); }
 });
 
-test("Your OBS share's tile shows the values OBS asks for and where OBS stands while OBS sends no picture", () => {
+test("Your OBS share's tile shows the values OBS asks for, and its thumbnail where OBS stands, while OBS sends no picture", () => {
   setCopy({ lang: "en" });
   const input = { endpoint: "https://inert.example/whip", token: "test", state: "waiting" as const };
-  const html = renderToStaticMarkup(createElement(ObsWaiting, { input }));
+  const html = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: false }));
   expect(html).toContain("Bearer Token");
-  expect(html).toContain(t("en", "screen.obsWaitingToStart"));
-  const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const } }));
+  expect(html).not.toContain(t("en", "screen.obsWaitingToStart"));
+  const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const }, thumbnail: false }));
   expect(failed).toContain(t("en", "channel.error.externalInputFailed"));
+  const thumbnail = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: true }));
+  expect(thumbnail).toContain(t("en", "screen.obsWaitingToStart"));
+  expect(thumbnail).not.toContain("Bearer Token");
 });
 
 async function setup() {

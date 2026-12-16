@@ -8,18 +8,21 @@ const SECTIONS = ["picture", "sound"] as const;
 const SECTION_ICONS = { picture: "tv", sound: "speaker" } as const;
 
 // Presentation only. Capture, preferences and pending operations stay with the Host.
-export function SharingSettings({ id, open, busy, stacked, presets, picture, pictureSummary, audio, audioQuality, audioQualitySummary, connection }: {
+export function SharingSettings({ id, open, busy, stacked, source, presets, picture, pictureSummary, audio, audioQuality, audioQualitySummary, connection }: {
   id: string; open: boolean; busy?: boolean;
+  /** The source picker's options for the chosen source. Each leads the section it belongs to. */
+  source?: { picture?: ReactNode; sound?: ReactNode };
   /** Picture and sound are titled sections of one page, side by side where it is wide: for a surface that already has its own way to this page. */
   stacked?: boolean;
   presets: ReactNode; picture?: ReactNode; pictureSummary?: ReactNode; audio?: ReactNode; audioQuality?: ReactNode; audioQualitySummary?: ReactNode; connection?: ReactNode;
 }) {
   const { t } = useCopy();
-  const hasSound = Boolean(audio || audioQuality);
+  const hasSound = Boolean(source?.sound || audio || audioQuality);
   const tabbed = hasSound && !stacked;
   const [tab, setTab] = useState<(typeof SECTIONS)[number]>("picture");
   const heading = (value: (typeof SECTIONS)[number]) => <h3 id={`${id}-${value}-title`} className="lr-sharing-heading">{t(`host.settings.${value}`)}</h3>;
   const pictureSection = <>
+    {source?.picture}
     {presets}
     {picture ? <details className="lr-sharing-picture-details">
       <DisclosureSummary aria-label={t("host.settings.pictureDetails")}>
@@ -30,6 +33,7 @@ export function SharingSettings({ id, open, busy, stacked, presets, picture, pic
     </details> : null}
   </>;
   const soundSection = <div className="lr-sharing-audio-controls">
+    {source?.sound}
     {audio}
     {audio && audioQuality ? <details className="lr-sharing-audio-details">
       <DisclosureSummary>{t("host.advanced.audio")}

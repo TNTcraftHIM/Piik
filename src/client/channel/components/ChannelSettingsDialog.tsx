@@ -14,7 +14,6 @@ import { GuideLink } from "../../components/GuideLink";
 import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { motionDuration } from "../../ui/animation";
-import { slidePage } from "../../components/living/use-page-transition";
 import "./channel-settings-dialog.css";
 
 /** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
@@ -69,7 +68,7 @@ function dock(view: Window, slot: Element, frame: Element, bounds: ReturnType<ty
 }
 
 /** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, onBack, subpage, onClose, children }: {
+export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, subpage, onClose, children }: {
   /** Dismisses the dialog the way its close control does, for a task action that also finishes it. */
   control?: RefObject<SettingsDialogControl | null>;
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
@@ -82,23 +81,12 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
    * closes.
    */
   sheet?: boolean;
-  /**
-   * The way from a page back to the list of pages that led to it. Its control leads the title on the title's own line
-   * and takes focus when a page is entered; Escape and the platform's Back take the same way before they close the
-   * dialog. A page's title names the page alone: the way back already leads to the list.
-   */
-  onBack?(): void;
-  /**
-   * A nested subpage inside a side drawer: entering slides an opaque layer over the stationary root page from the
-   * drawer's edge at the workspace-pane cadence, and returning slides only that layer out while the close control stays
-   * pinned in place.
-   */
+  /** A child slides over a stationary settings list. Escape and Back reveal the list before closing the sheet. */
   subpage?: SettingsDialogSubpage;
   connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
-  const heading = useRef<HTMLElement>(null);
   const back = useRef<HTMLSpanElement>(null);
   const subpageLayer = useRef<HTMLDivElement>(null);
   const subpageContent = useRef<HTMLDivElement>(null);
@@ -124,7 +112,6 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     });
   }
   // A page the dialog opens on keeps the dialog's first focus; entering one later moves focus to its way back.
-  const paged = useRef(!!onBack);
   const [actions, setActions] = useState<HTMLElement | null>(null);
   // A dismissed dialog leaves Escape, Back and input at once, and closes once its exit has run.
   const [closing, setClosing] = useState(false);
@@ -216,7 +203,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     return () => { current = false; };
   }, [subpageView.state]);
   useLayerHistory(dialog, !!ownerDocument && !closing);
-  const activeBack = subpageOpen ? subpage?.onBack : onBack;
+  const activeBack = subpageOpen ? subpage?.onBack : undefined;
   // Registered after the dialog's own layer, so it is the newer one that Escape and Back close first.
   useLayer(!!activeBack && !closing, () => activeBack?.(), true);
   useLayoutEffect(() => {
@@ -226,23 +213,15 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       back.current?.querySelector("button")?.focus({ preventScroll: true });
     }
   }, [hasSubpage, subpageOpen, subpage?.pageKey]);
-  useLayoutEffect(() => {
-    if (hasSubpage || paged.current === !!onBack) return;
-    paged.current = !!onBack;
-    // The title and its way back change with the page, from the side it lies on; the close control stays.
-    for (const part of heading.current?.querySelectorAll<HTMLElement>(":scope > div > :is(.c3-settings-back, h2)") ?? []) slidePage(part, !!onBack);
-    if (onBack) back.current?.querySelector("button")?.focus();
-  }, [hasSubpage, !!onBack]);
   const closeButton = !alert && <ChannelAction icon="x" iconOnly quiet textTooltip disabled={closeDisabled} label={t("common.close")}
     onClick={dismiss} />;
   const backButton = (goBack: () => void) => <span ref={back} className="c3-settings-back">
     <Btn icon="arrowLeft" size="compact" quiet title="common.back" textTooltip hintPlace="below" hintAlign="start" onClick={goBack} />
   </span>;
   const rootPage = <>
-    <header ref={heading} className="c3-settings-dialog-heading">
+    <header className="c3-settings-dialog-heading">
       {/* Focus the heading so entering a page does not open a tooltip. */}
       <div>{caption && <p>{caption}</p>}
-        {!hasSubpage && onBack && backButton(onBack)}
         <h2 id={titleId} tabIndex={-1} ref={element => { if (!subpageOpen) element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
       {!hasSubpage && closeButton}
     </header>

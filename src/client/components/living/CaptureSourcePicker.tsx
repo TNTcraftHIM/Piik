@@ -71,6 +71,9 @@ export function nativeAppDetected(sources: NativeSourceList | null): boolean {
     : sources !== null && sources.kind !== "browser" && sources.kind !== "unavailable";
 }
 
+/** The chosen source's own options: what the capture shows, and where its sound comes from. */
+export type SourceOptions = { picture: React.ReactNode; sound: React.ReactNode };
+
 export function CaptureSourcePicker({
   nativeSources,
   systemPicker = false,
@@ -110,9 +113,10 @@ export function CaptureSourcePicker({
   title?: string;
   /** The picker replaces a running source, so its commit switches instead of starting. */
   switching?: boolean;
-  /** The next share's picture and sound settings. They stand beside the sources where the panel has room; elsewhere a row
-      beside the commit names the current value and opens them as the picker's second page. */
-  settings?: React.ReactNode;
+  /** The next share's picture and sound settings, given the chosen source's own options to lead their sections. They stand
+      beside the sources where the panel has room; elsewhere a row beside the commit names the current value and opens them
+      as the picker's second page. */
+  settings?: (source: SourceOptions) => React.ReactNode;
   settingsSummary?: React.ReactNode;
   onBrowser: () => void;
   onWatch?: () => void;
@@ -236,7 +240,7 @@ export function CaptureSourcePicker({
   const staging = activeTab === "camera" || activeTab === "window" || activeTab === "display";
   const stageable = activeTab === "camera" ? cameraSources.sources.length > 0 : sources.some(target => target.kind !== "picker");
   const commitLabel = switching ? "host.sourcePicker.switch" : "host.start";
-  const settingsOffered = !!settings && activeTab !== "external";
+  const settingsOffered = activeTab !== "external" ? settings : undefined;
   // The OBS page holds its input while it is shown, as the camera page holds its cameras.
   const obsPage = activeTab === "external" ? external : undefined;
   const obsPageShown = !!obsPage;
@@ -257,7 +261,31 @@ export function CaptureSourcePicker({
       onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
       label={audioLabel} note={audioHint} help={anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />} />
   </div> : null;
-  const pageOffered = !split && (settingsOffered || moreSourceOptions);
+  const pictureOptions = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor) ? <>
+    {supportsCaptureBorder && <div className="lr-source-picker-option">
+      <span aria-hidden="true"><Glyph name="window" size={19} /></span>
+      <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
+        label={t("host.sourcePicker.showCaptureBorder")} note={borderHint}
+        help={<HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />} />
+    </div>}
+    {supportsCaptureCursor && <div className="lr-source-picker-option">
+      <Glyph name="mouse" size={19} />
+      <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
+    </div>}
+  </> : null;
+  // What the sound is taken from stays with the sound switch. A narrow panel keeps that switch beside the commit.
+  const devices = sourceOptions && (outputs !== undefined || showExclusion) ? <div className="lr-source-devices">
+    {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
+      value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
+    {showExclusion && <AudioExclusionSelect sources={canExcludeAudio ? applications : []}
+      value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
+  </div> : null;
+  const soundOptions = (split && soundSwitch) || devices ? <>{split && soundSwitch}{devices}</> : null;
+  const sourceOptionGroups: SourceOptions = {
+    picture: pictureOptions && <div className="lr-source-picker-options">{pictureOptions}</div>,
+    sound: soundOptions && <div className="lr-source-picker-options">{soundOptions}</div>,
+  };
+  const pageOffered = !split && (!!settingsOffered || moreSourceOptions);
   const onSecondPage = settingsPage && pageOffered;
   const optionsShown = split || onSecondPage;
   // Where the picture and sound are set when this picker does not hold them: OBS sets its own, and a running share
@@ -446,33 +474,13 @@ export function CaptureSourcePicker({
         </button>}
         </div>
         {(split || pageOffered) && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!optionsShown} data-tooltip-controls>
-          {(moreSourceOptions || split && soundSwitch) && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
-            <small id={`${pickerId}-options`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small>
-            {split && soundSwitch}
-            {/* What the sound is taken from stays with the sound switch. */}
-            {(outputs !== undefined || showExclusion) && (
-              <div className="lr-source-devices">
-                {outputs !== undefined && <RenderEndpointSelect onRefresh={onRefresh} devices={outputs}
-                  value={renderEndpointId} disabled={selectionDisabled} onChange={setRenderEndpointId} />}
-                {showExclusion && <AudioExclusionSelect sources={canExcludeAudio ? applications : []}
-                  value={excludeAudio} disabled={selectionDisabled} onChange={setExcludeAudio} />}
-              </div>
-            )}
-            {supportsCaptureBorder ? (
-              <div className="lr-source-picker-option">
-                <span aria-hidden="true"><Glyph name="window" size={19} /></span>
-                <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
-                  label={t("host.sourcePicker.showCaptureBorder")} note={borderHint}
-                  help={<HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />} />
-              </div>
-            ) : null}
-            {supportsCaptureCursor && <div className="lr-source-picker-option">
-              <Glyph name="mouse" size={19} />
-              <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={selectionDisabled} label={t("host.sourcePicker.showCursor")} />
+          {/* The sharing settings mount when they are shown, as they did behind a disclosure, and the source's own options
+              lead their sections. Otherwise those options keep the same order under one heading. */}
+          {settingsOffered && optionsShown ? settingsOffered(sourceOptionGroups)
+            : (pictureOptions || soundOptions) && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
+              <small id={`${pickerId}-options`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small>
+              {pictureOptions}{soundOptions}
             </div>}
-          </div>}
-          {/* The sharing settings mount when they are shown, as they did behind a disclosure. */}
-          {optionsShown && settingsOffered && settings}
           {split && settingsElsewhere}
         </div>}
 

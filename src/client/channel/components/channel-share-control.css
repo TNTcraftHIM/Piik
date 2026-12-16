@@ -124,17 +124,13 @@
 .c3-watch-source-list { gap: 12px; }
 /* A share's settings are one column, as wide as a single-column playback settings card. */
 .lr-anchored-card.c3-quality-picker { width: min(360px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
-/* While OBS sends no picture, your share's tile shows OBS's steps where the picture will be. The television is dark in
-   both themes, so the fields on it take the dark surface's colours, as the quick start's controls do, and the steps read
-   from the start. A thumbnail keeps only where OBS stands, in the text every waiting thumbnail uses. */
+/* While OBS sends no picture, your share's tile shows the values OBS asks for where the picture will be, at the steps'
+   reading measure. The television is dark in both themes, so the fields on it take the dark surface's colours, as the
+   quick start's controls do. A thumbnail keeps where OBS stands in the text every waiting thumbnail uses. */
 .c3-monitor-wait.c3-obs-waiting {
   --paper: var(--piik-dark-paper); --control-edge: var(--piik-dark-control-edge); --line: var(--piik-dark-line);
-  text-align: start;
 }
-.c3-obs-waiting > .c3-obs-steps { inline-size: 100%; }
-.c3-monitor-tile.is-thumbnail .c3-obs-waiting :is(.c3-obs-steps > li:not(:last-child), .c3-obs-steps > li > span, .c3-monitor-wait-actions) { display: none; }
-.c3-monitor-tile.is-thumbnail .c3-obs-waiting .c3-obs-steps > li:last-child { display: flex; justify-content: center; }
-.c3-monitor-tile.is-thumbnail .c3-obs-waiting .c3-obs-steps > li::before { content: none; }
+.c3-obs-fields { display: grid; gap: 12px; inline-size: min(100%, 36rem); text-align: start; }
 .c3-monitor-tile.is-thumbnail .c3-obs-waiting .c3-obs-status { color: inherit; font: inherit; }
 .c3-share-settings-content { display: contents; }
 .c3-quality-picker .lr-sharing-panel { margin: 0; padding: var(--floating-inset); border: 0; background: transparent; box-shadow: none; animation: none; }

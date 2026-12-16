@@ -11,7 +11,7 @@ import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTra
 import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
+import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList, type SourceOptions } from "../../components/living/CaptureSourcePicker";
 import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
@@ -33,7 +33,7 @@ import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-prese
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
-import { ObsConnection, ObsState, ObsSteps, obsWaiting } from "./ChannelExternalInput";
+import { ObsConnection, ObsState, ObsSteps } from "./ChannelExternalInput";
 import { ObsFormat } from "../../components/living/ObsFormat";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
@@ -420,7 +420,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
   const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
   // A running share's card and the next share's row in the source picker show the same settings.
-  const sharingSettings = (shown: boolean, settingsId: string, stacked?: boolean) => <SharingSettings id={settingsId} open={shown} stacked={stacked}
+  const sharingSettings = (shown: boolean, settingsId: string, stacked?: boolean, source?: SourceOptions) => <SharingSettings id={settingsId} open={shown} stacked={stacked} source={source}
         busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
         presets={shown ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
           onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
@@ -505,8 +505,8 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput ? settingsOpen && <div className="c3-settings-panels">
-        {/* The waiting tile owns setup and status, even if OBS goes live before the room lists the share. */}
-        {!sharing || obsWaiting(externalInput) ? <ObsFormat />
+        {/* The picker has closed. Keep setup reachable, but wait for the room before reporting a live broadcast. */}
+        {!sharing && externalInput.state === "live" ? <ObsFormat />
           : <ObsConnection input={externalInput} busy={externalBusy} onCancel={externalInput.replacing ? cancelExternal : undefined} />}
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
@@ -521,7 +521,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       }}
       onToggle={event => { if (event.target === event.currentTarget && event.newState === "open") setOpen(true); }}>
       {open && actionTarget && <CaptureSourcePicker roomName={roomName} title={sourceTitle} switching={switchSource} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
-        settings={switchSource ? undefined : sharingSettings(true, `${id}-next`, true)}
+        settings={switchSource ? undefined : source => sharingSettings(true, `${id}-next`, true, source)}
         settingsSummary={<QualitySummary value={quality} />}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}

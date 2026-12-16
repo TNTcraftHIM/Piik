@@ -1,6 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
-import { GuideLink } from "../../components/GuideLink";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -57,14 +56,21 @@ export function ObsState({ input }: { input: NativeExternalInput & { started?: b
  *  wait empty there until Piik has made them, so nothing moves when they arrive. Where OBS stands, when a surface
  *  shows it, follows the step that starts the stream. */
 export function ObsSteps({ input, status }: { input?: NativeExternalInput; status?: ReactNode }) {
-  const { t } = useCopy(), pending = t("screen.obsStepFieldsPending");
+  const { t } = useCopy();
   return <ol className="c3-obs-steps">
     <li><span>{t("screen.obsStepService")}</span></li>
-    <li><span>{t("screen.obsStepFields")}</span>
-      <ConnectionField label="Server" glyph="server" value={input?.endpoint} placeholder={pending} />
-      <ConnectionField label="Bearer Token" glyph="key" secret value={input?.token} placeholder={pending} /></li>
+    <li><span>{t("screen.obsStepFields")}</span><ObsFields input={input} /></li>
     <li><span>{t("screen.obsStepStart")}</span>{status}</li>
   </ol>;
+}
+
+/** The two values OBS asks for, under OBS's own names. */
+function ObsFields({ input }: { input?: NativeExternalInput }) {
+  const pending = useCopy().t("screen.obsStepFieldsPending");
+  return <>
+    <ConnectionField label="Server" glyph="server" value={input?.endpoint} placeholder={pending} />
+    <ConnectionField label="Bearer Token" glyph="key" secret value={input?.token} placeholder={pending} />
+  </>;
 }
 
 /** A published share keeps its old picture while OBS waits to replace it. */
@@ -72,16 +78,20 @@ export function obsWaiting(input: (NativeExternalInput & { replacing: boolean; s
   return input?.started && !input.replacing && (externalInputError(input) || input.state !== "live") ? input : undefined;
 }
 
-/** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: the steps with the values
- *  OBS asks for, where OBS stands after the step that starts the stream, and the guide. The tile's own controls stop it. */
-export function ObsWaiting({ input }: { input: NativeExternalInput }) {
+/** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: the values OBS asks for,
+ *  and a failure when there is one. The picker walked through the steps; they, where OBS stands and the guide are in the
+ *  share's settings, and the picture itself shows when OBS starts. A thumbnail keeps only where OBS stands, in the text
+ *  every waiting thumbnail uses. The tile's own controls stop it. */
+export function ObsWaiting({ input, thumbnail }: { input: NativeExternalInput; thumbnail: boolean }) {
   return <div className="c3-monitor-wait c3-obs-waiting">
-    <ObsSteps input={input} status={<ObsState input={input} />} />
-    <div className="c3-monitor-wait-actions"><GuideLink topic="obs" /></div>
+    {thumbnail ? <ObsState input={input} /> : <>
+      <div className="c3-obs-fields"><ObsFields input={input} /></div>
+      {externalInputError(input) && <ObsState input={input} />}
+    </>}
   </div>;
 }
 
-/** The picker already walks through setup. Reopen it on demand while the status and cancel action stay in view. */
+/** Where OBS stands, with the cancel action in view. The steps stay open until OBS sends a picture. */
 export function ObsConnection({ input, busy, onCancel }: { input: NativeExternalInput; busy: boolean; onCancel?(): void }) {
   const { t } = useCopy();
   const live = input.state === "live" && !externalInputError(input);
@@ -90,7 +100,7 @@ export function ObsConnection({ input, busy, onCancel }: { input: NativeExternal
     {live && <ObsFormat />}
     <p>{t("screen.obsLifecycle")}</p>
     {onCancel && input.state !== "live" && <ChannelAction icon="stop" danger label={t("screen.obsCancel")} busy={busy} onClick={onCancel} />}
-    <details className="c3-settings-details">
+    <details className="c3-settings-details" open={!live || undefined}>
       <DisclosureSummary>{t("screen.obsSettings")}</DisclosureSummary>
       <ObsSteps input={input} />
       {!live && <ObsFormat />}

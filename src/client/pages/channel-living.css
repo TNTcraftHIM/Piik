@@ -102,7 +102,7 @@
   visibility: visible;
   transition:
     opacity var(--motion-surface) ease,
-    translate var(--motion-surface) cubic-bezier(.22, 1, .36, 1),
+    translate var(--workspace-pane-motion),
     visibility 0s;
 }
 .c3-entry-panel[data-entry-hidden] {
@@ -138,7 +138,7 @@
   translate: 0 0;
   transition:
     opacity var(--motion-surface) ease,
-    translate var(--motion-surface) cubic-bezier(.22, 1, .36, 1);
+    translate var(--workspace-pane-motion);
 }
 .c3-quick-start .c3-room-join-step { align-self: center; gap: 10px; }
 .c3-quick-start .c3-room-join-title { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); text-align: center; }
