@@ -179,7 +179,8 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     { type: "key", code: "KeyW", down: true, grant }, { type: "button", button: 0, down: true, grant },
   ]);
 
-  const pad = { index: 1, connected: true, mapping: "standard", axes: [-1, -1, 1, 1],
+  const axes = [-1, -1, 1, 1];
+  const pad = { index: 1, connected: true, mapping: "standard", axes,
     buttons: Array.from({ length: 17 }, (_, index) => ({ pressed: [0, 1, 4, 8, 9, 10, 12].includes(index), value: index === 6 ? .5 : index === 7 ? 1 : 0 })),
   } as unknown as Gamepad;
   let pads: (Gamepad | null)[] = [{ ...pad, index: 0, mapping: "" } as Gamepad, pad];
@@ -208,10 +209,10 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     expect(channel.sent).toHaveLength(afterInitial + 1);
     expect(channel.sent.at(-1)).toEqual(report);
     // Changing an axis sends immediately on the next 60 Hz tick without waiting for keepalive.
-    pad.axes[0] = 0;
+    axes[0] = 0;
     tick(267);
     expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", grant, gamepad: { leftX: 0 } });
-    pad.axes[0] = -1;
+    axes[0] = -1;
     tick(284);
     expect(channel.sent.at(-1)).toEqual(report);
     const beforeSuspend = channel.sent.length;

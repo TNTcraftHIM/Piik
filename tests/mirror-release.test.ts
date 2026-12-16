@@ -32,7 +32,7 @@ describe("mirror-release parallelization", () => {
       existingAttachments: [...remote.values()],
       canUpload: true,
       concurrency: 3,
-      uploadFile: async (file) => {
+      uploadFile: async (file: { name: string }) => {
         inFlight++;
         maxInFlight = Math.max(maxInFlight, inFlight);
         await new Promise((r) => setTimeout(r, 15));
@@ -44,7 +44,7 @@ describe("mirror-release parallelization", () => {
         refreshes++;
         return [...remote.values()];
       },
-      verifyFile: async (asset, file) => {
+      verifyFile: async (asset: { name: string }, file: { name: string }) => {
         expect(asset.name).toBe(file.name);
         verified.push(file.name);
       },
@@ -66,7 +66,7 @@ describe("mirror-release parallelization", () => {
       existingAttachments: [],
       canUpload: true,
       concurrency: 2,
-      uploadFile: async (file) => {
+      uploadFile: async (file: { name: string }) => {
         await new Promise((r) => setTimeout(r, 10));
         if (file.name === "a.apk") {
           throw new Error("AtomGit attachment upload failed: a.apk (timeout)");
@@ -74,7 +74,7 @@ describe("mirror-release parallelization", () => {
         remote.set(file.name, { name: file.name, browser_download_url: `https://atomgit.com/${file.name}` });
       },
       refreshAttachments: async () => [...remote.values()],
-      verifyFile: async (_asset, file) => {
+      verifyFile: async (_asset: { name: string }, file: { name: string }) => {
         verified.push(file.name);
       },
     })).rejects.toThrow(/1\/4 failed.*a\.apk.*timeout/s);

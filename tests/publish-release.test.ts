@@ -58,7 +58,7 @@ describe("AtomGit mirror publication", () => {
   async function mirror(options: { existing?: "pending" | "published" | "unknown"; corrupt?: boolean;
     wrongSource?: boolean; sourceDigest?: "different" | "missing"; missing?: boolean; uploadFailure?: boolean | number;
     stale?: boolean; supersededDuringUpload?: boolean;
-    downloadFault?: { remaining: number; name: "TimeoutError" | "TypeError" };
+    downloadFault?: { remaining: number; name: "TimeoutError" | "TypeError"; file?: string };
     fault?: { method: string; remaining: number; status: number | "timeout" | "body-timeout" } } = {}) {
     const interrupted = (bytes: Uint8Array, error: Error) => {
       let started = false;
