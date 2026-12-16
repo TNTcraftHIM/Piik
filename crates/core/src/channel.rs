@@ -322,16 +322,28 @@ impl Channel {
         }
     }
 
+    #[cfg(test)]
     pub fn join(
         &mut self,
         input: Admission<'_>,
         connection: Uuid,
         now: u64,
     ) -> Result<(Admitted, Option<Uuid>), &'static str> {
+        let plan = self.identity.prepare_admission(&input)?;
+        Ok(self.admit_prepared(input, connection, now, plan))
+    }
+
+    pub(crate) fn admit_prepared(
+        &mut self,
+        input: Admission<'_>,
+        connection: Uuid,
+        now: u64,
+        plan: crate::identity::AdmissionPlan,
+    ) -> (Admitted, Option<Uuid>) {
         let witnessed = self.transports.witnessed_sessions(&self.identity);
-        let admitted = self.identity.admit(&witnessed, input, connection, now)?;
+        let admitted = self.identity.admit_prepared(&witnessed, input, connection, now, plan);
         let only_user = self.reconcile_presence(admitted.session_id, now);
-        Ok((admitted, only_user))
+        (admitted, only_user)
     }
 
     pub fn handle(
@@ -1026,6 +1038,7 @@ impl Channel {
         installation: Uuid,
         resume: Option<Uuid>,
         now: u64,
+        save: impl FnOnce(&Self, &RoomSummary, Uuid) -> Result<(), &'static str>,
     ) -> Result<(Vec<(Uuid, Event)>, HostRegistration), &'static str> {
         let member = self
             .identity
@@ -1039,8 +1052,7 @@ impl Channel {
         }
         self.check_room_policy(&summary)?;
         let room_id = summary.id.clone();
-        let change = self.room_change(&room_id);
-        let remote = self.remote.get_mut(&room_id).ok_or("room_not_in_domain")?;
+        let remote = self.remote.get(&room_id).ok_or("room_not_in_domain")?;
         if remote.summary().creator_id != summary.creator_id {
             return Err("forbidden");
         }
@@ -1054,6 +1066,11 @@ impl Channel {
         if Self::hosted_by_other_online_session(&self.identity, remote, session) {
             return Err("room_already_hosted");
         }
+        if creating || remote.summary() != &summary {
+            save(self, &summary, installation)?;
+        }
+        let change = self.room_change(&room_id);
+        let remote = self.remote.get_mut(&room_id).expect("validated directory entry");
         if creating { remote.installation = Some(installation); }
         let (id, replies) = remote.bind(session, connection, summary, resume);
         let mut events = vec![(
@@ -1063,7 +1080,8 @@ impl Channel {
                 binding_id: id,
             },
         )];
-        events.push(self.host_input(&room_id, HostAction::Sync, now)?);
+        events.push(self.host_input(&room_id, HostAction::Sync, now)
+            .expect("the new binding belongs to the current connection"));
         self.remote
             .get_mut(&room_id)
             .unwrap()
@@ -2737,7 +2755,7 @@ pub struct DomainStateHeader {
 pub(crate) struct DirectoryRoom {
     pub(crate) summary: RoomSummary,
     #[serde(deserialize_with = "Deserialize::deserialize")]
-    installation: Option<Uuid>,
+    pub(crate) installation: Option<Uuid>,
 }
 
 impl DurableState {

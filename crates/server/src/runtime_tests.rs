@@ -180,6 +180,52 @@ fn previous_domain_sqlite_format_is_rejected_without_modification() {
 }
 
 #[test]
+fn failed_admission_publishes_neither_a_user_nor_a_room_binding() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut hub = domain.hub.lock().unwrap();
+    let mut owner = Endpoint::join(&mut hub, "owner");
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    let initial = serde_json::to_value(hub.authority.export_backup()).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_member BEFORE INSERT ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    let mut guest = Endpoint::connect(&mut hub);
+    guest.request(&mut hub, json!({"type":"join","name":"Guest"}));
+    assert_eq!(guest.drain(), [json!({"type":"error","code":"storage_failed"})]);
+    assert_eq!(hub.authority.session_for_connection(guest.id), None);
+    assert!(owner.drain().is_empty());
+    assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), initial);
+    assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), initial);
+    db.execute_batch("DROP TRIGGER reject_member").unwrap();
+    guest.request(&mut hub, json!({"type":"join","name":"Guest"}));
+    assert!(guest.drain().iter().any(|e| e["type"] == "welcome"));
+    owner.drain();
+
+    guest.request(&mut hub, json!({"type":"create_room","requestId":"create",
+        "room":{"name":"Studio","icon":"couch","access":"private","hidden":true}}));
+    let room = guest.drain().into_iter().find(|e| e["requestId"] == "create").unwrap()["result"]["room"].clone();
+    let id = room["id"].as_str().unwrap();
+    owner.drain();
+    let prior = serde_json::to_value(hub.authority.export_backup()).unwrap();
+    assert!(prior["state"]["hostedRooms"].get(id).is_none());
+    let registration = json!({"type":"host_register","requestId":"register","room":room,"installation":Uuid::new_v4()});
+    db.execute_batch("CREATE TRIGGER reject_registration BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    guest.request(&mut hub, registration.clone());
+    assert_eq!(guest.drain(), [json!({"type":"reply","requestId":"register",
+        "result":{"type":"error","code":"storage_failed"}})]);
+    assert!(owner.drain().is_empty());
+    assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), prior);
+    assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), prior);
+    db.execute_batch("DROP TRIGGER reject_registration").unwrap();
+    guest.request(&mut hub, registration);
+    let replies = guest.drain();
+    assert!(replies.iter().any(|e| e["type"] == "host_bound"));
+    assert_eq!(replies.last().unwrap()["result"]["type"], "done");
+    let durable = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+    assert_eq!(durable["state"]["hostedRooms"][id]["summary"]["name"], "Studio");
+    assert_eq!(durable, serde_json::to_value(hub.authority.export_backup()).unwrap());
+}
+
+#[test]
 fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open(

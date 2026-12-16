@@ -93,7 +93,7 @@ fn malformed_confirmation_replies_to_the_readers_request() {
     })).unwrap(), false).unwrap();
     let mut host = crate::host::RoomHost::new(room.new_policy(None, None, None).unwrap());
     let (events, _) = authority.channel.register_host(
-        writer_session, writer, room.clone(), host.installation(), None, 0,
+        writer_session, writer, room.clone(), host.installation(), None, 0, |_, _, _| Ok(()),
     ).unwrap();
     let input = events.into_iter().find_map(|(_, event)| match event {
         Event::HostInput { input, .. } => Some(input),
