@@ -67,7 +67,7 @@ voice** even before anyone shares.
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="Choose a screen, send an invitation, watch together."></p>
 
-1. Select **Copy invitation** and send the link to friends. They can also scan the QR code or enter the **Room code** in **Join a room** on the same channel.
+1. Select **Copy** beside the link in the room invitation and send it to friends. They can also scan the QR code or enter the **Room code** in **Join a room** on the same channel.
 2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
 3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
@@ -79,7 +79,7 @@ views in the top-left channel menu under **Interface**. On the launcher,
 **Change settings** lets you switch between **Public address** (**Automatic**
 temporary address or **Your own address** behind your reverse proxy) and **Local
 network** (LAN or virtual LAN). Keep Piik App running while friends use rooms
-hosted on your device, or connect it to an existing channel via **App** at the
+hosted on your device, or connect it to an existing channel via **Connect App** at the
 top right.
 
 [Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
