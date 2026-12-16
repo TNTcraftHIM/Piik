@@ -225,6 +225,7 @@ export class ChannelTransport {
   private applyingRemote = false;
   private ignoreOffer = false;
   private pendingOffer: { payload: ChannelSignal; senders: Map<RTCRtpSender, MediaStreamTrack | null> } | null = null;
+  private pendingStop = new Set<RTCRtpTransceiver>();
   private localOfferFailed = false;
   private answer: ChannelSignal | null = null;
   private replayCandidates?: ReplayCandidates;
@@ -1048,7 +1049,7 @@ export class ChannelTransport {
       const actual = transceiver.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
       if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, family)) throw new Error("video_codec_unsupported");
     } catch (error) {
-      transceiver.stop();
+      this.stopTransceiver(transceiver);
       throw error;
     }
     return { sender: transceiver.sender, transceiver, source: floor.source, codecSelection: true, lifetime: new AbortController(), stream };
@@ -1067,7 +1068,7 @@ export class ChannelTransport {
       // After a local offer that failed the connection's own request for one is not heard: the candidate asks.
       this.retryOffer();
     } catch (error) {
-      made?.transceiver.stop();
+      if (made) this.stopTransceiver(made.transceiver);
       this.judge(floor, floor.source, owner.profile!, family);
       debugError("webrtc", "picture-offer-failed", error, { ...this.options.identity, flowId: id, family });
       // No offer of this side follows a candidate that was never made: the next family is looked for here.
@@ -1471,7 +1472,31 @@ export class ChannelTransport {
     this.pendingOffer?.senders.delete(sender);
     // A local output owns its send-only m-section, not the physical pair.
     // Stopping removes the old SSRCs from the next offer.
-    if (!this.closed) transceiver.stop();
+    this.stopTransceiver(transceiver);
+  }
+
+  private stopTransceiver(transceiver: RTCRtpTransceiver): void {
+    if (this.closed) return;
+    if (transceiver.mid !== null) {
+      this.pendingStop.delete(transceiver);
+      transceiver.stop();
+      return;
+    }
+    // Stopping an unassociated transceiver (mid === null) leaves Chromium stuck in
+    // stopping && !stopped, firing negotiationneeded after every answer forever.
+    transceiver.direction = "inactive";
+    try { this.pc.removeTrack(transceiver.sender); } catch { /* already detached */ }
+    try { transceiver.setCodecPreferences?.([]); } catch { /* default codec list */ }
+    this.pendingStop.add(transceiver);
+  }
+
+  private stopPendingTransceivers(): void {
+    if (this.closed || !this.pendingStop.size) return;
+    for (const transceiver of [...this.pendingStop]) {
+      if (transceiver.mid === null) continue;
+      this.pendingStop.delete(transceiver);
+      transceiver.stop();
+    }
   }
 
   private removeOptionalSender(binding: SenderBinding): void {
@@ -1619,6 +1644,7 @@ export class ChannelTransport {
         if (this.closed) return;
         if (description.type === "answer") {
           this.confirmSenders(offered!.senders);
+          this.stopPendingTransceivers();
           const sdp = offered!.payload.description?.sdp;
           if (sdp) this.replayCandidates?.(sdp, true);
         }
@@ -1679,7 +1705,7 @@ export class ChannelTransport {
               flowId: picture.flowId, streamId: picture.streamId, reason,
             });
           }
-          if (!this.closed) { this.confirmSenders(senders); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
+          if (!this.closed) { this.confirmSenders(senders); this.stopPendingTransceivers(); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
           this.offerChangedTracks(tracks, senders);
         } else this.offerChangedTracks(offered!.payload.tracks!, offered!.senders);
         if (!this.closed) this.recordNegotiation(description.type, payload);
@@ -1817,6 +1843,7 @@ export class ChannelTransport {
     this.receiving.clear();
     this.frameBaselines.clear();
     this.pendingOffer = null;
+    this.pendingStop.clear();
     this.stableSenders = null;
     this.answer = null;
     this.replayCandidates = undefined;

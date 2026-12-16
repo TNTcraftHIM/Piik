@@ -35,8 +35,9 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
         getParameters: () => ({ ...parameters, encodings: parameters.encodings.map(encoding => ({ ...encoding })), codecs: globalThis.RTCRtpSender?.getCapabilities("video")?.codecs ?? [] }),
         async setParameters({ codecs: _, ...next }: RTCRtpSendParameters) { parameters = next; } },
       receiver: { track: { kind: typeof media === "string" ? media : media.kind } }, mid: null as string | null,
+      direction: init.direction as RTCRtpTransceiverDirection,
       currentDirection: init.direction as RTCRtpTransceiverDirection | undefined, setCodecPreferences: vi.fn(),
-      stop: vi.fn(() => { transceiver.currentDirection = "stopped"; transceiver.sender.track = null; }),
+      stop: vi.fn(() => { transceiver.direction = "stopped"; transceiver.currentDirection = "stopped"; transceiver.sender.track = null; }),
     };
     return transceiver;
   });
@@ -273,6 +274,7 @@ test("retiring one output stops only its send-only sections and a new output get
   try {
     transport.setOutgoing(outputs);
     const [oldVideo, oldAudio, live] = add.mock.results.map(result => result.value);
+    oldVideo.mid = "0"; oldAudio.mid = "1"; live.mid = "2";
     expect(add.mock.calls.map(([, init]) => init.direction)).toEqual(["sendonly", "sendonly", "sendonly"]);
     outputs.delete("old");
     expect(transport.setOutgoing(outputs)).toBe(true);
@@ -285,6 +287,81 @@ test("retiring one output stops only its send-only sections and a new output get
     expect(live.sender.track).not.toBeNull();
     expect(video.stop).not.toHaveBeenCalled();
     expect(audio.stop).not.toHaveBeenCalled();
+  } finally { transport.close(); }
+});
+
+test("retiring an unassociated transceiver defers stop until it receives a mid and allows re-adding a stream", async () => {
+  const { add, send, transport } = setup(true);
+  const video = track("video"), audio = track("audio");
+  const pc = transport.pc as unknown as {
+    signalingState: RTCSignalingState;
+    setRemoteDescription(description: RTCSessionDescriptionInit): Promise<void>;
+    setLocalDescription(description: RTCSessionDescriptionInit): Promise<void>;
+  };
+  const baseSetLocal = pc.setLocalDescription.bind(pc);
+  pc.setLocalDescription = async value => {
+    await baseSetLocal(value);
+    pc.signalingState = value.type === "offer" ? "have-local-offer" : "stable";
+  };
+  const baseSetRemote = pc.setRemoteDescription.bind(pc);
+  pc.setRemoteDescription = async value => {
+    await baseSetRemote(value);
+    pc.signalingState = value.type === "offer" ? "have-remote-offer" : "stable";
+  };
+  try {
+    // 1. Offer flow-1 so its transceivers receive mids, keeping the offer in flight.
+    transport.setOutgoing(new Map([["flow-1", { kind: "screen", stream: new MediaStream([video, audio]) }]]));
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    const firstOffer: ChannelSignal = send.mock.lastCall![0];
+    const [f1Video, f1Audio] = add.mock.results.slice(0, 2).map(result => result.value);
+    expect(f1Video.mid).not.toBeNull();
+    expect(f1Audio.mid).not.toBeNull();
+
+    // 2. While flow-1's offer is in flight: normal stop on flow-1 (mid !== null),
+    //    and add + immediately retire flow-2 before any offer gives it a mid (mid === null).
+    transport.setOutgoing(new Map([["flow-2", { kind: "screen", stream: new MediaStream([video, audio]) }]]));
+    expect(f1Video.stop).toHaveBeenCalledOnce();
+    expect(f1Audio.stop).toHaveBeenCalledOnce();
+    const [f2Video, f2Audio] = add.mock.results.slice(2, 4).map(result => result.value);
+    expect(f2Video.mid).toBeNull();
+    expect(f2Audio.mid).toBeNull();
+
+    transport.setOutgoing(new Map());
+    expect(f2Video.stop).not.toHaveBeenCalled();
+    expect(f2Audio.stop).not.toHaveBeenCalled();
+    expect([f2Video.direction, f2Audio.direction]).toEqual(["inactive", "inactive"]);
+    expect([f2Video.sender.track, f2Audio.sender.track]).toEqual([null, null]);
+    expect(f2Video.setCodecPreferences).toHaveBeenLastCalledWith([]);
+
+    // 3. Answer flow-1's offer; flow-2 is still unassociated so stop remains deferred.
+    transport.signal({ exchangeId: firstOffer.exchangeId, description: { type: "answer", sdp: "answer" }, tracks: [] });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(f2Video.stop).not.toHaveBeenCalled();
+    expect(f2Audio.stop).not.toHaveBeenCalled();
+
+    // 4. Re-add a fresh stream (flow-3); the next exchange associates flow-2 and cleanly stops it
+    //    without touching flow-3's fresh senders.
+    const secondOffer: ChannelSignal = send.mock.lastCall![0];
+    transport.signal({ exchangeId: secondOffer.exchangeId, description: { type: "answer", sdp: "answer" }, tracks: [] });
+    await vi.waitFor(() => {
+      expect(f2Video.stop).toHaveBeenCalledOnce();
+      expect(f2Audio.stop).toHaveBeenCalledOnce();
+    });
+
+    transport.setOutgoing(new Map([["flow-3", { kind: "screen", stream: new MediaStream([video, audio]) }]]));
+    const [f3Video, f3Audio] = add.mock.results.slice(4, 6).map(result => result.value);
+    transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(3));
+    const thirdOffer: ChannelSignal = send.mock.lastCall![0];
+    expect(thirdOffer.tracks).toHaveLength(1);
+    expect(thirdOffer.tracks![0].flowId).toBe("flow-3");
+    transport.signal({ exchangeId: thirdOffer.exchangeId, description: { type: "answer", sdp: "answer" }, tracks: [] });
+    await vi.waitFor(() => expect(pc.signalingState).toBe("stable"));
+    expect(f3Video.stop).not.toHaveBeenCalled();
+    expect(f3Audio.stop).not.toHaveBeenCalled();
+    expect(f2Video.stop).toHaveBeenCalledOnce();
+    expect(f2Audio.stop).toHaveBeenCalledOnce();
   } finally { transport.close(); }
 });
 
@@ -876,7 +953,9 @@ test("a better picture this side cannot offer is withdrawn and not tried again, 
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(3));
     pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(add.mock.results[2].value.direction).toBe("inactive"));
+    expect(add.mock.results[2].value.stop).not.toHaveBeenCalled();
+    expect(add.mock.results[2].value.setCodecPreferences).toHaveBeenLastCalledWith([]);
     publish();
     expect(await transport.configureVideoCodec("screen", "h264", ["av1"])).toEqual(["applied"]);
     expect(add).toHaveBeenCalledTimes(3);
@@ -896,7 +975,8 @@ test("a better picture that falls due after a failed local offer is offered with
     const make = pc.createOffer;
     pc.createOffer = async () => { throw new DOMException("local offer refused", "OperationError"); };
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(add.mock.results[2].value.direction).toBe("inactive"));
+    expect(add.mock.results[2].value.stop).not.toHaveBeenCalled();
     pc.createOffer = make;
     const sent = send.mock.calls.length;
     // Other settings are judged anew.
@@ -904,6 +984,8 @@ test("a better picture that falls due after a failed local offer is offered with
     await vi.waitFor(() => expect(add).toHaveBeenCalledTimes(4));
     await vi.waitFor(() => expect(send).toHaveBeenCalledTimes(sent + 1));
     expect(send.mock.lastCall![0].picture).toMatchObject({ streamId: add.mock.calls[3][1].streams![0].id, state: "offered" });
+    answer(send.mock.lastCall![0]);
+    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
   } finally { transport.close(); }
 });
 
@@ -1324,7 +1406,8 @@ test("supplies declared or withdrawn after a failed local offer are offered, and
     expect(add).toHaveBeenCalledTimes(3);
     const firstRefusal = refuse();
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
-    await vi.waitFor(() => expect(add.mock.results[2].value.stop).toHaveBeenCalledOnce());
+    await vi.waitFor(() => expect(add.mock.results[2].value.direction).toBe("inactive"));
+    expect(add.mock.results[2].value.stop).not.toHaveBeenCalled();
     const sent = send.mock.calls.length;
 
     // The same source at the same settings is judged: nothing is declared and nothing offered.
