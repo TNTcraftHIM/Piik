@@ -31,7 +31,7 @@ jobs:
        (github.event.workflow_run.event == 'push' &&
         github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
-    # Ten sequential uploads can each take several minutes before verification.
+    # Cross-border uploads can still take several minutes before verification.
     timeout-minutes: 120
     steps:
       # Execute trusted main tooling; upstream artifacts are data, never code.
