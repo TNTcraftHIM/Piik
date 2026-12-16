@@ -333,14 +333,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   )?.text ?? t("channel.previewPage.startWithARoom");
   const greeting = <p className="c3-tv-greeting">{overviewGreeting}</p>;
   const joining = pending.has("enter-room-code");
-  const switchLayout = (value: RoomLayout) => {
-    if (value !== layout && overview && !joining) {
-      setJoinEntry(undefined);
-      setJoinExiting(undefined);
-    }
-    if (value !== layout && ownerDocument && "startViewTransition" in ownerDocument) ownerDocument.startViewTransition(() => flushSync(() => onLayoutChange(value)));
-    else onLayoutChange(value);
-  };
+  const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
   const unlistedRoom = Boolean(state && selected && !room);
   const knownSelection = useRef<{ siteId: string; userId: string | undefined; roomId: string; name: string } | null>(null);
   useEffect(() => {
@@ -526,6 +519,36 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const roomListCompact = roomListRail && !roomListOpen;
   const roomListHidden = minimalRail && !roomListPeek;
   const roomSidebar = useRef<HTMLElement>(null);
+  if (layoutMotion && (phone || (layoutMotion !== "to-full" && (roomListPeek || roomListOpen)))) setLayoutMotion(undefined);
+  const switchLayout = (value: RoomLayout) => {
+    if (value === layout) return;
+    if (overview && !joining) {
+      setJoinEntry(undefined);
+      setJoinExiting(undefined);
+    }
+    const sidebar = roomSidebar.current;
+    const view = sidebar?.ownerDocument.defaultView;
+    const animated = !phone && Boolean(sidebar && view && typeof view.getComputedStyle === "function"
+      && !sidebar.closest?.("[data-comic-reduced-motion]")
+      && motionDuration(sidebar, "surface") > 0);
+    setLayoutMotion(animated
+      ? (value === "minimal" ? (roomListExpanded ? "to-minimal" : "to-minimal-rail") : "to-full")
+      : undefined);
+    onLayoutChange(value);
+  };
+  useLayoutEffect(() => {
+    if (!layoutMotion) return;
+    const target = layoutMotion === "to-full"
+      ? roomSidebar.current?.parentElement
+      : roomSidebar.current?.querySelector<HTMLElement>(".c3-room-list-surface");
+    if (!target) { setLayoutMotion(undefined); return; }
+    let current = true;
+    const finish = () => { if (current) setLayoutMotion(undefined); };
+    const animations = target.getAnimations?.() ?? [];
+    if (!animations.length) finish();
+    else void Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
+    return () => { current = false; };
+  }, [layoutMotion, layout, phone]);
   const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
   const joinOpen = joinEntry !== undefined;
   if (joinEntry && (joinEntry.channelId !== state?.channel.id || !overview || unlistedRoom)) setJoinEntry(undefined);
@@ -994,6 +1017,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       onCreated={id => openCreatedRoom(id, newRoom.after)} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
+      data-layout-motion={layoutMotion}
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
       data-companion={visibleCompanion} data-panel-below={phone && hasPictures && companionShown || undefined}>
       <header className="c3-site-bar" data-tooltip-controls>

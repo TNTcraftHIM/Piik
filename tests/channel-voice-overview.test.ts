@@ -164,7 +164,9 @@ test("empty-room overview keeps its playful welcome line stable across join and 
     expect(focusJoin).toHaveBeenCalled();
     expect(headingText()).toBe(initial);
 
-    // Switching Full -> Minimal -> Full keeps the exact same line.
+    // Switching Full -> Minimal -> Full keeps the exact same line and never invokes View Transitions.
+    const startViewTransition = vi.fn();
+    Object.assign(document, { startViewTransition });
     const minimalBtn = Array.from(container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-labelledby")?.endsWith("-minimal"))!;
     const fullBtn = Array.from(container.getElementsByTagName("button"))
@@ -172,6 +174,7 @@ test("empty-room overview keeps its playful welcome line stable across join and 
     await act(() => dispatch("click", minimalBtn));
     expect(container.textContent).toContain(initial);
     await act(() => dispatch("click", fullBtn));
+    expect(startViewTransition).not.toHaveBeenCalled();
     expect(headingText()).toBe(initial);
 
     // Switching language draws from the target language's own pool and keeps English action labels intact.

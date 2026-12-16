@@ -1019,35 +1019,39 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 }
 [data-layout="living"] .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 
-/* A layout change runs as one view transition with the workspace pane's motion: Full's room column, its list
-   and the site cell above it, enters or leaves along its edge at its final width. Personal controls take no part
-   in that motion: the profile is captured on its own, above the column, and shows only its new state in its new
-   place, so the column never covers it and a profile that changes width never doubles. The rest of the page
-   settles once and stays live beneath, and the pointer passes through to it. Reduced motion sets the duration
-   to zero. */
-:active-view-transition {
-  view-transition-name: none;
-  & .c3-shell:not([data-sidebars="phone"]) .c3-personal > .c3-identity { view-transition-name: c3-profile; }
-  & .c3-shell:not([data-minimal], [data-sidebars="phone"]) {
-    & > .c3-room-sidebar { view-transition-name: c3-room-pane; }
-    & .c3-site-identity { view-transition-name: c3-room-pane-head; }
+/* Switching between Full and Minimal slides the room column along its edge with pure CSS translate at the shared
+   workspace-pane cadence — no View Transition snapshots. Reduced motion collapses to instant. */
+.c3-shell[data-layout="living"] { --pane-away-start: -100%; }
+.c3-shell[data-layout="living"]:dir(rtl) { --pane-away-start: 100%; }
+.c3-shell[data-layout="living"][data-layout-motion="to-minimal"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]),
+.c3-shell[data-layout="living"][data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) {
+  & .c3-room-list-surface {
+    width: var(--room-list);
+    visibility: visible;
+    transition: none;
+    animation: c3-room-pane-leave var(--workspace-pane-motion) forwards;
   }
-  /* Only the column travels: the shell's edge, Minimal's list and the side panels settle at once. */
-  & .c3-shell, & .c3-shell .c3-room-list-surface,
-  & .c3-shell > .c3-companion { transition: none; }
 }
-::view-transition { pointer-events: none; }
-::view-transition-group(c3-profile), ::view-transition-new(c3-profile) { animation: none; }
-::view-transition-group(c3-profile) { z-index: 1; }
-::view-transition-old(c3-profile) { display: none; }
-/* The column travels inside its own place, clipped at the shell's rounded corners. */
-::view-transition-group(c3-room-pane) { overflow: clip; border-bottom-left-radius: var(--c3-surface-radius); }
-::view-transition-group(c3-room-pane-head) { overflow: clip; border-top-left-radius: var(--c3-surface-radius); }
-::view-transition-old(c3-room-pane), ::view-transition-old(c3-room-pane-head) {
-  animation: c3-room-pane-leave var(--workspace-pane-motion) both;
+.c3-shell[data-layout="living"][data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) .c3-room-list-surface {
+  width: var(--workspace-rail);
 }
-::view-transition-new(c3-room-pane), ::view-transition-new(c3-room-pane-head) {
-  animation: c3-room-pane-enter var(--workspace-pane-motion) both;
+.c3-shell[data-layout="living"][data-layout-motion="to-full"]:not([data-minimal], [data-sidebars="phone"]) {
+  & > .c3-room-sidebar {
+    animation: c3-room-pane-enter var(--workspace-pane-motion) both;
+  }
 }
-@keyframes c3-room-pane-leave { to { translate: -100% 0; } }
-@keyframes c3-room-pane-enter { from { translate: -100% 0; } }
+@keyframes c3-room-pane-leave {
+  from { translate: 0 0; }
+  to { translate: var(--pane-away-start) 0; }
+}
+@keyframes c3-room-pane-enter {
+  from { translate: var(--pane-away-start) 0; }
+  to { translate: 0 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .c3-shell[data-layout-motion] :is(.c3-room-sidebar, .c3-room-list-surface) { animation: none; }
+}
+html[data-reduced-motion] .c3-shell[data-layout-motion] :is(.c3-room-sidebar, .c3-room-list-surface),
+[data-comic-reduced-motion] .c3-shell[data-layout-motion] :is(.c3-room-sidebar, .c3-room-list-surface) {
+  animation: none;
+}
