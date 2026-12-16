@@ -293,6 +293,14 @@ impl Channel {
         self.room_writer == Some(crate::host::ServiceEndpoint { session_id: session, connection_id: connection })
     }
 
+    /// A lightweight service runs only its own room files. Its owner's other
+    /// connections still need the site management inventory.
+    fn lightweight_writer(&self, id: Uuid) -> bool {
+        self.hosting_mode == HostingMode::Lightweight
+            && self.identity.sessions.get(&id).and_then(|s| s.connection)
+                .is_some_and(|connection| self.assigned_writer(id, connection))
+    }
+
     pub fn new(owner_key: String, ice_servers: Vec<Value>) -> Self {
         let identity = Identity::new(owner_key);
         Self {
@@ -2453,9 +2461,9 @@ impl Channel {
 
     pub(crate) fn broadcast_directory(&self) -> BroadcastDirectory<'_> {
         let mut directory = BroadcastDirectory::default();
-        for room in self.remote.values().filter(|room| !room.is_reserved()) {
+        for room in self.remote.values() {
             let creator = room.summary().creator_id;
-            if room.creator_only() {
+            if room.is_reserved() || room.creator_only() {
                 directory.by_user.entry(creator).or_default().push(room);
             } else if self.room_scoped_presence() && room.listed_summary().hidden {
                 let users: BTreeSet<_> = self.directory_users(room).collect();
@@ -2471,7 +2479,7 @@ impl Channel {
 
     pub(crate) fn broadcast_event(&self, session: &crate::identity::Session, directory: &BroadcastDirectory<'_>) -> Event {
         // The site owner can remove other people's unlisted rooms.
-        if self.manages_site(session.user_id) {
+        if self.manages_site(session.user_id) && !self.lightweight_writer(session.id) {
             return self.state_event(session.id, session.snapshot_form, self.remote.values());
         }
         let rooms = directory.for_user(session.user_id);
@@ -2543,6 +2551,7 @@ impl Channel {
 
     fn snapshot_in<'a>(&self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone) -> Snapshot {
         let member = self.snapshot_member(session_id);
+        let background = self.lightweight_writer(session_id);
         let mut rooms = Vec::new();
         let mut publications = Vec::new();
         let mut watch_activities = Vec::new();
@@ -2675,8 +2684,12 @@ impl Channel {
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
                 can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
-                removable_rooms: member.map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms, candidates)),
-                managed_room_ids: if member.is_some_and(|member| self.manages_site(member.user_id)) {
+                removable_rooms: member.filter(|_| !background)
+                    .map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms, candidates.clone())),
+                managed_room_ids: if background {
+                    candidates.filter(|room| room.summary().creator_id == self.identity.owner_id)
+                        .map(|room| room.summary().id.clone()).collect()
+                } else if member.is_some_and(|member| self.manages_site(member.user_id)) {
                     self.remote
                         .keys()
                         .chain(self.restorable_rooms.keys())

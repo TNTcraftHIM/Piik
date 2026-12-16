@@ -36,7 +36,7 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
         let candidates = |id: Uuid| directory.for_user(channel.identity.sessions[&id].user_id)
             .iter().map(|room| room.summary().id.clone()).collect::<Vec<_>>();
         assert_eq!(candidates(creator), if scoped { vec!["a", "d"] } else { vec!["a", "c", "d"] });
-        assert_eq!(candidates(reader), ["c"]);
+        assert_eq!(candidates(reader), ["c", "e"]);
         for session in channel.identity.sessions.values() {
             for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
                 let mut recipient = session.clone();
@@ -47,6 +47,57 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
             }
         }
     }
+}
+
+#[test]
+fn only_the_registered_lightweight_writer_skips_other_owners_inventory() {
+    use crate::host::ServiceEndpoint;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    authority.set_hosting_mode(HostingMode::Lightweight);
+    authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    authority.set_room_scoped_presence(true);
+    let [service, page, guest] = [Some("owner"), Some("owner"), None].map(|key| {
+        let socket = Uuid::new_v4();
+        let request = serde_json::json!({"type":"join","name":"Guest","major":crate::PRODUCT_VERSION.major,
+            "minor":crate::PRODUCT_VERSION.minor,"ownerKey":key,"canUsePeerTransport":true});
+        authority.handle(socket, Request::parse(&request.to_string()).unwrap(), 0);
+        ServiceEndpoint { connection_id: socket,
+            session_id: authority.channel.identity.session_for_connection(socket).unwrap() }
+    });
+    authority.set_room_writer(service).unwrap();
+    let channel = &mut authority.channel;
+    for (id, creator, reserved) in [("own", service, false), ("seed", service, true), ("hidden", guest, false)] {
+        let mut room = RemoteRoom::restored(RoomSummary {
+            id: id.into(), name: id.into(), icon: RoomIcon::default(),
+            creator_id: channel.identity.sessions[&creator.session_id].user_id,
+            access: RoomAccess::Private, hidden: true, has_password: false,
+            voice_bitrate: crate::DEFAULT_VOICE_BITRATE, relay_capacity: None,
+        });
+        if reserved { room.reserve_for(creator.session_id); }
+        channel.remote.insert(id.into(), room);
+    }
+    channel.restorable_rooms.insert("left".into(), channel.identity.sessions[&guest.session_id].user_id);
+    let expected = channel.snapshot(page.session_id);
+    assert_eq!(expected.channel.managed_room_ids, ["hidden", "own", "seed", "left"]);
+    assert!(expected.channel.removable_rooms.iter().any(|row| row.id == "hidden"));
+    let own = channel.snapshot(service.session_id);
+    assert_eq!(own.channel.managed_room_ids, ["own", "seed"]);
+    assert!(own.channel.removable_rooms.is_empty());
+    assert!(own.channel.rooms.iter().any(|row| row.id == "own"));
+    assert_eq!(own.channel.can, expected.channel.can);
+    assert!(channel.snapshot(guest.session_id).channel.managed_room_ids.is_empty());
+    for (endpoint, state) in [(service, own), (page, expected)] {
+        let session = &channel.identity.sessions[&endpoint.session_id];
+        let direct = Event::State { state };
+        assert_eq!(serde_json::to_vec(&channel.broadcast_event(session, &channel.broadcast_directory())).unwrap(),
+            serde_json::to_vec(&direct).unwrap());
+    }
+    // A resumed socket has no service role before its own registration.
+    channel.identity.sessions.get_mut(&service.session_id).unwrap().connection = Some(Uuid::new_v4());
+    assert_eq!(channel.snapshot(service.session_id).channel.managed_room_ids.len(), 4);
+    channel.identity.sessions.get_mut(&service.session_id).unwrap().connection = Some(service.connection_id);
+    channel.hosting_mode = HostingMode::Hosted;
+    assert_eq!(channel.snapshot(service.session_id).channel.managed_room_ids.len(), 4);
 }
 
 #[test]
