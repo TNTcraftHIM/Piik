@@ -7,7 +7,7 @@ import { ChannelSession } from "../src/client/channel/session";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 import { LauncherWorkspace } from "../src/client/components/living/LauncherWorkspace";
-import { setCopy } from "../src/client/ui/copy";
+import { setCopy, t } from "../src/client/ui/copy";
 vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
 vi.stubGlobal("window", { document });
 const { mountReactDOM } = await import("./fixtures/react-dom");
@@ -367,7 +367,7 @@ describe("App-default visible profile", () => {
       await act(() => dispatch("click", trigger!));
       const dialog = container.getElementsByTagName("dialog")[0];
       expect(dialog).toBeDefined();
-      expect(dialog.textContent).toContain("Used when you join a new channel. Your profiles in existing channels stay unchanged.");
+      expect(dialog.textContent).toContain(t("en", "client.launcher.defaultProfileHint"));
       const input = dialog.getElementsByTagName("input")[0];
       expect(input).toBeDefined();
       expect(input.value).toBe("");
