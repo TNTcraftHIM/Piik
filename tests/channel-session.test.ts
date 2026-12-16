@@ -844,6 +844,80 @@ test("profile versions refresh names and clear avatars while a new Welcome reset
   } finally { session.close(); }
 });
 
+test("same-channel same-identity reconnect reuses verified profiles but drops cross-channel, switched-identity, revoked and stale entries", async () => {
+  const { session, socket } = await setup(1000, false); socket.autoProfiles = false;
+  const picture = "data:image/png;base64,YWJj";
+  const countProfileReads = () => socket.sent.filter(command => command.type === "profiles").length;
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    const friend = { id: "friend", name: "Ada", version: profileVersion };
+    state.users.push(friend); state.channel.userCount++;
+    state.sessions.push({ ...state.sessions[0], id: "friend-endpoint", userId: friend.id });
+    state.channel.rooms[1].participantSessionIds.push("friend-endpoint");
+    socket.receive({ type: "state", state });
+    expect(countProfileReads()).toBe(1);
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...friend, avatar: picture }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+
+    // 1. Same channel, same identity resumed Welcome with matching version reuses profile without refetching.
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+    expect(countProfileReads()).toBe(1);
+
+    // 2. Server restart (!resumed) omits friend at Welcome (hidden until room rebinds), then rehydrates on matching State without refetching.
+    const restartWelcome = structuredClone(state);
+    restartWelcome.users = [restartWelcome.users[0]];
+    restartWelcome.sessions = [{ ...restartWelcome.sessions[0], id: "endpoint-2" }];
+    restartWelcome.channel.rooms[1].participantSessionIds = [];
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-2", state: restartWelcome });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    expect(countProfileReads()).toBe(1);
+    const afterRebind = structuredClone(state);
+    afterRebind.sessions[0] = { ...afterRebind.sessions[0], id: "endpoint-2" };
+    socket.receive({ type: "state", state: afterRebind });
+    expect(session.getSnapshot().profiles.get(friend.id)?.avatar).toBe(picture);
+    expect(countProfileReads()).toBe(1);
+
+    // 3. Version change while offline evicts stale cache and triggers a fresh profile read.
+    const changed = structuredClone(afterRebind);
+    changed.users[1] = { ...friend, name: "Ada 2", version: "2".repeat(64) };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-2", state: changed });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(2));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+    expect(session.getSnapshot().profiles.get(friend.id)?.name).toBe("Ada 2");
+
+    // 4. Live room access revocation evicts the peer from both view.profiles and cache.
+    const revoked = structuredClone(changed);
+    revoked.channel.rooms[1].can = [];
+    revoked.channel.rooms[1].participantSessionIds = [];
+    revoked.users = [revoked.users[0]];
+    revoked.sessions = [revoked.sessions[0]];
+    socket.receive({ type: "state", state: revoked });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    socket.receive({ type: "state", state: changed });
+    await vi.waitFor(() => expect(countProfileReads()).toBe(3));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+
+    // 5. Cross-channel Welcome clears the profile cache even if peer UUID and version match.
+    const otherChannel = structuredClone(changed);
+    otherChannel.channel.id = "other-channel";
+    otherChannel.sessions[0] = { ...otherChannel.sessions[0], id: "endpoint-3" };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint-3", state: otherChannel });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(4));
+    socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "profiles", profiles: [{ ...changed.users[1], avatar: picture }], total: 1, nextCursor: null } });
+
+    // 6. Switched identity in the same channel clears the profile cache.
+    const otherUser = structuredClone(otherChannel);
+    otherUser.users[0] = { id: "other-self", name: "Other", version: profileVersion };
+    otherUser.sessions[0] = { ...otherUser.sessions[0], id: "endpoint-4", userId: "other-self" };
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential-2", sessionId: "endpoint-4", selfProfile: { ...otherUser.users[0], avatar: null }, state: otherUser });
+    expect(session.getSnapshot().profiles.has(friend.id)).toBe(false);
+    await vi.waitFor(() => expect(countProfileReads()).toBe(5));
+  } finally { session.close(); }
+});
+
 test("losing the live summary cannot revive a superseded offline author profile", async () => {
   const { session, socket } = await setup(1000, false);
   socket.autoProfiles = false;

@@ -249,6 +249,7 @@ export class ChannelSession {
       || this.view.pending.has(`watch:${id}`) && this.following.current(id)?.state !== "left"),
   };
   private listeners = new Set<() => void>();
+  private profileCache = new Map<string, ChannelUser>();
   private profileLoads = new Map<string, Promise<void>>();
   private missingProfiles = new Set<string>();
   private roomProfileRead?: { refresh: boolean };
@@ -424,7 +425,10 @@ export class ChannelSession {
     const profiles = new Map(this.view.profiles);
     for (const user of users) {
       const summary = this.view.state?.users.find(value => value.id === user.id);
-      if (!summary || summary.version === user.version) profiles.set(user.id, user);
+      if (!summary || summary.version === user.version) {
+        profiles.set(user.id, user);
+        this.profileCache.set(user.id, user);
+      }
     }
     const selfId = this.view.state?.sessions.find(session => session.id === this.view.sessionId)?.userId ?? this.view.self?.id;
     this.patch({ profiles, self: profiles.get(selfId ?? "") ?? this.view.self });
@@ -898,8 +902,21 @@ export class ChannelSession {
           }
         }
       }
+      const sameIdentity = this.historyOwner === identityKey;
       this.roomProfileRead = undefined;
       this.profileLoads.clear(); this.missingProfiles.clear();
+      if (!sameIdentity) this.profileCache.clear();
+      this.profileCache.set(event.selfProfile.id, event.selfProfile);
+      const restoredProfiles = new Map<string, ChannelUser>([[event.selfProfile.id, event.selfProfile]]);
+      if (sameIdentity) {
+        for (const summary of event.state.users) {
+          if (summary.id === event.selfProfile.id) continue;
+          const cached = this.profileCache.get(summary.id);
+          if (!cached) continue;
+          if (cached.version === summary.version) restoredProfiles.set(summary.id, cached);
+          else this.profileCache.delete(summary.id);
+        }
+      }
       const forwardingLimit = resumed ? this.view.forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
       this.forwardingBudget ??= this.conversation.forwardingBudget();
       this.limitedCopies ??= this.conversation.limitedCopies();
@@ -917,7 +934,7 @@ export class ChannelSession {
       if (bootstrap || event.selfProfile.name !== "" || event.selfProfile.avatar !== null) {
         this.retireAppDefaultAdoption();
       }
-      this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: new Map([[event.selfProfile.id, event.selfProfile]]), connection: "connected", error: null, siteURL: this.siteURL(event.state), forwardingLimit });
+      this.patch({ sessionId: event.sessionId, self: event.selfProfile, profiles: restoredProfiles, connection: "connected", error: null, siteURL: this.siteURL(event.state), forwardingLimit });
       for (const room of event.state.channel.rooms) if (room.reading) this.readingRooms.add(room.id);
       for (const stage of this.stages.values()) stage.retireJoiningCandidates();
       this.applyState(event.state, true);
@@ -932,7 +949,7 @@ export class ChannelSession {
       this.syncAppHelper();
       void this.resumeWatches();
       const socket = this.socket, current = () => this.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
-      void this.hosting.restore(event.sessionId, current, skipRestoreRoom);
+      void this.hosting.restore(event.sessionId, current, skipRestoreRoom, this.prioritizedHostRooms());
       if (resumed) {
         this.offlineCandidates = this.offlineCandidates.filter(({pairId, payload}) =>
           payload.candidate && this.media.currentLocalCandidate(pairId, payload.candidate));
@@ -1109,15 +1126,37 @@ export class ChannelSession {
       const lineage = state.channel.rooms.find(room => room.id === id)?.historyLineage;
       if (!canRead(id) || (lineage && lineage !== attempt.historyLineage)) this.outgoingMessages.delete(id);
     }
-    let invalidated: Map<string, ChannelUser> | undefined;
+    let updatedProfiles: Map<string, ChannelUser> | undefined;
+    const editProfiles = () => updatedProfiles ??= new Map(this.view.profiles);
     for (const summary of state.users) {
       const cached = this.view.profiles.get(summary.id);
-      if (cached && cached.version !== summary.version) {
-        invalidated ??= new Map(this.view.profiles);
-        invalidated.delete(summary.id);
+      if (cached) {
+        if (cached.version !== summary.version) {
+          editProfiles().delete(summary.id);
+          this.profileCache.delete(summary.id);
+        }
+        continue;
+      }
+      const stashed = this.profileCache.get(summary.id);
+      if (!stashed) continue;
+      if (stashed.version === summary.version) editProfiles().set(summary.id, stashed);
+      else this.profileCache.delete(summary.id);
+    }
+    const revokedRoom = !restoring && sameChannel && previousRooms?.some(prior => can(prior, "read") && !canRead(prior.id));
+    if (revokedRoom) {
+      const visible = new Set<string>(state.users.map(summary => summary.id));
+      if (userId) visible.add(userId);
+      for (const reader of this.readers.values()) {
+        for (const id of historyProfileIds(reader.history.messages ?? [])) visible.add(id);
+      }
+      for (const id of [...(updatedProfiles ?? this.view.profiles).keys()]) {
+        if (!visible.has(id)) editProfiles().delete(id);
+      }
+      for (const id of [...this.profileCache.keys()]) {
+        if (!visible.has(id)) this.profileCache.delete(id);
       }
     }
-    const profiles = invalidated ?? this.view.profiles;
+    const profiles = updatedProfiles ?? this.view.profiles;
     const prevVoicePlayback = this.view.voicePlaybackByUser;
     const voicePlaybackByUser = !sameChannel
       ? (prevVoicePlayback.size ? new Map() : prevVoicePlayback)
@@ -1903,6 +1942,14 @@ export class ChannelSession {
     await this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId,
       () => !this.closed && this.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId), () => this.roomId === roomId);
   };
+
+  private prioritizedHostRooms(): string[] {
+    const rooms = new Set<string>(this.wantedReadings());
+    for (const [id, stage] of this.stages) if (!stage.empty) rooms.add(id);
+    for (const room of this.view.state?.channel.rooms ?? []) if (this.voice.joined(room.id)) rooms.add(room.id);
+    if (this.lastRoom) rooms.add(this.lastRoom);
+    return [...rooms];
+  }
 
   private wantedReadings(): Set<string> {
     const state = this.view.state;
@@ -5055,6 +5102,7 @@ export class ChannelSession {
     this.releaseSessionResources();
     this.releaseApp();
     this.conversation.close();
+    this.profileCache.clear();
     this.profileLoads.clear(); this.missingProfiles.clear();
     this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined, retryInvitation: undefined, ...(error !== undefined && { error }) });
   }
