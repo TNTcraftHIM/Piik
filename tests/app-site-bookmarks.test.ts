@@ -58,13 +58,13 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(container.textContent).toContain("Evening");
     await act(async () => { focusEvents.dispatchEvent(new Event("focus")); });
     expect(container.textContent).toContain("Evening");
-    expect(container.textContent).toContain("Could not load saved channels. Try again.");
+    expect(container.textContent).toContain("Couldn’t load saved channels. Try again.");
     const retry = Array.from(container.getElementsByTagName("button")).find(button => button.getAttribute("aria-label") === "Retry");
     expect(retry).toBeDefined();
     await act(async () => dispatch("click", retry));
     expect(fetchBookmarks).toHaveBeenCalledTimes(3);
     expect(container.textContent).toContain("Friday");
-    expect(container.textContent).not.toContain("Could not load saved channels. Try again.");
+    expect(container.textContent).not.toContain("Couldn’t load saved channels. Try again.");
     const invitation = container.getElementsByTagName("input")[0];
     await act(() => dispatch("change", Object.assign(invitation, { type: "text", value: "https://friday.example" })));
     let failOpen!: (error: Error) => void;
@@ -77,7 +77,7 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(invitation.getAttribute("aria-invalid")).toBe("false");
     expect(container.getElementsByTagName("form")[0].getElementsByTagName("button")[0].getAttribute("aria-label")).toBe("Retry");
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
-    expect(container.textContent).toContain("Could not open the channel");
+    expect(container.textContent).toContain("Couldn’t open the channel");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
@@ -274,7 +274,7 @@ test.each(["other channel", "launcher", "owned channel", "local channel"])("My c
     await act(() => dispatch("click", rowButton));
     expect(container.getElementsByTagName("dialog")).toHaveLength(1);
     expect(container.textContent).toContain(returning ? activeSite : "Open in Piik App?");
-    expect(container.textContent).toContain("Leaving the current channel");
+    expect(container.textContent).toContain("Leaving this channel");
     expect(fetchLauncher).toHaveBeenCalledTimes(1);
 
     const dialog = container.getElementsByTagName("dialog")[0]!;

@@ -401,7 +401,7 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     const html = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "watch_media_credentials_unavailable" }));
     expect(html).toContain('role="alert"');
-    expect(html).toContain("Could not read this video source");
+    expect(html).toContain("Couldn’t read this video source");
     expect(html).not.toMatch(/sign-in|original webpage|Connect Piik App/);
     expect(html).not.toContain("identity");
   });
@@ -442,7 +442,7 @@ describe("Webpage watch presentation", () => {
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
       receiving: { peerAvailable: true, mode: "peer", browserSource: true, onPeer: vi.fn(), onDirect: vi.fn() },
     }));
-    expect(html).toContain("could not decode"); expect(html).not.toContain("Check the room connection");
+    expect(html).toContain("This browser couldn’t play the video."); expect(html).not.toContain("Check the room connection");
     expect(channelErrorPresentation("https://media.test/private?grant=secret", key => locales.en.copy[key]).message).not.toContain("secret");
   });
 
@@ -616,7 +616,7 @@ describe("Webpage watch presentation", () => {
       expect(action({ pending: true })).not.toContain("disabled");
     }
     expect(render({ ...source, subscribed: true, reactions: { revision: 1, counts: { heart: 2 } } }))
-      .toContain('aria-label="React to this picture"');
+      .toContain('aria-label="React to this share"');
     const program = render({ ...source, onAppWatch: undefined, originalPageAvailable: false });
     expect(program).not.toContain("Connect Piik App");
     expect(program).not.toContain('aria-label="Open webpage and select video"');
@@ -686,11 +686,11 @@ it("groups a screen's people in delivery order and says each state once, in its 
   expect(trigger?.replace(/<[^>]+>/g, "")).toBe("211");
   expect(html.split('role="dialog"')[0]).toContain('role="tooltip"');
   expect(audienceGroups(html)).toEqual([
-    ["Picture received", 2, "first", "second"], ["Waiting for picture", 1, "pending"],
-    ["Picture unavailable", 1, "failed"], ["In the room, not watching", 1, "idle"],
+    ["Video received", 2, "first", "second"], ["Waiting for video", 1, "pending"],
+    ["Video unavailable", 1, "failed"], ["In the room, not watching", 1, "idle"],
   ]);
-  for (const [name, label] of [["eye", "Picture received"], ["loader", "Waiting for picture"],
-    ["alert", "Picture unavailable"], ["eyeOff", "In the room, not watching"]] as const) {
+  for (const [name, label] of [["eye", "Video received"], ["loader", "Waiting for video"],
+    ["alert", "Video unavailable"], ["eyeOff", "In the room, not watching"]] as const) {
     const glyph = renderToStaticMarkup(createElement(Glyph, { name, size: 14, className: name === "loader" ? "lr-spin" : undefined }));
     expect(html).toContain(glyph + label);
     if (name === "loader" || name === "alert") expect(trigger).toContain(glyph + "1");
@@ -852,7 +852,7 @@ it("offers picture help and stopping, but no retry, while a watched screen waits
   const asked = 'aria-label="' + t("en", "screen.troubleConnecting") + '"';
   expect(waiting).not.toContain(asked);
   expect(connecting).not.toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
-  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No picture\?"/s);
+  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No video\?"/s);
   const long = performance.now() - LONG_WAIT_MS;
   expect(render("routing", long)).toContain(asked);
   expect(render("connecting", long)).toContain(asked);

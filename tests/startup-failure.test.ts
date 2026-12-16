@@ -23,7 +23,7 @@ describe("startup failure fallback and diagnostics", () => {
     const html = renderToStaticMarkup(createElement(StartupFailure, { detail: "TypeError: chunk failed" }));
     expect(html).toContain('href="piik://open-browser"');
     expect(html).toContain("Open in browser");
-    expect(html).toContain("Refresh");
+    expect(html).toContain("Reload");
     expect(html).toContain("Technical details");
     expect(html).toContain("TypeError: chunk failed");
   });
@@ -47,7 +47,7 @@ describe("startup failure fallback and diagnostics", () => {
     vi.stubGlobal("location", location);
     const html = renderToStaticMarkup(createElement(StartupFailure, { detail: "SyntaxError: unexpected token" }));
     expect(html).not.toContain('href="piik://open-browser"');
-    expect(html).toContain("Refresh");
+    expect(html).toContain("Reload");
     expect(html).toContain("SyntaxError: unexpected token");
   });
 });

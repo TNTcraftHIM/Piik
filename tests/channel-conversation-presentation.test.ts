@@ -302,7 +302,7 @@ test.each([
     if (failedRead === "runtime") initialize.mockRejectedValue(error);
     else files.mockReturnValueOnce("{}");
     await act(() => root.render(createElement(ConversationView, props)));
-    expect(container.textContent?.includes("File preparation unavailable")).toBe(filesUnavailable);
+    expect(container.textContent?.includes("Files can’t be prepared right now.")).toBe(filesUnavailable);
     expect(button("Mention Ada")?.hasAttribute("disabled")).toBe(false);
     expect(button("Add files")?.hasAttribute("aria-disabled")).toBe(attachmentsAvailable ? filesUnavailable : undefined);
     expect(button("Retry")).toBeDefined();

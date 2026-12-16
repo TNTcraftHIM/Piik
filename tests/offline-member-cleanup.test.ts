@@ -324,7 +324,7 @@ describe("Offline-list directory cleanup", () => {
         dispatch("click", retryTrigger);
         await Promise.resolve();
       });
-      expect(container.textContent).toContain("This member is online or reconnecting and can't be hidden.");
+      expect(container.textContent).toContain("This member is online or reconnecting and can’t be hidden.");
     } finally {
       await act(() => root.unmount());
     }

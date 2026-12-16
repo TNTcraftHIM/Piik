@@ -1770,7 +1770,7 @@ test("an ordinary Welcome does not consume an owner bootstrap", async () => {
 });
 
 test.each(["invalid_room_id", "room_not_found", "room_unavailable"])("%s presents an unavailable room instead of a password failure", error => {
-  expect(channelErrorPresentation(error, key => en[key]).message).toBe("The room does not exist or is no longer available.");
+  expect(channelErrorPresentation(error, key => en[key]).message).toBe("This room doesn’t exist or is no longer available.");
 });
 
 test("opening the site creates identity before independently applying a room invitation", async () => {
@@ -16717,7 +16717,7 @@ test("Browser capture titles use original metadata and confirmed overrides witho
     expect(overlongTitle).toMatchObject({ type: "set_title", publicationId: publication.id, title: "x".repeat(65) });
     socket.receive({ type: "reply", requestId: overlongTitle.requestId, result: { type: "error", code: "invalid_title" } });
     await expect(overlong).rejects.toThrow("invalid_title");
-    expect(channelErrorPresentation("invalid_title", key => en[key]).message).toBe("The title cannot exceed 64 characters.");
+    expect(channelErrorPresentation("invalid_title", key => en[key]).message).toBe("The title can’t be longer than 64 characters.");
     expect(channelErrorPresentation("invalid_title", key => zh[key]).message).toBe("标题不能超过 64 个字符。");
     const sentBeforeInvalid = socket.sent.length;
     for (const value of [NaN, Infinity, 1.5]) {

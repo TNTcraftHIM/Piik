@@ -215,7 +215,7 @@ test("an unconfirmed request is shown beside the address until the next request"
   const onCancel = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValue();
   const cancel = () => Array.from(dom.container.getElementsByTagName("button"))
     .find(candidate => candidate.textContent === t("en", "client.launch.address.cancel"))!;
-  const unconfirmed = "Could not confirm the request. Check the current address status before trying again.";
+  const unconfirmed = "Couldn’t confirm the request. Check the address status before trying again.";
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
       address: { state: "acquiring", attempt: 1 }, onCancel,

@@ -224,7 +224,7 @@ describe("Local source playback", () => {
 const comicOf = (kind: ComicKind) => renderToStaticMarkup(createElement(PictureComic, { kind }));
 
 // The help entry under either of its names: quiet in a wait, a question once the picture failed.
-const helpEntry = /aria-label="(Picture help|No picture\?)"/;
+const helpEntry = /aria-label="(Video help|No video\?)"/;
 
 describe("Screen delivery result", () => {
   it("shows the watch failure without replacing an existing picture or changing its controls", () => {
@@ -236,7 +236,7 @@ describe("Screen delivery result", () => {
       onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain(en["screen.deliveryRetry"]);
-    expect(failed).toContain('aria-label="No picture?"');
+    expect(failed).toContain('aria-label="No video?"');
     expect(failed).not.toContain(en["screen.connectingPicture"]);
     expect(failed).toContain('aria-label="Stop watching Shared screen"');
 
@@ -244,8 +244,8 @@ describe("Screen delivery result", () => {
       const result = renderToStaticMarkup(createElement(ChannelStage, { ...props, onRetryPicture: vi.fn(),
         sources: [{ ...source, stage: { step: "routing" }, deliveryFailed: false, playbackError }] }));
       expect(result).toContain(copy);
-      expect(result).toContain('aria-label="Retry picture"');
-      expect(result).toContain('aria-label="No picture?"');
+      expect(result).toContain('aria-label="Reconnect video"');
+      expect(result).toContain('aria-label="No video?"');
       expect(result).not.toContain(en["screen.deliveryRetry"]);
       expect(result).toContain(comicOf("playback-failed"));
     }
@@ -355,7 +355,7 @@ describe("Picture surface between flows", () => {
     }
     const failed = render({ inputs: [], stage: undefined, deliveryFailed: true });
     expect(failed).toContain(en["screen.deliveryRetry"]);
-    expect(failed).toContain('aria-label="Retry picture"');
+    expect(failed).toContain('aria-label="Reconnect video"');
   });
 
   it("keeps the glyph alone where the picture box is a thumbnail", () => {
@@ -396,7 +396,7 @@ it("shows the manual buffer target and browser limitations in playback settings"
   expect(remote).toContain('name="screen-buffer-target"');
   expect(remote).toContain('max="4000"');
   expect(remote).toContain('value="725"');
-  expect(remote).toContain("This browser cannot set the playback buffer target.");
+  expect(remote).toContain("This browser can’t set the playback buffer target.");
   expect(remote).toContain('aria-label="Increase playback buffering"');
   expect(remote).toContain("Total buffer target");
   expect(remote).toContain(en["playback.bufferHint"]);

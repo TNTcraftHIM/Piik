@@ -5,19 +5,19 @@ import {ChannelStage,type ChannelStageProps} from "../src/client/channel/compone
 import {setCopy,t} from "../src/client/ui/copy";
 
 // The help entry under either of its names: quiet in a wait, a question once the picture failed.
-const helpEntry = /aria-label="(Picture help|No picture\?)"/;
+const helpEntry = /aria-label="(Video help|No video\?)"/;
 
 test("picture retry is immediately available for waiting remote screens",()=>{
   setCopy({lang:"en"});
   const source={kind:"screen" as const,audience:[],id:"screen",userId:"friend",name:"Friend",roomName:"Room",source:{kind:"screen" as const,name:null},title:null,owned:false,localSource:false,subscribed:true,paused:false,deliveryFailed:true};
   const props:ChannelStageProps={companion:"none",theaterMode:[false,vi.fn()],sources:[source],focusedId:"screen",canSubscribe:true,onFocus:vi.fn(),onWatch:vi.fn(),onUnwatch:vi.fn(),onRetryPicture:vi.fn(),onPause:vi.fn(),onStop:vi.fn(),onPlaybackSettings:vi.fn(),onInputPolicy:vi.fn(),onInputDecide:vi.fn(),onInputSimultaneous:vi.fn(),onInputShortcut:vi.fn()};
-  expect(renderToStaticMarkup(createElement(ChannelStage,props))).toContain('aria-label="Retry picture"');
+  expect(renderToStaticMarkup(createElement(ChannelStage,props))).toContain('aria-label="Reconnect video"');
   const stream={id:"video",getAudioTracks:()=>[]} as unknown as MediaStream;
-  expect(renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,stream}]}))).not.toContain('aria-label="Retry picture"');
-  for(const difference of[{owned:true},{localSource:true}])expect(renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,...difference}]}))).not.toContain('aria-label="Retry picture"');
+  expect(renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,stream}]}))).not.toContain('aria-label="Reconnect video"');
+  for(const difference of[{owned:true},{localSource:true}])expect(renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,...difference}]}))).not.toContain('aria-label="Reconnect video"');
   const disabled=renderToStaticMarkup(createElement(ChannelStage,{...props,canSubscribe:false}));
   const buttons = disabled.match(/<button\b[^>]*>/g) ?? [];
-  const retry = buttons.find(tag => tag.includes('aria-label="Retry picture"'));
+  const retry = buttons.find(tag => tag.includes('aria-label="Reconnect video"'));
   const help = buttons.find(tag => helpEntry.test(tag));
   const disabledAttribute = /\s(?:disabled(?=[\s=>])|aria-disabled="true")/;
   expect(retry).toMatch(disabledAttribute);
@@ -37,7 +37,7 @@ test("a picture's Watch or Retry failure stays with that picture wherever it is"
   expect(offer.split('class="c3-monitor-offer"')[1]).toContain(offline);
   const waiting=renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,subscribed:true}]}));
   expect(waiting.split('class="c3-monitor-wait"')[1]).toContain(offline);
-  expect(waiting).toContain('aria-label="Retry picture"');
+  expect(waiting).toContain('aria-label="Reconnect video"');
   const stream={id:"video",getAudioTracks:()=>[]} as unknown as MediaStream;
   const picture=renderToStaticMarkup(createElement(ChannelStage,{...props,sources:[{...source,subscribed:true,stream}]}));
   expect(picture.split('class="c3-mini-message"')[1]).toContain(offline);
