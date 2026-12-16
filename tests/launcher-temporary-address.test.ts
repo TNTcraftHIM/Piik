@@ -397,15 +397,19 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       const issueRoomCode = vi.fn(async () => "001234");
       const dialog = await openPopover({ ...baseChannel, createRoomInvite, issueRoomCode });
       const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
-      // A password room's code asks for the password, so it shows without an address or an invitation.
+      // A password room's code asks for the password, so it shows open without an address or an invitation.
       expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
       expect(values()).toEqual(["001 234"]);
+      expect(dialog.getElementsByTagName("details")[0]?.hasAttribute("open")).toBe(true);
+      expect(dialog.textContent).toContain(t("en", "invite.room.codeScopeNote"));
       expect(createRoomInvite).not.toHaveBeenCalled();
       const link = origin + "/#room=friday&invite=existing";
       const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
         getRoomInvite: async () => ({ state: "available" as const, url: link }) };
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
       expect(values()).toEqual([link, "001 234"]);
+      // Once the universal invite link exists, the room code collapses behind its disclosure.
+      expect(dialog.getElementsByTagName("details")[0]?.hasAttribute("open")).toBe(false);
       // The password-free link leaves the code asking for the password.
       expect(issueRoomCode).not.toHaveBeenCalledWith(room.id, false);
       const reads = issueRoomCode.mock.calls.length;

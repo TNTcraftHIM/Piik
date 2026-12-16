@@ -164,10 +164,14 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
             <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && <ChannelAction icon="link" label={t("invite.room.generate")} busy={busy} onClick={generate} />}
         </>)}
-    {/* A code made from the invitation changes with it. */}
-    {showCode && <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
-      requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />}
     {resetsBoth && reset}
+    {/* A room code only joins rooms inside this channel, so keep it collapsed when the universal invite link is available. */}
+    {showCode && <details name={detailsGroup} className="c3-settings-details c3-room-code-details" open={!link || undefined}>
+      <DisclosureSummary>{t(codeRequiresPassword ? "invite.room.passwordCode" : "invite.room.code")}</DisclosureSummary>
+      <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
+        requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />
+      <p className="c3-room-code-note">{t("invite.room.codeScopeNote")}</p>
+    </details>}
     {link && <ChannelInviteQrCode url={link} group={detailsGroup} label={t("channel.invitationLink.qrCode")} />}
     {!roomURL && !link && addressStatus()}
     {passwordLink && !manage && <p>{t("invite.room.passwordLinkNote")}</p>}

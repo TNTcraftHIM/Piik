@@ -201,6 +201,7 @@ export const zhHant = {
   "invite.room.code": "房間碼",
   "invite.room.copyCode": "複製房間碼",
   "invite.room.passwordCode": "房間碼（需密碼）",
+  "invite.room.codeScopeNote": "僅限本頻道內加入；邀請外部朋友請用邀請連結。",
   "invite.room.short": "邀請",
   "invite.room.confirmReset": "確認重設",
   "invite.room.generate": "產生邀請",

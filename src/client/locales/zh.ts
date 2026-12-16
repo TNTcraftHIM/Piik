@@ -207,6 +207,7 @@ export const zh = {
   "invite.room.code": "房间码",
   "invite.room.copyCode": "复制房间码",
   "invite.room.passwordCode": "房间码（需密码）",
+  "invite.room.codeScopeNote": "仅限本频道内加入；邀请外部朋友请用邀请链接。",
   "invite.room.short": "邀请",
   "invite.room.confirmReset": "确认重置",
   "invite.room.generate": "生成邀请",

@@ -201,6 +201,7 @@ export const ja = {
   "invite.room.code": "ルームコード",
   "invite.room.copyCode": "ルームコードをコピー",
   "invite.room.passwordCode": "ルームコード（要パスワード）",
+  "invite.room.codeScopeNote": "このチャンネル内でのみ使えます。外部の友人を招くには招待リンクを使ってください。",
   "invite.room.short": "招待",
   "invite.room.confirmReset": "リセットを確認",
   "invite.room.generate": "招待を作成",

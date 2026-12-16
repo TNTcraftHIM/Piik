@@ -571,6 +571,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   const [pictureRotation, setPictureRotation] = useState<VideoRotation>(0);
   const [previewAutoPause, setPreviewAutoPause] = useState(() => readRoomPreferences("previewAutoPause"));
   const [remoteTouchMode, setRemoteTouchMode] = useState(() => readRoomPreferences("remoteTouchMode"));
+  const [remoteControlEnabled, setRemoteControlEnabled] = useState(false);
   const output = useRef<ViewerAudio | null>(null);
   const [blocked, setBlocked] = useState(false);
   const [browserUpdateRequired, setBrowserUpdateRequired] = useState(false);
@@ -809,6 +810,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
       {!owned && <PlaybackControlsAttention.Provider value={visibility.setAttention}>
         <RemoteControl channel={input ?? null} videoRef={playbackRef} available={interactive && ready && !sourcePaused && !!selected && displayed?.flowId === selected.flowId}
         pictureFit={pictureFit} pictureRotation={pictureRotation} touchMode={remoteTouchMode}
+        onAvailableChange={setRemoteControlEnabled}
         readStickPositions={readStickPositions} onStickPositionChange={(side, position) => {
           saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
         }} />
@@ -837,7 +839,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
         }} preview={owned ? { playback: { enabled: !paused || backgroundPaused, disabled: previewSuspended || !displayed, toggle: togglePlayback },
           autoPause: previewAutoPause, onChange: autoPause => {
           setPreviewAutoPause(autoPause); saveRoomPreferences({ previewAutoPause: autoPause });
-        } } : undefined} remoteTouch={!owned && input ? { mode: remoteTouchMode, onChange: mode => {
+        } } : undefined} remoteTouch={!owned && input && remoteControlEnabled ? { mode: remoteTouchMode, onChange: mode => {
           setRemoteTouchMode(mode); saveRoomPreferences({ remoteTouchMode: mode });
         } } : undefined} overlaySettings={interaction && <RoomChatOverlaySettings session={interaction} />} reconnect={!owned && !localSource && onRetryPicture ? <Btn icon="refresh"
           title="screen.retryPicture" cap="screen.retryPicture" disabled={!retryAvailable} onClick={() => {

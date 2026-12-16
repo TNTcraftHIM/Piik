@@ -201,6 +201,7 @@ export const ko = {
   "invite.room.code": "방 코드",
   "invite.room.copyCode": "방 코드 복사",
   "invite.room.passwordCode": "방 코드 (비밀번호 필요)",
+  "invite.room.codeScopeNote": "이 채널 안에서만 쓸 수 있어요. 외부 친구를 초대할 때는 초대 링크를 사용해 주세요.",
   "invite.room.short": "초대",
   "invite.room.confirmReset": "초기화 확인",
   "invite.room.generate": "초대 만들기",
