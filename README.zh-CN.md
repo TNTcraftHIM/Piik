@@ -42,9 +42,9 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/guide/channel-room.zh-CN.dark.png">
-    <img src="./docs/assets/guide/channel-room.zh-CN.png" width="860" alt="Piik 3.0 频道房间：房间列表、聊天记录、语音控制、开始分享、沙发在线状态和用户列表。">
+    <img src="./docs/assets/guide/channel-room.zh-CN.png" width="860" alt="Piik 频道房间：房间列表、聊天记录、语音控制、开始分享、沙发在线状态和用户列表。">
   </picture><br>
-  <sub>界面预览 · Piik 3.0 示例频道房间</sub>
+  <sub>界面预览 · Piik 示例频道房间</sub>
 </p>
 
 ## 开始使用
@@ -67,18 +67,12 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 2. 在房间里点击**开始分享**，选择窗口、屏幕、浏览器来源、摄像头、网页视频或 OBS。
 3. 随时点击**加入语音**一起说话——每个人各自加入，开不开画面都能聊。
 
-Piik 默认跟随浏览器语言，支持简体中文、English、繁體中文、日本語与 한국어，
-可在左下角的**个人设置 → 界面**或启动页的 **App 设置**中切换语言。在左上角频道菜单的**界面**下可切换**完整**与**极简**视图。
-在启动页点击**修改设置**，可在**公网地址**（**自动生成**临时地址或配合反向代理**使用自有地址**）
-与**局域网使用**（局域网或虚拟局域网）之间切换。
-朋友使用本机托管的房间期间请保持 App 运行；也可以在已有频道右上角点击**连接 App** 授权联动。
+Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在左下角**个人设置 → 界面**或启动页 **App 设置**中切换；左上角频道菜单支持在**完整**与**极简**视图间切换。
+本机托管期间请保持 App 运行（启动页**修改设置**可切换**公网地址**或**局域网使用**）；也可在已有频道右上角点**连接 App** 联动使用。
 
 [开始使用](./docs/guide/getting-started.zh-CN.md) · [分享与观看](./docs/guide/sharing.zh-CN.md) · [聊天与语音](./docs/guide/room-tools.zh-CN.md) · [远程控制](./docs/guide/remote-control.zh-CN.md) · [疑难解答](./docs/guide/troubleshooting.zh-CN.md) · [进阶网络排查](./docs/guide/network.zh-CN.md)
 
-浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 自动生成的公网地址通过 Cloudflare Tunnel 传输网页与信令，音视频在参与者之间传输。
-链接打不开时，见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)。聊天正常但语音或画面连不上时，见[进阶网络排查](./docs/guide/network.zh-CN.md)。
-
-> 需要使用 2.x 维护版本？请前往 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（2.x 与 3.0 相互独立部署，参见[隔离 2.x 与 3.0 部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
+> 浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 自动公网地址通过 Cloudflare Tunnel 传输网页与信令，音视频在设备间传输。链接打不开见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)，画面或语音连不上见[进阶网络排查](./docs/guide/network.zh-CN.md)。需要 2.x 维护版请见 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（[2.x 与 3.x 隔离部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
 
 ## 自行部署
 

@@ -117,8 +117,7 @@ Windows 用黄色边框标出正在采集的窗口或屏幕。App 检测到采�
 3. 如果之前拒绝了无边框采集权限，在 Windows 隐私设置中检查**屏幕截图边框**。
    支持该设置页的系统也可以按 **Win+R**，输入 `ms-settings:privacy-graphicscapturewithoutborder` 打开。
 
-Windows 需要用户授权；其他采集要求显示边框时，边框仍会保留
-（[微软接口说明](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)，英文）。
+详细机制见[微软接口说明](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)（英文）。
 仍未解决时，请附上 Windows 版本和[诊断报告](#反馈问题)。
 
 <details>

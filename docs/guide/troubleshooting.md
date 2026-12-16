@@ -121,8 +121,7 @@ the border. Windows 10 does not provide this control for its capture API.
    privacy settings. Its settings page can also be opened with
    `ms-settings:privacy-graphicscapturewithoutborder` from **Win+R**, when available.
 
-Windows requires consent and can retain the border when another capture requests
-it ([Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired)).
+See [Microsoft's API documentation](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.graphicscapturesession.isborderrequired) for the underlying system rule.
 If it persists, include the Windows version and a [diagnostic report](#reporting-a-problem).
 
 <details>

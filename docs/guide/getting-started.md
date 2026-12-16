@@ -69,7 +69,7 @@ Browser capture requires HTTPS or localhost. For App sources, connect the channe
 4. Check the web address on the approval page. Select **Allow access** if you trust that address to use your App.
 5. Return to the room. **Start sharing** now includes the App sources available on this device.
 
-Access applies to the exact web address. The channel at an approved address can host rooms in App and control its webpage player, including media you sign in to view. To review or revoke access, find the channel under **Channels** in the launcher sidebar and open the controls on its row. Connecting App leaves existing rooms with their current host.
+Access applies to each exact web address. Once approved, that channel can host rooms in App and control its webpage player, including media you sign in to view. To review or revoke access, find the channel under **Channels** in the launcher sidebar and open the controls on its row. Connecting App leaves existing rooms with their current host.
 
 ### Choose an App mode
 
@@ -90,7 +90,7 @@ If you only use a browser, open your friend's latest invitation. For public rele
 On the channel page, open **More options** or **Help** to find the **Piik Web** version. On the launcher, open **More options** to find the **Piik App** version. Older Apps show it at the bottom of the launcher.
 
 - **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases).
-- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end shares and calls. Within a major version, a newer release can use your data directory and read your earlier backups. Keep a backup from before the update if you might need the older release. For a new major version, keep the old program and data, follow the release notes and test the channel before inviting friends.
+- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end active shares and calls first. Within a major version, newer releases reuse your data directory directly; for a major upgrade, keep the old binary and backup, follow the release notes, and verify before inviting friends.
 
 ## Want to learn more?
 

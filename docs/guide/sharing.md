@@ -72,7 +72,7 @@ Piik adjusts picture quality within your chosen settings as the content and netw
 
 Expand **Fine-tune picture** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
 
-For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware** or **Software** where available. If hardware encoding is unavailable, Piik may use software. If the setting is locked, choose it before starting your next share.
+For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware**, or **Software** (falling back to software if hardware encoding is unavailable). If the setting is locked during a share, adjust it before your next share.
 
 ### Name your share
 
