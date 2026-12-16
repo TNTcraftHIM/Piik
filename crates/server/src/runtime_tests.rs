@@ -3874,6 +3874,51 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
 }
 
 #[tokio::test]
+async fn copy_rechecks_the_client_and_room_writer_at_handoff() {
+    use axum::{body::Body, extract::State};
+    for failure in ["closed client", "replaced writer", "closed writer"] {
+        let folder = tempfile::tempdir().unwrap();
+        let domain = Domain::open_with_options(
+            folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+            RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+        ).unwrap();
+        let (writer, mut commands) = mpsc::channel(1);
+        domain.set_room_commands(Some(writer.clone()));
+        let (creator, headers) = copy_creator(&domain);
+        let archive = copy_archive(&json!({"kind":"room_copy","version":2,"authors":{},"retainedFiles":[]}), "",
+            &json!({"type":"create_room","room":{"name":"Queued","icon":"couch","access":"public","hidden":false}}));
+        let held = writer.reserve().await.unwrap();
+        let handles = writer.strong_count();
+        let request = tokio::spawn(backup::create_copy(State(domain.clone()), headers, Body::from(archive)));
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while writer.strong_count() == handles {
+                assert!(!request.is_finished());
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        // Hold the commit turn while the writer grants its last slot.
+        let turn = domain.turns.acquire().await.unwrap();
+        drop(held);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while writer.capacity() != 0 { tokio::task::yield_now().await; }
+        }).await.unwrap();
+        let (replacement, _receiver) = mpsc::channel(1);
+        match failure {
+            "closed client" => { domain.hub.lock().unwrap().clients[&creator.id].close.send_replace(true); }
+            "replaced writer" => domain.set_room_commands(Some(replacement)),
+            _ => commands.close(),
+        }
+        drop(turn);
+        let (_, error) = tokio::time::timeout(Duration::from_secs(5), request)
+            .await.expect("retired handoff must settle").unwrap().unwrap_err();
+        let expected = if failure == "closed client" { "disconnected" } else { "hosting_unavailable" };
+        assert_eq!(error.0["error"], expected);
+        assert!(commands.try_recv().is_err());
+        assert_eq!(domain.room_restore.available_permits(), 1);
+    }
+}
+
+#[tokio::test]
 async fn owner_room_backup_rejects_busy_restore_before_reading_upload() {
     use axum::{body::{Body, Bytes}, extract::State, http::{header, HeaderMap, StatusCode}};
     use std::sync::atomic::{AtomicBool, Ordering};

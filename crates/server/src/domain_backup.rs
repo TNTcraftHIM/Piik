@@ -293,7 +293,14 @@ pub(super) async fn create_copy(
     // The same task must settle the reservation even if HTTP is cancelled during the turn.
     let state = domain.clone();
     domain.tasks.spawn(async move {
+        let mut stopping = state.closing.subscribe();
         let (creation, response) = state.turn(move |hub| {
+            if !hub.client_is_open(connection) {
+                return Err(creation_error("disconnected"));
+            }
+            if !hub.current_writer(&writer) {
+                return Err(creation_error("hosting_unavailable"));
+            }
             hub.authority
                 .reserve_hosted_creation(&creation)
                 .map_err(creation_error)?;
@@ -302,7 +309,12 @@ pub(super) async fn create_copy(
             Ok::<_, ApiError>((creation, response))
         }).await?;
         let room_id = &creation.summary().id;
-        match response.await {
+        let result = tokio::select! {
+            biased;
+            result = response => result,
+            _ = super::wait_closing(&mut stopping) => return Err(creation_error("hosting_unavailable")),
+        };
+        match result {
             Ok(Ok(room)) => Ok((
                 StatusCode::CREATED,
                 Json(serde_json::json!({ "room": room })),

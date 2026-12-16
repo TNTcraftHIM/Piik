@@ -166,6 +166,15 @@ impl Hub {
         origin == local || self.invitation.origin() == Some(origin)
     }
 
+    fn client_is_open(&self, connection: Uuid) -> bool {
+        self.clients.get(&connection).is_some_and(|client| !*client.close.borrow())
+    }
+
+    fn current_writer(&self, slot: &mpsc::OwnedPermit<piik_native::session::HostCommand>) -> bool {
+        self.room_commands.as_ref().is_some_and(|writer|
+            !writer.is_closed() && slot.same_channel_as_sender(writer))
+    }
+
     fn redeem_launch(&mut self, request: &mut Request) {
         if let Command::Join { owner_key: Some(key), .. } = &mut request.command {
             if self.launch_tickets.remove(key).is_some_and(|expiry| Instant::now() < expiry) {
@@ -185,11 +194,7 @@ impl Hub {
         defer_room_result: bool,
         create_request: Option<Uuid>,
     ) -> Option<ReplyResult> {
-        if !self
-            .clients
-            .get(&connection)
-            .is_some_and(|client| !*client.close.borrow())
-        {
+        if !self.client_is_open(connection) {
             return None;
         }
         use piik_core::Checkpoint;
@@ -446,7 +451,7 @@ async fn create_room(domain: &Domain, connection: Uuid, request: Request) {
             let result = hub.handle_request(connection, request, true, create_request);
             let Some(ReplyResult::RoomCreated { room }) = result else { return None };
             let session = hub.authority.session_for_connection(connection).expect("room creator session");
-            let response = slot.map(|slot| {
+            let response = slot.filter(|slot| hub.current_writer(slot)).map(|slot| {
                 let (result, response) = tokio::sync::oneshot::channel();
                 let creator_id = room.creator_id;
                 let room = piik_core::host::NewRoom::from_summary(&room, password, picture, relay);
@@ -1059,6 +1064,7 @@ impl Domain {
         let closing = self.closing.clone();
         self.turn(move |hub| {
             closing.send_replace(true);
+            hub.room_commands = None;
             for client in hub.clients.values() {
                 let _ = client.close.send(true);
             }
