@@ -988,7 +988,7 @@ impl Domain {
             .with_state(self.clone())
             .merge(routes);
         let (stop_http, mut http_stopped) = watch::channel(false);
-        let http = crate::web::serve_http(listener, app.clone(), async move {
+        let http = crate::web::serve_http(listener, app.clone(), crate::web::HttpEntry::Channel, async move {
             let _ = http_stopped.changed().await;
         });
         let mut servers = FuturesUnordered::new();

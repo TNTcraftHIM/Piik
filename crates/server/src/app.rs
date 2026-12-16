@@ -860,7 +860,7 @@ pub(crate) async fn serve_owned(
     }
     .shared();
     let stop_shutdown = shutdown.clone();
-    let result = crate::web::serve_http(listener, router, async move {
+    let result = crate::web::serve_http(listener, router, crate::web::HttpEntry::App, async move {
         tokio::pin!(stop);
         let mut closing = app.closing.subscribe();
         let mut desktop_timer = None;
