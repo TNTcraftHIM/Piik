@@ -486,6 +486,10 @@ while to respond, choose **Save page report only**.
 After restarting the App, export a report from the launcher. It automatically
 includes recent App activity. Browser reports cover the current page only.
 
+If the page won't open and Piik shows a full-screen terminal, press **L** to
+view details, then **D** to save an App report. The terminal shows the file
+path. Press **Esc** to return.
+
 **Hide network addresses** is on by default. The report keeps connection types,
 timing and errors. Turn it off to compare exact IP addresses, hostnames and
 ports. Reports exclude credentials, chat, and file contents and stay

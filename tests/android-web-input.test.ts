@@ -70,6 +70,8 @@ it.each(["default", "shared", "shared-lib", "shared-replaced", "mismatched", "ov
   };
   write("licenses/upstream.json", JSON.stringify({ [`cloudflared@${CLOUDFLARED_VERSION}`]: { source: "https://example.invalid/upstream/" + commit } }));
   const archive = "build/android-cloudflared/" + commit + ".tar.gz";
+  // This fixture owns both the cached source and its hash, even on offline build machines.
+  vi.stubEnv("PIIK_CLOUDFLARED_SOURCE", undefined);
   write(archive, scenario === "default" ? "corrupt cache" : "fixture upstream");
   write("gradle/lib/gradle-launcher-fixture.jar", "fixture");
   const webPath = scenario === "overlap" ? "mobile/android/app/src/main/assets/web" : "web";
