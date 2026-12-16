@@ -198,7 +198,7 @@ Making a room public keeps its private invitation. People who enter while it is 
 <details>
 <summary>Change forwarding limits</summary>
 
-In **Room settings → Network**, change **Max direct viewers** or **Room voice bitrate**, then select **Save**.
+In **Room settings → Network**, change **Max direct viewers per sender** or **Room voice bitrate**, then select **Save**.
 
 To change what your own device forwards for others, open **Personal settings** beside your name → **Playback & connections**. Under **Forwarding for others**, choose the limit for this webpage or the connected App. Screens, voice and files each have their own limit across all rooms.
 
