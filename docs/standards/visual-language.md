@@ -293,14 +293,11 @@ sidebar control never overlaps a television frame or playback controls.
 Personal voice and sharing controls stay available. The avatar, name and pencil
 form one profile button in the launcher and both room layouts. The folded
 rail keeps just the avatar. Settings has its own button.
-Minimal's personal controls stay on
-the canvas colour and size to their contents. With no room or voice activity,
-identity does not create an empty full-width control strip. When the room dock
-is present, its upper divider spans to the window's left edge.
-Only an ongoing voice activity places voice controls on the
-overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
-and Minimal choice; its folded rail
-does not. The launcher contains saved-site navigation and no room-view choice.
+In a Minimal room, personal controls use the canvas colour and size to
+their contents. The dock's upper divider spans to the window's left edge.
+The overview shows voice controls only during a call and names the room
+where the call is active. Choose Full or Minimal from the overview or
+the channel menu. The launcher owns saved channels.
 Keep a room's activity line even when empty. When ordering rooms, replace the list
 heading with the scope and Done in place so the rows stay under the pointer.
 Desktop drawers share the sidebar's 320 px width. Settings dock inside the
@@ -380,18 +377,23 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-Keep the room entry above the layout choice in one column. Show both
-previews side by side. In short windows, reduce the pictures and move their
-labels beside them before adding scroll. Hover and focus animate the picture
-inside each target without moving the targets. Reserve one space for
-either description. On desktop, point back to the top-left menu for
-later changes. Selecting a layout can slide the room list along its edge.
-Full shows the last room the member entered if it remains accessible. A first visit offers room
+The overview keeps the same navigation and personal controls in both modes.
+Keep the entry above two side-by-side previews. Selecting a mode changes
+the entry's contents in place. Its bounds, the divider and both preview
+targets stay put. Hover and focus animate the picture inside each target.
+Reserve one space for either description. In short windows, shrink the
+previews first, then hide the desktop reminder about the top-left menu,
+then reduce the entry height. Allow vertical scrolling if the actions
+still need space. Inside a room the room list can slide along its edge.
+Full shows the last room while the member can still read it. An offline
+room keeps its card and shows the same status as in the room list.
+A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
 puts **Start sharing** in the television when sharing is available.
 **Join a room** sits beside the first room creation action or Minimal's
-**Start sharing**. Expand the join field below the actions without covering
-them or opening a phone keyboard before the person taps the field. Accept a
+**Start sharing**. The join form replaces the entry actions and any recent
+room card. Back restores the entry and returns focus to **Join a room**.
+On a phone, wait for a tap on the field before opening the keyboard. Accept a
 channel address, an invitation link or a six-digit code for this channel.
 Name the destination before switching to another channel. Offer a shortcut to the room list only when
 it contains rooms and is collapsed. Inside a room the header offers **Invite

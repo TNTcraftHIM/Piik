@@ -1,22 +1,38 @@
-/* Emphasize the scene inside a fixed target so both modes stay in reach. */
-.c3-layout-choice { display: grid; gap: 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+/* One arrangement at every size: the heading, two equal scenes side by side, then the notes. The choice gives way
+   before the room entry above it, by its larger shrink factor: its scenes shrink to 56px, the pointer to the menu
+   goes, and only then does the entry shrink. Its height comes from these parts rather than its contents, so the
+   scenes take what the heading and the notes leave. */
+.c3-layout-choice {
+  --gap: 12px;
+  --top: 16px;
+  --option-inset: 8px;
+  --option-gap: 8px;
+  /* The space, divider and heading above the cards; a card's edges, insets with 2px more under the label, gap and
+     label; a scene at 30% of the home's width; the description and the pointer to the menu. */
+  --head: calc(var(--top) + 1px + var(--type-label-line));
+  --card: calc(2 * (var(--control-border-width) + var(--option-inset)) + 2px + var(--option-gap) + var(--type-label-line));
+  --scene: calc((100cqi - var(--gap)) * .3);
+  --notes: calc(2 * var(--type-caption-line) + 4px);
+  flex: 0 1000 calc(var(--head) + 2 * var(--gap) + var(--scene) + var(--card) + var(--notes));
+  min-height: calc(var(--head) + 2 * var(--gap) + 56px + var(--card) + var(--type-caption-line));
+  container: layout-choice / size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--gap);
+  padding-top: var(--top);
+  border-top: 1px solid var(--line);
+}
 .c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 
-.c3-layout-options {
-  --gap: 12px;
-  --mini-height: calc((100cqi - var(--gap)) * .3);
-  display: flex;
-  gap: var(--gap);
-  container-type: inline-size;
-}
+.c3-layout-options { display: grid; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+/* Hover and focus change what is inside a card, never the card. */
 .c3-layout-option.lr-tile {
   --control-hover-transform: none;
-  flex: 1 1 0;
-  min-width: 0;
+  container: layout-option / size;
   justify-items: stretch;
   align-content: start;
-  gap: 8px;
-  padding: 8px 8px 10px;
+  gap: var(--option-gap);
+  padding: var(--option-inset) var(--option-inset) calc(var(--option-inset) + 2px);
   text-align: start;
   transition: var(--control-motion),
     background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
@@ -37,19 +53,18 @@
   & > :not([data-current]) { visibility: hidden; }
 }
 
-.c3-layout-option:not([data-preview]) > .c3-layout-mini { opacity: .84; }
 /* Split the visible area 60:40. Scaling both axes by sqrt(2/3) keeps Full's two sidebars in view. */
-@container channel-home (height >= 465px) {
-  .c3-layout-option:not([data-preview]) > .c3-layout-mini { transform: scale(.8165); }
-}
+.c3-layout-option:not([data-preview]) > .c3-layout-mini { opacity: .84; transform: scale(.8165); }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-reduced-motion]) .c3-layout-mini { transition: transform var(--motion-surface) ease, opacity var(--motion-feedback) ease; }
   html:not([data-reduced-motion]) .c3-layout-mini-tv { transition: transform var(--motion-surface) var(--spring); }
   html:not([data-reduced-motion]) .c3-layout-option[data-preview]:is(:hover, :focus-visible) .c3-layout-mini-tv { transform: scale(1.05); }
 }
 
-/* The miniature. One em is a hundredth of its height, so every part keeps its proportion. */
+/* The miniature takes the card's height above its label. One em is a hundredth of that height, so every part keeps
+   its proportion. */
 .c3-layout-mini {
+  --mini-height: calc(100cqb - var(--option-gap) - var(--type-label-line));
   --mini-text: color-mix(in srgb, var(--muted) 40%, transparent);
   --mini-edge: color-mix(in srgb, var(--control-edge) 65%, transparent);
   display: grid;
@@ -111,49 +126,19 @@
 .c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-tv { width: min(84%, 98em); }
 .c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-couch { width: 32em; margin-block-end: 1em; }
 
-/* Keep both scenes wide enough to compare on a phone. The phone's top left holds the navigation
-   button and the mascot's menu waits inside the drawer, so the pointer to it stays on larger screens. */
+/* A phone keeps the arrangement with tighter spacing and scenes wide enough to compare. Its top left holds the
+   navigation button and the mascot's menu waits inside the drawer, so the pointer to it stays on larger screens. */
 .c3-shell[data-sidebars="phone"] .c3-layout-choice {
-  gap: 8px;
-  padding-top: 12px;
-  & .c3-layout-options { --gap: 8px; --mini-height: min(28cqi, 120px); }
-  & .c3-layout-option { gap: 6px; padding: 6px; }
+  --gap: 8px;
+  --top: 12px;
+  --option-inset: 6px;
+  --option-gap: 6px;
+  --scene: min(28cqi, 120px);
+  --notes: var(--type-caption-line);
   & .c3-layout-notes > p { display: none; }
 }
-/* In short desktop windows the heading and description sit beside the two scenes. */
-@container channel-home (height < 651px) {
-  .c3-shell:not([data-sidebars="phone"]) .c3-layout-choice {
-    grid-template-columns: minmax(0, 1fr) min(66%, max(280px, 80cqb));
-    align-content: center;
-    gap: 8px 16px;
-    padding-top: 12px;
-    & > h3 { align-self: end; }
-    & > .c3-layout-notes { align-self: start; }
-    & .c3-layout-options { grid-area: 1 / 2 / 3; --gap: 8px; }
-    & .c3-layout-option { gap: 6px; padding: 6px; }
-  }
-}
-@container channel-home (height < 570px) {
-  .c3-shell[data-sidebars="phone"] .c3-layout-choice {
-    grid-template-columns: auto minmax(0, 1fr);
-    align-items: center;
-    padding-top: 8px;
-    & .c3-layout-options { grid-area: 2 / 1 / 3 / -1; --mini-height: min(28cqi, clamp(54px, 100cqb - 400px, 100px)); }
-    & .c3-layout-notes { text-align: end; }
-  }
-}
-/* Keep the label beside its scene when there is no room beneath it. */
-@container channel-home (height < 465px) {
-  .c3-shell:not([data-sidebars="phone"]) .c3-layout-choice {
-    grid-template-columns: minmax(0, 1fr) 62%;
-    row-gap: 4px;
-    padding-top: 8px;
-  }
-  .c3-room-home .c3-layout-choice .c3-layout-option {
-    --mini-height: min(15cqi, 64px);
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-content: center;
-    align-items: center;
-    padding: 4px;
-  }
+/* Below the heading (20px), two gaps, a 56px scene in its card (106px) and both notes (36px), the pointer to the menu
+   goes first. */
+@container layout-choice (height < 186px) {
+  .c3-layout-notes > p { display: none; }
 }
