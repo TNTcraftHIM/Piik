@@ -509,18 +509,23 @@ failure leaves hosting for unrelated approved addresses alone. In a terminal, Ct
 requests normal App shutdown.
 
 The Browser entry and WebView fallback offer an interactive terminal when stdin
-and stderr are terminals. Use O + Enter to open the launcher, S + Enter to open a
-ready channel, R + Enter to refresh, or Q + Enter / Ctrl+C for normal App shutdown.
-Use D + Enter to save an App report under the App data directory's `diagnostics/`
-folder.
-The terminal displays the build, actual startup state, local/public addresses
-and any WebView fallback cause. It reads the existing launcher projection once
-per second and appends only changed status; existing diagnostic lines stay in
-scrollback. Channel configuration and room actions remain in the Web UI.
+and stderr are terminals. It takes the whole terminal window and acts on single
+keys: O opens the launcher, S a ready channel, D saves an App report under the
+App data directory's `diagnostics/` folder, and Q or Ctrl+C requests normal App
+shutdown. The key bar lists only the keys that work at that moment. When quitting
+would end sharing or leave rooms unavailable, Q asks first: Y quits, A quits and
+stops asking, N or Esc keeps the App running.
+The screen shows the build, actual startup state, local/public addresses, any
+WebView fallback cause and a failed start in the launcher's words with its
+technical detail. It reads the existing launcher projection once per second
+and redraws in place when what it shows changes. On exit the terminal gets its
+previous contents back, followed by the last state, any failure and the path of
+a saved report. Channel configuration and room actions remain in the Web UI.
 
 Displayed addresses exclude query/fragment credentials; copy private invitations
-from the room UI. Channel event messages follow the launcher's language, while
-terminal commands use English/Chinese labels. Redirected streams, TERM=dumb and
+from the room UI. The interactive terminal speaks the console language saved with
+the App, otherwise the system's (English or Chinese); in plain output, channel
+event messages follow the launcher's language. Redirected streams, TERM=dumb and
 NO_BROWSER keep plain output with no input reader. The ordinary Native window
 also creates no terminal reader.
 

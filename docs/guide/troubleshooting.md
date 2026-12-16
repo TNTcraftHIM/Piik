@@ -279,7 +279,7 @@ with the codec comparison. If both codecs fail, also check
 ### If Piik App won’t start
 
 On Windows, if the launcher asks you to update WebView2, choose **Open in browser** and keep Piik running.
-If a terminal says WebView2 is unavailable, press **O** and then Enter to open the launcher in your browser.
+If a terminal says WebView2 is unavailable, press **O** to open the launcher in your browser.
 Update or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Piik.
 If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
 

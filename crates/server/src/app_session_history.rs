@@ -160,7 +160,11 @@ impl Session {
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         if let Err(error) = checkpoint.write("unconfirmed_exit", false) {
                             if !reported_error {
-                                eprintln!("Cannot write App session checkpoint: {error}");
+                                if super::terminal::full_screen() {
+                                    log::error!(target: "piik.app", "Cannot write App session checkpoint: {error}");
+                                } else {
+                                    eprintln!("Cannot write App session checkpoint: {error}");
+                                }
                                 reported_error = true;
                             }
                         }

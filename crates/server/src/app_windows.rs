@@ -1571,11 +1571,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         },
         Err(error) => {
             log::warn!(target: "piik.app", "main window creation failed: {error:#}");
-            let mut notice = format!("Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / 已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({error:#})");
+            let mut detail = format!("{error:#}");
             if let Err(error) = attach_console(true) {
-                notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
+                detail.push_str(&format!(". Could not open the fallback App terminal: {error}"));
             }
-            config.terminal_notice = Some(notice);
+            config.terminal_notice = Some(app::TerminalNotice::WebViewUnavailable(detail));
             config.open_browser = true;
             None
         }
