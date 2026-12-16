@@ -241,9 +241,7 @@ impl Device for WindowsPad {
         }
     }
     fn reset(&mut self) -> Result<()> {
-        self.target
-            .update(&vigem_rust::X360Report::default())
-            .map_err(Into::into)
+        self.update(Report::default())
     }
 }
 

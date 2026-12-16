@@ -21,11 +21,27 @@ function gamepadReport(pad: Pick<Gamepad, "buttons" | "axes">): RemoteGamepadRep
   };
 }
 
+const ACTIVE_INTERVAL_MS = 1000 / 60;
+const IDLE_REPEAT_MS = 250;
+
+function sameGamepadReport(a: RemoteGamepadReport | null, b: RemoteGamepadReport): boolean {
+  return a !== null
+    && a.buttons === b.buttons
+    && a.leftTrigger === b.leftTrigger
+    && a.rightTrigger === b.rightTrigger
+    && a.leftX === b.leftX
+    && a.leftY === b.leftY
+    && a.rightX === b.rightX
+    && a.rightY === b.rightY;
+}
+
 // One collector belongs to one active grant. Focus/visibility release the current
 // report, while disposing the grant also retires its animation frame and listeners.
 export class RemoteGamepad {
   private frame: number | null = null;
   private nextReport = 0;
+  private nextKeepalive = 0;
+  private lastReport: RemoteGamepadReport | null = null;
   private index: number | null = null;
   private connected = false;
   private touchReport: RemoteGamepadReport | null = null;
@@ -77,7 +93,11 @@ export class RemoteGamepad {
     this.touchAxes[index] = x;
     this.touchAxes[index + 1] = y;
     if (this.touchAxes.every(axis => axis === 0)) {
-      if (this.touchReport) this.input({ type: "gamepad-reset" });
+      if (this.touchReport) {
+        this.lastReport = null;
+        this.nextKeepalive = 0;
+        this.input({ type: "gamepad-reset" });
+      }
       this.touchReport = null;
       return;
     }
@@ -89,7 +109,7 @@ export class RemoteGamepad {
   }
   private readonly pause = (): void => {
     if (this.frame !== null) this.owner.cancelAnimationFrame(this.frame);
-    this.frame = null; this.nextReport = 0;
+    this.frame = null; this.nextReport = 0; this.nextKeepalive = 0; this.lastReport = null;
     this.clearVirtualSticks();
     this.input({ type: "gamepad-reset" }); this.setConnected(false);
   };
@@ -113,17 +133,28 @@ export class RemoteGamepad {
           .find(value => value?.connected && value.mapping === "standard") ?? undefined;
       } catch { /* Browser permissions can deny controller access. */ }
     }
-    if (this.index !== null && this.index !== pad?.index) this.input({ type: "gamepad-stop" });
+    if (this.index !== null && this.index !== pad?.index) {
+      this.lastReport = null;
+      this.nextKeepalive = 0;
+      this.input({ type: "gamepad-stop" });
+    }
     this.index = pad?.index ?? null; this.setConnected(Boolean(pad));
     if (pad && this.touchReport) this.clearVirtualSticks();
     if (time >= this.nextReport) {
       const report = pad ? gamepadReport(pad) : this.touchReport;
       if (report) {
-        const interval = 1000 / 60;
-        this.nextReport = time + interval - ((time - this.nextReport) % interval);
-        // Repeat the complete current report so the native driver can enumerate
-        // a newly attached virtual device even when the player holds still.
-        this.input({ type: "gamepad", gamepad: report });
+        const changed = !sameGamepadReport(this.lastReport, report);
+        if (changed || time >= this.nextKeepalive) {
+          this.nextReport = this.nextReport > 0 && time - this.nextReport < ACTIVE_INTERVAL_MS * 4
+            ? time + ACTIVE_INTERVAL_MS - ((time - this.nextReport) % ACTIVE_INTERVAL_MS)
+            : time + ACTIVE_INTERVAL_MS;
+          this.lastReport = report;
+          this.nextKeepalive = time + IDLE_REPEAT_MS;
+          // Send changes immediately up to 60 Hz, and repeat steady state at 4 Hz
+          // so the native driver can enumerate a newly attached virtual device
+          // without flooding the ordered input channel when idle.
+          this.input({ type: "gamepad", gamepad: report });
+        }
       }
     }
     this.resume();

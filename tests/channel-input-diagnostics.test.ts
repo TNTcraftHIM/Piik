@@ -72,3 +72,37 @@ it("reports the scoped input carrier and registered endpoint without registratio
   input.setChannel(pairId, null);
   expect(input.diagnosticState()).toEqual({ channels: [], endpoints: [], bindings: [] });
 });
+
+it("recovers an input endpoint after a transient registration failure without reloading", async () => {
+  vi.useFakeTimers();
+  const publicationId = crypto.randomUUID();
+  const pairId = crypto.randomUUID();
+  const flowId = crypto.randomUUID();
+  const sessionId = crypto.randomUUID();
+  const state = {
+    pairs: [{ id: pairId, incoming: [{ id: flowId, publicationId, selected: true }] }],
+    subscriptions: [publicationId],
+    publications: [{ id: publicationId, kind: "screen" }],
+  } as ChannelSnapshot;
+  let attempts = 0;
+  const register = vi.fn(async () => {
+    if (++attempts === 1) throw new Error("transient_timeout");
+  });
+  let endpoint: InputTransport | undefined;
+  const input = new ChannelInput({
+    context: () => ({ sessionId, state, connected: true }),
+    register, send: () => false, changed: channels => { endpoint = channels.get(publicationId); },
+  });
+  try {
+    const channel = Object.assign(new EventTarget(), { readyState: "open" });
+    input.setChannel(pairId, channel as unknown as RTCDataChannel);
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(endpoint).toBeUndefined());
+    await vi.advanceTimersByTimeAsync(1000);
+    await vi.waitFor(() => expect(register).toHaveBeenCalledTimes(2));
+    expect(endpoint?.readyState).toBe("open");
+  } finally {
+    input.reset();
+    vi.useRealTimers();
+  }
+});

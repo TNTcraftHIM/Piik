@@ -18,12 +18,18 @@ interface Binding {
 }
 interface Routed { frame: Frame; route: { nextHop: string | null; binding: Binding } }
 interface Endpoint { pairId: string; flowId: string; channel: EncryptedInput }
+interface RetryState { flowId: string; attempts: number; timer: ReturnType<typeof setTimeout> | null }
+
+const MAX_REGISTRATION_RETRIES = 5;
+const REGISTRATION_RETRY_BASE_MS = 1000;
+const REGISTRATION_RETRY_MAX_MS = 8000;
 
 /** Page-owned encrypted endpoints; shared Rust owns every committed hop. */
 export class ChannelInput {
   private routing?: { state: ChannelSnapshot; sessionId: string; routes: InputRouting | undefined };
   private channels = new Map<string, { channel: RTCDataChannel; remove(): void }>();
   private endpoints = new Map<string, Endpoint>();
+  private retries = new Map<string, RetryState>();
   private bindings = new Map<string, Binding>();
   private runtime: Runtime | undefined;
   private loading: Promise<Runtime> | undefined;
@@ -104,6 +110,10 @@ export class ChannelInput {
         selected.set(flow.publicationId, { pairId: pair.id, flowId: flow.id });
       }
     }
+    for (const [id, retry] of this.retries) {
+      const flow = selected.get(id);
+      if (!connected || !flow || flow.flowId !== retry.flowId) this.clearRetry(id);
+    }
     for (const [id, endpoint] of this.endpoints) {
       const flow = selected.get(id);
       if (flow?.pairId === endpoint.pairId && flow.flowId === endpoint.flowId && endpoint.channel.readyState !== "closed") continue;
@@ -112,6 +122,8 @@ export class ChannelInput {
       changed = true;
     }
     for (const [publicationId, flow] of selected) if (connected && globalThis.crypto?.subtle && !this.endpoints.has(publicationId)) {
+      const retry = this.retries.get(publicationId);
+      if (retry?.flowId === flow.flowId && (retry.timer !== null || retry.attempts >= MAX_REGISTRATION_RETRIES)) continue;
       const secret = crypto.getRandomValues(new Uint8Array(32));
       const identity = { endpointId: sessionId!.replaceAll("-", ""),
         secret: Array.from(secret, byte => byte.toString(16).padStart(2, "0")).join("") };
@@ -126,6 +138,7 @@ export class ChannelInput {
       channel.addEventListener("close", () => debugEvent("remote-input", "endpoint-closed", details), { once: true });
       void this.options.register({ type: "input_register", publicationId, flowId: flow.flowId, secret: Array.from(secret) })
         .then(() => {
+          this.clearRetry(publicationId);
           debugEvent("remote-input", "registration-accepted", details);
           // Only a previously accepted registration can refresh on close.
           const refresh = () => queueMicrotask(() => {
@@ -136,6 +149,11 @@ export class ChannelInput {
         }, () => {
           debugEvent("remote-input", "registration-rejected", details);
           channel.close();
+          if (this.endpoints.get(publicationId)?.channel === channel) {
+            this.endpoints.delete(publicationId);
+            this.options.changed(new Map([...this.endpoints].map(([id, endpoint]) => [id, endpoint.channel])));
+            if (this.options.context().connected) this.scheduleRetry(publicationId, flow.flowId);
+          }
         });
       changed = true;
     }
@@ -213,11 +231,37 @@ export class ChannelInput {
     }
   }
 
+  private clearRetry(publicationId: string): void {
+    const retry = this.retries.get(publicationId);
+    if (!retry) return;
+    if (retry.timer !== null) clearTimeout(retry.timer);
+    this.retries.delete(publicationId);
+  }
+
+  private scheduleRetry(publicationId: string, flowId: string): void {
+    const previous = this.retries.get(publicationId);
+    const attempts = previous?.flowId === flowId ? previous.attempts + 1 : 1;
+    if (previous?.timer) clearTimeout(previous.timer);
+    if (attempts >= MAX_REGISTRATION_RETRIES) {
+      this.retries.set(publicationId, { flowId, attempts, timer: null });
+      return;
+    }
+    const delay = Math.min(REGISTRATION_RETRY_BASE_MS * (1 << (attempts - 1)), REGISTRATION_RETRY_MAX_MS);
+    const timer = setTimeout(() => {
+      const current = this.retries.get(publicationId);
+      if (!current || current.timer !== timer) return;
+      current.timer = null;
+      this.update();
+    }, delay);
+    this.retries.set(publicationId, { flowId, attempts, timer });
+  }
+
   close(publicationId: string): void {
     this.endpoints.get(publicationId)?.channel.close();
   }
 
   reset(): void {
+    for (const id of [...this.retries.keys()]) this.clearRetry(id);
     for (const endpoint of this.endpoints.values()) endpoint.channel.close();
     this.endpoints.clear();
     for (const [pairId, channel] of this.channels) {

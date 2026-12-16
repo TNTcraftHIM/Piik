@@ -3,6 +3,7 @@ import { debugError, debugEvent, debugSample, registerDebugCollector } from "../
 import { controlRequest, remoteInputStateSchema, remoteTextAvailable, remoteGamepadAvailable, type RemoteInputState, type RemoteGamepadReport } from "./protocol";
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
+const MAX_COALESCED_GAMEPAD_BYTES = 2048;
 
 // Local virtual inputs have their own source. Physical devices use the default source.
 type KeyInput = { type: "key"; code: string; down: boolean; source?: symbol; repeat?: boolean };
@@ -212,6 +213,10 @@ export class RemoteInputSession {
     } else if (event.type === "button") {
       const { type, button, down } = event;
       if (this.holdTransition(button, down, event.source)) this.send({ type, button, down, grant: state.grant });
+    } else if (event.type === "gamepad" && this.channel.bufferedAmount > MAX_COALESCED_GAMEPAD_BYTES) {
+      // Complete gamepad snapshots are level-triggered; drop under backpressure
+      // so a brief transport hiccup never trips the stall cutoff.
+      return;
     } else this.send({ ...event, grant: state.grant });
   }
 

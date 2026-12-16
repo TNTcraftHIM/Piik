@@ -200,40 +200,53 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     tick(0); tick(17);
     const report = { type: "gamepad", grant, gamepad: { buttons: 0x1713,
       leftTrigger: 128, rightTrigger: 255, leftX: -32768, leftY: -32768, rightX: 32767, rightY: 32767 } };
-    expect(channel.sent.slice(-2)).toEqual([report, report]);
+    expect(channel.sent.slice(-1)).toEqual([report]);
+    const afterInitial = channel.sent.length;
+    tick(34);
+    expect(channel.sent).toHaveLength(afterInitial); // Unchanged steady state waits for 250ms keepalive.
+    tick(250);
+    expect(channel.sent).toHaveLength(afterInitial + 1);
+    expect(channel.sent.at(-1)).toEqual(report);
+    // Changing an axis sends immediately on the next 60 Hz tick without waiting for keepalive.
+    pad.axes[0] = 0;
+    tick(267);
+    expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", grant, gamepad: { leftX: 0 } });
+    pad.axes[0] = -1;
+    tick(284);
+    expect(channel.sent.at(-1)).toEqual(report);
     const beforeSuspend = channel.sent.length;
     channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
-    tick(34);
+    tick(540);
     expect(channel.sent).toHaveLength(beforeSuspend);
     channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
-    tick(51);
+    tick(790);
     expect(channel.sent.at(-1)).toEqual(report);
     focused = false; owner.dispatchEvent(new Event("blur"));
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
     expect(frames.size).toBe(0);
-    focused = true; owner.dispatchEvent(new Event("focus")); tick(68);
+    focused = true; owner.dispatchEvent(new Event("focus")); tick(807);
     expect(channel.sent.at(-1)).toEqual(report);
     pads = [];
     owner.dispatchEvent(Object.assign(new Event("gamepaddisconnected"), { gamepad: pad }));
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    tick(85);
+    tick(824);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    pads = [pad]; tick(102);
+    pads = [pad]; tick(841);
     expect(channel.sent.at(-1)).toEqual(report);
     // Polling also notices a device removed without a Browser event.
-    pads = []; tick(119);
+    pads = []; tick(858);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.25, -0.5); tick(136);
+    controller.setLeftStick(0.25, -0.5); tick(875);
     expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", gamepad: { leftX: 8192, leftY: -16384, buttons: 0 } });
     controller.setLeftStick(0, 0);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
     controller.setLeftStick(-0.75, 0.5);
-    pads = [pad]; tick(153);
+    pads = [pad]; tick(892);
     controller.setLeftStick(0, 0);
     expect(channel.sent.at(-1)).toEqual(report);
-    pads = []; tick(170);
+    pads = []; tick(909);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.5, 0); tick(187);
+    controller.setLeftStick(0.5, 0); tick(926);
     page.hidden = true; page.dispatchEvent(new Event("visibilitychange"));
     expect(frames.size).toBe(0);
     channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
@@ -613,6 +626,33 @@ it("exchanges sync and ready packets with the Native input cipher", async () => 
   // Captured from Native Cipher::seal with the same synthetic key and epoch.
   channel.receive(fixture.reply);
   expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
+});
+
+it("drops redundant gamepad ticks under backpressure without closing the session", () => {
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  const grant = "e".repeat(64);
+  try {
+    channel.receive({ platform: "windows", mode: "ask", state: "ready", capabilities: ["coPlay", "gamepad"] });
+    session.request();
+    const intent = channel.sent.at(-1)?.intent;
+    channel.receive({ platform: "windows", mode: "ask", state: "active", intent, grant, capabilities: ["coPlay", "gamepad"] });
+    const gamepad = { buttons: 1, leftTrigger: 0, rightTrigger: 0, leftX: 1000, leftY: 0, rightX: 0, rightY: 0 };
+    channel.bufferedAmount = 3000;
+    const before = channel.sent.length;
+    session.input({ type: "gamepad", gamepad });
+    expect(channel.sent).toHaveLength(before);
+    expect(channel.readyState).toBe("open");
+    expect(session.state?.state).toBe("active");
+    // Reset/stop control edges still send and the next gamepad snapshot resumes once drained.
+    session.input({ type: "gamepad-reset" });
+    expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
+    channel.bufferedAmount = 0;
+    session.input({ type: "gamepad", gamepad });
+    expect(channel.sent.at(-1)).toEqual({ type: "gamepad", gamepad, grant });
+  } finally {
+    session.dispose();
+  }
 });
 
 it("unknown capabilities do not hide known controls or admit invalid state", () => {
