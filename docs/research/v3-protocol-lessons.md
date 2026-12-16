@@ -25,6 +25,8 @@ shipping changes. Each entry links the contract to a case that exposes its cost.
   rest from the creator's visible profile? Test an offline creator, a manual
   name identical to the suggestion, restoring a backup under the same identity
   and creating a new room from a version 2 copy under another identity.
+- **4.x question.** How can the portable archive format evolve independently
+  of live room policy while older Web clients can still export room copies?
 
 ## Room codes and admission
 

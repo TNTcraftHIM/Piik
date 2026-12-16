@@ -84,24 +84,33 @@ symbols, capture sidecar details within a matched bundle, and undocumented
 diagnostic fields are not separately supported public APIs.
 
 - Within a public major, newer releases preserve established workflows and
-  accepted configuration/data for older public releases in that major. A new
-  feature needs the other end to know it; where it does not, the feature is
-  unavailable there and nothing else breaks.
+  accepted configuration and data from earlier public releases. Older clients
+  with newer hosts and newer clients with older hosts retain room admission,
+  existing invitations, text chat, voice, screen sharing and viewing. A new
+  feature, including a management action, may need support at both ends.
+  Without it, only that feature is unavailable.
 - A Site serves its own Web build, but an already-open page or installed App
   can be older. A launcher page open in a browser can also outlive an App
   restart and use its existing launcher HTTP operations across same-major
-  versions. Compatibility is checked at their actual contracts, not by
-  requiring identical product versions or SHAs. New App with older Site keeps
-  established compatible functionality; newly added features may be unavailable.
+  versions. A newer App keeps established workflows with an older Site.
+  Check the actual interfaces without requiring identical versions or SHAs.
+  An older Web client also uses the room backup GET to create a room copy.
+  Keep that response readable for existing requests. If an operation needs
+  a newer format, identify the unsupported format before installing data
+  and keep the room usable.
 - A patch/minor cannot remove a documented command, require a new field from an
   old peer, change an existing field's meaning, revoke valid room authority, or
   turn an incompatible HTTP response into a supposedly compatible WS release.
   Deliberate public breakage needs a major and clear upgrade instructions.
-- Same-major forward upgrades preserve existing durable authority. Arbitrary
-  binary/database downgrades, cross-major interoperability, process restart
-  without media interruption, and identical performance on every OS/browser
-  are not promised. A security repair may restrict previously unsafe behavior;
-  explain the impact rather than silently redefining compatibility.
+- Within the same major, newer releases open valid data directories and import
+  valid backups from earlier public releases, preserving durable authority,
+  including grants and revocations. An older release need not import a saved
+  archive in a newer format. The importer rejects unsupported formats before
+  installing any data and directs the user to a release that supports the format.
+- Arbitrary binary/database downgrades, cross-major interoperability, process
+  restart without media interruption, and identical performance on every
+  OS/browser are not promised. A security repair may restrict previously
+  unsafe behavior. Explain the impact.
 
 This does not require retaining every historical implementation. Keep one stable
 baseline contract and add to it under the rule for
@@ -541,7 +550,10 @@ for the scope of existing evidence.
 - [AIP-180](https://google.aip.dev/180) distinguishes semantic compatibility
   from successful decoding. [RFC 9170](https://www.rfc-editor.org/rfc/rfc9170)
   motivates exercising extension points with the first implementations.
-
+- [Git repository format 1](https://git-scm.com/docs/gitrepository-layout)
+  stops operations on unknown extensions. PostgreSQL's
+  [pg_dump](https://www.postgresql.org/docs/current/app-pgdump.html) makes no
+  guarantee that a server on an older major version can load its output.
 - [SemVer 2.0.0](https://semver.org/spec/v2.0.0.html): release meaning follows a
   declared public API; build metadata does not determine precedence.
 - [Syncthing releases](https://docs.syncthing.net/users/releases.html) and

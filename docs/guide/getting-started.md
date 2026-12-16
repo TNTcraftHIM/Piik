@@ -80,12 +80,12 @@ Use your own HTTPS address when you already have a domain and reverse proxy. Kee
 
 ## Version compatibility and upgrades
 
-If you only use a browser, open your friend's latest invitation. For public releases, **the App and channel must use the same major version**. Compare the first number in each version. Minor updates can happen independently.
+If you only use a browser, open your friend's latest invitation. For public releases, **the App and channel must use the same major version**. Compare the first number in each version. You can update them separately and keep joining rooms, chatting, talking and sharing screens. A new feature may need both sides to update.
 
 On the channel page, open **More options** or **Help** to find the **Piik Web** version. On the launcher, open **More options** to find the **Piik App** version. Older Apps show it at the bottom of the launcher.
 
 - **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases).
-- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end shares and calls. Updates within a major version can use the same data directory. For a new major version, keep the old program and data, follow the release notes and test the channel before inviting friends.
+- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end shares and calls. Within a major version, a newer release can use your data directory and read your earlier backups. Keep a backup from before the update if you might need the older release. For a new major version, keep the old program and data, follow the release notes and test the channel before inviting friends.
 
 ## Want to learn more?
 
