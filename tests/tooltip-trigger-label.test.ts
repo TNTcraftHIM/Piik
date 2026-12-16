@@ -137,7 +137,7 @@ it("measures and positions the popover synchronously before paint without jumpin
   }
 });
 
-it("does not reopen on Space or Enter after Escape dismisses a focus-opened tooltip", async () => {
+it.each(["browser", "integrated"])("keeps a visible %s trigger's hint open until Escape and closed on Space or Enter", async surface => {
   const { container, root } = mountReactDOM();
   const page = container.ownerDocument!;
   const observer = class { observe() {} disconnect() {} };
@@ -145,19 +145,21 @@ it("does not reopen on Space or Enter after Escape dismisses a focus-opened tool
     document: page,
     innerWidth: 640, innerHeight: 480, Element: class {}, HTMLIFrameElement: class {},
     ResizeObserver: observer, IntersectionObserver: observer,
-    getComputedStyle: () => ({ borderLeftWidth: "1.5px", visibility: "visible", opacity: "1", getPropertyValue: () => "0ms" }),
+    getComputedStyle: () => ({ borderLeftWidth: "1.5px", visibility: "visible", opacity: "1",
+      getPropertyValue: (key: string) => key === "--native-caption-height" ? "58px" : "0ms" }),
     requestAnimationFrame: (fn: () => void) => { fn(); return 1; }, cancelAnimationFrame: vi.fn(),
     setTimeout: globalThis.setTimeout.bind(globalThis), clearTimeout: globalThis.clearTimeout.bind(globalThis),
   });
   Object.assign(page, { defaultView: view, body: container, querySelectorAll: () => [] });
-  Object.assign(page.documentElement!, { dataset: {} });
+  Object.assign(page.documentElement!, { dataset: { piikNativeWindow: surface } });
   vi.stubGlobal("window", view);
   vi.stubGlobal("MutationObserver", observer);
   const create = vi.mocked(page.createElement).getMockImplementation()!;
   vi.mocked(page.createElement).mockImplementation(tag => {
     const node = create(tag);
     let open = false;
-    const rect = () => ({ left: 200, right: 240, top: 180, bottom: 210, width: 40, height: 30 });
+    const top = surface === "integrated" ? 19 : 180;
+    const rect = () => ({ left: 200, right: 240, top, bottom: top + 30, width: 40, height: 30 });
     Object.assign(node, {
       isConnected: true,
       getBoundingClientRect: rect,

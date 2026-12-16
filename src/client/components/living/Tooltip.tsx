@@ -234,8 +234,10 @@ export function Tooltip({
     // Grid/flex layouts may stretch the interaction wrapper beyond its control.
     // Aim at the visible trigger rather than the wrapper's unused space.
     const rect = (wrap.firstElementChild ?? wrap).getBoundingClientRect();
+    // Placement insets do not make a visible trigger offscreen: header controls sit in the integrated caption band.
+    const shownTop = view.visualViewport?.offsetTop ?? 0;
     if (interactionOpen && (rect.width > 0 || rect.height > 0) && vh > 0
-      && (rect.bottom <= y || rect.top >= bottom || rect.right <= x || rect.left >= right)) {
+      && (rect.bottom <= shownTop || rect.top >= bottom || rect.right <= x || rect.left >= right)) {
       dismissPanelRef.current();
       return;
     }
