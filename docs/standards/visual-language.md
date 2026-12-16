@@ -236,16 +236,21 @@ opposite side. Personal voice and identity stay lower left.
 The left list contains the site's rooms. The Piik mark and site name open
 the channel menu with the room overview and site settings. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
-dots sit beside the site identity. Place Invite before the room name and the room window control after it.
-The room toolbar opens the companion panels. A divider separates the room
-controls from App and More options, followed by the native caption controls
-when present. Opening a companion pane changes the width of the body and keeps
-the header controls in place. Site maintenance is separate from a room's access settings.
+dots sit beside the site identity. Place Invite before the room name and the
+room window control after it. The room sidebar toggle follows App and More
+options, ahead of any native window controls. Keep these controls in place
+when opening the sidebar. On desktop, keep the header on one line. Give
+App and More options only the space they need. Use an icon for App, then
+for Invite before shortening the room name. Reveal a truncated name on
+hover or focus.
 
-On desktop, keep the room header on one line. Give App and More options
-only the space they need. Before shortening the room name, use icons
-for the pane controls and App, then for Invite. A truncated name reveals
-its full text on hover or focus.
+The right sidebar has one tab list for Chat, People and Connections. Show
+only available tabs. Omit Chat when it already occupies the main area or
+the room window. Put the member count on People. Mark unread chat on its
+tab and the sidebar toggle. Reopen the last available tab chosen for the
+room, initially Chat when available. Switching tabs preserves drafts and
+playback. On phones, place the tabs below a picture or over the room
+content when there is no picture. Back closes the panel in one step.
 
 When two or more pictures are open, each picture offers Focus. The
 focused picture offers Grid view in the same place. In theater mode,

@@ -138,7 +138,9 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Open **People** at the top right and select an avatar to view a profile card. On a phone, select **More options → People**. Channel owners can hide offline members from the list.
+Open **Room sidebar** at the top right, select **People**, then select an avatar to view a profile card. Channel owners can hide offline members from the list.
+
+While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, these tabs appear below the picture. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.

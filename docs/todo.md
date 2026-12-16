@@ -727,12 +727,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Check offline rooms, reconnects, invitation resets and password changes.
   Verify that a password-free link leaves the code's password check intact
   and that full links work with ambiguous codes and older clients.
-- [ ] **Navigation and panels.** Review the behavior of invitations, connection
-  details, member lists and the App menu together. Check how users find the
-  online list after closing it. Compare a right-edge member control paired
-  with visible online status to the current header trigger. Check where each
-  action opens, how to switch tasks and where focus returns. Compare keyboard
-  and touch with a narrow window.
+- [ ] **Room navigation on devices.** Check sidebar discovery, tab changes,
+  keyboard focus and Back with screen readers and physical touch controls.
+  Include the unread indicator and returning from the room window.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
   what guest profiles are visible outside shared rooms. Track the size of

@@ -156,7 +156,7 @@ describe("Offline-list directory cleanup", () => {
       streams: new Map([["voice", {}]]), voicePlaybackByUser: new Map(), setVoiceMuted, setVoiceVolume,
     } as unknown as ChannelController;
     const render = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
-      channel, roomId: "room-1", active, onOpenRoom, onBack() {},
+      channel, roomId: "room-1", active, onOpenRoom,
     })));
     const buttons = () => Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("aria-haspopup") === "dialog");
     try {
@@ -231,7 +231,7 @@ describe("Offline-list directory cleanup", () => {
       member.queryProfiles = async () => ({ profiles: [allProfiles[0], allProfiles[2]], total: 3, nextCursor: offlineId });
       const directoryRequests = vi.spyOn(member, "queryProfiles");
       const show = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
-        channel: member, roomId: "room-1", active, onBack: () => {},
+        channel: member, roomId: "room-1", active,
       })));
       await show(false);
       expect(container.textContent).not.toContain("OnlineFriend");
@@ -253,7 +253,7 @@ describe("Offline-list directory cleanup", () => {
       const requests = vi.spyOn(complete, "queryProfiles");
       complete.state!.channel.userCount = 2;
       await act(() => root.render(createElement(ChannelPeople, {
-        channel: complete, roomId: "room-1", active: true, onBack: () => {},
+        channel: complete, roomId: "room-1", active: true,
       })));
       expect(requests).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("OfflineFriend");
@@ -262,7 +262,7 @@ describe("Offline-list directory cleanup", () => {
       // Manager sees hide button ONLY on OfflineFriend (never Owner or OnlineFriend).
       await act(async () => {
         root.render(createElement(ChannelPeople, {
-          channel: makeChannel(true, 0), roomId: "room-1", active: true, onBack: () => {},
+          channel: makeChannel(true, 0), roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -272,14 +272,16 @@ describe("Offline-list directory cleanup", () => {
       expect(hideButtons[0].getAttribute("aria-label")).toBe("Hide OfflineFriend from offline list");
 
       const panel = container.getElementsByTagName("aside")[0] as unknown as HTMLElement;
-      const heading = container.getElementsByTagName("h2")[0] as unknown as HTMLElement;
+      const peopleTab = document.createElement("button");
+      peopleTab.setAttribute("id", "c3-people-tab");
+      container.appendChild(peopleTab);
       const trigger = hideButtons[0] as unknown as HTMLButtonElement;
       const control = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class") === "c3-person-hide-control") as unknown as HTMLDivElement;
       const body = document.createElement("body");
       Object.assign(document, { body, activeElement: trigger });
       Object.assign(control, { closest: () => panel });
-      Object.assign(panel, { isConnected: true, querySelectorAll: () => [trigger], querySelector: () => heading });
-      const headingFocus = vi.spyOn(heading, "focus");
+      Object.assign(panel, { isConnected: true, querySelectorAll: () => [trigger] });
+      const tabFocus = vi.spyOn(peopleTab, "focus");
       const list = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class") === "c3-people-body")!;
       Object.assign(list, { scrollTop: 160 });
       let acknowledgeHide!: () => void;
@@ -295,24 +297,24 @@ describe("Offline-list directory cleanup", () => {
 
       await act(async () => {
         root.render(createElement(ChannelPeople, {
-          channel: makeChannel(true, 1), roomId: "room-1", active: true, onBack: () => {},
+          channel: makeChannel(true, 1), roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
       expect(container.textContent).not.toContain("OfflineFriend");
-      expect(heading.textContent).toBe("People2");
+      expect(document.getElementById(panel.getAttribute("aria-labelledby")!)).toBe(peopleTab);
       expect(Reflect.get(list, "scrollTop")).toBe(160);
-      expect(headingFocus).not.toHaveBeenCalled();
+      expect(tabFocus).not.toHaveBeenCalled();
       Object.assign(document, { activeElement: body });
       await act(async () => { acknowledgeHide(); });
-      expect(headingFocus).toHaveBeenCalledOnce();
+      expect(tabFocus).toHaveBeenCalledOnce();
 
       // Error handling when member comes online right before hide.
       hidden = false;
       hideOfflineMember.mockRejectedValueOnce(new Error("user_online"));
       await act(async () => {
         root.render(createElement(ChannelPeople, {
-          channel: makeChannel(true, 2), roomId: "room-1", active: true, onBack: () => {},
+          channel: makeChannel(true, 2), roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -386,7 +388,7 @@ describe("Offline-list directory cleanup", () => {
             extraSessions: [{ id: crypto.randomUUID(), userId: targetId, online: false, ...PRODUCT_VERSION }],
             directoryVersion: 1,
           }),
-          roomId: "room-1", active: true, onBack: () => {},
+          roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -402,7 +404,7 @@ describe("Offline-list directory cleanup", () => {
             extraSessions: [{ id: nativeSessionId, userId: targetId, online: false, ...PRODUCT_VERSION }],
             directoryVersion: 1,
           }),
-          roomId: "room-1", active: true, onBack: () => {},
+          roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -412,7 +414,7 @@ describe("Offline-list directory cleanup", () => {
       await act(async () => {
         root.render(createElement(ChannelPeople, {
           channel: makeChannel({ connection: "connected", extraSessions: [], directoryVersion: 1 }),
-          roomId: "room-1", active: true, onBack: () => {},
+          roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -423,7 +425,7 @@ describe("Offline-list directory cleanup", () => {
       await act(async () => {
         root.render(createElement(ChannelPeople, {
           channel: makeChannel({ connection: "reconnecting", extraSessions: [], directoryVersion: 1 }),
-          roomId: "room-1", active: true, onBack: () => {},
+          roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
@@ -431,14 +433,14 @@ describe("Offline-list directory cleanup", () => {
       await act(async () => {
         root.render(createElement(ChannelPeople, {
           channel: makeChannel({ connection: "connected", extraSessions: [], directoryVersion: 1 }),
-          roomId: "room-1", active: true, onBack: () => {},
+          roomId: "room-1", active: true,
         }));
         await Promise.resolve();
       });
       // Reconnect uses the current directory without refreshing stale cached IDs.
       expect(loadProfiles).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("RecoveringFriend");
-      expect(container.getElementsByTagName("h2")[0].textContent).toBe("People2");
+      expect(Array.from(container.getElementsByTagName("div")).filter(node => node.hasAttribute("data-user-id"))).toHaveLength(2);
     } finally {
       await act(() => root.unmount());
     }

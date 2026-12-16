@@ -8,7 +8,7 @@ import type { ComicKind } from "./Comic";
 import { useCopy } from "../../ui/copy";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { navigateMenu } from "../../ui/menu-navigation";
-import { Glyph, type GlyphName } from "../../ui/icons";
+import { Glyph } from "../../ui/icons";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -130,15 +130,11 @@ function WebVersion({ onClick }: { onClick(): void }) {
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-/** A pane toggle the header has no room for, shown as a checkable item of More options. */
-export type HeaderPane = { icon: GlyphName; label: string; controls: string; open: boolean; disabled?: boolean; toggle(): void };
-
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, panes }: {
+export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls }: {
   helpIdentity?: ReactNode;
   diagnosticControl?: DiagnosticTarget | null;
   appControl?: ReactNode;
   previewControls?: ReactNode;
-  panes?: readonly HeaderPane[];
 } = {}) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -148,7 +144,7 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
   const returnFocus = useCallback(() => trigger.current?.querySelector("button"), []);
   const attach = useAnchoredPopover(trigger, panel, { returnFocus });
   const focusMenu = (last = false) => {
-    const items = panel.current?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]');
+    const items = panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
     (last ? items?.item(items.length - 1) : items?.item(0))?.focus();
   };
   const dismiss = () => { panel.current?.hidePopover(); returnFocus()?.focus({ preventScroll: true }); };
@@ -173,9 +169,6 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
-        {panes?.map(pane => <button key={pane.controls} type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
-          aria-checked={pane.open} disabled={pane.disabled} aria-controls={pane.controls}
-          onClick={() => { dismiss(); pane.toggle(); }}><Glyph name={pane.icon} size={16} />{pane.label}</button>)}
         <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
           target="_blank" rel="noopener noreferrer" onClick={dismiss}
           onKeyDown={event => {

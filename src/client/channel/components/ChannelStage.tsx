@@ -575,7 +575,7 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
           const thumbnail = !source.hidden && !!focused && !isFocused;
           const focusable = active.length > 1 && !isFocused;
           // Each picture carries its place in the layout: the others offer Focus, the focused one returns to the grid.
-          const layoutAction = active.length > 1 && <span className="c3-monitor-layout-action">{isFocused
+          const layoutAction = !theater && active.length > 1 && <span className="c3-monitor-layout-action">{isFocused
             ? <Btn icon="screenGrid" quiet size="dense" title="screen.gridView" textTooltip onClick={() => onFocus(null)} />
             : <Btn icon="screenFocus" quiet size="dense" title={{ text: t("screen.focusNamed", { title: stageTitle(source, t) }) }} textTooltip
               onClick={() => onFocus(source.id)} />}</span>;

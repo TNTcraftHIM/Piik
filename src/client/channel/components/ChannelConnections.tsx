@@ -1,10 +1,8 @@
 import { participantViewingLabel, roomSessionViewing, shareTitleKey, shareTitles, udpPreparationCopy } from "../presentation";
-import { memo, useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
-import { Btn, Notice } from "../../components/living/primitives";
-import { FloatingPanel } from "../../components/living/FloatingPanel";
+import { Notice } from "../../components/living/primitives";
 import { ConnectionDetails } from "../../components/living/ConnectionDetails";
 import { RouteGraph } from "../../components/living/RouteGraph";
 import { LoadingStatus } from "../../components/living/WaitingStatus";
@@ -16,7 +14,6 @@ import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../nat
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { RTC_STATS_SAMPLE_MS } from "../../webrtc/stats";
 import "./channel-connections.css";
-import "./channel-room-controls.css";
 import { can } from "../protocol";
 import { useProfileAvatars } from "../use-channel";
 
@@ -53,12 +50,12 @@ interface Observations {
 }
 
 /** Both kinds of media retain the shared four-group metric presentation. */
-export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, loadProfiles, showEmpty = true, showGraph = true }: {
+export function ChannelConnectionReport({ state, roomId, sessionId, topology, metrics, profiles, loadProfiles, showEmpty = true }: {
   state: ChannelSnapshot; roomId: string; sessionId: string; topology: ChannelTopology | null;
-  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; loadProfiles?: ChannelController["loadProfiles"]; showEmpty?: boolean; showGraph?: boolean;
+  metrics: readonly ChannelConnectionSample[]; profiles?: ReadonlyMap<string, ChannelUser>; loadProfiles?: ChannelController["loadProfiles"]; showEmpty?: boolean;
 }) {
   const { t } = useCopy();
-  const graph = showGraph && topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
+  const graph = topology ? channelConnectionGraph(state, roomId, sessionId, topology, t, profiles) : null;
   useProfileAvatars(graph?.nodes.flatMap(node => node.kind === "person" && node.identity ? [node.identity] : []), profiles, loadProfiles);
   const rows = channelConnectionRows(state, sessionId, topology, metrics, t);
   const limitation = rows.find(row => !row.detailOnly && row.direction === "send" && row.media === "video"
@@ -81,7 +78,13 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
   </div>;
 }
 
-const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
+export function ChannelConnections({ channel, roomId, active }: { channel: ChannelController; roomId: string; active: boolean }) {
+  return <div className="c3-connections-content">
+    {active && <ConnectionBody key={roomId} channel={channel} roomId={roomId} />}
+  </div>;
+}
+
+function ConnectionBody({ channel, roomId }: { channel: ChannelController; roomId: string }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument();
   const [selection, setSelection] = useState<string>();
@@ -109,7 +112,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
   const scope = JSON.stringify([state?.channel.id, channel.self?.id, sessionId, roomId, room?.delivery?.bindingId,
     selected, screen?.sessionId, receiving?.flowId]);
   useEffect(() => {
-    if (!active || !ownerDocument || !available || watch || file) return;
+    if (!ownerDocument || !available || watch || file) return;
     let stop = () => {};
     // Retain this scope's observations while a read fails.
     let graph: ChannelTopology | null = null, browser: ChannelConnectionSample[] = [], app: ChannelConnectionSample[] = [];
@@ -154,7 +157,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
     ownerDocument.addEventListener("visibilitychange", refresh);
     refresh();
     return () => { stop(); ownerDocument.removeEventListener("visibilitychange", refresh); };
-  }, [active, scope, available, publicationId, !!watch, file, voice, ownerDocument]);
+  }, [scope, available, publicationId, !!watch, file, voice, ownerDocument]);
   const preparation = [...new Map((channel.nativePreparation ?? [])
     .filter(attempt => attempt.roomId === roomId && (!selected || (voice
       ? state?.publications.some(publication => publication.id === attempt.publicationId && publication.kind === "voice")
@@ -170,7 +173,7 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
     return userId ? [userId] : [];
   }));
   const observation = result?.scope === scope ? result : null;
-  const route = active && available && channel.connection === "connected" && state && sessionId && screen
+  const route = available && channel.connection === "connected" && state && sessionId && screen
     && receiving?.step === "ready" && receiving.peerId && observation?.topology && !observation.unavailable.includes("connection.topologyUnavailable")
     ? screenRouteLabel(state, observation.topology, sessionId, screen, receiving.peerId, t) : undefined;
   return <>
@@ -213,35 +216,6 @@ const ConnectionBody = memo(function ConnectionBody({ channel, roomId, active }:
     {available && observation?.unavailable.map(reason => <p className="c3-connection-note" role="status" key={reason}>
       <Glyph name="alert" size={16} /><span>{t(reason)}</span></p>)}
     {available && state && sessionId && observation && <ChannelConnectionReport state={state} roomId={roomId} sessionId={sessionId}
-      showGraph={active} topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} loadProfiles={channel.loadProfiles} showEmpty={!observation.unavailable.length} />}
-  </>;
-}, (prev, next) => !prev.active && !next.active && prev.roomId === next.roomId);
-
-export function ChannelConnections({ channel, roomId, triggerHome, triggerId, sidebar }: {
-  sidebar?: { active: boolean; close(): void };
-  channel: ChannelController; roomId: string; triggerHome?: HTMLElement | null; triggerId?: string;
-}) {
-  const { t } = useCopy();
-  const id = useId(), trigger = triggerId ?? `${id}-trigger`;
-  const [open, setOpen] = useState(false);
-  const roomName = channel.state?.channel.rooms.find(room => room.id === roomId)?.name;
-  const title = roomName ? t("connection.roomDetails", { room: roomName }) : t("host.details");
-  if (sidebar) return <aside id="c3-connections-panel" className="c3-connections-panel" aria-label={title} inert={!sidebar.active}
-    onKeyDown={event => {
-      if (event.key === "Escape" && !event.defaultPrevented) { event.stopPropagation(); sidebar.close(); }
-    }}>
-    <header><h2>{t("host.details")}</h2><Btn icon="x" size="compact" quiet title="common.close" onClick={sidebar.close} /></header>
-    <div className="c3-connections-content">
-      {sidebar.active && <ConnectionBody channel={channel} roomId={roomId} active />}
-    </div>
-  </aside>;
-  const gauge = <Btn id={trigger} icon="gauge" quiet size="compact" title={{ text: title }}
-    textTooltip expanded={open} controls={id} popoverTarget={id} />;
-  return <>
-    {triggerHome === undefined ? gauge : triggerHome && createPortal(gauge, triggerHome)}
-    <FloatingPanel id={id} trigger={trigger} title={title} anchorOnOpen className="c3-connections"
-      onOpenChange={setOpen}>
-      <ConnectionBody channel={channel} roomId={roomId} active={open} />
-    </FloatingPanel>
+      topology={observation.topology} metrics={observation.metrics} profiles={channel.profiles} loadProfiles={channel.loadProfiles} showEmpty={!observation.unavailable.length} />}
   </>;
 }

@@ -1,5 +1,5 @@
 import { memberName, duplicateMemberNames } from "../member-name";
-import { BackButton, Btn } from "../../components/living/primitives";
+import { Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { useProfileAvatars, useProfileDirectory } from "../use-channel";
@@ -10,8 +10,9 @@ import "./channel-people.css";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
+import { ChannelImageDialog } from "./ChannelImageDialog";
 import { ChannelIdentityMark } from "./ChannelIdentity";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
@@ -36,7 +37,7 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
       void action.result.then(() => {
         if (focus.signal.aborted || page.activeElement !== page.body || !panel.isConnected || panel.inert) return;
         const next = following.find(button => panel.contains(button) && !button.matches(':disabled, [aria-disabled="true"]'));
-        (next ?? panel.querySelector<HTMLElement>("#c3-people-heading"))?.focus();
+        (next ?? page.getElementById("c3-people-tab"))?.focus();
       }, () => {}).finally(() => focus.abort());
     };
   }, []);
@@ -59,11 +60,10 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   </div>;
 }
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onBack, notice, onOpenRoom }: {
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onOpenRoom }: {
   onOpenRoom?(id: string): void;
-  channel: ChannelController; roomId: string; active: boolean; inert?: boolean; onBack(): void; notice?: ReactNode;
+  channel: ChannelController; roomId: string; active: boolean; inert?: boolean;
 }) {
-  const { t } = useCopy();
   const { state, self } = channel;
   const connected = channel.connection === "connected";
   const [connectionState, setConnectionState] = useState({ connected, epoch: 0 });
@@ -104,14 +104,10 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   useEffect(() => {
     if (active && connected && lookup && directory.next === undefined) void directory.load();
   }, [active, lookup, connected]);
-  return <aside ref={panel} id="c3-people" className="c3-people-panel" aria-labelledby="c3-people-heading" inert={!active || inert || undefined}>
-    <header><h2 id="c3-people-heading" tabIndex={-1}>{t("channel.people.users")}<span>{state?.channel.userCount ?? 0}</span></h2>
-      <span className="c3-pane-back"><BackButton onClick={onBack} /></span>
-    </header>
+  return <aside ref={panel} id="c3-people" className="c3-people-panel" role="tabpanel" aria-labelledby="c3-people-tab" tabIndex={0} hidden={!active} inert={!active || inert || undefined}>
     <div ref={body} className="c3-people-body" onScroll={event => {
       if (active) scrollTop.current = event.currentTarget.scrollTop;
     }}>
-      {notice}
       {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active && !inert} onOpenRoom={onOpenRoom}
         loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
     </div>
@@ -146,7 +142,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
     if (user && !user.unlisted) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
   }
   const room = state?.channel.rooms.find(room => room.id === roomId);
-  const [target, setTarget] = useState<{ id: string; trigger: HTMLButtonElement } | null>(null);
+  const [target, setTarget] = useState<{ id: string; trigger: HTMLButtonElement; preview?: boolean } | null>(null);
   const openMember = useCallback((id: string, trigger: HTMLButtonElement) => setTarget({ id, trigger }), []);
   const members = groups.flatMap(group => group.users);
   const selected = active && target ? members.find(user => user.id === target.id) : undefined;
@@ -175,9 +171,13 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
       <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
       <div className="c3-users">{group.users.map(row)}</div>
     </section>)}
-    {selected && target && state && <MemberCard key={selected.id} user={selected} trigger={target.trigger}
+    {/* A modal closes the popover. Keep the image with the member row that opened it. */}
+    {selected && target && state && (target.preview && selected.avatar ? <ChannelImageDialog
+      src={selected.avatar} name={t("channel.user.avatar", { name: memberName(selected.id, selected.name, true) })}
+      onClose={() => setTarget(null)} /> : <MemberCard key={selected.id} user={selected} trigger={target.trigger}
       state={state} self={self?.id === selected.id} online={online.has(selected.id)} owner={room?.creatorId === selected.id}
-      onOpenRoom={onOpenRoom} onClose={() => setTarget(null)} />}
+      onPreviewAvatar={() => { target.trigger.focus({ preventScroll: true }); setTarget({ ...target, preview: true }); }}
+      onOpenRoom={onOpenRoom} onClose={() => setTarget(null)} />)}
     {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
     {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
     {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
@@ -188,9 +188,9 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
   </>;
 }
 
-function MemberCard({ user, trigger, state, self, online, owner, onClose, onOpenRoom }: {
+function MemberCard({ user, trigger, state, self, online, owner, onPreviewAvatar, onClose, onOpenRoom }: {
   user: User; trigger: HTMLButtonElement; state: NonNullable<ChannelController["state"]>;
-  self: boolean; online: boolean; owner: boolean; onClose(): void; onOpenRoom?(id: string): void;
+  self: boolean; online: boolean; owner: boolean; onPreviewAvatar(): void; onClose(): void; onOpenRoom?(id: string): void;
 }) {
   const { t } = useCopy();
   const anchor = useMemo(() => ({ current: trigger }), [trigger]);
@@ -203,7 +203,7 @@ function MemberCard({ user, trigger, state, self, online, owner, onClose, onOpen
     && room.participantSessionIds.some(id => sessions.has(id)));
   return <div ref={panelRef} popover="auto" role="dialog" aria-label={name} className="lr-floating-surface c3-member-card"
     onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.matches(":popover-open")) onClose(); }}>
-    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner}
+    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner} onPreviewAvatar={onPreviewAvatar}
       description={[t(online ? "channel.people.online" : "channel.people.offline"), owner && t("channel.user.roomOwner")].filter(Boolean).join(" · ")} />
     {rooms.map(room => {
       const label = <><ChannelIdentityMark icon={room.icon} size={18} /><span>{room.name}</span></>;

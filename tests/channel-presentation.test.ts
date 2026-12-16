@@ -272,7 +272,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const channel = { state, profiles: new Map(), streams, voicePlaybackByUser: new Map(), sessionId: "self-page", self: state.users[0],
     ownedScreens: new Set(), readByRoom: { room: 0 }, watchPlayers: new Map() } as unknown as ChannelController;
   const render = () => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: true, settingsOpen: false, onSelect() {}, onManage() {} }));
-  const renderPeople = () => renderToStaticMarkup(createElement(ChannelPeople, { channel, roomId: "room", active: true, onBack() {} }));
+  const renderPeople = () => renderToStaticMarkup(createElement(ChannelPeople, { channel, roomId: "room", active: true }));
   expect(render()).toContain(say("room.item.showParticipants", { count: "2" }));
   const rows = renderPeople().split('data-user-id="');
   const owner = rows.find(row => row.startsWith('self"'));

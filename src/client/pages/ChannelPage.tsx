@@ -5,7 +5,7 @@ import { hasPeerTransport } from "../webrtc/availability";
 import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { HeaderControls, LedStrip, type HeaderPane } from "../components/living/Header";
+import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
@@ -17,8 +17,10 @@ import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
 import { roomAddress, selectedRoom } from "../channel/navigation";
-import { useRoomPane } from "../channel/use-room-pane";
-import { useLayer } from "../ui/layer-history";
+import { navigateTabs } from "../ui/tab-navigation";
+import { useRoomPane, type RoomPanel } from "../channel/use-room-pane";
+import { openLayers, useLayer } from "../ui/layer-history";
+import { isDismissKey } from "../ui/shortcut-key";
 import { useSurfaceDocument } from "../ui/panel-window";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { ChannelAudio } from "../channel/components/ChannelMedia";
@@ -67,7 +69,7 @@ import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../cha
 import "../channel/bootstrap";
 import "./channel-living.css";
 
-type Companion = "chat" | "people" | "none";
+type Companion = RoomPanel | "none";
 type AfterRoomCreation = "invite" | "share";
 
 // A picture keeps 640 px, inside the stage's 16 px inset on each side, before a column beside it gives way.
@@ -79,7 +81,6 @@ function workspaceLayout(width: number) {
   const phone = width <= PHONE_WIDTH;
   return {
     phone,
-    chatInBar: phone,
     roomListFits: width >= 900,
     // The room list folds to its rail first; the companion pane closes after it.
     picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
@@ -190,10 +191,8 @@ export function ChannelRoomPage(props: RoomPageProps) {
     dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
 }
 
-// The header's steps toward one row, in order: the tools leave their captions to tooltips while the invitation keeps
-// its short word, then the invitation keeps only its icon. The first step makes room for the whole name, the second for
-// its first characters.
-const headerSteps = [["condensed", true], ["inviteIcon", false]] as const;
+// Keep room actions in reach as the title runs out of space.
+const headerSteps = ["condensed", "inviteIcon"] as const;
 
 function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
@@ -240,12 +239,12 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const canCreateRoom = can(state?.channel, "create_room");
   const ownerDocument = useSurfaceDocument();
   const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
-  const { phone, chatInBar } = workspace;
+  const { phone } = workspace;
   const minimal = layout === "minimal";
   const [roomListFolded, setRoomListFolded] = useState(() => readRoomPreferences("roomListFolded"));
-  const [companionChoice, setCompanionChoice] = useState<Companion | { connections: string }>();
+  const [companionChoice, setCompanionChoice] = useState<Companion>();
+  const lastPanels = useMemo(() => new Map<string, RoomPanel>(), [state?.channel.id, self?.id]);
   const [toolTriggerHome, setToolTriggerHome] = useState<HTMLDivElement | null>(null);
-  const [connectionsTriggerHome, setConnectionsTriggerHome] = useState<HTMLDivElement | null>(null);
   const [roomHeadingNode, setRoomHeadingNode] = useState<HTMLDivElement | null>(null);
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedSettings, setManagedSettings] = useState<{ id: string; section?: "relay" } | null>(null);
@@ -282,7 +281,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   };
   const voiceShortcuts = useChannelVoiceShortcuts(channel, toolSurface.open ? toolSurface.document ?? undefined : undefined);
   useLayoutEffect(() => { setToolSurface({ open: false, document: null }); }, [state?.channel.id, sessionId]);
-  const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
+  const couchSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
+  const entrySlot = useRef<HTMLDivElement>(null), chatSlot = useRef<HTMLDivElement>(null), sideChatSlot = useRef<HTMLDivElement>(null);
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
     if (recovering?.kind === "screen" || channel.waitingForScreen?.(id)) attemptPicture(id, () => channel.unwatch(id));
@@ -475,16 +475,19 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   }, [roomId, [...mine, ...obsWaits.map(({ target }) => target)].map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
   const pictures = visibleScreens.length + preparations.length + obsWaits.length;
   const hasPictures = pictures > 0;
-  const chatHasToggle = hasPictures || minimal;
-  const defaultCompanion = !minimal && (!hasPictures || (phone ? pictures === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
-  const connectionsAvailable = !overview && can(room, "read");
-  const connectionsOpen = typeof companionChoice === "object" && companionChoice.connections === roomId && !phone && connectionsAvailable;
-  if (typeof companionChoice === "object" && !connectionsOpen) setCompanionChoice(undefined);
-  const baseCompanion = typeof companionChoice === "object" ? connectionsOpen ? "connections" : defaultCompanion : companionChoice ?? defaultCompanion;
-  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
   const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
   const voiceInTool = toolSurface.open && !isRoomToolPinned(toolSurface.mode);
-  const companionShown = !overview && (!roomToolOpen || connectionsOpen) && companionPane !== "none";
+  const connectionsAvailable = !overview && can(room, "read");
+  const mainChatOpen = connectionsAvailable && !hasPictures && !minimal && !roomToolOpen;
+  const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
+  const defaultCompanion = !minimal && chatInPanel && (phone ? pictures === 1 : workspace.picturesFitWithChat) ? "chat" : "none";
+  const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
+  const requested = (phone && drawer) || companionChoice || defaultCompanion;
+  const visibleCompanion = overview || (phone && mobilePane === "rooms")
+    || (requested === "chat" && !chatInPanel) || (requested === "connections" && !connectionsAvailable)
+    ? "none" : requested;
+  const companionShown = visibleCompanion !== "none";
+  const connectionsOpen = visibleCompanion === "connections";
   // Beside a picture the room list counts the companion's column only while the companion takes it.
   const roomListForced = phone || !workspace.roomListFits || (hasPictures
     && !(companionShown ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList));
@@ -564,66 +567,27 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (roomListDocked && roomListForced && mobilePane === "rooms") {
       setRoomListBeside(roomId);
       setMobilePane("room");
-    } else if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
-    else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
-      setCompanionChoice(mobilePane);
+    } else if ((!roomListForced || minimalDesktop) && mobilePane === "rooms") setMobilePane("room");
+    else if (drawer && !phone) {
+      setCompanionChoice(drawer);
       setMobilePane("room");
-    } else if (phone && mobilePane === "room" && (companionChoice === "people" || (companionChoice === "chat" && chatHasToggle))) {
-      setMobilePane(companionChoice);
+    } else if (phone && drawer && !companionShown && state) setMobilePane("room");
+    else if (phone && mobilePane === "room" && companionChoice && companionShown) {
+      setMobilePane(visibleCompanion);
       setCompanionChoice("none");
     }
-  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane, layerOpen]);
+  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companionChoice, visibleCompanion, companionShown, !!state, setMobilePane, layerOpen]);
 
-  const companionVisible = companionShown && !(phone && roomListOpen);
-  const inlineChatOpen = companionVisible && companionPane === "chat";
-  const chatAside = inlineChatOpen && chatHasToggle;
   const chatPanel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const panel = chatPanel.current;
-    if (!phone || !chatAside || !panel) return;
-    // The phone chat shares a row with free height. Retain that height while it slides out of the grid.
-    const rememberHeight = () => panel.style.setProperty("--chat-panel-height", panel.offsetHeight + "px");
-    rememberHeight();
-    const observer = new ResizeObserver(rememberHeight);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [phone, chatAside]);
-  const mainChatOpen = !chatHasToggle && !overview && !roomToolOpen && !(phone && roomListOpen);
-  const toggleCompanion = (kind: Exclude<Companion, "none">) => {
-    if (!phone) {
-      if (companionPane !== kind) keepRoomListBeside();
-      setCompanionChoice(companionPane === kind ? "none" : kind);
-    }
-    else if (mobilePane !== "room" && (mobilePane === kind || baseCompanion === kind)) setMobilePane("room");
-    else if (mobilePane === "room" && companionPane === kind) setCompanionChoice("none");
-    else setMobilePane(kind);
-  };
-  const toggleCompanionRef = useRef(toggleCompanion);
-  toggleCompanionRef.current = toggleCompanion;
-  const togglePeople = useCallback(() => toggleCompanionRef.current("people"), []);
+  const panelCoversRoom = phone && companionShown && !hasPictures;
+  const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen &&
+    (theaterVisible || panelCoversRoom && mainChatOpen || phone && roomListOpen || !(mainChatOpen || visibleCompanion === "chat")));
+  const conversationSlot = !connectionsAvailable ? entrySlot : mainChatOpen ? chatSlot : sideChatSlot;
   const canEditChat = can(room, "read") ? channel.editMessage : undefined;
   const editChatMessage = useMemo(() => canEditChat
     ? (id: string, message: { seq: number; id: string }, text: string, mentions: Parameters<NonNullable<typeof channel.editMessage>>[4]) =>
       canEditChat(id, message.seq, message.id, text, mentions)
     : undefined, [canEditChat]);
-  const visibleCompanion = connectionsOpen ? "connections" : companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
-  useLayoutEffect(() => {
-    if (!phone || visibleCompanion === "none") return;
-    const details = chatPanel.current?.parentElement?.querySelector<HTMLElement>(".c3-connections:popover-open");
-    if (!details) return;
-    const pane = visibleCompanion === "people" ? ownerDocument?.getElementById("c3-people") : chatPanel.current;
-    if (!pane?.offsetParent) return;
-    // Layout offsets ignore the drawer's slide-in translation. Leave a palette moved clear of it open.
-    const parent = pane.offsetParent;
-    const origin = parent.getBoundingClientRect();
-    const left = origin.left + parent.clientLeft + pane.offsetLeft - parent.scrollLeft;
-    const top = origin.top + parent.clientTop + pane.offsetTop - parent.scrollTop;
-    const rect = details.getBoundingClientRect();
-    if (rect.right > left && rect.left < left + pane.offsetWidth &&
-        rect.bottom > top && rect.top < top + pane.offsetHeight) details.hidePopover();
-  }, [phone, visibleCompanion, ownerDocument]);
-  const peopleCoverRoom = phone && visibleCompanion === "people";
-  const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
   useLayoutEffect(() => {
     if (bar || !mainChatOpen || conversationHidden) return;
     const panel = chatPanel.current, sidebar = roomSidebar.current?.parentElement;
@@ -647,9 +611,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     setConversationPopout(roomId, popout);
     return () => setConversationPopout(roomId, null);
   }, [roomId, conversationHidden, roomToolOpen, toolSurface.document, setConversationPopout]);
-  const chatInPanel = hasPictures || !!can(room, "read");
-  const mainConversationHome = useCallback((node: HTMLDivElement | null) => { if (!chatInPanel) conversationSlot.current = node; }, [chatInPanel]);
-  const sideConversationHome = useCallback((node: HTMLDivElement | null) => { if (chatInPanel) conversationSlot.current = node; }, [chatInPanel]);
   const availableScreens = screens.filter(value => value.roomId === roomId && !activeScreens.includes(value));
   const displayedSources = new Set([...visibleScreens, ...availableScreens].map(source => source.id));
   const myVoice = state?.voice.filter(value => value.sessionId === sessionId) ?? [];
@@ -692,18 +653,17 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     channel.browse(roomId);
   }, [state?.channel.id, roomId, can(room, "read"), room?.available]);
   useEffect(() => {
-    const closedDrawer = previousDrawer.current;
+    const previous = previousDrawer.current;
     previousDrawer.current = mobilePane;
     if (mobilePane === "room") {
-      if (closedDrawer !== "room") {
-        const trigger = document.getElementById(`c3-${closedDrawer}-trigger`);
-        (trigger ?? (closedDrawer === "chat" ? document.querySelector<HTMLElement>("#c3-chat .c3-message-log") : null))?.focus({ preventScroll: true });
+      if (previous !== "room" && (phone || previous === "rooms")) {
+        document.getElementById(previous === "rooms" ? "c3-rooms-trigger" : "c3-companion-trigger")?.focus({ preventScroll: true });
       }
       return;
     }
-    const target = mobilePane === "rooms" ? "#c3-room-list-heading" : mobilePane === "people" ? "#c3-people-heading" : "#c3-chat .c3-message-log";
+    const target = mobilePane === "rooms" ? "#c3-room-list-heading" : "#c3-companion [aria-selected=true]";
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
-  }, [mobilePane]);
+  }, [mobilePane, phone]);
   // The page owns viewing results across the source offer, tile, help dialog and detached panel.
   const sourceAction = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId, connected]), [
     ...publications.map(publication => ({ id: `picture:${publication.id}` })), ...watches.map(activity => ({ id: `watch:${activity.id}` })),
@@ -815,17 +775,27 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     </div>
   </Notice>;
 
-  const toggleConnections = () => {
-    if (!connectionsOpen) keepRoomListBeside();
-    setCompanionChoice(connectionsOpen ? "none" : { connections: roomId });
+  const panelLabel = t("channel.previewPage.roomPanel");
+  const panelTabs: RoomPanel[] = chatInPanel ? ["chat", "people", "connections"] : connectionsAvailable ? ["people", "connections"] : ["people"];
+  const unreadChat = chatInPanel && conversationHidden && room && roomHasUnread(room, channel.readByRoom[room.id]);
+  const openPanel = (panel: RoomPanel) => {
+    keepRoomListBeside();
+    lastPanels.set(roomId, panel);
+    if (phone) {
+      setCompanionChoice("none");
+      setMobilePane(panel);
+    } else setCompanionChoice(panel);
   };
-  // A phone's header has no room for People, so it is a checkable item atop More options.
-  const morePanes: HeaderPane[] = [];
-  if (!overview && phone && !roomListOpen) morePanes.push({ icon: "users", label: t("channel.people.users"),
-    controls: "c3-people", open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people") });
-  const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" cap={phone ? undefined : "conversation.chat"} capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
-        textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
-  // The room tool acts on the room, as the invitation does: both sit by its name. The toolbar changes only this window's view.
+  const closePanel = () => {
+    setCompanionChoice("none");
+    if (drawer) setMobilePane("room");
+    else ownerDocument?.getElementById("c3-companion-trigger")?.focus({ preventScroll: true });
+  };
+  const togglePanel = () => {
+    if (companionShown) return closePanel();
+    const last = lastPanels.get(roomId);
+    openPanel(last && panelTabs.includes(last) ? last : panelTabs[0]!);
+  };
   const standingTools = !phone && can(room, "read") && <div ref={setToolTriggerHome} className="c3-standing-room-tools" />;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
@@ -849,30 +819,19 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       </Tooltip>
       {standingTools}
     </div>
-    <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
-      {state && !overview && <>
-        {!chatInBar && chatToggle}
-        {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
-          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
-        {!phone && connectionsAvailable && <Btn id="c3-connections-in-header-trigger" icon="gauge" size="compact" quiet title="host.details" cap="connection.short" capOverflowTooltip
-          pressed={connectionsOpen} controls="c3-connections-panel" onClick={toggleConnections} />}
-      </>}
-    </div></div>
   </div>;
   // The header keeps one row: from its full form it takes each step in turn until the room's name fits
   // (visual language, Space Priority). The steps are measured on the bar, which they change.
   useLayoutEffect(() => {
     const heading = roomHeadingNode, bar = heading?.parentElement, view = heading?.ownerDocument.defaultView;
     const title = heading?.querySelector<HTMLElement>(".c3-room-name h2");
-    const toolbar = heading?.querySelector<HTMLElement>(".c3-room-toolbar");
+    const toolbar = bar?.querySelector<HTMLElement>(".c3-global-tools");
     if (!heading || !bar || !view || !title || !toolbar) return;
     let frame = 0;
     const measure = () => {
       for (const [step] of headerSteps) delete bar.dataset[step];
-      // Four em keep about four Chinese or eight Latin characters of the name.
-      const firstCharacters = Math.min(title.scrollWidth, 4 * parseFloat(view.getComputedStyle(title).fontSize));
-      for (const [step, wholeName] of headerSteps) {
-        if (title.clientWidth >= (wholeName ? title.scrollWidth : firstCharacters)) break;
+      for (const step of headerSteps) {
+        if (title.clientWidth >= title.scrollWidth) break;
         bar.dataset[step] = "";
       }
     };
@@ -907,7 +866,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
       dock compact={compact}
-      secondaryStart={publishedCount > 0 || obsWaits.length > 0 || stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
+      secondaryStart={publishedCount > 0 || obsWaits.length > 0 || stageOffersStart && !panelCoversRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
@@ -956,7 +915,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
-      {shareActions && <div className="c3-dock-end">{chatInBar && chatToggle}{shareActions}</div>}
+      {shareActions && <div className="c3-dock-end">{shareActions}</div>}
     </div>
     {!minimalRoom && identity}
   </div>;
@@ -1004,7 +963,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimalRoom || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
-      data-companion={visibleCompanion}>
+      data-companion={visibleCompanion} data-panel-below={phone && hasPictures && companionShown || undefined}>
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
           <ChannelSiteSettings ref={siteHome} compact={phone} brief={roomListCompact} channel={channel} onClosedOutcome={reportClosedOutcome}
@@ -1018,8 +977,11 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         </div>
         {roomHeading}
         <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
-          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }}
-            panes={morePanes} />
+          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }} />
+          {!overview && !(phone && roomListOpen) && <SidebarToggle id="c3-companion-trigger" size="compact"
+            className={unreadChat ? "c3-room-list-unread" : undefined} controls="c3-companion"
+            title={{ text: unreadChat ? panelLabel + " (" + t("room.item.unread") + ")" : panelLabel }}
+            expanded={companionShown} onClick={togglePanel} />}
         </div>
       </header>
       <div className="c3-workspace-notices">
@@ -1093,8 +1055,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       </WorkspaceSidebar>
       {personal}
       </div>
-      {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
-      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
+      {connectionNotice && !panelCoversRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
+      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || panelCoversRoom || undefined}>
         <div className="c3-main-body">
         {connected && room?.available && !liveMedia && !mediaNoticeDismissed &&
           <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
@@ -1185,7 +1147,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
               {connected && <ChannelLayoutChoice value={layout} onChange={switchLayout} />}
             </div>
           </section>}
-        <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
+        <div className={`c3-workspace${hasPictures ? " has-screens" : ""}`} hidden={overview}>
           {emptyStage && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
               <p>{t(stageOffersStart ? "channel.previewPage.quickStartHint" : "channel.previewPage.waitingForShare")}</p>
@@ -1195,14 +1157,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           </div>}
           <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} theaterMode={theaterMode}
             diagnosticAppPort={diagnosticAppPort} selectedRoomId={roomId}
-            onOpenConnections={!connectionsAvailable ? undefined : !phone ? () => {
-              theaterMode[1](false);
-              if (!connectionsOpen) keepRoomListBeside();
-              setCompanionChoice({ connections: roomId });
-            } : connectionsTriggerHome ? () => {
-              const trigger = ownerDocument?.getElementById(`${connectionsTriggerHome.id}-trigger`);
-              if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
-            } : undefined}
+            onOpenConnections={connectionsAvailable ? () => { theaterMode[1](false); openPanel("connections"); } : undefined}
             onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...obsWaits.map(({ target, input }) => ({
             kind: "screen" as const, id: target.id, roomId, userId: self!.id, name: nameOfUser(self!.id), source: { kind: "screen", name: "OBS" }, title: null,
             avatar: userProfile(state, channel.profiles, self!.id)?.avatar ?? undefined, roomName: nameOfRoom(roomId),
@@ -1274,7 +1229,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             onStop={id => { void stopScreen(roomId, id); }} onPresentation={channel.screenPresentation}
             onInputPolicy={channel.inputPolicy} onInputDecide={channel.inputDecide} onInputSimultaneous={channel.inputSimultaneous} onInputShortcut={channel.inputShortcut} />
           {roomToolOpen && room && <div ref={setReturnHome} className="c3-room-return" />}
-          <div ref={mainConversationHome} className="c3-room-slot" />
+          <div ref={entrySlot} className="c3-room-slot" />
         </div>
         </div>
         {voiceStreams.map(publication => <ChannelAudio key={publication.sessionId} publicationId={publication.id} stream={streams.get(publication.id)!}
@@ -1283,19 +1238,43 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           muted={(myVoice.find(value => value.roomId === publication.roomId)?.deafened ?? true) || (channel.voicePlaybackByUser.get(publication.userId)?.muted ?? false)}
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
-      <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
-      <ChannelPeople channel={channel} roomId={roomId} onOpenRoom={openRoomChat} active={companionVisible && companionPane === "people"} onBack={togglePeople}
-        inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
-      {connectionsAvailable && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
-        sidebar={phone ? undefined : { active: connectionsOpen && !theaterVisible && !roomListCoversRoom, close: () => {
-          setCompanionChoice("none");
-          ownerDocument?.getElementById("c3-connections-in-header-trigger")?.focus({ preventScroll: true });
-        } }}
-        triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
+      <div ref={chatPanel} className="c3-chat-panel" hidden={!mainChatOpen} inert={panelCoversRoom || roomListCoversRoom || undefined}>
+        <div ref={chatSlot} className="c3-room-slot" />
+      </div>
+      <aside id="c3-companion" className="c3-companion" aria-label={panelLabel} hidden={!companionShown}
+        inert={!companionShown || theaterVisible || roomListCoversRoom || undefined}
+        onKeyDown={event => {
+          if (!drawer && isDismissKey(event.nativeEvent) && !openLayers(event.currentTarget.ownerDocument).next().value) {
+            event.preventDefault(); closePanel();
+          }
+        }}>
+        <div className="lr-toggle c3-companion-tabs" role="tablist" aria-label={panelLabel} onKeyDown={navigateTabs}
+          style={{ "--lr-segments": panelTabs.length } as React.CSSProperties}>
+          {panelTabs.map(tab => <button key={tab} type="button" id={`c3-${tab}-tab`} role="tab"
+            aria-selected={visibleCompanion === tab} tabIndex={visibleCompanion === tab ? 0 : -1}
+            aria-controls={tab === "people" ? "c3-people" : `c3-${tab}-panel`}
+            className={visibleCompanion === tab ? "is-selected" : undefined}
+            onClick={() => { if (tab !== visibleCompanion) openPanel(tab); }}>
+            {tab === "chat" ? <span className={unreadChat ? "c3-room-list-unread" : undefined}>{t("conversation.chat")}
+              {unreadChat && <span className="visually-hidden"> {t("room.item.unread")}</span>}</span>
+              : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
+          </button>)}
+        </div>
+        {panelCoversRoom && connectionNotice}
+        <div id="c3-chat-panel" role="tabpanel" aria-labelledby="c3-chat-tab" className="c3-chat-panel" hidden={visibleCompanion !== "chat"}>
+          <div ref={sideChatSlot} className="c3-room-slot" />
+        </div>
+        <ChannelPeople channel={channel} roomId={roomId} onOpenRoom={openRoomChat} active={visibleCompanion === "people"}
+          inert={roomListCoversRoom} />
+        {connectionsAvailable && <div id="c3-connections-panel" className="c3-connections-panel" role="tabpanel"
+          aria-labelledby="c3-connections-tab" hidden={!connectionsOpen} tabIndex={0}>
+          <ChannelConnections channel={channel} roomId={roomId} active={connectionsOpen && !theaterVisible && !roomListCoversRoom} />
+        </div>}
+      </aside>
       {/* The companion's place, where a settings sheet opened in the room docks. */}
       <div className="c3-sheet-slot" data-sheet-slot aria-hidden="true" />
-      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
-        {phone && <div className="c3-presence-tools" data-tooltip-controls>{can(room, "read") && <div id="c3-connections-in-presence" ref={setConnectionsTriggerHome} />}<div ref={setToolTriggerHome} /></div>}
+      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || panelCoversRoom || undefined}>
+        {phone && <div className="c3-presence-tools" data-tooltip-controls><div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
           returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}

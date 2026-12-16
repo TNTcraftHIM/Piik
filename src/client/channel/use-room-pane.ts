@@ -3,12 +3,13 @@ import { flushSync } from "react-dom";
 import { closeLayer, layerHistoryChange, openLayers, useLayer } from "../ui/layer-history";
 import { rememberRoom, selectedRoom } from "./navigation";
 
-type RoomPane = "room" | "rooms" | "people" | "chat";
+export type RoomPanel = "people" | "chat" | "connections";
+type RoomPane = "room" | "rooms" | RoomPanel;
 type SidePane = Exclude<RoomPane, "room">;
 
 function paneFromHistory(): RoomPane {
   const pane = typeof history !== "undefined" && history.state?.piikRoomPane;
-  return pane === "rooms" || pane === "people" || pane === "chat" ? pane : "room";
+  return pane === "rooms" || pane === "people" || pane === "chat" || pane === "connections" ? pane : "room";
 }
 
 function rememberPane(pane: SidePane) {

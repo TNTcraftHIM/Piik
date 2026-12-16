@@ -135,6 +135,20 @@ function roomHistory() {
     back: async () => { history.back(); await settle(); } };
 }
 
+test("the phone's room panel keeps one Back entry across tab changes", async () => {
+  const room = roomHistory();
+  room.navigate("chat");
+  room.navigate("people");
+  room.navigate("connections");
+  expect(history.state).toEqual({ piikRoomPane: "connections", piikChannelRoom: "garden" });
+  room.navigate("people");
+  expect(history.state.piikRoomPane).toBe("people");
+  expect(room.pushState).toHaveBeenCalledOnce();
+  await room.back();
+  expect(room.position()).toBe(0);
+  expect(history.state).toEqual({ piikChannelRoom: "garden" });
+});
+
 function openRoomLayer() {
   const close = vi.fn(() => remove());
   useLayer(true, close, true);
