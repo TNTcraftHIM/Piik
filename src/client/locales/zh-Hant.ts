@@ -1210,6 +1210,7 @@ export const zhHant = {
   "gate.checking": "正在驗證頻道存取",
   "startup.failed": "頁面未能載入",
   "startup.retry": "請重新整理頁面後重試。",
+  "startup.details": "技術詳情",
   "startup.updateAndroidWebView": "請更新 Android 系統 WebView 後重新開啟 Piik，也可以先在瀏覽器中繼續。",
   "startup.openInBrowser": "在瀏覽器中開啟",
   "startup.updateBrowser": "請更新瀏覽器後重新開啟。使用 iPhone 或 iPad 時，請先更新系統。",

@@ -7580,6 +7580,41 @@ test("pending Native capture stays page-owned through same-page stop and close",
   } finally { session.close(); }
 });
 
+test("hands off pending Android screen capture from an external browser while user activation is active", async () => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session } = await setup();
+  const app = await startFixtureApp(session);
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Linux; Android 16) EdgA/140", userActivation: { isActive: true } });
+  const activate = vi.spyOn(nativeActivation, "activateNativePicker").mockImplementation(() => {});
+  try {
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const target = { kind: "display" as const, sourceId: "1", title: "Phone screen" };
+    const activationURL = "intent://media#Intent;scheme=piik;package=tv.piik.android.test;end";
+    const capabilities = session.nativeSources();
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("targets"));
+    app.receive({ id: app.sent.at(-1)!.id, result: {
+      sources: [target], codecs: ["h264", "vp8"], softwareEncodingCodecs: ["h264", "vp8"],
+      videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: true, captureBorderControl: false, activationURL,
+    } });
+    await capabilities;
+    const starting = session.startNativeScreen("first", fixtureAdd, { target, audio: false, showCaptureBorder: false }).catch(error => error);
+    await vi.waitFor(() => expect(app.sent.at(-1)?.type).toBe("prepare_capture"));
+    const request = app.sent.at(-1)!;
+    const captureId = crypto.randomUUID();
+    const expected = activationURL.replace("media#", `media/${captureId}#`);
+    app.receive({ type: "picker_ready", requestId: request.id, captureId, picker: "system" });
+    expect(activate).toHaveBeenCalledExactlyOnceWith(expected);
+    expect(session.nativeCaptureRequest("first", fixtureAdd)).toEqual({ publicationId: request.publicationId, activationURL: expected });
+    session.close();
+    await starting;
+  } finally {
+    vi.unstubAllGlobals();
+    session.close();
+  }
+});
+
 test.each(["before start", "after start", "cancel replacement", "replace", "restart during transfer", "stop during commit", "stop before room update"] as const)("OBS picker keeps input local until Start: %s", async order => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();

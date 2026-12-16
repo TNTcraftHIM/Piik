@@ -5,6 +5,12 @@ import { linkedDiagnosticParameter } from "./lib/linked-diagnostic";
 import { hasAndroidPickerHandoff } from "./native/activation";
 import "./channel/bootstrap";
 
+function unsupportedEnvironment(): StartupRequirement {
+  if (hasAndroidPickerHandoff()) return "updateAndroidWebView";
+  if (window.piikNativeWindow) return "updateWindowsWebView";
+  return "updateBrowser";
+}
+
 async function loadPage(): Promise<ComponentType | StartupRequirement> {
   const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
   const launcher = location.pathname === "/app" || location.pathname === "/app/";
@@ -18,9 +24,7 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
     // the launcher can display the option to continue in a browser.
     if (typeof HTMLDialogElement === "undefined" || typeof HTMLDialogElement.prototype.showModal !== "function"
         || !CSS.supports("selector(dialog:modal)") || typeof AbortSignal.prototype.throwIfAborted !== "function") {
-      if (hasAndroidPickerHandoff()) return "updateAndroidWebView";
-      if (window.piikNativeWindow) return "updateWindowsWebView";
-      return "updateBrowser";
+      return unsupportedEnvironment();
     }
     await import("./ui/popover-polyfill");
   }
@@ -39,7 +43,7 @@ async function loadPage(): Promise<ComponentType | StartupRequirement> {
     }
     return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-  if (typeof globalThis.crypto?.randomUUID !== "function") return "updateBrowser";
+  if (typeof globalThis.crypto?.randomUUID !== "function") return unsupportedEnvironment();
   return (await import("./pages/ChannelPage")).ChannelPage;
 }
 

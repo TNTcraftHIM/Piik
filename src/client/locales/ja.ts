@@ -1210,6 +1210,7 @@ export const ja = {
   "gate.checking": "チャンネルへのアクセスを確認中",
   "startup.failed": "ページを読み込めませんでした",
   "startup.retry": "ページを再読み込みして再試行してください。",
+  "startup.details": "技術詳細",
   "startup.updateAndroidWebView": "Android システムの WebView を更新して Piik を開き直すか、ブラウザーで続けてください。",
   "startup.openInBrowser": "ブラウザーで開く",
   "startup.updateBrowser": "ブラウザーを更新してから開き直してください。iPhone や iPad では OS を更新してください。",

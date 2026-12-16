@@ -1357,12 +1357,16 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 }
 .lr-page-status { display: grid; justify-items: center; gap: 12px; width: min(100%, 42ch); margin-inline: auto; text-align: center; overflow-wrap: anywhere; }
 /* A status page's one action is its lead, a capsule. */
-.lr-page-status > .lr-btn { --button-radius: 999px; }
+.lr-page-status > .lr-btn,
+.lr-page-status-actions > .lr-btn { --button-radius: 999px; }
+.lr-page-status-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .lr-page-status h1 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); }
 .lr-page-status > p { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .lr-page-status > :is(a:not(.lr-btn), details) { color: var(--muted); font-size: var(--type-caption-size); }
 /* A disclosure keeps the column's centre, so opening it does not move its summary. */
 .lr-page-status > details > .lr-disclosure-summary { justify-content: center; }
+.lr-startup-detail p { margin: 6px 0 0; }
+.lr-startup-detail code { font-size: 11.5px; word-break: break-word; }
 
 .lr-diagnostic-handoff { padding: 16px; }
 .lr-diagnostic-handoff .lr-page-status {

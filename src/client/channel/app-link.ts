@@ -656,7 +656,9 @@ export class ChannelApp {
             if (intent?.startsWith("intent://media#Intent")) {
               request.pickerURL = intent.replace("media#Intent", `media/${captureId}#Intent`);
               this.handlers.onCaptureControlsChanged?.(publication);
-              if (microphone || hasAndroidPickerHandoff()) activateNativePicker(request.pickerURL);
+              if (microphone || hasAndroidPickerHandoff() || (typeof navigator !== "undefined" && navigator.userActivation?.isActive)) {
+                activateNativePicker(request.pickerURL);
+              }
             }
           }
           return;

@@ -1227,6 +1227,7 @@ export const en: Record<CopyKey, string> = {
   "navigation.askInvitation": "To join a room, ask the room owner for a new invitation.",
   "startup.failed": "Page couldn’t load",
   "startup.retry": "Refresh the page to try again.",
+  "startup.details": "Technical details",
   "startup.updateAndroidWebView": "Update Android System WebView and reopen Piik, or continue in your browser.",
   "startup.openInBrowser": "Open in browser",
   "startup.updateBrowser": "Update your browser and try again. On iPhone or iPad, update iOS or iPadOS.",

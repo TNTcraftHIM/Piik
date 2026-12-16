@@ -1213,6 +1213,7 @@ export const ko = {
   "gate.checking": "채널 접근 확인 중",
   "startup.failed": "페이지를 불러오지 못했어요",
   "startup.retry": "페이지를 새로고침하여 다시 시도하세요.",
+  "startup.details": "기술 세부정보",
   "startup.updateAndroidWebView": "Android 시스템 WebView를 업데이트한 후 Piik을 다시 열거나 브라우저에서 계속하세요.",
   "startup.openInBrowser": "브라우저에서 열기",
   "startup.updateBrowser": "브라우저를 업데이트한 후 다시 여세요. iPhone이나 iPad에서는 운영 체제를 업데이트하세요.",

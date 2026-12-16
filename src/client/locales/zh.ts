@@ -1225,6 +1225,7 @@ export const zh = {
   "navigation.askInvitation": "如需加入房间，请向房主索取新邀请。",
   "startup.failed": "页面未能加载",
   "startup.retry": "请刷新页面后重试。",
+  "startup.details": "技术详情",
   "startup.updateAndroidWebView": "请更新 Android 系统 WebView 后重新打开 Piik，也可以先在浏览器中继续。",
   "startup.openInBrowser": "在浏览器中打开",
   "startup.updateBrowser": "请更新浏览器后重新打开。使用 iPhone 或 iPad 时，请先更新系统。",
