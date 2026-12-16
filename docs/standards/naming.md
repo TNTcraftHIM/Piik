@@ -34,7 +34,7 @@ server is called **server forwarding**. Its placement is owned by the
 | People | Use member (成员), viewer (观众) and guest (访客) for participation, watching and guest identity. Address friends in invitations. |
 | Sharing | Use 分享 for actions, 分享者 for the person sharing and 屏幕共享 for the capability in guides and product descriptions. Match OBS menu labels in OBS instructions. |
 | Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Keep 公网地址 and 局域网 in hosting settings. |
-| Windows | Use picture-in-picture (画中画) for the browser feature and room window (小窗) for Piik's window. Reserve App for Piik App. Call other programs 应用. |
+| Windows | Use picture-in-picture (画中画) for the browser feature and pop-out window (小窗) for Piik's own windows, such as the room window and pop-out keyboard. Reserve App for Piik App. Call other programs 应用. |
 | Settings | Use 本机 for this device, 布局 for the interface layout and 声音 for everyday controls. Keep 音频 in technical settings such as 音频码率. |
 | Playback | Use video for the received picture and screen for a screen source. Retain picture for still images. |
 
@@ -193,7 +193,7 @@ language uses concise copy.
 | --- | --- | --- |
 | Product and repository | `Piik` | `TNTcraftHIM/Piik` |
 | Standalone application | `Piik App` | Launcher, documentation, shortcuts |
-| App web video window | `{origin} - Piik`, or `Piik` before navigation | `https://watch.example - Piik` |
+| App web video window | Web origin with `https://` omitted, then ` - Piik`. Use `Piik` before navigation. | `watch.example - Piik`, `http://media.example:8080 - Piik` |
 | Hosted service in prose | `Piik Server` | Deployment instructions |
 | Executables | Lowercase, hyphen-separated | `piik-app[.exe]`, `piik-server[.exe]` |
 | Download archives | Lowercase, fixed target name within each release | `piik-app-windows-amd64.zip`, `piik-server-linux-amd64.tar.gz` |

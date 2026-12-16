@@ -1235,7 +1235,10 @@ fn window_title(address: Option<&str>) -> String {
     address
         .and_then(|value| url::Url::parse(value).ok())
         .filter(|url| matches!(url.scheme(), "http" | "https"))
-        .map_or_else(|| "Piik".to_owned(), |url| format!("{} - Piik", url.origin().ascii_serialization()))
+        .map_or_else(|| "Piik".to_owned(), |url| {
+            let origin = url.origin().ascii_serialization();
+            format!("{} - Piik", origin.strip_prefix("https://").unwrap_or(&origin))
+        })
 }
 
 fn page_view(
@@ -1978,7 +1981,8 @@ mod candidate_tests {
         for address in [None, Some("about:blank"), Some("file:///video"), Some("invalid")] {
             assert_eq!(window_title(address), "Piik");
         }
-        assert_eq!(window_title(Some("https://watch.example:443/play?item=1#part")), "https://watch.example - Piik");
+        assert_eq!(window_title(Some("https://watch.example:443/play?item=1#part")), "watch.example - Piik");
+        assert_eq!(window_title(Some("https://[::1]:8443/clip")), "[::1]:8443 - Piik");
         assert_eq!(window_title(Some("http://user:pass@media.example:8080/video")), "http://media.example:8080 - Piik");
     }
 
