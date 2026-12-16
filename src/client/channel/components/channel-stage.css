@@ -78,10 +78,14 @@
   background: var(--wall); border-radius: var(--c3-inset-radius);
   transition: opacity var(--motion-feedback) ease;
 }
-.c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible)) {
-  opacity: 0; pointer-events: none;
+/* On touch, the last tap can leave :hover set. A thumbnail itself already switches focus. */
+@media (hover: none) {
+  .c3-monitor-tile:is(.is-thumbnail, :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-layout-action:not(:has(:focus-visible)) {
+    opacity: 0; pointer-events: none;
+  }
 }
 @media (hover: hover) {
+  .c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible)),
   .c3-monitor-tile:not(:hover) .c3-monitor-layout-action:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
 }
 @container source-info (width < 128px) {
