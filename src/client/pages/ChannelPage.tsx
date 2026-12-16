@@ -81,6 +81,9 @@ const PICTURE_STAGE_MIN = 640 + 2 * 16;
 // The columns as channel-living.css sizes them.
 const ROOM_LIST = 232, ROOM_RAIL = 72, COMPANION = 320;
 
+/** A confirmed result needs no answer; long enough to read a short sentence once (Carbon toasts commonly use 5 s). */
+const SUCCESS_NOTICE_MS = 5000;
+
 function workspaceLayout(width: number) {
   const phone = width <= PHONE_WIDTH;
   return {
@@ -268,6 +271,11 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       setClosedOutcome({ target, code, success, interruption: error instanceof RoomCreationInterrupted ? error : undefined });
     }
   };
+  useEffect(() => {
+    if (!closedOutcome?.success) return;
+    const timer = window.setTimeout(() => setClosedOutcome(undefined), SUCCESS_NOTICE_MS);
+    return () => window.clearTimeout(timer);
+  }, [closedOutcome]);
   const closeRoomSettings = useCallback(() => setManagedSettings(null), []);
   const previousDrawer = useRef<typeof mobilePane>("room");
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
@@ -987,6 +995,44 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         failure={failure} diagnosticAppPort={diagnosticAppPort} fromRoom={!!selected} />
     </div>;
   }
+  // One stack at the top of the room surface on screen: the connection, the room's lasting
+  // states, then results of what was just done. Each state leaves with its condition.
+  const roomNotices = <div className="c3-room-notices">
+    {connectionNotice}
+    {connected && room?.available && !liveMedia && !mediaNoticeDismissed &&
+      <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
+        <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
+      </Notice>}
+    {channel.hostingRestoreFailure && dismissedRestoreFailure !== channel.hostingRestoreFailure
+      && !(room && !room.available && pending.has(`reopen:${room.id}`)) && <Notice bar tone="bad" icon="alert" role="group"
+      onDismiss={() => setDismissedRestoreFailure(channel.hostingRestoreFailure ?? null)}>
+      <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
+    </Notice>}
+    {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
+    {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
+      <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
+      : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert" action={<ChannelDiagnosisHelp diagnosis={roomOpenFailure} />}>
+      <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span></Notice>
+      : room && !room.available && <Notice bar tone="off" icon="couch" action={connected && <GuideLink topic="offline" />}>
+      <span className="lr-notice-message">{t(can(room, "read") && channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
+    {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}
+      action={<Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
+        onClick={error.retry} />}>
+      <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
+    </Notice>)}
+    {state && failure.message && <Notice bar tone="bad" icon="alert" role="group" onDismiss={channel.clearError}>
+      <div className="lr-notice-message">{errorRoomName && <strong>{errorRoomName}</strong>}<ChannelSettingsError error={channel.error} /></div>
+    </Notice>}
+    {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
+      icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}
+      action={closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
+        onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}>
+      <div className="lr-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
+    </Notice>}
+    {roomRemoval.error && managedRoomId !== removalRoom?.id && <Notice bar tone="bad" icon="alert" role="group" onDismiss={() => { roomRemoval.clearError(); setRemovalRoom(null); }}>
+      <div className="lr-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
+    </Notice>}
+  </div>;
   return <div className="lr-app c3-app c3-living-app-frame">
     {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={switchLayout}
       shortcuts={voiceShortcuts} entry={personalSettings} onClose={closePersonalSettings} />}
@@ -1046,25 +1092,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }} />
         </div>
       </header>
-      <div className="c3-workspace-notices">
-        {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}
-          action={<Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
-            onClick={error.retry} />}>
-          <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
-        </Notice>)}
-        {state && failure.message && <Notice bar tone="bad" icon="alert" role="group" onDismiss={channel.clearError}>
-          <div className="lr-notice-message">{errorRoomName && <strong>{errorRoomName}</strong>}<ChannelSettingsError error={channel.error} /></div>
-        </Notice>}
-        {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
-          icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}
-          action={closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
-            onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}>
-          <div className="lr-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
-        </Notice>}
-        {roomRemoval.error && managedRoomId !== removalRoom?.id && <Notice bar tone="bad" icon="alert" role="group" onDismiss={() => { roomRemoval.clearError(); setRemovalRoom(null); }}>
-          <div className="lr-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
-        </Notice>}
-      </div>
       {roomListScrim && <div className="c3-room-list-scrim" aria-hidden="true" onClick={toggleRoomList} />}
       <div className="c3-room-sidebar">
       <WorkspaceSidebar ref={roomSidebar} id="c3-room-list"
@@ -1117,25 +1144,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       </WorkspaceSidebar>
       {personal}
       </div>
-      {connectionNotice && !panelCoversRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
       <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || panelCoversRoom || undefined}>
         <div className="c3-main-body">
-        {connected && room?.available && !liveMedia && !mediaNoticeDismissed &&
-          <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
-            <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
-          </Notice>}
-        {channel.hostingRestoreFailure && dismissedRestoreFailure !== channel.hostingRestoreFailure
-          && !(room && !room.available && pending.has(`reopen:${room.id}`)) && <Notice bar tone="bad" icon="alert" role="group"
-          onDismiss={() => setDismissedRestoreFailure(channel.hostingRestoreFailure ?? null)}>
-          <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
-        </Notice>}
-        {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
-        {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
-          <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
-          : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert" action={<ChannelDiagnosisHelp diagnosis={roomOpenFailure} />}>
-          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span></Notice>
-          : room && !room.available && <Notice bar tone="off" icon="couch" action={connected && <GuideLink topic="offline" />}>
-          <span className="lr-notice-message">{t(can(room, "read") && channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
+        {!panelCoversRoom && roomNotices}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
             <Glyph name="cast" size={17} />
@@ -1341,7 +1352,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
               : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
           </button>)}
         </div>
-        {panelCoversRoom && connectionNotice}
+        {panelCoversRoom && roomNotices}
         <div id="c3-chat-panel" role="tabpanel" aria-labelledby="c3-chat-tab" className="c3-chat-panel" hidden={visibleCompanion !== "chat"}>
           <div ref={sideChatSlot} className="c3-room-slot" />
         </div>

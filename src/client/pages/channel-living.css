@@ -268,19 +268,6 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 :is(.c3-voice-entry, .c3-room-tool-entry) > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-room-tool-entry > .c3-settings-error { text-align: center; }
 .c3-main { display: contents; }
-.c3-connection-notice {
-  position: absolute;
-  grid-area: stage;
-  inset-block-start: 8px;
-  inset-inline: var(--room-inset);
-  z-index: 3;
-  display: flex;
-  justify-content: center;
-  pointer-events: none;
-}
-.c3-connection-notice > .lr-notice { pointer-events: auto; }
-[data-main-chat] .c3-connection-notice { grid-area: chat; }
-.c3-connection-notice[hidden] { display: none; }
 /* Heading items share one control height and align at the top, so a status line under one control leaves the others in place. */
 .c3-room-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
 .c3-room-name { min-width: 0; min-height: var(--control-compact-size); display: flex; align-items: center; gap: 10px; flex: 1 1 16ch; }
@@ -318,26 +305,11 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 .c3-room-presence { grid-column: 2; grid-row: 4; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; padding: 8px 20px; }
 .c3-room-presence[data-empty] { display: none; }
 .c3-personal .c3-identity { padding-block: 8px; }
-.c3-main-body > .lr-notice { flex: none; margin: 12px var(--room-inset, 16px); }
+/* The room's notices share one stack in the page flow, so they never cover the picture or each other. */
+.c3-room-notices { flex: none; display: grid; gap: 8px; margin: 12px var(--room-inset, 16px); }
+.c3-room-notices:empty { display: none; }
 .lr-notice-message > .c3-settings-error { margin: 0; }
 .lr-notice-actions > .c3-diagnosis-help { width: auto; margin: 0; }
-.c3-workspace-notices {
-  /* Anchor below the full heading row, including the wrapped App caption. */
-  position: absolute;
-  grid-area: 2 / 1 / -1 / -1;
-  inset-block-start: 4px;
-  inset-inline: var(--room-inset);
-  z-index: 6;
-  max-inline-size: 42rem;
-  max-block-size: min(calc(100% - 8px), 50cqb);
-  margin-inline: auto;
-  padding-block: 4px;
-  display: grid;
-  gap: 8px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.c3-workspace-notices:empty { display: none; }
 /* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
 .c3-people-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-inline: var(--room-inset, 16px); }
 .c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
@@ -725,7 +697,7 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 /* The row's own buttons give up their words on a phone and in a condensed header. What opens from the row is not the row. */
 :is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
 :is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
-[data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px var(--room-inset); }
+[data-layout="living"][data-sidebars="phone"] .c3-room-notices { margin: 8px var(--room-inset); }
 /* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
 [data-layout="living"]:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions .c3-voice-entry > div { display: none; }
 /* The room can scroll when a picture, composer and a wrapped dock outgrow it. */
