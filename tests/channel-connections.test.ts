@@ -315,7 +315,7 @@ describe("channel connection presentation", () => {
     // What the App sends of this page's own voice is sent, not forwarded.
     const ownVoice = { ...fixture.metrics.find(sample => sample.publicationId === "voice-self")!, ownerSessionId: "app" };
     expect(channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [ownVoice], t)[0].label).toBe("voice.details.sendTo");
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0]
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1].split("</ul></div>")[0]
       .replace(/<\/?span>/g, "");
     expect(reader).toContain(`<li>Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}</li>`);
     expect(reader).toContain(`<li>Kiki ← Nori · ${say("state.route.p2p")} · ${say("host.topology.pending")}</li>`);
@@ -340,7 +340,7 @@ describe("channel connection presentation", () => {
     expect(otherSource.nodes.find(node => node.id === "self")?.owner).toBe(true);
     expect(otherSource.nodes.find(node => node.id === "friend")?.owner).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1];
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1];
     expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori · ${say("channel.user.roomOwner")} · ${say("channel.user.you")} ← Kiki`);
     // Without a picture or a declared helper nothing links the two endpoints: they are one person's two connections.
     fixture.topology.screen = null;
@@ -352,7 +352,7 @@ describe("channel connection presentation", () => {
     fixture.state.channel.rooms[0].delivery!.hostSessionId = "server";
     const serverHosted = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(serverHosted.nodes.filter(node => node.owner).map(node => node.id)).toEqual(["app", "self"]);
-    const owned = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0];
+    const owned = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1].split("</ul></div>")[0];
     expect(owned).toContain(`<li>Nori · ${say("channel.user.roomOwner")}<ul>`);
     expect(owned.split(say("channel.user.roomOwner"))).toHaveLength(2);
   });

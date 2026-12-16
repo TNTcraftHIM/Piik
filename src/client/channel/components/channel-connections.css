@@ -46,6 +46,8 @@
   stroke: var(--ink);
   stroke-width: 1.75;
 }
+.c3-route-node[data-selected] .c3-route-card { stroke-width: 2.5; }
+.c3-route-node[data-selected] .c3-route-name { font-weight: 800; }
 .c3-route-edges { pointer-events: none; }
 .c3-route-edge-item { transition: opacity 140ms ease; }
 svg[data-focus-active="true"] .c3-route-node:not([data-related="true"]),
@@ -56,7 +58,7 @@ svg[data-focus-active="true"] .c3-route-edge-item:not([data-related="true"]) {
 .c3-route-person > svg { flex: none; }
 .c3-route-name[data-side="left"] { justify-content: flex-end; padding-right: 3px; }
 .c3-route-name[data-side="right"] { justify-content: flex-start; padding-left: 3px; }
-.c3-route-name > .lr-comic-tip-wrap { min-width: 0; }
+.c3-route-description { margin: 0; text-align: center; overflow-wrap: anywhere; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-route-person-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-route-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; padding: 0; }
 .c3-route-legend > li { display: inline-flex; align-items: center; gap: 5px; }

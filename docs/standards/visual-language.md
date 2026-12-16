@@ -396,9 +396,10 @@ Apply the chosen layout immediately to the overview and the room. The room
 list and personal controls follow the same layout in both places. Keep the
 entry above the two previews and preserve their position as space permits.
 Hover and focus animate the picture inside each target.
-Reserve one space for either description. In short windows, shrink the
-previews first, then hide the desktop reminder about the top-left menu,
-then reduce the entry height. Allow vertical scrolling if the actions
+Reserve one space for either description. In short windows the entry and
+previews share the available height. Keep both previews in proportion.
+Drop the menu reminder and then the artwork as space runs out, keeping
+both layout labels and their actions. Allow vertical scrolling if the actions
 still need space. Inside a room the room list can slide along its edge.
 Full shows the last room under **Last visited** while the member can still read it. An offline
 room keeps its card and shows the same status as in the room list.
@@ -1045,8 +1046,9 @@ controls instead of shrinking their targets or covering names. In short
 workspaces, scenery yields before conversation and pictures. Room connections
 put people around the perimeter with their names outside the links. Media
 paths follow the source through each actual parent, using a vertical outline
-when depth exceeds the available width. Draw direct links where clear and
-keep each participant's separate connections in the details. See
+when depth exceeds the available width. Draw direct links where clear. Show each person's
+connections when their node is highlighted and keep the full list available
+to screen readers. See
 [circular layouts](https://graphviz.org/docs/layouts/circo/) and
 [layered directed graphs](https://graphviz.org/docs/layouts/dot/).
 

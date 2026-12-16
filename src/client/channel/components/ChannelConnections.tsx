@@ -65,10 +65,6 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, me
     {graph && <RouteGraph {...graph} label={topology?.screen ? undefined : t("connection.room")}
       emptyLabel={t(topology?.screen ? "connection.noScreenPath" : "connection.noRoomLinks")} />}
     {!!graph?.edges.length && <p className="c3-connection-note">{t(topology?.screen ? "connection.pathLegend" : "connection.roomLinkLegend")}</p>}
-    {metrics.some(sample => sample.ownerSessionId !== sessionId && sample.media === "video")
-      && <p className="c3-connection-note">{t("connection.appMetricScope")}</p>}
-    {rows.some(row => row.presentation)
-      && <p className="c3-connection-note">{t("connection.displayMetricScope")}</p>}
     {limitation && <Notice bar tone="warn" icon="alert">
       <span className="lr-notice-message">{t(limitation === "cpu" ? "connection.qualityLimitedCpu" : "connection.qualityLimitedBandwidth")}{" "}
         <GuideLink topic="pictureQuality" /></span>

@@ -50,9 +50,7 @@
 .c3-room-navigation { padding-inline: 12px; }
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
 @media (height < 720px) { .c3-site-overview { padding-block: 12px; } }
-/* The home keeps to the overview's middle and starts at its top once it no longer fits. Its parts give way in
-   turn: the layout choice first, as its own stylesheet says, then the entry down to its least height. Both size
-   themselves from its width. */
+/* The entry and layout choice share available height. Keep the room controls usable as the scene shrinks. */
 .c3-room-home {
   container: room-home / inline-size;
   display: flex;
@@ -72,6 +70,11 @@
   grid-template: minmax(var(--entry-least), auto) / minmax(0, 1fr);
 }
 .c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 252px; }
+/* A short overview can fit the last room and its actions by giving up the decorative channel mark. */
+@container channel-home (height < 24rem) {
+  .c3-room-home[data-last-room] > .c3-room-entry { grid-template-rows: minmax(calc(var(--entry-least) - 48px - 8px), auto); }
+  .c3-room-home[data-last-room] .c3-living-couch > .c3-identity-mark { display: none; }
+}
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
@@ -913,7 +916,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 /* Peek overlays the canvas; a pinned list owns its full column. */
 .c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"][data-room-list-open] { --room-nav: var(--room-list); }
 .c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-main-body, .c3-room-presence) { grid-column-start: 1; }
-.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
+.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-overview]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
   width: var(--workspace-sidebar-edge);
   z-index: 3;
@@ -978,6 +981,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 [data-minimal]:not([data-sidebars="phone"]) .c3-personal .c3-identity {
   grid-column: 1;
   justify-self: start;
+  inline-size: calc(var(--room-list) - 2 * var(--room-inset) - 1px);
   max-width: 100%;
   min-block-size: var(--control-compact-size);
   padding: 0;

@@ -1,7 +1,4 @@
-/* One arrangement at every size: the heading, two equal scenes side by side, then the notes. The choice gives way
-   before the room entry above it, by its larger shrink factor: its scenes shrink to 56px, the pointer to the menu
-   goes, and only then does the entry shrink. Its height comes from these parts rather than its contents, so the
-   scenes take what the heading and the notes leave. */
+/* Keep the heading, two choices and notes together. Both previews scale like a picture in a frame. */
 .c3-layout-choice {
   --gap: 12px;
   --top: 16px;
@@ -13,8 +10,8 @@
   --card: calc(2 * (var(--control-border-width) + var(--option-inset)) + 2px + var(--option-gap) + var(--type-label-line));
   --scene: calc((100cqi - var(--gap)) * .3);
   --notes: calc(2 * var(--type-caption-line) + 4px);
-  flex: 0 1000 calc(var(--head) + 2 * var(--gap) + var(--scene) + var(--card) + var(--notes));
-  min-height: calc(var(--head) + 2 * var(--gap) + 56px + var(--card) + var(--type-caption-line));
+  flex: 0 1 calc(var(--head) + 2 * var(--gap) + var(--scene) + var(--card) + var(--notes));
+  min-height: calc(var(--head) + 2 * var(--gap) + var(--control-compact-size) + var(--type-caption-line));
   container: layout-choice / size;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -24,13 +21,21 @@
 }
 .c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 
-.c3-layout-options { display: grid; grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.c3-layout-options {
+  display: grid;
+  grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  container: layout-options / size;
+}
 /* Hover and focus change what is inside a card, never the card. */
 .c3-layout-option.lr-tile {
   --control-hover-transform: none;
   container: layout-option / size;
+  --scene-width: calc((100cqb - var(--card)) * 16 / 10);
+  width: min(100%, var(--scene-width) + 2 * (var(--option-inset) + var(--control-border-width)));
+  justify-self: start;
+  grid-template-rows: minmax(0, 1fr) auto;
   justify-items: stretch;
-  align-content: start;
   gap: var(--option-gap);
   padding: var(--option-inset) var(--option-inset) calc(var(--option-inset) + 2px);
   text-align: start;
@@ -38,6 +43,7 @@
     background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
     border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
+.c3-layout-option.lr-tile:first-child { justify-self: end; }
 .c3-layout-option-label { padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 /* The captions under the options: the current option's description, then where the choice lives later. */
 .c3-layout-notes {
@@ -64,10 +70,12 @@
 /* The miniature takes the card's height above its label. One em is a hundredth of that height, so every part keeps
    its proportion. */
 .c3-layout-mini {
-  --mini-height: calc(100cqb - var(--option-gap) - var(--type-label-line));
+  --mini-height: min(62.5cqi, 100cqb - var(--option-gap) - var(--type-label-line));
   --mini-text: color-mix(in srgb, var(--muted) 40%, transparent);
   --mini-edge: color-mix(in srgb, var(--control-edge) 65%, transparent);
   display: grid;
+  place-self: center;
+  aspect-ratio: 16 / 10;
   height: var(--mini-height);
   overflow: hidden;
   font-size: calc(var(--mini-height) / 100);
@@ -137,8 +145,17 @@
   --notes: var(--type-caption-line);
   & .c3-layout-notes > p { display: none; }
 }
-/* Below the heading (20px), two gaps, a 56px scene in its card (106px) and both notes (36px), the pointer to the menu
-   goes first. */
-@container layout-choice (height < 186px) {
+/* Let the secondary hint go first. When the artwork would be too small to compare the two modes, keep two full-sized labelled controls. */
+@container layout-choice (height < 12rem) {
   .c3-layout-notes > p { display: none; }
+}
+@container layout-options (height < 6.5rem) {
+  .c3-layout-option.lr-tile {
+    width: 100%;
+    grid-template-rows: auto;
+    align-self: center;
+    min-height: var(--control-compact-size);
+    text-align: center;
+  }
+  .c3-layout-mini { display: none; }
 }

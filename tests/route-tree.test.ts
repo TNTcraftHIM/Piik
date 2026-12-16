@@ -13,7 +13,7 @@ import { mountReactDOM } from "./fixtures/react-dom.ts";
 afterEach(() => setCopy({ lang: "zh" }));
 
 function accessibleRoutes(html: string): string[] {
-  const list = html.split('</summary><ul>')[1].split("</ul>")[0];
+  const list = html.split('<ul class="visually-hidden">')[1].split("</ul>")[0];
   return Array.from(list.matchAll(/<li>(.*?)<\/li>/gs), ([, item]) => item.replace(/<[^>]+>/g, ""));
 }
 
@@ -321,6 +321,17 @@ describe("RouteGraph", () => {
       await act(() => dispatchRoot("mouseout", nodeGroups[0], null));
       expect(svg.hasAttribute("data-focus-active")).toBe(false);
       expect(status.textContent).toBe("");
+      expect(drawSpy.mock.calls.length).toBe(initialCalls);
+
+      // Touch selection survives leaving the node and toggles off on a second tap.
+      await act(() => dispatch("click", nodeGroups[0]));
+      await act(() => dispatchRoot("mouseout", nodeGroups[0], null));
+      expect(nodeGroups[0].getAttribute("data-selected")).toBe("true");
+      expect(container.getElementsByTagName("p")[0].textContent).toBe(firstAnnouncement);
+      expect(status.textContent).toBe("");
+      await act(() => dispatch("click", nodeGroups[0]));
+      expect(container.getElementsByTagName("p")).toHaveLength(0);
+      expect(svg.hasAttribute("data-focus-active")).toBe(false);
       expect(drawSpy.mock.calls.length).toBe(initialCalls);
     } finally {
       await act(() => root.unmount());
