@@ -721,8 +721,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const stopped = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId]));
   const stopScreen = (origin: string, publicationId: string) =>
     stopped.run(shareTitleKey("screen", publicationId), () => channel.stopScreen(publicationId), screenTitleFor(publicationId) ?? nameOfRoom(origin));
-  const stopObsWait = (target: SourceTarget) =>
-    stopped.run(shareTitleKey("screen", target.id), () => channel.cancelExternalScreen(roomId, target), "OBS");
   const stopWatch = (origin: string, id: string) =>
     stopped.run(shareTitleKey("watch", id), () => channel.stopWatch(id), titles.get(shareTitleKey("watch", id))?.text ?? nameOfRoom(origin));
   const stageWatches = watches.filter(activity => activity.roomId === roomId || activeWatches.includes(activity));
@@ -857,14 +855,13 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target)?.started ? "OBS" : t("screen.preparingShare")));
     const ownScreen = target?.kind === "screen" && channel.ownedScreens.has(target.id);
     const ownWatch = target?.kind === "watch" && (ownsWatch(target.id) || channel.watchPlayers.get(target.id)?.owner);
-    const obsWait = !!target && obsWaits.some(wait => wait.target.id === target.id);
-    const canStop = target && (ownScreen || ownWatch || obsWait);
-    // The App counts an OBS input among your screens before its first picture, so that share is told apart first.
+    // A started OBS input is already an owned screen, even before the room lists it.
+    const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
       dock compact={compact}
       secondaryStart={publishedCount > 0 || obsWaits.length > 0 || stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
-      stopAction={canStop ? { run: () => obsWait ? stopObsWait(target) : ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
+      stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
       onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(roomId, target, onOtherSources, restoreFocus)}
@@ -1240,7 +1237,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             onWatch={id => { showSource(roomId, id); attemptPicture(id, () => channel.watch(id)); }} onUnwatch={id => attemptPicture(id, () => channel.unwatch(id))}
             onRetryPicture={id => attemptPicture(id, () => channel.retryPicture(id))}
             onPause={channel.setScreenPaused}
-            onStop={id => { const wait = obsWaits.find(value => value.target.id === id); void (wait ? stopObsWait(wait.target) : stopScreen(roomId, id)); }} onPresentation={channel.screenPresentation}
+            onStop={id => { void stopScreen(roomId, id); }} onPresentation={channel.screenPresentation}
             onInputPolicy={channel.inputPolicy} onInputDecide={channel.inputDecide} onInputSimultaneous={channel.inputSimultaneous} onInputShortcut={channel.inputShortcut} />
           {roomToolOpen && room && <div ref={setReturnHome} className="c3-room-return" />}
           <div ref={mainConversationHome} className="c3-room-slot" />

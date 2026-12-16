@@ -773,7 +773,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setScreenQuality: async (_id, profile) => sample.channel.setQuality(profile),
     retryPicture: async () => { sample.received(); actionFails("picture"); },
     watch: async id => { actionFails("picture"); setUnwatched(previous => { const next = new Set(previous); next.delete(id); return next; }); },
-    unwatch: async id => setUnwatched(previous => new Set(previous).add(id)), stopScreen: async id => { setStopped(previous => new Set(previous).add(id)); setTitles(previous => { const next = { ...previous }; delete next[id]; return next; }); sample.received(); },
+    unwatch: async id => setUnwatched(previous => new Set(previous).add(id)),
+    stopScreen: async id => {
+      setPickedObs(previous => previous?.id === id ? null : previous);
+      setStopped(previous => new Set(previous).add(id));
+      setTitles(previous => { const next = { ...previous }; delete next[id]; return next; });
+      sample.received();
+    },
     startScreen: async (roomId, target, source) => startPreviewScreen(roomId, target, source ?? "screen", longNames ? longShareTitle : "A little place to stay"),
     startNativeScreen: async (roomId, target, selection) => startPreviewScreen(roomId, target, selection.target.kind, selection.target.title),
     setScreenPaused: async () => {

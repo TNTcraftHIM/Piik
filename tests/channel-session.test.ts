@@ -7580,7 +7580,7 @@ test("pending Native capture stays page-owned through same-page stop and close",
   } finally { session.close(); }
 });
 
-test.each(["before start", "after start", "cancel replacement", "replace", "restart during transfer"] as const)("OBS picker keeps input local until Start: %s", async order => {
+test.each(["before start", "after start", "cancel replacement", "replace", "restart during transfer", "stop during commit", "stop before room update"] as const)("OBS picker keeps input local until Start: %s", async order => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -7648,6 +7648,28 @@ test.each(["before start", "after start", "cancel replacement", "replace", "rest
     const commit = await committing;
     expect(socket.sent.filter(command => command.type === "transfer_source")).toHaveLength(replacing ? 1 : 0);
     expect(commit).toMatchObject({ publicationId: target.id, captureId: ready.captureId });
+    if (order === "stop during commit" || order === "stop before room update") {
+      if (order === "stop before room update") {
+        app.receive({ ...ready, state: "live" });
+        app.receive({ id: commit.id, result: null });
+        await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+      }
+      expect(session.getSnapshot().state!.publications.some(p => p.id === target.id)).toBe(false);
+      expect(session.getSnapshot().ownedScreens.has(target.id)).toBe(true);
+      const stopping = session.stopScreen(target.id);
+      const stop = app.sent.at(-1)!;
+      expect(stop).toMatchObject({ type: "stop_capture", publicationId: target.id });
+      app.receive({ type: "external_input_state", publicationId: target.id, state: "closed" });
+      app.receive({ id: stop.id, result: null });
+      await stopping;
+      if (order === "stop during commit") app.receive({ id: commit.id, result: null });
+      await vi.waitFor(() => expect(session.sourceSelectionCommitting("first", fixtureScreen)).toBe(false));
+      expect(session.externalInput("first", fixtureScreen)).toBeUndefined();
+      expect(session.getSnapshot().ownedScreens.has(target.id)).toBe(false);
+      expect(session.shareTargets("first")).toEqual([]);
+      expect(watch).toHaveBeenCalledTimes(order === "stop during commit" ? 0 : 1);
+      return;
+    }
     app.receive({ id: commit.id, result: null });
     await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
     if (replacing) expect(video.stop).toHaveBeenCalledOnce();
