@@ -79,6 +79,7 @@ pub enum Checkpoint {
 
 /// Validated directory entries that can be saved before they change any
 /// sessions, writer bindings or routes. Other edits keep their rollback.
+#[cfg_attr(not(feature = "sqlite"), expect(dead_code, reason = "Only the SQLite adapter reads admission writes"))]
 enum AdmissionWrite<'a> {
     User(&'a identity::User),
     Room(&'a host::RoomSummary, Uuid),
