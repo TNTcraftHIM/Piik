@@ -521,7 +521,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const roomSidebar = useRef<HTMLElement>(null);
   if (layoutMotion && (phone || (layoutMotion !== "to-full" && (roomListPeek || roomListOpen)))) setLayoutMotion(undefined);
   const switchLayout = (value: RoomLayout) => {
-    if (value === layout) return;
+    if (value === layout) return onLayoutChange(value);
     if (overview && !joining) {
       setJoinEntry(undefined);
       setJoinExiting(undefined);

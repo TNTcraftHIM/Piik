@@ -5,7 +5,7 @@ import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
 import { locales } from "../src/client/locales";
 import { setCopy, say } from "../src/client/ui/copy";
 
-const select = vi.fn(), enterRoomCode = vi.fn<(code: string) => Promise<string>>();
+const select = vi.fn(), enterRoomCode = vi.fn<(code: string) => Promise<string>>(), layoutChange = vi.fn();
 let phase: "recovering" | "joined" | "left" = "recovering";
 vi.mock("../src/client/channel/bootstrap", () => ({}));
 vi.mock("../src/client/components/living/Header", async importOriginal => ({
@@ -20,7 +20,8 @@ vi.mock("../src/client/pages/ChannelPage", async importOriginal => {
   return { ...real, ChannelRoomPage(props: Parameters<typeof real.ChannelRoomPage>[0]) {
     const { channel } = props;
     const [joining, setJoining] = useState(false);
-    return createElement(real.ChannelRoomPage, { ...props, selected: "", onSelect: select, channel: {
+    return createElement(real.ChannelRoomPage, { ...props, selected: "", onSelect: select,
+      onLayoutChange: value => { layoutChange(value); props.onLayoutChange(value); }, channel: {
       ...channel, pending: joining ? new Set(["enter-room-code"]) : channel.pending,
       enterRoomCode: code => {
         setJoining(true);
@@ -165,12 +166,17 @@ test("empty-room overview keeps its playful welcome line stable across join and 
     expect(headingText()).toBe(initial);
 
     // Switching Full -> Minimal -> Full keeps the exact same line and never invokes View Transitions.
+    // Explicitly clicking the active layout still notifies onLayoutChange so first-use / suggested layouts persist.
     const startViewTransition = vi.fn();
     Object.assign(document, { startViewTransition });
     const minimalBtn = Array.from(container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-labelledby")?.endsWith("-minimal"))!;
     const fullBtn = Array.from(container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-labelledby")?.endsWith("-full"))!;
+    layoutChange.mockClear();
+    await act(() => dispatch("click", fullBtn));
+    expect(layoutChange).toHaveBeenCalledWith("full");
+    expect(container.getElementsByTagName("main")[0]?.hasAttribute("data-layout-motion")).toBe(false);
     await act(() => dispatch("click", minimalBtn));
     expect(container.textContent).toContain(initial);
     await act(() => dispatch("click", fullBtn));
