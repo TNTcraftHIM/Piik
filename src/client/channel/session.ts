@@ -4591,26 +4591,34 @@ export class ChannelSession {
     const armed = share.armedTarget;
     const target: SourceTarget = armed.kind === "watch" ? armed : { kind: "screen", id: share.id };
     const input = app.externalInput(share.id);
+    // A prepared input is announced once. A disconnected writer still owns its binding,
+    // but cannot accept a publication until it resumes.
+    const room = () => this.roomSnapshot?.channel.rooms.find(value => value.id === roomId && can(value, "read"));
+    const binding = room()?.delivery?.bindingId;
+    if (!binding) return;
     const prepared = () => this.app === app && stage.screens.get(share.id) === share
       && share.armedTarget === armed && app.externalInput(share.id) === input && input?.state === "prepared" && input.captureId === event.captureId
-      && this.view.state?.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available);
-    const busy = () => stage.selectionFor(target) || this.pendingActions.has(sourceActionKey(roomId, target)) || this.pendingActions.has(`stop:${share.id}`)
+      && room()?.delivery?.bindingId === binding;
+    const busy = () => this.view.connection !== "connected" || !room()?.available
+      || stage.selectionFor(target) || this.pendingActions.has(sourceActionKey(roomId, target)) || this.pendingActions.has(`stop:${share.id}`)
       || (share.browser && share.qualityEdit?.current());
     while (prepared() && busy()) {
-      await new Promise<void>(resolve => {
+      const retained = await new Promise<boolean>(resolve => {
         const unsubscribe = this.subscribe(() => {
-          if (prepared() && busy()) return;
+          const valid = prepared();
+          if (valid && busy()) return;
           unsubscribe();
-          resolve();
+          resolve(valid);
         });
       });
+      if (!retained) return;
     }
     if (!prepared()) return;
     return this.action(sourceActionKey(roomId, target), async () => {
       const selection = stage.selectSource(target, undefined, "obs");
       stage.beginScreenCommit(selection, share.id);
       const current = () => this.app === app && stage.screens.get(share.id) === share
-        && stage.current(selection)
+        && stage.current(selection) && room()?.delivery?.bindingId === binding
         && app.externalInput(share.id)?.captureId === event.captureId;
       try {
         let codec;

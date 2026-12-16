@@ -7723,6 +7723,63 @@ test.each(["pending", "prepared"] as const)("reopening the OBS picker retires on
   } finally { session.close(); }
 });
 
+test.each(["resume", "close", "cancel", "restart", "revoke", "rebind", "expire"] as const)(
+  "OBS readiness during a room writer disconnect follows the same authorization: %s", async outcome => {
+    vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+    const { session, socket } = await setup();
+    const app = await startFixtureApp(session);
+    const watch = vi.spyOn(session, "watch").mockResolvedValue();
+    try {
+      await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
+      await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+      const preparing = nextSocketCommand(app, "prepare_external_input");
+      const start = session.startExternalScreen("first", fixtureAdd);
+      app.receive({ id: (await preparing).id, result: { endpoint: "http://127.0.0.1:8793/whip/fixture", token: "fixture" } });
+      await start;
+      const online = structuredClone(session.getSnapshot().state!);
+      const offline = structuredClone(online);
+      const room = offline.channel.rooms[0];
+      room.available = false;
+      socket.receive({ type: "state", state: offline });
+      const event = { type: "external_input_state", publicationId: fixtureAdd.id };
+      const ready = { ...event, state: "prepared", captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" };
+      app.receive(ready);
+      const commits = () => app.sent.filter(command => command.type === "commit_prepared_capture");
+      expect(commits()).toEqual([]);
+      if (outcome === "close") app.receive({ ...event, state: "closed" });
+      if (outcome === "cancel") {
+        const cancel = session.cancelExternalScreen("first", fixtureScreen);
+        expect(app.sent.at(-1)?.type).toBe("cancel_external_input");
+        app.receive({ id: app.sent.at(-1)!.id, result: null });
+        await cancel;
+      }
+      if (outcome === "restart") {
+        app.receive({ ...event, state: "waiting" });
+        ready.captureId = crypto.randomUUID();
+        app.receive(ready);
+      }
+      if (outcome === "revoke") room.can = [];
+      if (outcome === "rebind") room.delivery!.bindingId = "other";
+      if (outcome === "expire") delete room.delivery;
+      socket.receive({ type: "state", state: offline });
+      await Promise.resolve();
+      expect(commits()).toEqual([]);
+      socket.receive({ type: "state", state: online });
+      socket.receive({ type: "state", state: online });
+      await Promise.resolve();
+      if (outcome === "resume" || outcome === "restart") {
+        await vi.waitFor(() => expect(commits()).toHaveLength(1));
+        expect(commits()[0]).toMatchObject({ publicationId: fixtureAdd.id, captureId: ready.captureId });
+        app.receive({ id: commits()[0].id, result: null });
+        await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+      } else {
+        expect(commits()).toEqual([]);
+        expect(watch).not.toHaveBeenCalled();
+      }
+    } finally { session.close(); }
+  },
+);
+
 test.each(["h264", "av1"])("external input handles prepared codec %s within its own capture", async codec => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();

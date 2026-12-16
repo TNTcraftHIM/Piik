@@ -70,6 +70,56 @@ fn helper_binding_requires_a_current_same_member_endpoint_and_grants_no_room_acc
 }
 
 #[test]
+fn offline_public_room_keeps_only_the_readers_current_helper_until_binding_retirement() {
+    for unlink in [false, true] {
+        let mut net = RoomNetwork::new();
+        let [writer, browser, app, sibling, visitor] = [(); 5].map(|_| Uuid::new_v4());
+        join(&mut net, writer, None);
+        let (_, credential) = join(&mut net, browser, None);
+        let (helper, _) = join(&mut net, app, Some(&credential));
+        join(&mut net, sibling, Some(&credential));
+        join(&mut net, visitor, None);
+        command(&mut net, browser, json!({"type":"set_helper","helperSessionId":helper}));
+        let revoked = net.create(writer, RoomAccess::Public, false);
+        command(&mut net, browser, json!({"type":"browse","roomId":revoked,"active":true}));
+        command(&mut net, writer, json!({"type":"update_room","roomId":revoked,
+            "name":"Private","icon":"couch","access":"private","hidden":false}));
+        let denied = net.state(app).channel.rooms.iter().find(|r| r.id == revoked).unwrap();
+        assert!(!denied.reads() && denied.delivery.is_none());
+
+        let room = net.create(writer, RoomAccess::Public, false);
+        net.create(writer, RoomAccess::Public, false);
+        command(&mut net, browser, json!({"type":"browse","roomId":room,"active":true}));
+        let online = net.state(app).channel.rooms.iter().find(|r| r.id == room).unwrap();
+        assert!(online.available && online.reads() && !online.reading);
+        assert!(!online.participant_session_ids.contains(&helper));
+        let binding = online.delivery.as_ref().unwrap().binding_id;
+
+        let lost = net.authority.disconnect(writer, 200);
+        net.deliver(lost);
+        for socket in [browser, app] {
+            let rooms = &net.state(socket).channel.rooms;
+            assert_eq!(rooms.len(), 1);
+            assert_eq!(rooms[0].id, room);
+            assert!(!rooms[0].available && rooms[0].reads());
+            assert_eq!(rooms[0].delivery.as_ref().unwrap().binding_id, binding);
+        }
+        for socket in [sibling, visitor] {
+            assert!(net.state(socket).channel.rooms.is_empty());
+        }
+        if unlink {
+            command(&mut net, browser, json!({"type":"set_helper","helperSessionId":null}));
+            assert!(net.state(browser).channel.rooms[0].delivery.is_some());
+        } else {
+            let expired = net.authority.expire(200 + piik_core::RECOVERY_MS);
+            net.deliver(expired);
+            assert!(net.state(browser).channel.rooms[0].delivery.is_none());
+        }
+        assert!(net.state(app).channel.rooms.is_empty());
+    }
+}
+
+#[test]
 fn pending_room_reply_survives_a_new_zero_forwarding_limit() {
     use piik_core::wire::Request;
     for case in ["limit", "bind", "resume"] {
