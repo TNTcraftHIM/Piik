@@ -970,6 +970,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
+      {phone && can(room, "read") && <div ref={setToolTriggerHome} className="c3-standing-room-tools" data-tooltip-controls />}
       {shareActions && <div className="c3-dock-end">{shareActions}</div>}
     </div>
     {!minimal && identity}
@@ -1344,7 +1345,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       {/* The companion's place, where a settings sheet opened in the room docks. */}
       <div className="c3-sheet-slot" data-sheet-slot aria-hidden="true" />
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || panelCoversRoom || undefined}>
-        {phone && <div className="c3-presence-tools" data-tooltip-controls><div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
           returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}

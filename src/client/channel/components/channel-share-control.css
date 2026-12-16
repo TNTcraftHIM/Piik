@@ -60,12 +60,12 @@
 .c3-share-dock[data-density="rail"] { justify-items: center; max-width: 100%; }
 .c3-share-dock[data-density="rail"] > .c3-share-list-inline > [data-share-row] > .c3-share-row-title { display: none; }
 .c3-share-dock[data-density="rail"] > .c3-share-list-inline > [data-share-row] > .c3-share-actions { flex-direction: column; }
-.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-btn {
+:is(.c3-share-dock[data-density="rail"], [data-sidebars="phone"] .c3-share-dock[data-density="bar"]) > .c3-share-list-trigger .lr-btn {
   width: var(--control-compact-size);
   gap: 2px;
   padding: 0;
 }
-.c3-share-dock[data-density="rail"] > .c3-share-list-trigger .lr-cap { font-size: var(--type-badge-size); line-height: var(--type-badge-line); }
+:is(.c3-share-dock[data-density="rail"], [data-sidebars="phone"] .c3-share-dock[data-density="bar"]) > .c3-share-list-trigger .lr-cap { font-size: var(--type-badge-size); line-height: var(--type-badge-line); }
 .c3-share-list-trigger .lr-cap { font-variant-numeric: tabular-nums; }
 .c3-share-list {
   width: min(320px, calc(100vw - 16px));

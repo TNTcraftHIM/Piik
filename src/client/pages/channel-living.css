@@ -734,7 +734,7 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   inset-block-end: 0;
   z-index: 2;
   align-items: center;
-  justify-content: center;
+  justify-content: safe center;
   min-height: 56px;
   padding: 4px var(--room-inset) max(4px, env(safe-area-inset-bottom));
   border: 0;
@@ -771,17 +771,19 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   &[data-current] > .c3-voice-room-info,
   & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
 }
-/* Seven 44px targets still fit a 320px room when the gaps and the insets of the dock that shows them yield first. */
-@container channel-living (width < 328px) {
-  [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 4px; }
+/* Seven 44px targets (voice controls, other-room count, room tool and sharing) still fit a 320px room when
+   the worded count, outer dock inset and inter-control gaps yield in turn. */
+@container channel-living (width < 368px) {
+  [data-sidebars="phone"] .c3-voice-room-row[data-direct],
+  [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 2px; }
   .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-personal { padding-inline: 4px; }
   [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
     column-gap: 2px;
     & > .c3-dock-end { gap: 2px; }
   }
 }
-/* Under 375 px the worded count pushes the share button to a second row: the number alone, as on the rail. */
-@media (max-width: 374px) {
+@container channel-living (width < 420px) {
+  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn .lr-cap { display: none; }
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
 }
@@ -793,22 +795,19 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 /* OBS's setup is read and copied from, so the stage gives it the height it needs and leaves the chat its compose row. */
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-panel-below] .c3-workspace.has-screens > .c3-monitor:has(.c3-monitor-tile:not(.is-thumbnail) > .c3-obs-waiting) { max-height: 75svh; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
-/* Leave the room tool clear of the couch paging targets and keep the couch feet unclipped above the dock. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 12px; }
-@container channel-living (max-height: 600px) {
-  [data-sidebars="phone"][data-panel-below] .c3-room-presence { padding-block: 12px 8px; }
+/* Keep the couch feet unclipped above the dock. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 12px; }
+/* With the couch in the room's window the strip is empty and takes no room. */
+[data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { padding-block: 0; }
+/* Scenery yields before conversation and pictures when vertical room runs short. Hide only the couch slot so any
+   in-page room window hosted beside it stays visible and the dock trigger remains reachable. */
+@container channel-living (height < 520px) {
+  .c3-shell[data-layout="living"] > .c3-room-presence { padding-block: 0; }
+  .c3-shell[data-layout="living"] > .c3-room-presence > .c3-room-slot { display: none; }
 }
-/* With the couch in the room's window the strip still holds the tool. With the couch its content sizes it. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { min-block-size: calc(var(--control-compact-size) + 8px); }
-/* Keep the pop-out control clear of the couch paging targets. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence {
-  & > .c3-room-tool-entry, & > .c3-presence-tools > div {
-    position: absolute;
-    inset-block-start: 4px;
-    inset-inline-end: var(--room-inset);
-    z-index: 1;
-  }
-  & > :is(.c3-room-tool-entry, .c3-presence-tools > div) .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+@container channel-living (height < 700px) {
+  .c3-shell[data-layout="living"][data-panel-below] > .c3-room-presence { padding-block: 0; }
+  .c3-shell[data-layout="living"][data-panel-below] > .c3-room-presence > .c3-room-slot { display: none; }
 }
 
 
