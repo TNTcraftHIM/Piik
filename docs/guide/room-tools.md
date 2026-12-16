@@ -126,7 +126,7 @@ To keep chat and voice within reach, select **Pop out room** beside the room nam
 
 Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** lists everyone in that voice room, including you, and highlights whoever is speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
 
-In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
+In the Windows App, select **Pin window** at the bottom right, adjust **Opacity when pinned** and select **Pin**. The controls disappear and clicks pass through the window. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
 
 ## Let a friend control your shared screen
 

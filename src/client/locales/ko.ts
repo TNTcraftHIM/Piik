@@ -213,7 +213,7 @@ export const ko = {
   "invite.room.linkType": "초대 방식",
   "invite.room.passwordFree": "비밀번호 없는 초대 링크",
   "invite.room.passwordRequired": "비밀번호 필요",
-  "invite.room.passwordLinkNote": "이 링크로 입장하려면 방 비밀번호를 입력해야 해요.",
+  "invite.room.passwordLinkNote": "처음 입장하는 사람은 방 비밀번호를 입력해야 해요.",
   "invite.room.askOwner": "받은 초대 링크를 전달할 수 있어요. 새 링크가 필요하면 방 소유자에게 요청하세요.",
   "invite.room.received": "받은 초대 링크예요. 방 소유자가 재설정하면 이 링크로는 입장할 수 없어요.",
   "invite.room.forward": "받은 초대 링크 복사",

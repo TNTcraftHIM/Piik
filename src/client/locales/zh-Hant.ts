@@ -213,7 +213,7 @@ export const zhHant = {
   "invite.room.linkType": "邀請方式",
   "invite.room.passwordFree": "免密碼邀請",
   "invite.room.passwordRequired": "需要密碼",
-  "invite.room.passwordLinkNote": "透過此連結進入房間需要輸入房間密碼。",
+  "invite.room.passwordLinkNote": "新訪客需輸入房間密碼。",
   "invite.room.askOwner": "可以轉傳你收到的邀請連結。需要新連結時，請聯絡房主。",
   "invite.room.received": "這是你收到的原邀請。房主重設後，舊連結會失效。",
   "invite.room.forward": "複製收到的邀請",

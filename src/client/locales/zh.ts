@@ -218,7 +218,7 @@ export const zh = {
   "invite.room.linkType": "邀请方式",
   "invite.room.passwordFree": "免密邀请",
   "invite.room.passwordRequired": "需密码",
-  "invite.room.passwordLinkNote": "通过此链接进入房间需要输入房间密码。",
+  "invite.room.passwordLinkNote": "新访客需输入房间密码。",
   "invite.room.askOwner": "可以转发你收到的邀请链接。需要新链接时，请联系房主。",
   "invite.room.received": "这是你收到的原邀请。房主重置后，旧链接会失效。",
   "invite.room.forward": "复制收到的邀请",

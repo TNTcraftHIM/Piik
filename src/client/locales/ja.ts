@@ -213,7 +213,7 @@ export const ja = {
   "invite.room.linkType": "招待方法",
   "invite.room.passwordFree": "パスワード不要の招待",
   "invite.room.passwordRequired": "パスワード必須",
-  "invite.room.passwordLinkNote": "このリンクから入室するにはルームのパスワードが必要です。",
+  "invite.room.passwordLinkNote": "初めて入室する方にはルームのパスワードが必要です。",
   "invite.room.askOwner": "受け取った招待リンクは転送できます。新しいリンクが必要な場合はルームの所有者に頼んでください。",
   "invite.room.received": "受け取った招待リンクです。ルームの所有者がリセットすると使えなくなります。",
   "invite.room.forward": "受け取った招待をコピー",

@@ -220,7 +220,7 @@ export const en: Record<CopyKey, string> = {
   "invite.room.linkType": "Invitation type",
   "invite.room.passwordFree": "Password-free invitation",
   "invite.room.passwordRequired": "Require password",
-  "invite.room.passwordLinkNote": "Visitors using this link must enter the room password.",
+  "invite.room.passwordLinkNote": "New visitors need the room password.",
   "invite.room.askOwner": "You can forward the invitation you received. Ask the room owner for a new link if needed.",
   "invite.room.received": "This is the link you received. It stops working if the room owner resets it.",
   "invite.room.forward": "Copy received invitation",
