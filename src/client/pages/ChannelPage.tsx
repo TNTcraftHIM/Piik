@@ -1356,7 +1356,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
       <div className="c3-sheet-slot" data-sheet-slot aria-hidden="true" />
       <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || panelCoversRoom || undefined}>
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
-          returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
+          returnHome={returnHome} triggerHome={toolTriggerHome} allowInlineTrigger={!phone} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}
           home={{ couch: couchSlot, conversation: conversationSlot, voice: voiceSlot }}
           couch={can(room, "read") && <ChannelCouch compact={phone && visibleScreens.length >= 2} className="c3-room-company" people={state ? roomPeople(state, roomId, channel.profiles, channel) : []}

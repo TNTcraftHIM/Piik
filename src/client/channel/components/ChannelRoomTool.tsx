@@ -44,17 +44,16 @@ function WindowSettings({ opacity, onOpacity, onPin }: { opacity: number; onOpac
 }
 
 /** Three page slots share one room tool without remounting their content. */
-export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home, returnHome, triggerHome, surface, onSurfaceChange, couch, conversation, voice }: {
+export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home, returnHome, triggerHome, allowInlineTrigger = true, surface, onSurfaceChange, couch, conversation, voice }: {
   sessionId: string | null; title: string; voiceRoomName?: string; home: Slots; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
   caption?: string;
   returnHome?: HTMLElement | null;
   triggerHome?: HTMLElement | null;
+  allowInlineTrigger?: boolean;
   couch: ReactNode; conversation: ReactNode; voice: ReactNode;
 }) {
   const { t } = useCopy();
   const id = useId();
-  // Moving to a different portal home creates a new invoker for the panel's click listener.
-  const trigger = useMemo(() => createRef<HTMLButtonElement>(), [triggerHome]);
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
   const [targets] = useState(() => ({ couch: target(), conversation: target(), voice: target() }));
   const panel = useRef<PanelWindowControl>(null);
@@ -66,6 +65,9 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
   const detached = Boolean(surface.document && surface.document !== document);
   const windowAvailable = panelWindowAPI(typeof window === "undefined" ? null : window);
   const inline = (surface.open && !detached) || !windowAvailable;
+  const showTrigger = surface.open || allowInlineTrigger || Boolean(windowAvailable);
+  // Moving to a different portal home or mounting the trigger creates a new invoker for the panel's click listener.
+  const trigger = useMemo(() => createRef<HTMLButtonElement>(), [triggerHome, showTrigger]);
   const [available, setAvailable] = useState(!!window.piikVoiceOverlay);
   useLayoutEffect(() => {
     const refresh = () => setAvailable(!!window.piikVoiceOverlay);
@@ -112,7 +114,7 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
       <Btn icon="pipExit" size="compact" cap="channel.roomTool.returnRoomToPage" title="channel.roomTool.returnRoomToPage"
         onClick={() => detached ? panel.current?.close() : trigger.current?.click()} />
     </>, returnHome)}
-    {triggerHome ? createPortal(entry, triggerHome) : entry}
+    {showTrigger && (triggerHome ? createPortal(entry, triggerHome) : entry)}
     <FloatingPanel key={sessionId} onDetachedTrigger={pinned ? () => presentation(overlay ? "editing" : "panel") : undefined} onNativeReady={setReadyDocument}
       windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
       directWindow className={`c3-room-tool${pinned ? " is-room-pinned" : ""}`}
