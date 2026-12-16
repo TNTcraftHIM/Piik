@@ -7586,6 +7586,12 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
     app.receive({ id: request.id, result: { endpoint: "http://127.0.0.1:8793/whip/owned-input", token: "synthetic-input-token" } });
     await opening;
     expect(session.externalInput("first", fixtureAdd)).toMatchObject({ publicationId, state: "waiting" });
+    // A prepared input is a local control target before it is a room publication.
+    expect(session.shareTargets("first")).toEqual([fixtureScreen]);
+    expect(session.externalInput("first", fixtureScreen)?.state).toBe("waiting");
+    expect(session.externalInput("second", fixtureScreen)).toBeUndefined();
+    expect(session.getSnapshot().state?.publications.some(p => p.id === publicationId)).toBe(false);
+    expect(JSON.stringify([socket.sent, session.getSnapshot().state])).not.toMatch(/synthetic-input-token|whip\/owned-input/);
     expect(watch).not.toHaveBeenCalled();
     expect(socket.sent.some(command => command.type === "publish")).toBe(false);
     const captureId = crypto.randomUUID(), sessionId = crypto.randomUUID();
@@ -7597,6 +7603,7 @@ test.each(["h264", "av1"])("external input handles prepared codec %s within its 
       app.receive({ id: app.sent.at(-1)!.id, result: null });
       await vi.waitFor(() => expect(session.getSnapshot().error).toBe("capture_codec_unsupported"));
       expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
+      expect(session.shareTargets("first")).toEqual([]);
       expect(session.getSnapshot().appConnected).toBe(true);
       return;
     }
