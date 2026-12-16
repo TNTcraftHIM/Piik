@@ -165,6 +165,7 @@ export class BrowserHosting {
     if (!current() || !room || room.creatorId !== self.id || room.available) return;
     const refused = await this.restoreRoom(roomId, storage, self.id, current);
     if (refused) throw refused;
+    if (current()) this.setRestoreFailure();
   }
 
   private setRestoreFailure(failure?: string): void {

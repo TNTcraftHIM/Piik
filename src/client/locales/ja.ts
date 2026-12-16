@@ -112,7 +112,7 @@ export const ja = {
   "screen.directLimitHelp": "この画面をあなたから直接受け取る送信先の数の上限です。受け取った側からほかの人に転送できます。",
   "room.create.appHostedNote": "App の起動中は、App がこのルームをホストします。",
   "room.create.browserHostedNote": "このページがホストします。ページを閉じるとルームは一時停止します。",
-  "room.hosting.restoreFailed": "このブラウザーがホストするルームを開き直せませんでした",
+  "room.hosting.restoreFailed": "作成したルームを開き直せませんでした",
   "room.create.serverHostedNote": "サーバーがルームをホストします。あなたが退出しても、ほかの人は利用できます。",
   "room.hosting.server": "このルームはチャンネルのサーバーでホストされています。",
   "room.hosting.creatorDevice": "このルームは作成者の端末でホストされます。",

@@ -113,7 +113,7 @@ export const ko = {
   "screen.directLimitHelp": "이 화면 공유를 내게서 직접 받는 전송 대상 수를 제한해요. 받은 쪽에서 다른 참가자에게 중계할 수 있어요.",
   "room.create.appHostedNote": "App이 실행되는 동안 방을 호스팅해요.",
   "room.create.browserHostedNote": "이 페이지에서 호스팅해요. 페이지를 닫으면 방이 일시 중지돼요.",
-  "room.hosting.restoreFailed": "이 브라우저에서 호스팅하던 방을 다시 열지 못했어요",
+  "room.hosting.restoreFailed": "만든 방을 다시 열지 못했어요",
   "room.create.serverHostedNote": "서버가 방을 호스팅해요. 내가 나가도 다른 사람들은 방을 이용할 수 있어요.",
   "room.hosting.server": "채널 서버가 이 방을 호스팅해요.",
   "room.hosting.creatorDevice": "방을 만든 사람의 기기에서 이 방을 호스팅해요.",

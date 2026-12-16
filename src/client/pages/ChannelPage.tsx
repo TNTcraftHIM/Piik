@@ -378,6 +378,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const connected = connection === "connected";
   const liveMedia = hasPeerTransport();
   const [mediaNoticeDismissed, dismissMediaNotice] = useState(false);
+  const [dismissedRestoreFailure, setDismissedRestoreFailure] = useState<string | null>(null);
+  useEffect(() => {
+    if (!channel.hostingRestoreFailure) setDismissedRestoreFailure(null);
+  }, [channel.hostingRestoreFailure]);
   const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
   const recentId = overview && connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
@@ -1120,7 +1124,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
             <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
           </Notice>}
-        {channel.hostingRestoreFailure && <Notice bar tone="bad" icon="alert" role="group">
+        {channel.hostingRestoreFailure && dismissedRestoreFailure !== channel.hostingRestoreFailure
+          && !(room && !room.available && pending.has(`reopen:${room.id}`)) && <Notice bar tone="bad" icon="alert" role="group"
+          onDismiss={() => setDismissedRestoreFailure(channel.hostingRestoreFailure ?? null)}>
           <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
         </Notice>}
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}

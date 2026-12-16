@@ -112,7 +112,7 @@ export const zhHant = {
   "screen.directLimitHelp": "限制有多少個接收端直接從你這裡接收這場分享。接收端可以再轉傳給其他人。",
   "room.create.appHostedNote": "App 執行時會託管這個房間。",
   "room.create.browserHostedNote": "由此網頁託管，關閉網頁後房間會暫停。",
-  "room.hosting.restoreFailed": "未能重新開啟此瀏覽器託管的房間",
+  "room.hosting.restoreFailed": "未能重新開啟你建立的房間",
   "room.create.serverHostedNote": "房間由伺服器託管。你離開後，其他人仍可使用房間。",
   "room.hosting.server": "房間由頻道的伺服器託管。",
   "room.hosting.creatorDevice": "房間由建立者的裝置託管。",
