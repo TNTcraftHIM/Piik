@@ -928,7 +928,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 /* Peek overlays the canvas; a pinned list owns its full column. */
 .c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"][data-room-list-open] { --room-nav: var(--room-list); }
 .c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-main-body, .c3-room-presence) { grid-column-start: 1; }
-.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-overview]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
+.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
   width: var(--workspace-sidebar-edge);
   z-index: 3;

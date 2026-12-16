@@ -382,8 +382,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
   const recentId = overview && connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
   const lastRoom = recentRoom(rooms, recentId);
-  const firstRoom = !lastRoom && connected && canCreateRoom && self && !rooms.some(value => value.creatorId === self.id);
-  const quickShare = !!lastRoom || (canCreateRoom && !!self && !recentId);
+  const offerCreateRoom = !lastRoom && connected && canCreateRoom && !!self;
+  const firstRoom = offerCreateRoom && !rooms.some(value => value.creatorId === self.id);
+  const quickShare = !!lastRoom || (canCreateRoom && !!self);
   // A creation with the form's defaults shows its failure at its button; another site retires it.
   const quickStart = useSettingsAction(true, JSON.stringify([state?.channel.id, self?.id]));
   const openCreatedRoom = (id: string, after: AfterRoomCreation) => {
@@ -1195,7 +1196,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <div className="c3-entry-swap">
                     <div className="c3-entry-panel c3-living-couch-body" data-entry-hidden={joinOpen ? "" : undefined}
                       inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
-                      {(lastRoom || firstRoom) && <h2>{overviewGreeting}</h2>}
+                      {(lastRoom || offerCreateRoom) && <h2>{overviewGreeting}</h2>}
                       {lastRoom && <div className="c3-overview-rooms">
                         <small>{t("channel.previewPage.lastRoom")}</small>
                         <ChannelRoomListItem key={lastRoom.id} overview channel={channel} room={lastRoom} selected={false}
@@ -1203,9 +1204,12 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                           onSelect={() => openRoomChat(lastRoom.id)} onManage={() => setManagedSettings({ id: lastRoom.id })} />
                       </div>}
                       <div className="c3-living-couch-actions">
-                        {firstRoom && <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
+                        {firstRoom ? <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
                           disabled={busy("create-room")} busy={busy("create-room")}
-                          onClick={() => { void createDefaultRoom("invite"); }} />}
+                          onClick={() => { void createDefaultRoom("invite"); }} />
+                        : offerCreateRoom && <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createRoom" cap="channel.previewPage.createRoom"
+                          hasPopup="dialog" expanded={newRoom !== null} disabled={busy("create-room")} busy={busy("create-room")}
+                          onClick={() => setNewRoom({ after: "invite" })} />}
                         {joinRoom}
                       </div>
                       <ChannelSettingsError error={quickStart.error} />
