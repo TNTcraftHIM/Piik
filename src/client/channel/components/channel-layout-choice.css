@@ -31,19 +31,15 @@
 .c3-layout-option.lr-tile {
   --control-hover-transform: none;
   container: layout-option / size;
-  --scene-width: calc((100cqb - var(--card)) * 16 / 10);
-  width: min(100%, var(--scene-width) + 2 * (var(--option-inset) + var(--control-border-width)));
-  justify-self: start;
   grid-template-rows: minmax(0, 1fr) auto;
   justify-items: stretch;
   gap: var(--option-gap);
   padding: var(--option-inset) var(--option-inset) calc(var(--option-inset) + 2px);
-  text-align: start;
+  text-align: center;
   transition: var(--control-motion),
     background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
     border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
-.c3-layout-option.lr-tile:first-child { justify-self: end; }
 .c3-layout-option-label { padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 /* The captions under the options: the current option's description, then where the choice lives later. */
 .c3-layout-notes {
@@ -151,11 +147,9 @@
 }
 @container layout-options (height < 6.5rem) {
   .c3-layout-option.lr-tile {
-    width: 100%;
     grid-template-rows: auto;
     align-self: center;
     min-height: var(--control-compact-size);
-    text-align: center;
   }
   .c3-layout-mini { display: none; }
 }
