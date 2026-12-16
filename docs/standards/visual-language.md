@@ -1211,7 +1211,7 @@ reveal its end; fitting text stays still. It pauses with the copy's existing
 visibility owner. Reduced motion keeps the text stationary and manually
 scrollable instead of discarding the hidden words.
 
-Only App room startup and media waits rotate their secondary caption: show one
+Only App room startup, channel connection waits and media waits rotate their secondary caption: show one
 immediately, then change it every fifteen visible seconds. Changes of the literal
 status within a continuous wait do not redraw the caption or reset its clock.
 Draw without replacement until the pool is exhausted. Hidden surfaces stop

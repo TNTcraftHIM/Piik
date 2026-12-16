@@ -209,7 +209,7 @@ export const en: Record<CopyKey, string> = {
   "invite.room.code": "Room code",
   "invite.room.copyCode": "Copy room code",
   "invite.room.passwordCode": "Room code (password required)",
-  "invite.room.codeScopeNote": "Works only inside this channel; use an invite link to invite someone else.",
+  "invite.room.codeScopeNote": "Works only on this channel's home page. To invite someone else, send the invite link.",
   "invite.room.short": "Invite",
   "invite.room.confirmReset": "Confirm reset",
   "invite.room.generate": "Create invitation",
