@@ -1117,7 +1117,7 @@ export const en: Record<CopyKey, string> = {
   "client.sites.websitePermissionsHint": "Ask again the next time a page at this address requests microphone or camera access.",
   "client.sites.resetWebsitePermissions": "Reset website permissions",
   "client.sites.appAccess": "App access",
-  "client.sites.appHint": "Allowing this address lets its channel use Piik App to host rooms, capture windows and audio, allow remote control, and control the App webpage player (including signed-in media). Allow only addresses you trust.",
+  "client.sites.appHint": "Allowing this address lets its channel use Piik App to host rooms, capture windows and audio, allow remote control, and control the App webpage player (including signed-in media). Allow only an address you trust.",
   "client.sites.allowed": "App access granted",
   "client.sites.automatic": "Automatic App access",
   "client.sites.automaticHint": "This App automatically grants access to its own channel’s local address while the App is running.",

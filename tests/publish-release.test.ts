@@ -96,7 +96,7 @@ describe("AtomGit mirror publication", () => {
 
         expect(init?.headers).toBeUndefined();
         const file = url.slice(download.length);
-        if (options.downloadFault && options.downloadFault.remaining > 0) {
+        if (options.downloadFault && (!options.downloadFault.file || options.downloadFault.file === file) && options.downloadFault.remaining > 0) {
           options.downloadFault.remaining--;
           return interrupted(readFileSync(join(directory, file)), options.downloadFault.name === "TypeError"
             ? new TypeError("terminated") : new DOMException("Timed out", "TimeoutError"));
@@ -213,7 +213,7 @@ describe("AtomGit mirror publication", () => {
   });
 
   it.each(["TimeoutError", "TypeError"] as const)("restarts interrupted downloads from byte zero (%s)", async (name) => {
-    const downloadFault = { remaining: 2, name };
+    const downloadFault = { remaining: 2, name, file: sourceAssets[0]!.name };
     expect((await mirror({ existing: "published", downloadFault })).failure).toBeUndefined();
     downloadFault.remaining = 4;
     const failed = await mirror({ downloadFault });
@@ -250,8 +250,10 @@ describe("AtomGit mirror publication", () => {
 
   it.each([true, 403, 413, 503])("reports safe upload diagnostics without retrying PUT (%s)", async (uploadFailure) => {
     const result = await mirror({ uploadFailure });
+    const puts = result.mutations.filter(value => value.startsWith("PUT "));
     expect(result.failure).toContain(typeof uploadFailure === "number" ? "HTTP " + uploadFailure : "network or response failure");
-    expect(result.mutations.filter(value => value.startsWith("PUT "))).toHaveLength(1);
+    expect(puts).toHaveLength(sourceAssets.length);
+    expect(new Set(puts).size).toBe(sourceAssets.length);
     expect(result.failure).toContain("rerun to inventory before retry");
     expect(result.failure).not.toContain("secret signed");
     expect(result.mutations).not.toContain(`PATCH /releases/${version}`);

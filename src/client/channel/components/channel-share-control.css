@@ -178,8 +178,12 @@
   border-radius: inherit;
 }
 .c3-share-picker .lr-source-picker-panel { width: 100%; }
-/* The sources keep one size whatever they list, with the margin the surface has at its sides; an options page of its own is as tall as what it holds. */
+/* Keep one steady height when native window/screen grids are available so switching tabs does not jump;
+   browser-only and system-picker views size to their own content without leaving an empty void below. */
 .c3-share-picker:not(.lr-phone-sheet) > .lr-source-picker:has(.lr-source-picker-view:not([hidden])) {
+  max-height: min(800px, calc(100dvh - var(--surface-inset-top, 0px) - 48px));
+}
+.c3-share-picker:not(.lr-phone-sheet) > .lr-source-picker[data-source-grid]:has(.lr-source-picker-view:not([hidden])) {
   height: min(800px, calc(100dvh - var(--surface-inset-top, 0px) - 48px));
 }
 

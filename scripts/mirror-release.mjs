@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { openAsBlob } from "node:fs";
+import { basename } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { pathToFileURL } from "node:url";
 import { readReleaseArtifacts } from "./release-artifacts.mjs";
 import { prepareMirrorRelease, mirrorReleaseBody } from "./release-mirror-prepare.mjs";
 
@@ -263,6 +263,6 @@ async function main() {
   console.log(`Verified AtomGit mirror ${version} from ${revision} (${files.length} attachments, concurrency=${concurrency}).`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && basename(process.argv[1]) === "mirror-release.mjs") {
   await main();
 }
