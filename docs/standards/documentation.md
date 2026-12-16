@@ -29,6 +29,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | Current 3.0 domain models | [Channel/network model](../research/channel-network-design.md), [room-data model](../research/channel-storage-and-identity.md) | Detailed authority, runtime, routing and persistence boundaries |
 | 3.0 forwarding design | [Channel, room and activity forwarding](../research/channel-forwarding-plan.md) | Target forwarding model and candidate delivery details |
 | 3.0 hosting design | [Server hosting design](../research/server-hosting-plan.md) | Target channel modes, authority and moderation |
+| Protocol design review across majors | [3.x protocol constraints](../research/v3-protocol-lessons.md) | Observed compatibility costs and open questions for 4.x |
 | Architecture decisions | `docs/adr/` | Decision status, rationale and consequences; explicitly supersede changed clauses |
 | Measurements and external evidence | `docs/research/` | Date, sources, observations, inference and license scope; the source revision, environment and limits of measured evidence |
 | Deployment and configuration | `docs/deployment.md`, [Server and App runtime](../../crates/server/README.md#run), `docs/operations/` | Runnable operator reference; no per-release diary |

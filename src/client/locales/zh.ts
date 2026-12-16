@@ -608,7 +608,6 @@ export const zh = {
   "channel.voiceDock.voiceConnecting": "正在接通语音…",
   "channel.voiceDock.voiceConnected": "语音已接通",
   "channel.invitationLink.qrCode": "二维码",
-  "channel.previewPage.screenSharing": "{name}的屏幕共享",
   "channel.previewPage.connected": "频道已连接",
   "channel.previewPage.reconnecting": "正在重新连接频道",
   "channel.previewPage.disconnected": "频道连接已断开",

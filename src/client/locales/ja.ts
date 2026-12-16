@@ -596,7 +596,6 @@ export const ja = {
   "channel.voiceDock.voiceConnecting": "通話に接続中…",
   "channel.voiceDock.voiceConnected": "通話に接続済み",
   "channel.invitationLink.qrCode": "QR コード",
-  "channel.previewPage.screenSharing": "{name}の画面共有",
   "channel.previewPage.connected": "チャンネルに接続済み",
   "channel.previewPage.reconnecting": "チャンネルに再接続中",
   "channel.previewPage.disconnected": "チャンネルとの接続が切れました",

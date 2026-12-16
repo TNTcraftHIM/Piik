@@ -596,7 +596,6 @@ export const zhHant = {
   "channel.voiceDock.voiceConnecting": "正在接通語音…",
   "channel.voiceDock.voiceConnected": "語音已接通",
   "channel.invitationLink.qrCode": "QR Code",
-  "channel.previewPage.screenSharing": "{name}的螢幕共享",
   "channel.previewPage.connected": "頻道已連線",
   "channel.previewPage.reconnecting": "正在重新連線至頻道",
   "channel.previewPage.disconnected": "頻道連線已中斷",

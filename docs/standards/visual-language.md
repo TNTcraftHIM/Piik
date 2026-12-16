@@ -413,7 +413,7 @@ their own share from the room controls.
 From the overview, Start sharing returns to the last room and opens the
 source picker. An offline room or a room where the person is already sharing
 offers Open room instead. With no previous room, the action creates one
-named for the person and screen sharing. Sharing starts only after source
+with the same default name as Full. Sharing starts only after source
 selection. The picker uses the shared
 surface bounds, independent of the sidebar's reveal state.
 The sharing entry keeps its label, cast icon and shared control styling when

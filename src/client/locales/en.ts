@@ -610,7 +610,6 @@ export const en: Record<CopyKey, string> = {
   "channel.voiceDock.voiceConnecting": "Connecting voice…",
   "channel.voiceDock.voiceConnected": "Voice connected",
   "channel.invitationLink.qrCode": "QR code",
-  "channel.previewPage.screenSharing": "{name}’s screen share",
   "channel.previewPage.connected": "Connected to the channel",
   "channel.previewPage.reconnecting": "Reconnecting to the channel",
   "channel.previewPage.disconnected": "Disconnected from the channel",

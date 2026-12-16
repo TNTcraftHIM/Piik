@@ -771,7 +771,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ## Parked Product Work
 
-A short room-code locator remains a separate product decision.
+- **4.x protocol review.** Revisit [room names, backups, room codes and source lifetimes](./research/v3-protocol-lessons.md)
+  with mixed-version clients and existing room data.
 
 - **First-Join pacing.** Reopen only on an observed admission burst that closes a room writer; review
   the directory visibility and synchronization contract before adding a queue.

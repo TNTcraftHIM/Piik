@@ -380,12 +380,13 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (after === "share") setPickerRoom(id);
     else setInvitationRoom(id);
   };
-  const createDefaultRoom = async (name: string, after: AfterRoomCreation) => {
-    if (creatingRoom.current || pending.has("create-room")) return;
+  const createDefaultRoom = async (after: AfterRoomCreation) => {
+    if (!self || creatingRoom.current || pending.has("create-room")) return;
     const operation = creatingRoom.current = {};
     await quickStart.run(async () => {
       try {
-        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"),
+        const draft = { ...roomDraft(), name: defaultRoomName(self, t) };
+        const id = await channel.createRoom(roomSettings(draft, creationPolicy === "invite_only"),
           () => creatingRoom.current === operation);
         if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {
@@ -397,7 +398,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (creatingRoom.current === operation) creatingRoom.current = null;
   };
   const prepareShare = () => {
-    if (!lastRoom) return createDefaultRoom(t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }), "share");
+    if (!lastRoom) return createDefaultRoom("share");
     quickStart.clearError();
     selectRoom(lastRoom.id);
     if (!openOnly) setPickerRoom(lastRoom.id);
@@ -1134,7 +1135,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <div className="c3-first-room-actions">
                     <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
                       disabled={busy("create-room")} busy={busy("create-room")}
-                      onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />
+                      onClick={() => { void createDefaultRoom("invite"); }} />
                     {joinRoom}
                   </div>
                   <ChannelSettingsError error={quickStart.error} />

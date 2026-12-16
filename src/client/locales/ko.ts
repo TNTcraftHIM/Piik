@@ -596,7 +596,6 @@ export const ko = {
   "channel.voiceDock.voiceConnecting": "음성 연결 중…",
   "channel.voiceDock.voiceConnected": "음성 연결됨",
   "channel.invitationLink.qrCode": "QR 코드",
-  "channel.previewPage.screenSharing": "{name}의 화면 공유",
   "channel.previewPage.connected": "채널에 연결됨",
   "channel.previewPage.reconnecting": "채널에 다시 연결 중",
   "channel.previewPage.disconnected": "채널 연결이 끊겼어요",
