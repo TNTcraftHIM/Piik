@@ -200,7 +200,8 @@
 .c3-room-name > .c3-room-invitation-entry { border-inline-start: 1px solid var(--line); padding-inline-start: 8px; }
 .c3-room-tools { display: flex; align-items: center; gap: 4px; flex: none; }
 .c3-room-toolbar { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px 12px; flex: none; max-width: 100%; }
-.c3-room-tools .lr-cap:where(:not([popover] .lr-cap)) { display: none; }
+/* A condensed caption stays measurable, so the tool's tooltip still names it. */
+.c3-room-tools .lr-cap:where(:not([popover] .lr-cap)) { position: absolute; inline-size: 0; overflow: hidden; }
 .c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }
 /* Stable content slots also move into the room tool without recreating players. */
 .c3-main-body { grid-column: 2 / 3; grid-row: 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: channel-room / size; }
@@ -380,9 +381,8 @@
 [data-layout="living"] .c3-room-heading {
   grid-area: 1 / 2;
   display: flex;
-  container: room-heading / inline-size;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   justify-content: flex-end;
   gap: 0 4px;
   min-height: var(--heading-line);
@@ -394,9 +394,12 @@
 [data-layout="living"] .c3-room-toolbar,
 [data-layout="living"] .c3-room-tools { max-width: 100%; gap: 0; }
 [data-layout="living"] .c3-room-tools { flex-wrap: wrap; justify-content: flex-end; }
-@container room-heading (min-width: 36rem) {
-  .c3-room-tools :is(#c3-chat-trigger, #c3-people-trigger, #c3-connections-in-header-trigger) .lr-cap { display: inline; }
+/* The header keeps one row; ChannelPage measures its steps. Captions show while the room's whole name fits. */
+[data-layout="living"] .c3-site-bar:not([data-condensed]) .c3-room-tools :is(#c3-chat-trigger, #c3-people-trigger, #c3-connections-in-header-trigger) .lr-cap {
+  position: static; inline-size: auto;
 }
+/* Folded People and Connections are items of More options. */
+[data-layout="living"] .c3-site-bar[data-folded] .c3-room-tools > :has(> :is(#c3-people-trigger, #c3-connections-in-header-trigger)) { display: none; }
 .c3-living-stage-view:empty { display: none; }
 
 [data-layout="living"] .c3-pane-navigation {
@@ -435,7 +438,7 @@
 /* The open rail casts a shadow along the drawer edge below the site cell. */
 [data-layout="living"][data-sidebars="rail"][data-room-list-open]:not([data-minimal]) > .c3-room-sidebar,
 [data-layout="living"][data-sidebars="rail"][data-room-list-open][data-minimal] .c3-sidebar {
-  box-shadow: 10px 0 22px -15px var(--ink);
+  box-shadow: 10px 0 22px -15px rgb(var(--surface-shade-rgb));
   clip-path: inset(0 -100% 0 0);
 }
 /* The inset includes the row's disclosure target and the bar marking selection. */
@@ -628,11 +631,11 @@
 [data-layout="living"][data-sidebars="phone"] .c3-room-toolbar:not(:has(button)) { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-pane-back { display: inline-flex; }
 /* The drawer heading track takes its width from the Rooms button. */
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { container-type: normal; padding-inline: 0; }
+[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0; }
 [data-layout="living"][data-sidebars="phone"][data-room-list-open] :is(.c3-room-name, .c3-room-toolbar) { display: none; }
-/* The row's own buttons give up their words on a phone. What opens from the row is not the row. */
-[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
-[data-layout="living"][data-sidebars="phone"] .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
+/* The row's own buttons give up their words on a phone and in a condensed header. What opens from the row is not the row. */
+:is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
+:is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
 [data-layout="living"][data-sidebars="phone"] .c3-main-body > .lr-notice { margin: 8px var(--room-inset); }
 [data-layout="living"][data-sidebars="phone"] > :is(.c3-chat-panel, .c3-people-panel, .c3-connections-panel) { border-inline-start: 0; }
 [data-layout="living"][data-sidebars="phone"] > .c3-people-panel { grid-area: 2 / 1 / -2 / -1; }
@@ -799,24 +802,21 @@
 [data-layout="living"] .c3-global-tools::before { content: ""; position: absolute; inset-inline-start: 0; inset-block: calc(50% - 10px); width: 1px; background: var(--line); }
 /* The divider separates the room's tools from the channel's; with no room tool there is nothing to separate. */
 [data-layout="living"] .c3-site-bar:not(:has(.c3-room-tools button)) .c3-global-tools::before { content: none; }
+/* The room's tools keep the space before the divider that the end tools keep after it. */
+[data-layout="living"] .c3-site-bar:has(.c3-room-tools button) .c3-room-heading { padding-inline-end: 6px; }
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 /* The bar ends with its More control: the glyph ends on the end line and the target reaches into the margin. */
 [data-layout="living"] .c3-global-tools .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 
-/* The divider follows the side panel. App and More stay together at the end. */
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-bar:has(.c3-room-tools button) .c3-global-tools {
+/* The divider follows the side panel while the room's name has room beside it. App and More stay together at the end. */
+[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-bar:not([data-unaligned]):has(.c3-room-tools button) .c3-global-tools {
   min-inline-size: var(--room-companion);
 }
 
-/* Keep room identity and site actions together until the name needs a line of its own. */
-[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
-  & .c3-room-heading { flex-wrap: nowrap; }
-}
 html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
   display: flex;
   & .c3-room-heading {
     flex: 1 0 calc(6ch + 2 * var(--control-compact-size) + 8px);
-    container-type: normal;
   }
   & .c3-global-tools.lr-top { padding-inline-start: 4px; }
 }
@@ -825,7 +825,7 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 @container channel-living (width < 50rem) {
   html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) > .c3-site-bar {
     & .c3-room-heading { padding-inline-start: var(--room-inset); }
-    & .c3-room-name { gap: 4px; flex-basis: calc(4ch + var(--control-compact-size) + 4px); }
+    & .c3-room-name { gap: 4px; }
   }
   html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"]:where([data-sidebars="list"], [data-sidebars="phone"], [data-room-list-open]) > .c3-site-bar {
     grid-template-columns: var(--workspace-sidebar-edge) max-content minmax(0, 1fr) max-content;

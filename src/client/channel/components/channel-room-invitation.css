@@ -5,11 +5,12 @@
     content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width)) 0;
   }
 }
-/* The room's name keeps its space first: a narrow header says the short word. */
-@container room-heading (width < 36rem) {
+/* The room's name keeps its space first: a condensed header says the short word, the narrowest only the icon. */
+.c3-site-bar[data-condensed] {
   .c3-room-invitation-entry > :not([popover]) .lr-cap:not(.lr-cap-short) { display: none; }
   .c3-room-invitation-entry > :not([popover]) .lr-cap-short { display: inline; }
 }
+.c3-site-bar[data-invite-icon] .c3-room-invitation-entry > :not([popover]) .lr-cap-short { display: none; }
 [data-sidebars="phone"] .c3-room-invitation-entry > :not([popover]) {
   .lr-cap:not(.lr-cap-short) { display: none; }
   .lr-cap-short { display: inline; }

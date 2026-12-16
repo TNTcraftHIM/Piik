@@ -152,11 +152,13 @@ do not move unrelated controls into that space to fill an empty state.
 
 ### Space Priority
 
-Allocate space by task rather than shrinking every child equally. Preserve
-content, target identity, necessary state and required actions. First remove
-repeated explanations and secondary metadata; then condense familiar auxiliary
-captions while retaining their icons and accessible names; then reflow complete
-groups. Detailed adjustments can use their existing named settings surface.
+Allocate space by task. Preserve content, target identity, necessary state and
+required actions. Remove repeated explanations and secondary metadata first.
+Condense familiar controls to icons with accessible names and tooltips. Keep
+toolbars on one line by moving lower-priority actions into the existing menu.
+Use labels in that menu. Other surfaces can reflow whole groups when this
+keeps the next action in reach. Avoid unnecessary wrapping and scrolling on
+either axis. [Fluent toolbar guidance](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)
 A name gets space before its supporting edit action. Preserve essential values,
 units and usable input widths. Primary, destructive and unfamiliar actions need
 enough visible identity to distinguish their effect; keep wording where an icon
@@ -231,18 +233,24 @@ The upper room title uses the room's name without a repeated room icon in either
 layout. The room's own actions sit beside that title: the invitation opens a
 card and the room tool opens a window. Share with its parameters sits on the
 opposite side. Personal voice and identity stay lower left.
-The left list contains the site's rooms. The Piik mark returns to the site
-overview, with the site name visible beside it and maintenance actions attached
-to that name rather than the personal controls. The site identity and room
+The left list contains the site's rooms. The Piik mark and site name open
+the channel menu with the room overview and site settings. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
 dots sit beside the site identity. The room toolbar holds only what changes
 this window's view, the stage arrangement and the companion controls, and ends
 at the panel edge where space permits. A divider separates the room
 controls from App and More options, followed by the native caption controls
 when present. Opening a companion pane changes the width of the body and keeps
-the header controls in place. The header shortens names and uses shared compact
-actions before wrapping controls as complete groups. Site maintenance is
-separate from a room's access settings.
+the header controls in place. Site maintenance is separate from a room's access settings.
+
+On desktop, keep the room header on one line. Grid and Focus use labelled
+icons with tooltips. Measure the room name with the current tools and language.
+As space runs out, let App and More options use only their own width. Then
+use icons for the panel controls and App, with a short label for Invite.
+If less than about four characters of the room name would fit, move People
+and Connection details to the top of More options with their selection state.
+Finally, show just the invitation icon. Keep chat and the room window available
+in place. A truncated room name reveals its full text on hover or focus.
 
 The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow

@@ -5,7 +5,7 @@ import { hasPeerTransport } from "../webrtc/availability";
 import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { HeaderControls, LedStrip } from "../components/living/Header";
+import { HeaderControls, LedStrip, type HeaderPane } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
@@ -195,6 +195,12 @@ export function ChannelRoomPage(props: RoomPageProps) {
     dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
 }
 
+// The header's steps toward one row, in order: the end tools stop reserving the companion pane's width, the tools
+// leave their captions to tooltips while the invitation keeps its short word, People and Connections move into More
+// options, and the invitation keeps only its icon. The first two steps make room for the whole name, the last two for
+// its first characters.
+const headerSteps = [["unaligned", true], ["condensed", true], ["folded", false], ["inviteIcon", false]] as const;
+
 function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
     activeFocus: SourceFocus; waiting: WaitingSource[];
@@ -254,6 +260,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const [toolTriggerHome, setToolTriggerHome] = useState<HTMLDivElement | null>(null);
   const [connectionsTriggerHome, setConnectionsTriggerHome] = useState<HTMLDivElement | null>(null);
   const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
+  const [roomHeadingNode, setRoomHeadingNode] = useState<HTMLDivElement | null>(null);
+  const [panesFolded, setPanesFolded] = useState(false);
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedSettings, setManagedSettings] = useState<{ id: string; section?: "relay" } | null>(null);
   const managedRoomId = managedSettings?.id;
@@ -800,6 +808,17 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     </div>
   </Notice>;
 
+  const toggleConnections = () => {
+    if (!connectionsOpen) keepRoomListBeside();
+    setCompanionChoice(connectionsOpen ? "none" : { connections: roomId });
+  };
+  // Pane toggles without room in the header are checkable items atop More options: People on a phone, People and
+  // Connections where the measured header folds them.
+  const morePanes: HeaderPane[] = [];
+  if (!overview && (phone ? !roomListOpen : panesFolded)) morePanes.push({ icon: "users", label: t("channel.people.users"),
+    controls: "c3-people", open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people") });
+  if (!phone && panesFolded && connectionsAvailable) morePanes.push({ icon: "gauge", label: t("host.details"),
+    controls: "c3-connections-panel", open: connectionsOpen, toggle: toggleConnections });
   const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" cap={phone ? undefined : "conversation.chat"} capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   // The room tool acts on the room, as the invitation does: both sit by its name. The toolbar changes only this window's view.
@@ -815,11 +834,12 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     setDraggedRoom(null);
     setOrderAnnouncement("");
   };
-  const roomHeading = <div className="c3-room-heading" inert={roomListScrim || undefined}>
+  const headingTitle = room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"));
+  const roomHeading = <div ref={setRoomHeadingNode} className="c3-room-heading" inert={roomListScrim || undefined}>
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
-      <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
-        <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
+      <Tooltip className="c3-room-title" overflow={{ text: headingTitle, selector: "h2" }}>
+        <h2>{headingTitle}</h2>
       </Tooltip>
       {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
@@ -832,13 +852,38 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
           pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
         {!phone && connectionsAvailable && <Btn id="c3-connections-in-header-trigger" icon="gauge" size="compact" quiet title="host.details" cap="connection.short" capOverflowTooltip
-          pressed={connectionsOpen} controls="c3-connections-panel" onClick={() => {
-            if (!connectionsOpen) keepRoomListBeside();
-            setCompanionChoice(connectionsOpen ? "none" : { connections: roomId });
-          }} />}
+          pressed={connectionsOpen} controls="c3-connections-panel" onClick={toggleConnections} />}
       </>}
     </div></div>
   </div>;
+  // The header keeps one row: from its full form it takes each step in turn until the room's name fits
+  // (visual language, Space Priority). The steps are measured on the bar, which they change.
+  useLayoutEffect(() => {
+    const heading = roomHeadingNode, bar = heading?.parentElement, view = heading?.ownerDocument.defaultView;
+    const title = heading?.querySelector<HTMLElement>(".c3-room-name h2");
+    const toolbar = heading?.querySelector<HTMLElement>(".c3-room-toolbar");
+    if (!heading || !bar || !view || !title || !toolbar) return;
+    let frame = 0;
+    const measure = () => {
+      for (const [step] of headerSteps) delete bar.dataset[step];
+      // Four em keep about four Chinese or eight Latin characters of the name.
+      const firstCharacters = Math.min(title.scrollWidth, 4 * parseFloat(view.getComputedStyle(title).fontSize));
+      for (const [step, wholeName] of headerSteps) {
+        if (title.clientWidth >= (wholeName ? title.scrollWidth : firstCharacters)) break;
+        bar.dataset[step] = "";
+      }
+      setPanesFolded("folded" in bar.dataset);
+    };
+    measure();
+    // A step resizes what it observes, so a change is measured outside resize delivery. The toolbar shows a tool
+    // that arrives or leaves while the name stays whole; the bar stands in for a heading laid out as its contents.
+    const observer = new view.ResizeObserver(() => {
+      view.cancelAnimationFrame(frame);
+      frame = view.requestAnimationFrame(measure);
+    });
+    for (const part of [bar, heading, toolbar, title]) observer.observe(part);
+    return () => { observer.disconnect(); view.cancelAnimationFrame(frame); };
+  }, [roomHeadingNode, headingTitle, lang]);
   const publishedCount = mine.filter(screen => screen.roomId === roomId).length
     + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length;
   const startPrefix = sourceActionKey(roomId, { kind: "add", id: "" });
@@ -972,9 +1017,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         {roomHeading}
         <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
           <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }}
-            people={phone && !overview && !roomListOpen ? {
-              open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-            } : undefined} />
+            panes={morePanes} />
         </div>
       </header>
       <div className="c3-workspace-notices">

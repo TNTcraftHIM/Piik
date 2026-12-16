@@ -6,6 +6,7 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
 import { useStagePicture } from "./use-stage-picture";
 import { PawnSvg } from "../../components/living/Pawn";
+import { Tooltip } from "../../components/living/Tooltip";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy, type CopyKey } from "../../ui/copy";
@@ -534,14 +535,18 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
         {active.map(source => <option key={source.id} value={source.id}>{stageTitle(source, t)} / {source.name} / {source.roomName}</option>)}
       </select></label>}
     <div className="lr-toggle" role="group" aria-label={t("screen.layout")}>
-      <button type="button" className={!focused ? "is-selected" : undefined} aria-pressed={!focused}
-        aria-label={t("screen.gridView")} onClick={() => onFocus(null)}>
-        <Glyph name="screenGrid" size={16} /><span>{t("screen.grid")}</span>
-      </button>
-      <button type="button" className={focused ? "is-selected" : undefined} aria-pressed={!!focused}
-        aria-label={t("screen.focusView")} onClick={() => onFocus(focused?.id ?? active[0].id)}>
-        <Glyph name="screenFocus" size={16} /><span>{t("screen.focus")}</span>
-      </button>
+      <Tooltip text={t("screen.gridView")}>
+        <button type="button" className={!focused ? "is-selected" : undefined} aria-pressed={!focused}
+          aria-label={t("screen.gridView")} onClick={() => onFocus(null)}>
+          <Glyph name="screenGrid" size={16} />
+        </button>
+      </Tooltip>
+      <Tooltip text={t("screen.focusView")}>
+        <button type="button" className={focused ? "is-selected" : undefined} aria-pressed={!!focused}
+          aria-label={t("screen.focusView")} onClick={() => onFocus(focused?.id ?? active[0].id)}>
+          <Glyph name="screenFocus" size={16} />
+        </button>
+      </Tooltip>
     </div>
   </div>;
 

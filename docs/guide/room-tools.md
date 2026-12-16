@@ -138,7 +138,7 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Open **People** on the right and select an avatar to view a profile card. Channel owners can hide offline members from the list. The voice panel lists everyone in the call and highlights whoever is speaking.
+Open **People** at the top right and select an avatar to view a profile card. If **People** is hidden, open **More options → People**. On a narrow desktop window, you can also find **Connection details** there. Channel owners can hide offline members from the list. The voice panel lists everyone in the call and highlights whoever is speaking.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
@@ -148,7 +148,7 @@ Open **People** on the right and select an avatar to view a profile card. Channe
 
 You can switch layouts at any time. Open the channel menu at the top left and choose a layout under **Interface**.
 
-- **Full:** Keep rooms, chat and sharing visible together. This is the default.
+- **Full:** Keep rooms, chat and sharing visible together.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
 Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.

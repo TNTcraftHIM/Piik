@@ -8,7 +8,7 @@ import type { ComicKind } from "./Comic";
 import { useCopy } from "../../ui/copy";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { navigateMenu } from "../../ui/menu-navigation";
-import { Glyph } from "../../ui/icons";
+import { Glyph, type GlyphName } from "../../ui/icons";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -130,12 +130,15 @@ function WebVersion({ onClick }: { onClick(): void }) {
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people }: {
+/** A pane toggle the header has no room for, shown as a checkable item of More options. */
+export type HeaderPane = { icon: GlyphName; label: string; controls: string; open: boolean; disabled?: boolean; toggle(): void };
+
+export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, panes }: {
   helpIdentity?: ReactNode;
   diagnosticControl?: DiagnosticTarget | null;
   appControl?: ReactNode;
   previewControls?: ReactNode;
-  people?: { open: boolean; disabled: boolean; toggle(): void };
+  panes?: readonly HeaderPane[];
 } = {}) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -170,9 +173,9 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
-        {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
-          aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
-          onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
+        {panes?.map(pane => <button key={pane.controls} type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
+          aria-checked={pane.open} disabled={pane.disabled} aria-controls={pane.controls}
+          onClick={() => { dismiss(); pane.toggle(); }}><Glyph name={pane.icon} size={16} />{pane.label}</button>)}
         <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
           target="_blank" rel="noopener noreferrer" onClick={dismiss}
           onKeyDown={event => {
