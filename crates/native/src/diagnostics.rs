@@ -663,6 +663,20 @@ pub fn install_console() -> Result<()> {
     Ok(())
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecentEvent {
+    pub sequence: u64,
+    pub elapsed_ms: u64,
+    pub level: &'static str,
+    pub target: String,
+    pub message: String,
+}
+
+/// Returns up to `limit` newest sanitized diagnostic events already held in memory.
+pub fn recent_events(limit: usize) -> Vec<RecentEvent> {
+    RECORDER.recent_events(limit)
+}
+
 /// A report of this process as it stands: the pairs' state and the history recorded since
 /// [`install`].
 pub fn snapshot() -> Snapshot {
@@ -1025,6 +1039,29 @@ impl Recorder {
                 .build(),
             "piik.app",
         );
+    }
+
+    fn recent_events(&self, limit: usize) -> Vec<RecentEvent> {
+        if limit == 0 {
+            return Vec::new();
+        }
+        let state = self.lock();
+        let Some(buffer) = state.buffer.as_ref() else {
+            return Vec::new();
+        };
+        let skip = buffer.events.len().saturating_sub(limit);
+        buffer
+            .events
+            .iter()
+            .skip(skip)
+            .map(|event| RecentEvent {
+                sequence: event.sequence,
+                elapsed_ms: event.elapsed_ms,
+                level: event.level,
+                target: event.target.clone(),
+                message: event.message.to_string(),
+            })
+            .collect()
     }
 
     fn snapshot(&self) -> Snapshot {
@@ -1839,6 +1876,28 @@ mod tests {
         assert_eq!(mine["pairId"], pair.to_string());
         assert!(mine.get("pair").is_none());
         assert!(archive.by_name("events.ndjson").is_ok());
+    }
+
+    #[test]
+    fn recent_events_returns_bounded_sanitized_events_in_order() {
+        let recorder = Recorder::new();
+        assert!(recorder.recent_events(10).is_empty());
+        recorder.lock().buffer = Some(Buffer::new());
+        for (level, msg) in [
+            (log::Level::Info, "first startup token=secret-one"),
+            (log::Level::Warn, "second warning errno=10048"),
+            (log::Level::Error, "third failure https://user:pass@example.com/invite#key"),
+        ] {
+            recorder.log(&Record::builder().target("piik.app").level(level).args(format_args!("{msg}")).build());
+        }
+        assert!(recorder.recent_events(0).is_empty());
+        let events = recorder.recent_events(2);
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].level, "WARN");
+        assert!(events[0].message.contains("second warning errno=10048"));
+        assert_eq!(events[1].level, "ERROR");
+        assert!(events[1].message.contains("https://example.com"));
+        assert!(!events[1].message.contains("pass") && !events[1].message.contains("invite"));
     }
 
     #[cfg(all(feature = "capture", windows))]

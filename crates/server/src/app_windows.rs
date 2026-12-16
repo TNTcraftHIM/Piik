@@ -14,6 +14,7 @@ mod window_loop;
 mod audio;
 
 pub use console::attach as attach_console;
+pub(crate) use startup_error::copy_text;
 
 use crate::app::{self, Config};
 use anyhow::{Context, Result};

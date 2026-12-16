@@ -508,19 +508,26 @@ App shutdown retires its Native hosts before the domain and tunnel. A local-doma
 failure leaves hosting for unrelated approved addresses alone. In a terminal, Ctrl+C
 requests normal App shutdown.
 
-The Browser entry and WebView fallback offer an interactive terminal when stdin
-and stderr are terminals. It takes the whole terminal window and acts on single
-keys: O opens the launcher, S a ready channel, D saves an App report under the
-App data directory's `diagnostics/` folder, and Q or Ctrl+C requests normal App
-shutdown. The key bar lists only the keys that work at that moment. When quitting
-would end sharing or leave rooms unavailable, Q asks first: Y quits, A quits and
-stops asking, N or Esc keeps the App running.
+The Browser entry and WebView fallback offer a full-screen terminal when stdin
+and stderr are terminals. The key bar shows the available single-key actions.
+
+- O opens the launcher. S opens the channel once it is ready.
+- C copies the primary entry address on the main screen and redacted details
+  in the log view. Terminals using OSC 52 decide whether to accept the request.
+- L opens the details and recent logs. F filters for warnings and errors.
+  Scroll with the arrow or page keys. Esc or L returns to the main screen.
+- D saves an App report in the App data directory's `diagnostics/` folder.
+  It is available in the log view and on the main screen during a failure or fallback.
+- Q or Ctrl+C requests shutdown. If quitting would end sharing or leave rooms
+  unavailable, Y quits, A quits and stops asking, and N or Esc keeps the App running.
+
 The screen shows the build, actual startup state, local/public addresses, any
-WebView fallback cause and a failed start in the launcher's words with its
-technical detail. It reads the existing launcher projection once per second
-and redraws in place when what it shows changes. On exit the terminal gets its
-previous contents back, followed by the last state, any failure and the path of
-a saved report. Channel configuration and room actions remain in the Web UI.
+WebView fallback cause and a failed start in the launcher's words with full
+wrapped technical detail, next-step guidance and recent sanitized diagnostic logs.
+It reads the existing launcher projection once per second and redraws in place
+when what it shows changes. On exit the terminal gets its previous contents back,
+followed by the last state, any failure, recent error logs when troubled and the
+path of a saved report. Channel configuration and room actions remain in the Web UI.
 
 Displayed addresses exclude query/fragment credentials; copy private invitations
 from the room UI. The interactive terminal speaks the console language saved with
