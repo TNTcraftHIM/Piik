@@ -8,7 +8,7 @@ With **Remote control**, you can let a friend operate the computer you're sharin
 
 On the computer you want to share:
 
-1. In Piik App, start a share using **Apps / Windows** or **Screens**.
+1. In Piik App, start a share using **Windows** or **Screens**.
 2. Below your own picture, open **Remote control** and turn it on.
 3. Keep **Ask each time** selected.
 4. When your friend's request appears, select **Allow**.

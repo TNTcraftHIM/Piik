@@ -46,7 +46,7 @@ Open the invitation beside the room title. If Piik is preparing a public address
 - **Invite someone next to you.** Ask them to scan the QR code in the invitation.
 - **Share the room code.** If the invitation shows a six-digit room code, select **Copy** beside it and send the code to friends on the same channel. In a room with a password, they also enter the password. Use the link with older versions.
 - **Forward a received link.** On the page you joined from, open the invitation and select **Copy** beside the link while the invitation is valid.
-- **Choose who needs a password.** In a room with a password, **Password-free invitation** is selected by default. To ask new visitors for the room password, open **Invite options** and select **Require password** before sharing the link. The room code always asks for the password. Send the password separately.
+- **Choose who needs a password.** In a room with a password, **No password** is selected by default. To ask new visitors for the room password, open **Invite options** and select **Password needed** before sharing the link. The room code always asks for the password. Send the password separately.
 - **Reset the invitation.** In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the invitation link.
 
 ## Other setups

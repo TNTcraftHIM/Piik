@@ -45,7 +45,7 @@ join right in their browsers with no accounts or installs.
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/guide/channel-room.en.dark.png">
-    <img src="./docs/assets/guide/channel-room.en.png" width="860" alt="Piik channel room: room list, chat history, voice controls, Start sharing, couch presence, and user list.">
+    <img src="./docs/assets/guide/channel-room.en.png" width="860" alt="Piik channel room: room list, chat history, voice controls, Start sharing, couch presence, and people list.">
   </picture><br>
   <sub>Interface preview · Sample Piik channel room</sub>
 </p>
@@ -71,7 +71,7 @@ voice** even before anyone shares.
 2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
 3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
-Piik follows your browser language across English, Simplified/Traditional Chinese, Japanese, and Korean (switchable in **Personal settings → Appearance** or **App settings**); switch between **Full** and **Minimal** views from the top-left channel menu. Keep Piik App running while hosting locally (use **Change settings** on the launcher for **Public address** or **Local network**), or link it to an existing channel via **Connect App** at the top right.
+Piik follows your browser language across English, Simplified/Traditional Chinese, Japanese, and Korean (switchable in **Personal settings → Interface** or **App settings**); switch between **Full** and **Minimal** layouts from the top-left channel menu. Keep Piik App running while hosting locally (use **Change settings** on the launcher for **Public address** or **Local network**), or link it to an existing channel via **Connect App** at the top right.
 
 [Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
 

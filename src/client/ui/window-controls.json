@@ -12,11 +12,11 @@
     "microphone": ["M12 2a3 3 0 0 1 3 3v7a3 3 0 0 1-6 0V5a3 3 0 0 1 3-3Z", "M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"]
   },
   "permissionScope": {
-    "en": "If you allow access, Piik remembers your choice for this web address. To have Piik ask again, open “Channels”, choose “Manage” for that channel, and select “Reset website permissions”.",
-    "zh": "允许后，Piik 会记住此网址的权限。要让 Piik 再次询问，请打开「频道」，点开对应频道的「管理」，然后选择「重置网页权限」。",
-    "zh-Hant": "允許後，Piik 會記住這個網址的權限。若要讓 Piik 再次詢問，請開啟「頻道」，點開對應頻道的「管理」，再選擇「重設網頁權限」。",
-    "ja": "許可すると、Piik はこのウェブアドレスへの許可を記憶します。次回また確認するには、「チャンネル」から対象チャンネルの「管理」を開き、「ウェブページの権限をリセット」を選んでください。",
-    "ko": "허용하면 Piik이 이 웹 주소에 대한 권한을 기억해요. 다시 묻게 하려면 ‘채널’에서 해당 채널의 ‘관리’를 열고 ‘웹페이지 권한 재설정’을 선택하세요."
+    "en": "Piik remembers your choice for this address. Change it in Channels → Manage → Reset website permissions.",
+    "zh": "Piik 会记住你对这个地址的选择，可在“频道” > “管理” > “重置网页权限”里修改。",
+    "zh-Hant": "Piik 會記住你對這個網址的選擇，可在「頻道」>「管理」>「重設網頁權限」中變更。",
+    "ja": "Piik はこのアドレスへの選択を記憶します。「チャンネル」→「管理」→「ウェブページの権限をリセット」から変更できます。",
+    "ko": "Piik이 이 주소에 대한 선택을 기억해요. ‘채널 → 관리 → 웹페이지 권한 재설정’에서 바꿀 수 있어요."
   },
   "labels": {
     "en": {
@@ -41,7 +41,7 @@
       "microphone": "Allow microphone access?",
       "camera": "Allow camera access?",
       "allow": "Allow",
-      "deny": "Don't allow",
+      "deny": "Don’t allow",
       "permissionClose": "Cancel"
     },
     "zh": {

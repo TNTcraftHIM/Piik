@@ -42,7 +42,7 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/guide/channel-room.zh-CN.dark.png">
-    <img src="./docs/assets/guide/channel-room.zh-CN.png" width="860" alt="Piik 频道房间：房间列表、聊天记录、语音控制、开始分享、沙发在线状态和用户列表。">
+    <img src="./docs/assets/guide/channel-room.zh-CN.png" width="860" alt="Piik 频道房间：房间列表、聊天记录、语音控制、开始分享、沙发在线状态和成员列表。">
   </picture><br>
   <sub>界面预览 · Piik 示例频道房间</sub>
 </p>
@@ -67,7 +67,7 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 2. 在房间里点击**开始分享**，选择窗口、屏幕、浏览器来源、摄像头、网页视频或 OBS。
 3. 随时点击**加入语音**一起说话——每个人各自加入，开不开画面都能聊。
 
-Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在左下角**个人设置 → 界面**或启动页 **App 设置**中切换；左上角频道菜单支持在**完整**与**极简**视图间切换。
+Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在左下角**个人设置 → 界面**或启动页 **App 设置**中切换；左上角频道菜单支持在**完整**与**极简**布局间切换。
 本机托管期间请保持 App 运行（启动页**修改设置**可切换**公网地址**或**局域网使用**）；也可在已有频道右上角点**连接 App** 联动使用。
 
 [开始使用](./docs/guide/getting-started.zh-CN.md) · [分享与观看](./docs/guide/sharing.zh-CN.md) · [聊天与语音](./docs/guide/room-tools.zh-CN.md) · [远程控制](./docs/guide/remote-control.zh-CN.md) · [疑难解答](./docs/guide/troubleshooting.zh-CN.md) · [进阶网络排查](./docs/guide/network.zh-CN.md)
