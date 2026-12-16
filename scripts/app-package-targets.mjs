@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import semver from "semver";
 
 export const CLOUDFLARED_VERSION = "2026.12.0";
@@ -81,8 +82,14 @@ export function appPackageTarget(id) {
   return APP_PACKAGE_TARGETS.find((target) => target.id === id) ?? null;
 }
 
-// Finder can relocate a downloaded .app independently of its ZIP neighbours.
-// Keep the executable and its existing relative runtime paths inside the bundle.
-export function appPackageDirectory(target) {
-  return target.goos === "darwin" ? "Piik App.app/Contents/MacOS" : "";
+// Keep Mac executables separate from sealed resources, all inside the movable .app.
+export function appPackagePaths(root, target) {
+  const bundle = target.goos === "darwin" ? join(root, "Piik App.app") : null;
+  const bin = bundle ? join(bundle, "Contents", "MacOS") : root;
+  return {
+    bundle,
+    app: join(bin, target.appName),
+    tunnel: join(bundle ? bin : join(root, "runtime", "tunnel"), target.tunnelName),
+    resources: bundle ? join(bundle, "Contents", "Resources") : root,
+  };
 }

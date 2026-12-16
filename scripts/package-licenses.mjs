@@ -144,6 +144,7 @@ export function writeAndroidLicenseNotices(repositoryRoot, outputFile) {
 export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunnelVersion) {
   copyFileSync(join(repositoryRoot, "LICENSE"), join(packageRoot, "LICENSE"));
   if (tunnelVersion) {
+    mkdirSync(join(packageRoot, "runtime", "tunnel"), { recursive: true });
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
       pinnedNotice(`cloudflared@${tunnelVersion}`) +
       section("Piik cloudflared changes (MIT)",

@@ -426,13 +426,12 @@ approval. This HTTP/WSS entry carries web and signaling traffic.
 The development command explicitly selects `cloudflared` from PATH;
 `PIIK_CLOUDFLARED` can instead name an installed executable.
 
-Portable App resources have one root: the directory containing the executable,
-independent of the working directory. Copy the built `build/channel-web/` contents
-to `web/` beside it, and place the matching platform's `cloudflared` executable in
-`runtime/tunnel/` (`cloudflared.exe` on Windows). These are the defaults when the
-two overrides above are unset. On macOS, keep this same layout inside the bundle's
-`Contents/MacOS/` directory. Platform bundles, notices and distribution packaging
-use the shared [packaging entry points](../../docs/deployment.md#build-host).
+The App locates its resources relative to the executable, independent of the
+working directory. For a portable build, copy `build/channel-web/` to `web/`
+beside it and put `cloudflared` in `runtime/tunnel/` (`cloudflared.exe` on Windows).
+The macOS bundle uses `Contents/Resources/web/` and `Contents/MacOS/cloudflared`.
+The two overrides above take precedence in both layouts.
+Use the shared [packaging entry points](../../docs/deployment.md#build-host).
 
 Both modes start one domain with a local owner entry and a separate advertised
 invitation entry. Each navigation from the local launcher uses a short-lived,

@@ -1,4 +1,8 @@
-use std::{env, ffi::OsString};
+use std::{
+    env,
+    ffi::OsString,
+    path::{Path, PathBuf},
+};
 
 pub const USAGE: &str = "\
 Usage:
@@ -13,7 +17,7 @@ Options:
 
 Environment variables:
   PIIK_APP_DATA_DIR      Persistent App data directory
-  PIIK_APP_WEB_DIR       Static Web directory (default: <exe-dir>/web)
+  PIIK_APP_WEB_DIR       Override the bundled Web directory
   PIIK_APP_PORT          Fixed loopback port for App management/discovery
   PIIK_APP_NO_BROWSER    Set to 1, true, or yes to skip opening a window or browser
   PIIK_CLOUDFLARED       Path to the cloudflared executable
@@ -35,6 +39,19 @@ pub fn parse_bool_flag(value: Option<&str>) -> bool {
 
 pub fn no_browser() -> bool {
     parse_bool_flag(env::var("PIIK_APP_NO_BROWSER").ok().as_deref())
+}
+
+/// Locate the Web assets and tunnel helper relative to the running App.
+pub fn bundled_paths(bin: &Path) -> (PathBuf, PathBuf) {
+    if cfg!(target_os = "macos") && bin.ends_with("Contents/MacOS") {
+        (
+            bin.with_file_name("Resources").join("web"),
+            bin.join("cloudflared"),
+        )
+    } else {
+        let tunnel = format!("cloudflared{}", env::consts::EXE_SUFFIX);
+        (bin.join("web"), bin.join("runtime/tunnel").join(tunnel))
+    }
 }
 
 pub fn parse_args(arguments: impl IntoIterator<Item = OsString>) -> Result<AppCommand, String> {
@@ -74,6 +91,23 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<AppCommand, String> {
         parse_args(args.iter().map(OsString::from))
+    }
+
+    #[test]
+    fn relocated_app_finds_its_web_and_tunnel() {
+        let root = Path::new("Moved Piik.app/Contents");
+        if cfg!(target_os = "macos") {
+            assert_eq!(
+                bundled_paths(&root.join("MacOS")),
+                (root.join("Resources/web"), root.join("MacOS/cloudflared"))
+            );
+        }
+        let bin = Path::new("portable");
+        let name = format!("cloudflared{}", env::consts::EXE_SUFFIX);
+        assert_eq!(
+            bundled_paths(bin),
+            (bin.join("web"), bin.join("runtime/tunnel").join(name))
+        );
     }
 
     #[test]

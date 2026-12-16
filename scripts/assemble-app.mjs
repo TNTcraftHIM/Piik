@@ -16,7 +16,7 @@ import {
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { appPackageTarget, appPackageDirectory, CLOUDFLARED_VERSION, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
+import { appPackageTarget, appPackagePaths, CLOUDFLARED_VERSION, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
 import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { writeAppPlatformAssets } from "./app-icons.mjs";
 import { writeAppLicenseNotices } from "./package-licenses.mjs";
@@ -111,29 +111,24 @@ const version = buildVersion(repositoryRoot, revision);
 if (webArgument !== undefined) assertBuildInputRetained(webArgument, join(repositoryRoot, "build", "app-package", target.id, "assembly"));
 const temporaryRoot = resetBuildWorkspace(repositoryRoot, "app-package", target.id, "assembly");
 const packageRoot = join(temporaryRoot, "package");
-const runtimeRoot = join(packageRoot, appPackageDirectory(target));
+const { app: appPath, tunnel, resources, bundle } = appPackagePaths(packageRoot, target);
 let outputOwned = false;
 try {
   const identity = { version, revision };
   const web = webArgument ?? buildWeb(repositoryRoot, identity);
-  mkdirSync(runtimeRoot, { recursive: true });
-  copyChannelWeb(web, join(runtimeRoot, "web"), webArgument === undefined ? undefined : identity);
+  mkdirSync(resources, { recursive: true });
+  copyChannelWeb(web, join(resources, "web"), webArgument === undefined ? undefined : identity);
 
-  let packagedTunnel = null;
   if (withTunnel) {
     const { buildDesktopTunnel } = await import("./cloudflared.mjs");
-    const tunnelRoot = join(runtimeRoot, "runtime", "tunnel");
-    mkdirSync(tunnelRoot, { recursive: true });
-    packagedTunnel = join(tunnelRoot, target.tunnelName);
-    await buildDesktopTunnel(target, packagedTunnel);
-    assertTargetExecutable(packagedTunnel, target, "Public tunnel runtime");
-    chmodSync(packagedTunnel, 0o755);
+    mkdirSync(dirname(tunnel), { recursive: true });
+    await buildDesktopTunnel(target, tunnel);
+    assertTargetExecutable(tunnel, target, "Public tunnel runtime");
+    chmodSync(tunnel, 0o755);
+    if (bundle) run("codesign", ["--force", "--sign", "-", tunnel], packageRoot);
   }
 
-  const appName = target.appName;
-  const appPath = join(runtimeRoot, appName);
-  writeAppLicenseNotices(repositoryRoot, runtimeRoot, target,
-    packagedTunnel ? CLOUDFLARED_VERSION : null);
+  writeAppLicenseNotices(repositoryRoot, resources, target, withTunnel ? CLOUDFLARED_VERSION : null);
   const platformAssets = writeAppPlatformAssets({
     packageRoot,
     target,
@@ -141,7 +136,7 @@ try {
     revision,
     iconPath: join(repositoryRoot, "cmd", "piik-app", "piik.ico"),
   });
-  writeFileSync(join(runtimeRoot, "REVISION"), `${revision}\n`, "ascii");
+  writeFileSync(join(resources, "REVISION"), `${revision}\n`, "ascii");
   const bundleLayout = collectAppBundleLayout(packageRoot,
     relative(packageRoot, appPath).replaceAll("\\", "/"), { pendingEntrypoint: true });
   const cargoTarget = resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "crates/server/target");
@@ -157,6 +152,7 @@ try {
     `piik-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
   chmodSync(appPath, 0o755);
   assertTargetExecutable(appPath, target, "App executable");
+  if (bundle) run("codesign", ["--force", "--sign", "-", bundle], packageRoot);
 
   assertCleanRevision(repositoryRoot, revision);
   mkdirSync(dirname(outputRoot), { recursive: true });
@@ -177,7 +173,7 @@ try {
     platform: target.goos,
     arch: target.goarch,
     app: relative(packageRoot, appPath).replaceAll("\\", "/"),
-    publicTunnel: packagedTunnel ? relative(packageRoot, packagedTunnel).replaceAll("\\", "/") : null,
+    publicTunnel: withTunnel ? relative(packageRoot, tunnel).replaceAll("\\", "/") : null,
     platformAssets,
   })}\n`);
 } catch (error) {

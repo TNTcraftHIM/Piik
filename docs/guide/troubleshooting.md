@@ -324,7 +324,9 @@ If macOS cannot verify the developer or check the App for malicious software, fi
 
 After trying to open the App, go to **System Settings → Privacy & Security → Open Anyway** and confirm only if you trust this copy. If the option is unavailable, contact the provider or your Mac administrator. [Apple’s instructions for opening an app](https://support.apple.com/102445)
 
-If macOS reports malware, says the App is damaged or will damage your computer, or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
+If macOS says the App is damaged, leave it closed. Check the ZIP against the SHA-256 in the [release notes](https://github.com/TNTcraftHIM/Piik/releases) for your version and processor. If the values differ, download the ZIP again. If they match, [report the exact alert](#reporting-a-problem) with the macOS version, ZIP filename and download link.
+
+If macOS reports malware, says the App will damage your computer or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
 
 ### If a friend's link won't open
 
