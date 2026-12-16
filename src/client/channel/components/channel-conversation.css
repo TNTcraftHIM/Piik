@@ -5,7 +5,7 @@
 .c3-chat-heading { display: flex; align-items: center; gap: 7px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
 .c3-chat-heading > span { color: var(--muted); margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* History yields space; the composer and a readable message remain part of the minimum. */
-.c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; scrollbar-width: thin; }
+.c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; }
 .c3-message-content { --chat-avatar-width: 2.5rem; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
 .c3-message-content:has(> .c3-room-start.is-entry),
 .c3-message-content:has(> .c3-chat-empty:only-child) { display: flex; flex-direction: column; }

@@ -509,7 +509,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const joining = pending.has("enter-room-code");
   useLayer(joinOpen && !joining && !roomListCoversRoom, closeJoin);
   const joinRoom = <Btn id="c3-join-room" icon="door" size="compact" title="channel.previewPage.joinRoom"
-    cap="channel.previewPage.joinRoom" expanded={joinOpen} controls={joinOpen ? "c3-room-join" : undefined}
+    cap="channel.previewPage.joinRoom" expanded={joinOpen} controls="c3-room-join"
     disabled={joining} onClick={joinOpen ? closeJoin : () => setJoinChannel(state?.channel.id)} />;
   useLayer(roomListPeek || (minimalDesktop && minimalRoomListOpen), () => {
     if (roomSidebar.current?.contains(ownerDocument?.activeElement ?? null)) roomListTrigger()?.focus();
@@ -1128,14 +1128,15 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <ChannelSettingsError error={quickStart.error} />
                 </div>}
                 {!quickShare && !firstRoom && <div>{joinRoom}</div>}
-                {joinOpen && <div id="c3-room-join">
-                  <RoomLinkForm key={state?.channel.id} channel={channel} onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
-                  {roomListShortcut && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"
+                <div id="c3-room-join">
+                  {joinOpen && <RoomLinkForm key={state?.channel.id} channel={channel} autoFocus={!phone}
+                    onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />}
+                  {joinOpen && roomListShortcut && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"
                     cap="room.entry.chooseFromList" controls="c3-room-list" disabled={joining} onClick={() => {
                       toggleRoomList();
                       ownerDocument?.defaultView?.requestAnimationFrame(focusRoomListHeading);
                     }} />}
-                </div>}
+                </div>
               </div>
               {connected && <ChannelLayoutChoice value={layout} onChange={switchLayout} />}
             </div>

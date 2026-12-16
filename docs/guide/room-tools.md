@@ -185,7 +185,7 @@ Their access and activities in this room end. For invitation options, see [Invit
 <details>
 <summary>Replace a room invitation</summary>
 
-In the invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old password-free invitations stop working. If the room has no password, the room code changes too. People already admitted keep their access.
+Select **Reset** beside the invitation link, then **Confirm reset**. Old password-free invitations stop working. If the room has no password, the room code changes too. People already admitted keep their access.
 
 For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 

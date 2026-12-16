@@ -6,7 +6,6 @@
 .c3-couch-people { grid-area: 1 / 1; position: relative; display: flex; justify-content: center; align-items: start; margin: 0 var(--c3-couch-gutter); }
 .c3-couch-guests { display: flex; min-width: 0; padding-block: 3px 6px; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-behavior: smooth; scrollbar-width: none; }
 .c3-couch-guests:empty { display: none; }
-.c3-couch-guests::-webkit-scrollbar { display: none; }
 .c3-couch-seat { display: grid; flex: 0 0 var(--c3-couch-seat); min-width: 0; justify-items: center; align-content: start; scroll-snap-align: start; }
 .c3-couch-people > .c3-couch-seat { padding-block: 3px 6px; }
 .c3-couch-seat > .lr-comic-tip-wrap { width: 100%; min-width: 0; }

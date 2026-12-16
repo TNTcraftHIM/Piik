@@ -124,7 +124,7 @@ export function CaptureSourcePicker({
   /** A switch the person changes is reported on its own, whether or not a source is picked. */
   onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
   /** OBS connects to Piik itself: its page holds the steps in OBS, and its foot where the input stands and its next action. */
-  external?: { steps: React.ReactNode; status: React.ReactNode; action: React.ReactNode };
+  external?: { steps: React.ReactNode; status: React.ReactNode; action: React.ReactNode; onLeave?(): void };
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
@@ -331,7 +331,10 @@ export function CaptureSourcePicker({
               aria-selected={activeTab === value}
               aria-label={t(`host.sourcePicker.tab.${value}`)}
               tabIndex={activeTab === value ? 0 : -1}
-              onClick={() => setTab(value)}
+              onClick={() => {
+                if (activeTab === "external" && value !== activeTab) external?.onLeave?.();
+                setTab(value);
+              }}
             >
               <Glyph
                 name={SOURCE_ICONS[value]}

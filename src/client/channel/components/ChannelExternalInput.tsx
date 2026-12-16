@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
@@ -52,15 +53,8 @@ export function ObsState({ input }: { input: NativeExternalInput }) {
 /** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, under OBS's own names, and
  *  wait empty there until Piik has made them, so nothing moves when they arrive. Where OBS stands, when a surface
  *  shows it, follows the step that starts the stream. */
-export function ObsSteps({ input, status, onLive }: { input?: NativeExternalInput; status?: ReactNode; onLive?(): void }) {
+export function ObsSteps({ input, status }: { input?: NativeExternalInput; status?: ReactNode }) {
   const { t } = useCopy(), pending = t("screen.obsStepFieldsPending");
-  // Only a transition witnessed by the visible OBS page can dismiss the picker.
-  const live = input?.state === "live" && !externalInputError(input);
-  const wasLive = useRef(live);
-  useEffect(() => {
-    if (live && !wasLive.current) onLive?.();
-    wasLive.current = live;
-  }, [live, onLive]);
   return <ol className="c3-obs-steps">
     <li><span>{t("screen.obsStepService")}</span></li>
     <li><span>{t("screen.obsStepFields")}</span>
@@ -70,17 +64,44 @@ export function ObsSteps({ input, status, onLive }: { input?: NativeExternalInpu
   </ol>;
 }
 
-/** An OBS share's settings: where it stands, how OBS connects, what it must send, and its cancel until it is in the room;
- *  a share in the room stops as every share does. Once live, where the picture and sound are adjusted leads, and the
- *  connection folds away until OBS needs it again. */
+/** The last step of the same picker. Closing its presentation leaves the input with the share. */
+export function ObsWait({ input, busy, onClose, onCancel }: {
+  input: NativeExternalInput; busy: boolean; onClose(): void; onCancel(): void;
+}) {
+  const { t } = useCopy();
+  const title = useRef<HTMLHeadingElement>(null);
+  const failed = externalInputError(input);
+  const live = input.state === "live" && !failed;
+  useLayoutEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
+  useLayoutEffect(() => { if (live) onClose(); }, [live, onClose]);
+  return <>
+    <header><div className="lr-anchored-dialog-heading">
+      <h3 ref={title} tabIndex={-1}>{t("screen.obsSettings")}</h3>
+      <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")} onClick={onClose} />
+    </div></header>
+    <div className="lr-anchored-dialog-body">
+      <ObsSteps input={input} status={<div className="c3-obs-well">
+        {failed || live ? <ObsState input={input} />
+          : <><LoadingStatus compact label={obsStateLabel(input)} /><small>{t("screen.obsAutoClose")}</small></>}
+      </div>} />
+    </div>
+    <footer><ChannelAction icon="stop" danger quiet label={t("screen.obsCancel")} busy={busy} onClick={onCancel} /></footer>
+  </>;
+}
+
+/** The picker already walks through setup. Reopen it on demand while the status and cancel action stay in view. */
 export function ObsConnection({ input, busy, onCancel }: { input: NativeExternalInput; busy: boolean; onCancel?(): void }) {
   const { t } = useCopy();
   const live = input.state === "live" && !externalInputError(input);
   return <div className="c3-external-input c3-obs-connection">
     <ObsState input={input} />
-    {live ? <><ObsFormat /><details className="c3-settings-details"><DisclosureSummary>{t("screen.obsSettings")}</DisclosureSummary>
-      <ObsSteps input={input} /></details></> : <><ObsSteps input={input} /><ObsFormat /></>}
+    {live && <ObsFormat />}
     <p>{t("screen.obsLifecycle")}</p>
     {onCancel && input.state !== "live" && <ChannelAction icon="stop" danger label={t("screen.obsCancel")} busy={busy} onClick={onCancel} />}
+    <details className="c3-settings-details">
+      <DisclosureSummary>{t("screen.obsSettings")}</DisclosureSummary>
+      <ObsSteps input={input} />
+      {!live && <ObsFormat />}
+    </details>
   </div>;
 }

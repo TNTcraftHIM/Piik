@@ -1,5 +1,10 @@
-.c3-invite-qr-content > svg { display: block; width: 100%; height: auto; margin-top: 12px; border-radius: 4px; }
+.c3-invite-qr-content > svg { display: block; width: min(100%, clamp(160px, 28dvh, 256px)); height: auto; margin: 8px auto 0; border-radius: 4px; }
 .c3-invite-qr-content > p { margin: 12px 0 0; text-align: center; font-size: 13px; line-height: 1.5; }
-.c3-invite-qr-content > footer { display: flex; justify-content: center; margin-top: 12px; }
+.c3-invite-qr-content > footer { display: flex; justify-content: center; margin-top: 8px; }
 .c3-invite-qr-details { min-width: 0; }
-.c3-invite-qr-content > svg { max-width: 256px; margin-inline: auto; }
+/* On a short phone, save beside the code so the room header remains visible. */
+@media (max-height: 640px) {
+  .lr-phone-sheet .c3-invite-qr-content { display: flex; align-items: center; gap: 8px; }
+  .lr-phone-sheet .c3-invite-qr-content > svg { min-width: 0; }
+  .lr-phone-sheet .c3-invite-qr-content > footer { flex: none; }
+}

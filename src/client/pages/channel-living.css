@@ -7,7 +7,7 @@
 .c3-shell button:disabled { cursor: default; }
 .c3-room-sidebar, .c3-room-list-surface { display: contents; }
 .c3-sidebar { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; padding-block-end: var(--room-list-padding-end); }
-.c3-sidebar-browse { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-sidebar-browse { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; }
 .c3-site-bar { grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 16px; min-width: 0; min-height: 58px; padding: 6px 16px; background: var(--wall); container: channel-site-bar / inline-size; }
 .c3-site-identity {
   display: grid;
@@ -50,25 +50,25 @@
 .c3-channel-menu-heading > .c3-identity-mark { flex: none; }
 .c3-room-navigation { padding-inline: 12px; }
 .c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
+@media (height < 720px) { .c3-site-overview { padding-block: 12px; } }
 /* The home keeps to the overview's middle and starts at its top once it no longer fits. */
 .c3-room-home {
-  /* Join a room's place below the entry: the field's row and one line for its message. */
-  --join-place: calc(var(--control-compact-size) + 8px + var(--type-label-line));
-  --home-join-row: calc(12px + var(--join-place));
   display: grid;
   align-content: safe center;
-  gap: 16px;
+  gap: var(--entry-gap, 12px);
   block-size: 100%;
   width: min(100%, 640px);
   margin-inline: auto;
 }
-.c3-room-entry { position: relative; display: grid; grid-template-rows: minmax(0, 1fr); gap: 12px; container: home-entry / inline-size; }
+.c3-room-entry { display: grid; gap: var(--entry-gap, 12px); }
 .c3-room-entry > * { min-width: 0; }
 /* Minimal's television takes the height the layout choice leaves: at least enough to keep its controls
    clear, at most its 16:9 picture across the home. */
 .c3-room-home:has(> .c3-room-entry > .c3-living-tv) {
-  grid-template-rows: minmax(calc(216px + var(--home-join-row)), calc(min(320px, 56cqi + 20px) + var(--home-join-row))) auto;
+  grid-template-rows: minmax(var(--tv-min-height, 160px), min(320px, 56cqi + 20px)) max-content auto;
+  & > .c3-room-entry { grid-row: span 2; grid-template-rows: subgrid; }
 }
+.c3-room-home:has(.c3-quick-start > p) { --tv-min-height: 216px; }
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
@@ -81,36 +81,27 @@
 .c3-first-room h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-first-room-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-/* The entry keeps Join a room's place whether the form is open or closed (Space Priority). The open form
-   lies over that place, so opening it and any message leave the page where it is; a message or row that
-   needs more runs on downward over the space under the entry, on the room's surface. The field and its
-   button share a row; the room list's shortcut ends that row when the entry is wide enough and takes a
-   row of its own otherwise. */
-.c3-room-entry::after { content: ""; block-size: var(--join-place); }
+/* Keep room for the field and one message when closed. Longer messages grow below the
+   entry actions, including the separate Join button beneath the last room. */
 #c3-room-join {
-  position: absolute;
-  grid-area: 2 / 1;
-  inset: 0 0 auto;
-  z-index: 1;
+  --join-place: calc(var(--control-compact-size) + 8px + var(--type-label-line));
+  min-block-size: var(--join-place);
   display: flex;
   align-items: start;
   gap: 8px;
-  background: var(--surface-room);
+}
+@container channel-home (height < 465px) {
+  .c3-room-home { --entry-gap: 8px; }
+  #c3-room-join { --join-place: var(--control-compact-size); }
 }
 #c3-room-join > .c3-room-link-form { flex: 1 1 0; width: auto; }
-#c3-room-join > .c3-room-link-form:not(:has([role="alert"]))::after { content: ""; flex-basis: 100%; block-size: var(--type-label-line); }
 /* The password step belongs to the code just entered, so the room list's shortcut, the first step's
    alternative, steps aside until the step ends and leaves its place to the step's fields and actions. */
 #c3-room-join:has(> .c3-room-link-form input[type="password"]) > .lr-btn { display: none; }
-@container home-entry (width < 480px) {
+@container channel-home (width < 480px) {
   #c3-room-join { flex-direction: column; align-items: start; }
   #c3-room-join > .c3-room-link-form { flex: none; align-self: stretch; }
-  .c3-room-entry[data-room-list-shortcut]::after { block-size: calc(var(--join-place) + 8px + var(--control-compact-size)); }
-}
-/* Below that width the home stands in one column as wide as its entry, so Minimal's television counts the
-   shortcut's own row too. */
-@container channel-home (width < 480px) {
-  .c3-room-home:has(> .c3-room-entry[data-room-list-shortcut]) { --home-join-row: calc(20px + var(--join-place) + var(--control-compact-size)); }
+  .c3-room-entry[data-room-list-shortcut] > #c3-room-join { min-block-size: calc(var(--join-place) + 8px + var(--control-compact-size)); }
 }
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
 /* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
@@ -121,7 +112,8 @@
 }
 /* On a phone's entry the password step keeps one row, so it ends inside Join a room's place: its actions keep
    their words and leave their marks. */
-@container home-entry (width < 400px) {
+@container channel-home (width < 400px) {
+  #c3-room-join .c3-input[type="password"] { flex-basis: 30%; }
   #c3-room-join .c3-room-link-form:has(input[type="password"]) .lr-btn:not([aria-busy]) > svg { display: none; }
 }
 .c3-room-link-form > :is([role="alert"], .c3-settings-error) {
@@ -260,7 +252,6 @@
   gap: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 .c3-workspace-notices:empty { display: none; }
 /* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
@@ -270,7 +261,7 @@
 .c3-people-panel h2 > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 /* The list scrolls across the whole pane: its scrollbar takes the pane's edge, and a row's last target reaches into the
    margin inside it. */
-.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; scrollbar-width: thin; }
+.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
 .c3-people-body .c3-section-label { padding-inline: 0; }
 .c3-people-group + .c3-people-group { margin-top: 24px; }
 .c3-people-group h3 { margin-block: 4px 8px; }
@@ -546,7 +537,6 @@
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal {
   max-height: none;
   padding-inline: 4px;
-  scrollbar-width: thin;
 }
 [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]):has(.c3-sidebar .c3-room-list-item) {
   --rail-room-space: calc(var(--room-list-gap) + var(--rail-room-max-height));
@@ -594,7 +584,7 @@
   & .c3-monitor-tile-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 [data-layout="living"] :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
-[data-layout="living"] .c3-monitor-source-row { overflow-x: auto; scrollbar-width: thin; }
+[data-layout="living"] .c3-monitor-source-row { overflow-x: auto; }
 /* The width that chooses a sidebar stays independent of the sidebar it selects. */
 @media (max-width: 640px) {
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }

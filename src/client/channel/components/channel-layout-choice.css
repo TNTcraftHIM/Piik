@@ -27,7 +27,7 @@
 .c3-layout-notes {
   display: grid; gap: 4px; color: var(--muted);
   font-size: var(--type-caption-size); line-height: var(--type-caption-line);
-  & > p { text-wrap: pretty; }
+  & > p { margin: 0; text-wrap: pretty; }
   & > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
 }
 /* Size one shared line from both descriptions so a longer translation cannot move the controls. */
@@ -37,10 +37,15 @@
   & > :not([data-current]) { visibility: hidden; }
 }
 
-.c3-layout-options:has(> [data-preview]) > :not([data-preview]) > .c3-layout-mini { opacity: .62; }
+.c3-layout-option:not([data-preview]) > .c3-layout-mini { opacity: .84; }
+/* Split the visible area 60:40. Scaling both axes by sqrt(2/3) keeps Full's two sidebars in view. */
+@container channel-home (height >= 465px) {
+  .c3-layout-option:not([data-preview]) > .c3-layout-mini { transform: scale(.8165); }
+}
 @media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .c3-layout-mini { transition: transform var(--motion-surface) ease, opacity var(--motion-feedback) ease; }
   html:not([data-reduced-motion]) .c3-layout-mini-tv { transition: transform var(--motion-surface) var(--spring); }
-  html:not([data-reduced-motion]) .c3-layout-option[data-preview] .c3-layout-mini-tv { transform: scale(1.05); }
+  html:not([data-reduced-motion]) .c3-layout-option[data-preview]:is(:hover, :focus-visible) .c3-layout-mini-tv { transform: scale(1.05); }
 }
 
 /* The miniature. One em is a hundredth of its height, so every part keeps its proportion. */
@@ -54,7 +59,6 @@
   border: 1px solid var(--line);
   border-radius: calc(var(--c3-inset-radius) - 6px);
   background: var(--surface-room);
-  transition: opacity var(--motion-feedback) ease;
 }
 .c3-layout-mini > * { min-width: 0; min-height: 0; }
 :where(.c3-layout-mini span, .c3-layout-mini i) { display: block; }
@@ -116,21 +120,40 @@
   & .c3-layout-option { gap: 6px; padding: 6px; }
   & .c3-layout-notes > p { display: none; }
 }
-/* The home stands in one column with the television first. When it is shorter than Minimal's least television with
-   Join a room's place (300 px), the home's gap and the choice with its scenes (335 px at the home's 640 px), the
-   choice keeps to one row so the home still fits: the options by name beside the heading, then the current
-   option's description. Both layouts change at the same height, so a window shows the same choice in either. */
+/* In short desktop windows the heading and description sit beside the two scenes. */
 @container channel-home (height < 651px) {
-  .c3-room-home > .c3-layout-choice {
-    grid-template-columns: minmax(0, 1fr) max-content;
-    align-items: center;
+  .c3-shell:not([data-sidebars="phone"]) .c3-layout-choice {
+    grid-template-columns: minmax(0, 1fr) min(66%, max(280px, 80cqb));
+    align-content: center;
     gap: 8px 16px;
     padding-top: 12px;
-    & > .c3-layout-notes { grid-column: 1 / -1; }
-    /* The named options size the row; a container would give them no width of their own. */
-    & .c3-layout-options { --gap: 8px; container-type: normal; }
-    & .c3-layout-option { flex: none; padding: 6px 14px; }
-    & .c3-layout-option-label { padding-inline: 0; }
-    & .c3-layout-mini, & .c3-layout-notes > p { display: none; }
+    & > h3 { align-self: end; }
+    & > .c3-layout-notes { align-self: start; }
+    & .c3-layout-options { grid-area: 1 / 2 / 3; --gap: 8px; }
+    & .c3-layout-option { gap: 6px; padding: 6px; }
+  }
+}
+@container channel-home (height < 570px) {
+  .c3-shell[data-sidebars="phone"] .c3-layout-choice {
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    padding-top: 8px;
+    & .c3-layout-options { grid-area: 2 / 1 / 3 / -1; --mini-height: min(28cqi, clamp(54px, 100cqb - 400px, 100px)); }
+    & .c3-layout-notes { text-align: end; }
+  }
+}
+/* Keep the label beside its scene when there is no room beneath it. */
+@container channel-home (height < 465px) {
+  .c3-shell:not([data-sidebars="phone"]) .c3-layout-choice {
+    grid-template-columns: minmax(0, 1fr) 62%;
+    row-gap: 4px;
+    padding-top: 8px;
+  }
+  .c3-room-home .c3-layout-choice .c3-layout-option {
+    --mini-height: min(15cqi, 64px);
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-content: center;
+    align-items: center;
+    padding: 4px;
   }
 }

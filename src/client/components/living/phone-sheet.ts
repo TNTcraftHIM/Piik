@@ -1,10 +1,12 @@
 import { surfaceViewport } from "../../ui/window-appearance";
 
-/** A short action's sheet is as tall as its content, up to `maxHeight`; a task's sheet fills the surface. */
+/** Short actions leave the workspace header visible. A task takes the whole available surface. */
 export function placePhoneSheet(panel: HTMLElement, maxHeight = Infinity, fill = false) {
   const bounds = surfaceViewport(panel.ownerDocument);
+  const header = fill ? null : panel.closest("[data-app-shell]")?.querySelector(":scope > header")?.getBoundingClientRect();
+  const top = header && header.top <= bounds.top && header.bottom < bounds.bottom ? Math.max(header.bottom, bounds.top) : bounds.top;
   panel.style.maxWidth = panel.style.width = `${bounds.width}px`;
-  panel.style.maxHeight = `${fill ? bounds.height : Math.min(maxHeight, bounds.height)}px`;
+  panel.style.maxHeight = `${fill ? bounds.height : Math.min(maxHeight, bounds.bottom - top)}px`;
   panel.style.height = fill ? `${bounds.height}px` : "auto";
   panel.style.left = `${bounds.left}px`;
   panel.style.top = `${bounds.bottom - panel.offsetHeight}px`;

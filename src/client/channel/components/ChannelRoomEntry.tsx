@@ -15,7 +15,8 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import "./channel-room-controls.css";
 
-export function RoomLinkForm({ channel, onJoinedRoom }: {
+export function RoomLinkForm({ channel, onJoinedRoom, autoFocus = true }: {
+  autoFocus?: boolean;
   channel: Pick<ChannelController, "connection" | "appPort" | "enterRoomCode" | "sessionId" | "pending">;
   onJoinedRoom?(roomId: string): void;
 }) {
@@ -74,7 +75,7 @@ export function RoomLinkForm({ channel, onJoinedRoom }: {
     <label className="visually-hidden" htmlFor="c3-room-link-input">{t("room.entry.haveInvite")}</label>
     {/* The password step stands in the code's place, as a meeting's passcode step follows its ID, so the step keeps
         one row at every width; Cancel brings the code back. */}
-    <input ref={input} autoFocus className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
+    <input ref={input} autoFocus={autoFocus} className="c3-input" dir="ltr" id="c3-room-link-input" value={link} disabled={joining}
       hidden={password !== undefined}
       placeholder={t(onJoinedRoom ? "room.entry.codeOrLink" : "room.entry.pasteLink")} autoComplete="off" inputMode="url" autoCapitalize="none" spellCheck={false}
       aria-invalid={invalid || (!rejected && error === "room_access_required")} aria-describedby={message && !rejected ? "c3-room-link-error" : undefined}

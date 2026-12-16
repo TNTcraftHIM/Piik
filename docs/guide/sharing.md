@@ -133,12 +133,12 @@ If the video doesn't start, play it on the original website and check your acces
 
 1. On the computer running OBS, open Piik App and enter the room.
 2. Select **Start sharing → OBS → Connect OBS**.
-3. In OBS, open **Settings → Stream** and set **Service** to **WHIP**. Copy **Server** and **Bearer Token** from the **OBS** tab in Piik’s source picker into the matching fields.
+3. When **OBS stream settings** appears, copy **Server** and **Bearer Token**. In OBS, open **Settings → Stream**, set **Service** to **WHIP**, and paste each value in its field.
 4. Choose H.264 video and Opus audio in OBS, then select **Start Streaming**.
 
-The source picker closes when the first picture arrives. Friends can then select **Watch** in the room. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter the connection details.
+The waiting card closes when the first picture arrives. Closing the card yourself leaves the input connected. Friends can then select **Watch** in the room. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter the connection details.
 
-Open your share’s settings to see the connection details again. If you stop streaming in OBS, you can restart with the same settings. To end the share, stop sharing in Piik or close the Piik page that started it.
+To see the connection details again, select **Waiting for OBS** or open your share’s settings, then expand **OBS stream settings**. If you stop streaming in OBS, you can restart with the same settings. To end the share, stop sharing in Piik or close the Piik page that started it.
 
 If Piik reports an unsupported format, stop streaming and check **OBS stream settings** in Piik. Adjust the format in OBS, then restart the stream. If your OBS build can't use WHIP, use its virtual camera as described below.
 

@@ -124,6 +124,10 @@
 .c3-watch-source-dialog :is(.c3-external-input, .c3-private-watch-content) > [tabindex="-1"]:focus { outline: none; }
 .c3-watch-source-list { gap: 12px; }
 .lr-anchored-card.c3-quality-picker { width: min(640px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
+.lr-anchored-card.c3-quality-picker[data-compact], .lr-anchored-card.c3-obs-wait { width: 384px; }
+.c3-obs-wait:is(:popover-open, .\:popover-open) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.c3-obs-wait > .lr-anchored-dialog-body { padding: 8px var(--floating-inset); }
+.c3-obs-wait > footer { display: flex; justify-content: end; padding: 4px var(--floating-inset) var(--floating-inset); }
 .c3-share-settings-content { display: contents; }
 .c3-quality-picker .lr-sharing-panel { margin: 0; padding: var(--floating-inset); border: 0; background: transparent; box-shadow: none; animation: none; }
 .c3-quality-picker > header .c3-settings-error { margin: 8px 0 0; font-size: var(--type-label-size); line-height: var(--type-label-line); overflow-wrap: anywhere; }

@@ -1,7 +1,11 @@
 /* A value to give a friend: its name, then the value and its copy action on one row. The field takes what the
    action leaves and ends a long link with an ellipsis; the whole value stays selectable. */
-.c3-invitation-value { display: grid; gap: 6px; min-width: 0; }
+.c3-invitation-value { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
 .c3-invitation-value > label { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-invitation-value > .c3-inline-confirm:not(:has(.c3-inline-confirm-panel)) { margin-block: -6px; margin-inline-end: calc(-1 * var(--button-edge)); }
+.c3-invitation-value > .c3-inline-confirm:has(.c3-inline-confirm-panel) { grid-area: 3 / 1 / 4 / -1; }
+.c3-invitation-value > :is(.c3-invitation-value-row, p, .c3-settings-error) { grid-column: 1 / -1; }
+.c3-invitation-value > .c3-invitation-value-row { grid-row: 2; }
 .c3-invitation-value-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .c3-invitation-value-row > .lr-input { flex: 1 1 0; min-width: 0; }
 .c3-invitation-value-row > .lr-input > svg { flex: none; color: var(--muted); }

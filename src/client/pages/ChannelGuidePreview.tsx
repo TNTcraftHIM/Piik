@@ -254,7 +254,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       setDirectoryVersion(previous => previous + 1);
       received();
     },
-    state, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
+    state, siteURL: new URL(invitation).origin, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
     loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
     queryProfiles: query => queryPreviewProfiles(query.query?.trim() ? users : listedUsers, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, attachments, sendMessage: onSend, sendingByRoom,
@@ -388,7 +388,7 @@ export function ChannelGuidePreview() {
       </aside>
       <div className="c3-guide-main">
       <header className="c3-guide-heading"><div className="c3-guide-title"><ChannelIdentityMark icon="couch" /><strong>{roomName}</strong>
-        <ChannelRoomInvitation channel={channel} room={state.channel.rooms[0]} />
+        <ChannelRoomInvitation channel={channel} room={state.channel.rooms[0]} onManageAccess={() => setSettingsOpen(true)} />
         </div>
         <ChannelShareControl channel={channel} roomId="friday" dock disabled={false} onWatch={setWatchTarget}
           startAction={{ error: shareStart.error ?? undefined, clearError: shareStart.clearError,

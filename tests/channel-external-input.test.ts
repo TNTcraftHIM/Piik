@@ -5,7 +5,9 @@ import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
 import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { ObsConnection, ObsSteps } from "../src/client/channel/components/ChannelExternalInput";
+import { ObsConnection } from "../src/client/channel/components/ChannelExternalInput";
+import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
+import type { ChannelController } from "../src/client/channel/types";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { setCopy, t } from "../src/client/ui/copy";
 
@@ -31,22 +33,58 @@ class Socket {
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
 
-test("a late OBS start cannot close a different tab or a reopened picker", async () => {
-  const { root } = mountReactDOM();
-  const onLive = vi.fn();
-  const show = (state: "waiting" | "live" | null) => act(async () => {
-    root.render(state ? createElement(ObsSteps, { onLive,
-      input: { endpoint: "http://127.0.0.1/obs", token: "test", state } }) : null);
-  });
+test.each(["stay", "switch", "reopen"])("the same picker follows only its own OBS connection: %s", async path => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  const close = vi.fn();
+  vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { scrollTo() {}, hidePopover: close }));
+  let input: ReturnType<ChannelController["externalInput"]>;
+  const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, captureOptions: {}, externalScreenInputAvailable: true,
+    browserCapturePreparation: vi.fn(), nativeCaptureRequest: vi.fn(), nativeCaptureSelection: vi.fn(),
+    sourceSelectionCommitting: vi.fn(), startExternalScreen: vi.fn(), externalInput: () => input,
+  } as unknown as ChannelController;
+  const render = () => act(async () => root.render(createElement(ChannelShareControl, {
+    channel, roomId: "room", disabled: false, onWatch() {}, startAction: { run() {}, clearError() {} },
+  })));
+  const click = (name: string) => act(async () => dispatch("click", Array.from(container.getElementsByTagName("button"))
+    .find(button => button.getAttribute("aria-label") === name)!));
   try {
-    await show("waiting");
-    await show(null);
-    await show("live");
-    expect(onLive).not.toHaveBeenCalled();
-    await show("waiting");
-    await show("live");
-    await show("live");
-    expect(onLive).toHaveBeenCalledOnce();
+    await render();
+    const panel = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-share-picker"))!;
+    const toggle = (type: string, newState: string) => act(async () => {
+      const listener = vi.mocked(panel.addEventListener).mock.calls.find(([name]) => name === type)![1];
+      (listener as (event: object) => void)({ type, target: panel, newState });
+    });
+    await click(t("en", "host.start"));
+    await toggle("toggle", "open");
+    await click("OBS");
+    await click(t("en", "host.sourcePicker.externalAction"));
+    expect(channel.startExternalScreen).toHaveBeenCalledOnce();
+    if (path === "switch") await click(t("en", "host.sourcePicker.tab.browser"));
+    if (path === "reopen") {
+      await toggle("beforetoggle", "closed");
+      await toggle("toggle", "open");
+      await click("OBS");
+    }
+    close.mockClear();
+    input = { publicationId: "test", endpoint: "https://inert.example/whip", token: "test", state: "waiting" };
+    await render();
+    expect(panel.getAttribute("role") === "dialog").toBe(path === "stay");
+    if (path === "stay") {
+      expect(panel.textContent).toContain("Bearer Token");
+      expect(panel.textContent).toContain(t("en", "screen.obsAutoClose"));
+      input = { ...input, state: "error" };
+      await render();
+      expect(panel.textContent).toContain(t("en", "channel.error.externalInputFailed"));
+      expect(panel.textContent).not.toContain(t("en", "screen.obsAutoClose"));
+    }
+    input = { ...input, state: "prepared" };
+    await render();
+    expect(close).not.toHaveBeenCalled();
+    input = { ...input, state: "live" };
+    await render();
+    expect(close).toHaveBeenCalledTimes(path === "stay" ? 1 : 0);
   } finally { await act(async () => root.unmount()); }
 });
 

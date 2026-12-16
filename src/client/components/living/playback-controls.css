@@ -36,7 +36,7 @@
 .lr-playback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .lr-playback-actions > * { flex: 1 1 0; min-width: fit-content; }
 .lr-playback-actions .lr-btn { width: 100%; padding: 0 8px; }
-.lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
 .lr-playback-menu:is(:popover-open, .\:popover-open) { display: grid; gap: 6px; animation: lr-menu-open var(--motion-surface) var(--spring); }
 .lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
 .lr-playback-settings:has(> .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }

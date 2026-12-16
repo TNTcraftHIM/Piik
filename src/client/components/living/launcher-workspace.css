@@ -17,7 +17,7 @@
    content line. A row's highlight reaches 8 px into the margin on both sides and keeps its settings inside, as a
    room's does. */
 .lr-launcher-saved-heading > .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
-.lr-launcher-sites { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; padding: 6px 8px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.lr-launcher-sites { display: grid; grid-template-columns: minmax(0, 1fr); flex: 1 1 auto; min-height: 0; padding: 6px 8px; scroll-padding: 6px; grid-auto-rows: max-content; block-size: clamp(4.5rem, 29dvh, 16rem); align-content: start; gap: 4px; overflow-y: auto; overscroll-behavior: contain; }
 .lr-launcher-sites .lr-site-list { margin: 0; }
 .lr-launcher-sites :is(.lr-site-row-open, .lr-site-empty.is-slot) {
   padding-inline-start: calc(var(--workspace-rail) / 2 - var(--site-symbol-size) / 2 - 8px);

@@ -304,9 +304,12 @@ then the drawer that opened it. Once the room is visible, Back resumes normal
 page navigation. Closing a drawer preserves the chat draft and returns keyboard
 focus to its trigger.
 
+Fit the task to its surface before adding scroll. For longer content, use
+the shared thin scrollbar with the control edge colour on a transparent track.
 On phones, source selection and settings tasks fill the available screen.
 Keep the action row in reach while the content scrolls. Short actions use
-a bottom sheet sized to its content. Confirmations stay centred. A backdrop
+a bottom sheet sized to its content, leaving the room header visible. Keep
+secondary actions folded until needed. Confirmations stay centred. A backdrop
 dims the room without blurring it. Menus, reactions and volume stay near
 their triggers unless they belong to the sheet's task.
 
@@ -369,17 +372,18 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-Keep the room entry above the layout choice in one column. When space
-allows, show the two landscape previews side by side and keep both targets
-in place. Hover and focus animate the picture inside each preview. In short
-windows the options share a row with the heading. Reserve one space for
-either description. On larger desktops, point back to the top-left menu for
+Keep the room entry above the layout choice in one column. Show both
+previews side by side. In short windows, reduce the pictures and move their
+labels beside them before adding scroll. Hover and focus animate the picture
+inside each target without moving the targets. Reserve one space for
+either description. On desktop, point back to the top-left menu for
 later changes. Selecting a layout can slide the room list along its edge.
 Full shows the last room the member entered if it remains accessible. A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
 puts **Start sharing** in the television when sharing is available.
 **Join a room** sits beside the first room creation action or Minimal's
-**Start sharing**. The join field expands below these actions and accepts a
+**Start sharing**. Expand the join field below the actions without covering
+them or opening a phone keyboard before the person taps the field. Accept a
 channel address, an invitation link or a six-digit code for this channel.
 Name the destination before switching to another channel. Offer a shortcut to the room list only when
 it contains rooms and is collapsed. Inside a room the header offers **Invite
@@ -397,7 +401,10 @@ Minimal puts sharing and playback first, retaining the shared navigation entry
 and revealing the room list and chat on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.
 The room tool opens in a separate window when available and in the page on other browsers.
-Room access settings remain reachable from the invitation panel.
+The invitation keeps the link and its primary copy action first. Place Reset
+beside the value it replaces and confirm the effects in place. Label a room
+code that needs a password directly. Keep QR and access options compact until
+opened.
 Changing the view never creates a room or starts, stops or reassigns an activity.
 Activities already in progress retain a visible status and an explicit exit.
 
@@ -578,7 +585,7 @@ that every popup should acquire.
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
 | Choose what to share | Use a centred task panel. On wide panels, scroll sources and options independently. Put source controls first, starting with sound when available. On narrow panels, keep sound below the list and open More options on a second page. Back restores the selection, scroll position and focus. Select a listed window, screen or camera before confirming. Keep the confirmation action visible on both pages. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
-| Connect OBS and follow its status | Keep setup in the OBS tab of the source picker. The first picture closes that tab if it is still open. Reopen connection details in the share's settings. Cancel input and Stop sharing remain explicit actions. |
+| Connect OBS and follow its status | When OBS connects, replace the source choices with a compact card showing the connection fields and status. The first picture dismisses that card. Reopen the details from the share. Closing the card does not cancel the input. |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 Independent windows serve an ongoing task alongside other applications.

@@ -26,12 +26,12 @@ test("the card reads the room's code when it opens and copy omits the spacing", 
     await render(true);
     expect(issueRoomCode).toHaveBeenCalledWith("room", true);
     expect(container.getElementsByTagName("input")[0]).toMatchObject({ value: "001 234" });
-    expect(container.textContent).toContain("invite.room.codePasswordNote");
+    expect(container.getElementsByTagName("label")[0].textContent).toBe("invite.room.passwordCode");
     await act(async () => dispatch("click", container.getElementsByTagName("button")[0]));
     expect(writeText).toHaveBeenCalledWith("001234");
     await render(false);
     expect(issueRoomCode).toHaveBeenLastCalledWith("room", false);
-    expect(container.textContent).toContain("invite.room.codeNote");
+    expect(container.getElementsByTagName("label")[0].textContent).toBe("invite.room.code");
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

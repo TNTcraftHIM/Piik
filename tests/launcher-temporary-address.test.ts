@@ -439,18 +439,17 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       expect(values()).toEqual(["001 234"]);
       await click("invite.room.generate");
       expect(values()).toEqual([link, "001 234"]);
-      // Reset stands beside the link and the code it changes, not inside the options.
-      expect(Array.from(dialog.getElementsByTagName("summary"), summary => summary.textContent)).toEqual([
-        expect.stringContaining(t("en", "channel.invitationLink.qrCode")),
-        expect.stringContaining(t("en", "invite.room.reset")),
-        expect.stringContaining(t("en", "invite.room.options")),
-      ]);
+      await click("invite.room.reset");
+      await click("common.cancel");
+      expect(createRoomInvite).toHaveBeenCalledOnce();
+      expect(input().value).toBe(link);
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);
       await click("invite.room.passwordFree");
       expect(input().value).toBe(link);
       let confirm!: (url: string) => void;
       createRoomInvite.mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
+      await click("invite.room.reset");
       await click("invite.room.confirmReset");
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
         channel: { ...channel, pending: new Set(["invite:friday"]) }, room,
@@ -464,6 +463,7 @@ test.each(["address", "private invitation", "code without address"])("ChannelRoo
       expect(getRoomInvite).toHaveBeenCalledOnce();
       createRoomInvite.mockRejectedValueOnce(new Error("request_timeout"));
       getRoomInvite.mockRejectedValueOnce(new Error("disconnected"));
+      await click("invite.room.reset");
       await click("invite.room.confirmReset");
       expect(values()).toEqual(["001 234"]);
       expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
