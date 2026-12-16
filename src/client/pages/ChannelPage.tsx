@@ -17,6 +17,7 @@ import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
 import { roomAddress, selectedRoom } from "../channel/navigation";
+import { observeTitleFit } from "../ui/title-fit";
 import { navigateTabs } from "../ui/tab-navigation";
 import { useRoomPane, type RoomPanel } from "../channel/use-room-pane";
 import { openLayers, useLayer } from "../ui/layer-history";
@@ -192,7 +193,7 @@ export function ChannelRoomPage(props: RoomPageProps) {
 }
 
 // Keep room actions in reach as the title runs out of space.
-const headerSteps = ["condensed", "inviteIcon"] as const;
+const headerSteps = [["condensed", true], ["inviteIcon", true]] as const;
 
 function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
@@ -827,23 +828,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     const title = heading?.querySelector<HTMLElement>(".c3-room-name h2");
     const toolbar = bar?.querySelector<HTMLElement>(".c3-global-tools");
     if (!heading || !bar || !view || !title || !toolbar) return;
-    let frame = 0;
-    const measure = () => {
-      for (const [step] of headerSteps) delete bar.dataset[step];
-      for (const step of headerSteps) {
-        if (title.clientWidth >= title.scrollWidth) break;
-        bar.dataset[step] = "";
-      }
-    };
-    measure();
-    // A step resizes what it observes, so a change is measured outside resize delivery. The toolbar shows a tool
-    // that arrives or leaves while the name stays whole; the bar stands in for a heading laid out as its contents.
-    const observer = new view.ResizeObserver(() => {
-      view.cancelAnimationFrame(frame);
-      frame = view.requestAnimationFrame(measure);
-    });
-    for (const part of [bar, heading, toolbar, title]) observer.observe(part);
-    return () => { observer.disconnect(); view.cancelAnimationFrame(frame); };
+    return observeTitleFit(view, [[bar, title, heading, toolbar]], headerSteps);
   }, [roomHeadingNode, headingTitle, lang]);
   const publishedCount = mine.filter(screen => screen.roomId === roomId).length
     + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length;

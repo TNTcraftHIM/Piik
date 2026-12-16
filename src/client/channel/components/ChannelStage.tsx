@@ -36,6 +36,7 @@ import { ShareTitleText, type PublicationActions } from "./ChannelShareControl";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
+import { observeTitleFit } from "../../ui/title-fit";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
@@ -137,21 +138,20 @@ function usePublicationControl(resultHost?: HTMLElement | null) {
   return { run, feedback: resultHost && feedback ? createPortal(feedback, resultHost) : feedback };
 }
 
-function ScreenPauseControl({ source, onPause, resultHost, compact }: {
-  source: ScreenStageSource; onPause: ChannelStageProps["onPause"]; resultHost?: HTMLElement | null; compact: boolean;
-}) {
+// Pause stands beside Stop on the row. Like the microphone, it keeps its name and shows a held picture as pressed
+// (a WAI-ARIA toggle button); a failure shows below the row with the share's other results.
+function ScreenPauseControl({ source, onPause }: { source: ScreenStageSource; onPause: ChannelStageProps["onPause"] }) {
   const { t } = useCopy();
-  const action = usePublicationControl(resultHost);
-  return <><Btn icon={source.paused ? "play" : "pause"} quiet size="dense"
-    title={{ text: source.pauseAvailable === false
-      ? t("screen.actionAfterReconnect", { action: t(source.paused ? "host.resume" : "host.pause") })
-      : t(source.paused ? "host.resume" : "host.pause") }} pressed={source.paused}
-    disabled={source.pauseAvailable === false || source.pausePending}
-    cap={compact ? undefined : source.paused ? "host.resume" : "host.pause"}
-    textTooltip={compact || source.pauseAvailable === false} busy={source.pausePending}
+  const own = useRef<HTMLSpanElement>(null);
+  const [footer, setFooter] = useState<HTMLElement>();
+  useLayoutEffect(() => setFooter(own.current?.closest("footer") ?? undefined), []);
+  const action = usePublicationControl(footer);
+  return <span ref={own} className="c3-monitor-pause"><Btn icon="pause" quiet size="dense"
+    title={{ text: source.pauseAvailable === false ? t("screen.actionAfterReconnect", { action: t("host.pause") }) : t("host.pause") }}
+    pressed={source.paused} disabled={source.pauseAvailable === false || source.pausePending} textTooltip busy={source.pausePending}
     onClick={() => { void action.run(() => onPause(source.id, !source.paused)); }} />
     {action.feedback}
-  </>;
+  </span>;
 }
 
 function SourceSound({ sound, title, resultHost }: { sound: SourceAudioControl; title: string; resultHost?: HTMLElement | null }) {
@@ -503,6 +503,21 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
       for (const panel of tile.querySelectorAll<HTMLElement>('[popover]:popover-open')) panel.hidePopover();
     }
   }, [layoutSources, focused?.id]);
+  // Stop and Stop watching give up their words before a picture's name keeps fewer than its first characters, and a compact
+  // caption then moves the share's tools into its settings card: captions condense before the settings surface takes
+  // adjustments (visual language, Space Priority).
+  const titles = active.map(source => stageTitle(source, t)).join("\n");
+  useLayoutEffect(() => {
+    const view = grid.current?.ownerDocument.defaultView;
+    if (!grid.current || !view) return;
+    const rows = [...grid.current.querySelectorAll<HTMLElement>(".c3-monitor-source-row")].flatMap(row => {
+      // A numbered title truncates its name before its number.
+      const title = row.querySelector<HTMLElement>(".c3-monitor-source .c3-share-title-base") ?? row.querySelector<HTMLElement>(".c3-monitor-source strong");
+      const actions = row.querySelector<HTMLElement>(".c3-monitor-tile-actions");
+      return title && actions ? [[row, title, actions] as const] : [];
+    });
+    return observeTitleFit(view, rows, [["closeIcon", false]]);
+  }, [layoutSources, focused?.id, theater, titles]);
   useLayoutEffect(() => {
     const request = pendingFocus.current;
     pendingFocus.current = null;
@@ -617,14 +632,13 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
               selectedRoomId={selectedRoomId} diagnosticAppPort={diagnosticAppPort}
               onRetryPicture={onRetryPicture} onOpenConnections={onOpenConnections} />
           );
-          // Pause holds the picture a share sends, so a share whose OBS sends none has nothing to pause.
+          // The share's sound and commentary microphone; a compact tile keeps them in its settings card.
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
-            {!source.obs && <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} compact={compactCaption} />}
           </>;
           return <article key={`${source.kind}:${source.id}`} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
             style={tileStyle}
@@ -669,17 +683,18 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
                     {source.shareControls ? !source.hidden && source.shareControls(publishingActions, compactCaption) : publishingActions()}
                     {source.remoteControl && <SourceControl source={{ ...source, remoteControl: source.remoteControl }}
                       onInputPolicy={onInputPolicy} onInputDecide={onInputDecide} onInputSimultaneous={onInputSimultaneous} onInputShortcut={onInputShortcut} />}
+                    {/* Pause holds the picture a share sends, so a share whose OBS sends none has nothing to pause. */}
+                    {!source.obs && <ScreenPauseControl source={source} onPause={onPause} />}
                     <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
-                      title={{ text: t("screen.stopSharing", { title }) }}
-                      cap={compactCaption ? undefined : "host.stop"} textTooltip={compactCaption}
-                      busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
+                      title={{ text: t("screen.stopSharing", { title }) }} cap={compactCaption ? undefined : "host.stop"} capOverflowTooltip
+                      textTooltip={compactCaption} busy={source.pending} disabled={source.pending} onClick={() => onStop(source.id)} /></span>
                   </div>}
                   {(waiting || !source.owned) && <span className="c3-monitor-close">{(waiting ? source.recovering : source.subscribed)
                     ? <Btn icon="eyeOff" quiet size="dense" title={{ text: t("screen.stopWatching", { title }) }} textTooltip={compactCaption}
-                      cap={compactCaption ? undefined : "screen.stopWatching.short"}
+                      cap={compactCaption ? undefined : "screen.stopWatching.short"} capOverflowTooltip
                       busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />
                     : <Btn icon="x" quiet size="dense" title={waiting ? "notice.dismiss" : "common.cancel"} textTooltip={waiting || compactCaption}
-                      cap={waiting || compactCaption ? undefined : "common.cancel"}
+                      cap={waiting || compactCaption ? undefined : "common.cancel"} capOverflowTooltip
                       busy={unwatchBusy} disabled={unwatchBusy} onClick={waiting ? source.onClose : () => onUnwatch(source.id)} />}</span>}
                 </div>
               </div>
@@ -767,11 +782,12 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         {source.owned ? <div className="c3-monitor-publishing" role="group" aria-label={t("screen.sharingControls", { title: source.title })}>
           {!source.hidden && source.shareControls}
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"
-            title={{ text: t("screen.stopSharing", { title: source.title }) }} textTooltip busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
+            title={{ text: t("screen.stopSharing", { title: source.title }) }} cap={compactCaption ? undefined : "host.stop"} capOverflowTooltip
+            textTooltip={compactCaption} busy={source.stopPending} disabled={source.stopPending} onClick={source.onStop} /></span>
         </div> :
         <span className="c3-monitor-close"><Btn icon={source.subscribed ? "eyeOff" : "x"} quiet size="dense"
           title={source.subscribed ? { text: t("screen.stopWatching", { title: source.title }) } : "common.cancel"}
-          cap={compactCaption ? undefined : source.subscribed ? "screen.stopWatching.short" : "common.cancel"}
+          cap={compactCaption ? undefined : source.subscribed ? "screen.stopWatching.short" : "common.cancel"} capOverflowTooltip
           textTooltip={compactCaption} busy={source.leaving} disabled={source.leaving}
           onClick={source.onLeave} /></span>}
       </div>

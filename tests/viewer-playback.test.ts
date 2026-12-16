@@ -290,10 +290,13 @@ describe("Picture surface between flows", () => {
   it("keeps only the shared pause action on the owner's picture", () => {
     setCopy({ lang: "en" });
     const picture = render({ owned: true, localSource: true, stream: stream("preview") });
-    expect(picture).toContain(">Pause sharing<");
-    expect(picture).toContain(">Stop sharing<");
+    // Pause keeps its name and stands just before Stop, which alone keeps words.
+    const pause = picture.indexOf('aria-label="Pause sharing" aria-pressed="false"');
+    expect(pause).toBeGreaterThan(-1);
+    expect(picture.indexOf(">Stop sharing<")).toBeGreaterThan(pause);
+    expect(picture).not.toContain(">Pause sharing<");
     expect(picture).not.toContain('aria-label="Play on this device"');
-    expect(render({ owned: true, paused: true })).toContain(">Resume sharing<");
+    expect(render({ owned: true, paused: true })).toContain('aria-label="Pause sharing" aria-pressed="true"');
     expect(render({ stream: stream("remote") })).toContain('aria-label="Play on this device"');
   });
 

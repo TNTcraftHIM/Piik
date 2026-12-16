@@ -582,7 +582,6 @@
   & .c3-monitor-tile-actions > .c3-monitor-close:last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 [data-layout="living"] :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
-[data-layout="living"] .c3-monitor-source-row { overflow-x: auto; }
 /* The width that chooses a sidebar stays independent of the sidebar it selects. */
 @media (max-width: 640px) {
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }

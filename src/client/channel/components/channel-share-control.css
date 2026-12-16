@@ -2,7 +2,7 @@
 .lr-btn-split > .c3-share-control { display: grid; }
 .lr-btn-split .is-split-main { width: 100%; }
 .c3-share-action-group, .c3-share-list-inline { display: contents; }
-.c3-share-actions { --button-radius: 999px; display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.c3-share-actions { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .c3-share-feedback { display: inline-flex; flex-direction: column; gap: 6px; min-width: 0; max-width: 100%; }
 .c3-share-wait { max-width: 34ch; overflow-wrap: anywhere; color: var(--muted); font-size: 12px; line-height: 1.5; }
 .c3-share-commit-status { margin: 0 24px 12px; color: var(--muted); }

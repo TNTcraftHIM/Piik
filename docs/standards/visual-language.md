@@ -334,6 +334,12 @@ quiet globe and source label in its thumbnail, so a black rectangle does not
 suggest a live video preview. Explicitly focusing a picture reveals its main
 area and preserves keyboard access after the focus trigger moves.
 
+In a picture's caption, group source, audio, microphone, sharing settings and
+remote access before Pause and Stop. Pause is a toggle with a stable name.
+Keep it beside Stop when shown. Stop is the last action and gives up its
+caption when the title needs the space. Keep the row on one line. A compact
+picture moves source and sound adjustments into sharing settings.
+
 In full-size synchronized playback, the timeline takes the width of the playback
 bar and the time readout sits beside the transport controls. The sharer can
 scrub with a pointer or keyboard. Followers see read-only progress. Live media
