@@ -894,14 +894,7 @@ impl Pages {
             if matches!(message.event, PageEvent::Document) {
                 if message.document == message.frame && view.document.is_none() {
                     view.document = Some(message.document);
-                    let origin = view
-                        .view
-                        .url()
-                        .ok()
-                        .and_then(|value| url::Url::parse(&value).ok())
-                        .filter(|url| matches!(url.scheme(), "http" | "https"))
-                        .map(|url| url.origin().ascii_serialization());
-                    let title = window_title(origin.as_deref());
+                    let title = window_title(view.view.url().ok().as_deref());
                     view.window.set_title(&title);
                     view.caption.title(&title);
                 }
@@ -1237,10 +1230,12 @@ fn allows_page_navigation(url: &str) -> bool {
     url == "about:blank" || page::valid_url(url)
 }
 
-/// The watch window names the application, then the page's origin once it has one.
-fn window_title(origin: Option<&str>) -> String {
-    let name = super::APP_NAME;
-    origin.map_or_else(|| format!("{name} · Video"), |origin| format!("{name} · Video — {origin}"))
+/// Only the top-level page's origin belongs in the caption and task switcher.
+fn window_title(address: Option<&str>) -> String {
+    address
+        .and_then(|value| url::Url::parse(value).ok())
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map_or_else(|| "Piik".to_owned(), |url| format!("{} - Piik", url.origin().ascii_serialization()))
 }
 
 fn page_view(
@@ -1977,6 +1972,15 @@ async fn cancelled_prepare_and_queued_close_release_native_windows() {
 #[cfg(test)]
 mod candidate_tests {
     use super::*;
+
+    #[test]
+    fn video_window_title_uses_only_the_web_origin() {
+        for address in [None, Some("about:blank"), Some("file:///video"), Some("invalid")] {
+            assert_eq!(window_title(address), "Piik");
+        }
+        assert_eq!(window_title(Some("https://watch.example:443/play?item=1#part")), "https://watch.example - Piik");
+        assert_eq!(window_title(Some("http://user:pass@media.example:8080/video")), "http://media.example:8080 - Piik");
+    }
 
     #[test]
     fn the_room_is_told_a_catalog_once_and_again_when_its_page_address_changes() {
