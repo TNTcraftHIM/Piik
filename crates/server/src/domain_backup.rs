@@ -43,7 +43,7 @@ async fn authorized<T: Send + 'static>(
                 value
                     .to_str()
                     .ok()
-                    .is_none_or(|origin| !hub.allows_origin(&local, origin))
+                    .is_none_or(|origin| !hub.invitation.borrow().allows(&local, origin))
             }) {
                 return Err(forbidden());
             }

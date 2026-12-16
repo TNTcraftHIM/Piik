@@ -134,6 +134,10 @@ pub(crate) enum Invitation {
 }
 
 impl Invitation {
+    fn allows(&self, local: &str, origin: &str) -> bool {
+        origin == local || self.origin() == Some(origin)
+    }
+
     fn origin(&self) -> Option<&str> {
         match self {
             Self::Available(origin) => Some(origin),
@@ -157,15 +161,11 @@ struct Hub {
     clients: BTreeMap<Uuid, Client>,
     storage: storage::DomainStorage,
     _directory_owner: Option<std::fs::File>,
-    invitation: Invitation,
+    invitation: watch::Sender<Invitation>,
     room_commands: Option<mpsc::Sender<piik_native::session::HostCommand>>,
 }
 
 impl Hub {
-    fn allows_origin(&self, local: &str, origin: &str) -> bool {
-        origin == local || self.invitation.origin() == Some(origin)
-    }
-
     fn client_is_open(&self, connection: Uuid) -> bool {
         self.clients.get(&connection).is_some_and(|client| !*client.close.borrow())
     }
@@ -255,8 +255,9 @@ impl Hub {
         for (target, mut event) in effects.events.into_iter().chain(writer_event) {
             if matches!(event, Event::Deferred { .. }) { continue; }
             if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
-                state.invitation_origin = self.invitation.origin().map(str::to_owned);
-                state.invitation_status = self.invitation.status().map(str::to_owned);
+                let invitation = self.invitation.borrow();
+                state.invitation_origin = invitation.origin().map(str::to_owned);
+                state.invitation_status = invitation.status().map(str::to_owned);
             }
             batches.entry(target).or_default().push(event);
         }
@@ -286,6 +287,8 @@ pub struct Domain {
     // A reverse proxy should reach this listener, even if another channel has the same backup.
     pub(crate) address_check: Uuid,
     hub: Arc<Mutex<Hub>>,
+    // WebSocket origin checks don't need to serialize with directory writes.
+    invitation: watch::Receiver<Invitation>,
     turns: Arc<Semaphore>,
     room_restore: Arc<Semaphore>,
     closing: watch::Sender<bool>,
@@ -327,13 +330,10 @@ async fn upgrade(
     let Some(origin) = headers.get(header::ORIGIN).and_then(|value| value.to_str().ok()) else {
         return StatusCode::FORBIDDEN.into_response();
     };
-    let local_entry = origin == state.origin();
-    if !local_entry {
-        let requested = origin.to_owned();
-        if !state.turn(move |hub| hub.invitation.origin() == Some(&requested)).await {
-            return StatusCode::FORBIDDEN.into_response();
-        }
+    if !state.allows_origin(origin) {
+        return StatusCode::FORBIDDEN.into_response();
     }
+    let local_entry = origin == state.origin();
     let token = state.tasks.token();
     let task = UpgradeTask {
         domain: state,
@@ -350,7 +350,7 @@ async fn identify(State(domain): State<Domain>, headers: HeaderMap) -> crate::ba
     domain.turn(move |hub| {
         let forbidden = || crate::backup::error(StatusCode::FORBIDDEN, "forbidden");
         if headers.get(header::ORIGIN).is_some_and(|value| {
-            value.to_str().ok().is_none_or(|origin| !hub.allows_origin(&local, origin))
+            value.to_str().ok().is_none_or(|origin| !hub.invitation.borrow().allows(&local, origin))
         }) {
             return Err(forbidden());
         }
@@ -769,6 +769,7 @@ impl Domain {
         if created {
             storage.save_header(&authority).map_err(anyhow::Error::from_boxed)?;
         }
+        let (invitation, published_invitation) = watch::channel(invitation);
         Ok(Domain {
             hub: Arc::new(Mutex::new(Hub {
                 authority,
@@ -780,6 +781,7 @@ impl Domain {
                 invitation,
                 room_commands: None,
             })),
+            invitation: published_invitation,
             turns: Arc::new(Semaphore::new(1)),
             room_restore: Arc::new(Semaphore::new(1)),
             closing: watch::channel(false).0,
@@ -824,18 +826,19 @@ impl Domain {
         self.hub.lock().unwrap().authority.identity()
     }
 
-    pub(crate) fn register_service(
+    pub(crate) async fn register_service(
         &self,
         endpoint: piik_core::host::ServiceEndpoint,
-        seeds: &[(&str, &str)],
+        seeds: &'static [(&'static str, &'static str)],
     ) -> bool {
-        let mut hub = self.hub.lock().unwrap();
-        if hub.authority.set_room_writer(endpoint).is_err() || hub.authority.reserve_bootstrap_rooms(endpoint, seeds).is_err() {
-            return false;
-        }
-        let effects = hub.authority.set_service_endpoint(Some(endpoint), now());
-        hub.apply(effects);
-        true
+        self.turn(move |hub| {
+            if hub.authority.set_room_writer(endpoint).is_err() || hub.authority.reserve_bootstrap_rooms(endpoint, seeds).is_err() {
+                return false;
+            }
+            let effects = hub.authority.set_service_endpoint(Some(endpoint), now());
+            hub.apply(effects);
+            true
+        }).await
     }
 
     pub(crate) fn set_room_commands(
@@ -854,40 +857,36 @@ impl Domain {
         self.bootstrap_public_rooms
     }
 
-    pub(crate) fn is_owner_credential(&self, credential: &str) -> bool {
-        self.hub
-            .lock()
-            .unwrap()
-            .authority
-            .is_owner_credential(credential)
+    pub(crate) async fn is_owner_credential(&self, credential: &str) -> bool {
+        let credential = credential.to_owned();
+        self.turn(move |hub| hub.authority.is_owner_credential(&credential)).await
     }
 
     /// Called by the service after joining its Native operators. The checkpoint
     /// and authority change in one Hub turn; old sockets cannot write afterward.
-    pub(crate) fn restore(
+    pub(crate) async fn restore(
         &self,
         metadata: DomainMetadata,
-        credential: &str,
+        credential: String,
     ) -> anyhow::Result<Uuid> {
-        let mut authority = metadata
-            .into_authority(self.ice_servers.clone())
-            .map_err(anyhow::Error::msg)?;
-        let mut hub = self.hub.lock().unwrap();
-        anyhow::ensure!(hub.authority.is_owner_credential(credential), "forbidden");
-        authority.retain_room_storage_from(&hub.authority).map_err(anyhow::Error::msg)?;
-        hub.storage
-            .replace(&authority)
-            .map_err(anyhow::Error::from_boxed)?;
-        authority.set_transit_policy(hub.authority.transit_policy());
-        authority.set_standby_scope(hub.authority.standby_scope());
-        authority.set_room_scoped_presence(hub.authority.room_scoped_presence());
-        hub.generation = hub.generation.wrapping_add(1);
-        hub.authority = authority;
-        hub.launch_tickets.clear();
-        for client in std::mem::take(&mut hub.clients).into_values() {
-            client.close.send_replace(true);
-        }
-        Ok(hub.authority.identity().0)
+        let ice_servers = self.ice_servers.clone();
+        let mut authority = self.tasks.spawn_blocking(move || metadata.into_authority(ice_servers))
+            .await?.map_err(anyhow::Error::msg)?;
+        self.turn(move |hub| {
+            anyhow::ensure!(hub.authority.is_owner_credential(&credential), "forbidden");
+            authority.retain_room_storage_from(&hub.authority).map_err(anyhow::Error::msg)?;
+            hub.storage.replace(&authority).map_err(anyhow::Error::from_boxed)?;
+            authority.set_transit_policy(hub.authority.transit_policy());
+            authority.set_standby_scope(hub.authority.standby_scope());
+            authority.set_room_scoped_presence(hub.authority.room_scoped_presence());
+            hub.generation = hub.generation.wrapping_add(1);
+            hub.authority = authority;
+            hub.launch_tickets.clear();
+            for client in std::mem::take(&mut hub.clients).into_values() {
+                client.close.send_replace(true);
+            }
+            Ok(hub.authority.identity().0)
+        }).await
     }
 
     pub fn origin(&self) -> &str {
@@ -895,12 +894,11 @@ impl Domain {
     }
 
     pub(crate) fn allows_origin(&self, origin: &str) -> bool {
-        origin == self.origin
-            || self.hub.lock().unwrap().invitation.origin() == Some(origin)
+        self.invitation.borrow().allows(&self.origin, origin)
     }
 
     pub(crate) fn invitation_origin(&self) -> Option<String> {
-        self.hub.lock().unwrap().invitation.origin().map(str::to_owned)
+        self.invitation.borrow().origin().map(str::to_owned)
     }
 
     /// The address people outside are invited to changed, or there is none for now. The old one
@@ -911,8 +909,11 @@ impl Domain {
             other => other,
         };
         let mut hub = self.hub.lock().unwrap();
-        if hub.invitation != invitation {
-            hub.invitation = invitation;
+        if hub.invitation.send_if_modified(|current| {
+            if *current == invitation { return false; }
+            *current = invitation;
+            true
+        }) {
             let effects = hub.authority.announce();
             hub.apply(effects);
         }
@@ -1085,8 +1086,8 @@ mod tests {
     };
     use serde_json::json;
 
-    #[test]
-    fn generated_owner_key_persists_and_launch_tickets_follow_restore() {
+    #[tokio::test]
+    async fn generated_owner_key_persists_and_launch_tickets_follow_restore() {
         let directory = tempfile::tempdir().unwrap();
         let domain = Domain::open(directory.path(), None, "http://127.0.0.1:8787".into(), None, vec![]).unwrap();
         let owner_key = domain.owner_key();
@@ -1127,7 +1128,7 @@ mod tests {
             (credential, hub.authority.export_backup())
         };
         backup.owner_key = "restored-owner".into();
-        domain.restore(backup, &credential).unwrap();
+        domain.restore(backup, credential).await.unwrap();
         assert_eq!(redeem(&pending), pending);
         assert_eq!(redeem(&domain.launch_ticket()), "restored-owner");
         drop(domain);
@@ -1158,7 +1159,7 @@ mod tests {
             )]
             .into(),
             storage,
-            invitation: Invitation::None,
+            invitation: watch::channel(Invitation::None).0,
             room_commands: None,
         };
         let request = |mut value: serde_json::Value| {
