@@ -81,7 +81,7 @@ export function AudioDeviceSelect({ value, list, label, disabled, unavailable, o
         {select}
       </Tooltip>
       {onRefresh && <Btn icon="refresh" size="compact" quiet controls={id}
-        title={{ text: `${t("host.device.refresh")} · ${t(label)}` }} textTooltip hintText="host.device.refresh"
+        title={{ text: t("host.device.refreshFor", { device: t(label) }) }} textTooltip hintText="host.device.refresh"
         disabled={busy || disabled || unavailable} busy={busy} onClick={onRefresh} />}
     </div>
     {status && <small id={messageId} role="status">{status}</small>}

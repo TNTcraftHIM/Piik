@@ -172,7 +172,7 @@ export function MetricGroups({ groups, id }: { groups: readonly MetricGroup[]; i
   if (!groups.length) return null;
   return <div id={id} className="lr-metric-groups" role="group" aria-label={t("stats.more")}>
     {groups.map(group => <section className="lr-metric-group" key={group.label} aria-label={t(group.label)}>
-      <h4 className="lr-metric-group-label">{t(group.label)}{group.note && <small> · {group.note}</small>}</h4>
+      <h4 className="lr-metric-group-label">{t(group.label)}{group.note && <small>{group.note}</small>}</h4>
       <div className="lr-meter">{group.values.map(value => <MetricCell key={value.label} {...value} />)}</div>
     </section>)}
   </div>;

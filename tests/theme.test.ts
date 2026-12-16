@@ -9,10 +9,9 @@ afterEach(() => {
 });
 
 describe("theme preference", () => {
-  it("keeps room state compact and the product name first", () => {
-    expect(composeDocumentTitle("7063", "Sharing")).toBe(
-      "Piik · 7063 · Sharing",
-    );
+  it("names what a window shows before the product", () => {
+    expect(composeDocumentTitle("Friday")).toBe("Friday - Piik");
+    expect(composeDocumentTitle("Piik")).toBe("Piik");
     expect(composeDocumentTitle()).toBe("Piik");
   });
 

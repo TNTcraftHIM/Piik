@@ -746,10 +746,10 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
       ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
       ["connecting&picture-peer=site", "Connecting through the server", "正在通过服务器连接", "connecting-sfu"],
-      ["connected", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
-      ["connected&picture-peer=friend", "Connected. Waiting for picture · Forwarded by Dora", "已连接，正在等待画面 · 由 Dora 转发", "connecting-p2p"],
-      ["connected&picture-peer=site", "Connected. Waiting for picture · Server forwarding", "已连接，正在等待画面 · 服务器转发", "connecting-sfu"],
-      ["slow", "Connected. Waiting for picture · From Bo", "已连接，正在等待画面 · 来自 Bo", "connecting-p2p"],
+      ["connected", "From Bo. Waiting for picture", "来自 Bo，正在等待画面", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for picture", "由 Dora 转发，正在等待画面", "connecting-p2p"],
+      ["connected&picture-peer=site", "Server forwarding. Waiting for picture", "服务器转发，正在等待画面", "connecting-sfu"],
+      ["slow", "From Bo. Waiting for picture", "来自 Bo，正在等待画面", "connecting-p2p"],
       ["failed", "Couldn’t receive the shared screen.", "未能接收共享画面。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));

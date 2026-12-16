@@ -316,7 +316,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const room = rooms.find(value => value.id === selected);
   const requiredKinds = requiredForwarding(room, lang, t);
   const siteName = state?.channel.name;
-  usePageTitle(composeDocumentTitle(room?.name, siteName === "Piik" ? null : siteName));
+  usePageTitle(composeDocumentTitle(room?.name ?? siteName));
   const roomId = room?.id ?? "";
   const overview = !room;
   const bar = phone || minimal;

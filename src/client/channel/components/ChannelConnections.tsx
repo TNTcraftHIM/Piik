@@ -177,10 +177,10 @@ function ConnectionBody({ channel, roomId }: { channel: ChannelController; roomI
       <select className="lr-select" aria-label={t("connection.scope")} value={selected} onChange={event => setSelection(event.target.value)}>
         <option value="">{t("connection.room")}</option>
         {screens.map(screen => <option key={screen.id} value={screen.id}>
-          {names.get(screen.userId) ?? t("voice.participant")} · {titles.get(shareTitleKey("screen", screen.id))?.text}
+          {t("connection.shareOption", { name: names.get(screen.userId) ?? t("voice.participant"), title: titles.get(shareTitleKey("screen", screen.id))?.text ?? "" })}
         </option>)}
         {watches.map(watch => <option key={watch.id} value={`watch:${watch.id}`}>
-          {names.get(watch.userId) ?? t("voice.participant")} · {titles.get(shareTitleKey("watch", watch.id))?.text}
+          {t("connection.shareOption", { name: names.get(watch.userId) ?? t("voice.participant"), title: titles.get(shareTitleKey("watch", watch.id))?.text ?? "" })}
         </option>)}
         {voices.length > 0 && <option value="voice">{t("connection.voice")}</option>}
         {files.length > 0 && <option value="files">{t("connection.files")}</option>}
@@ -196,14 +196,14 @@ function ConnectionBody({ channel, roomId }: { channel: ChannelController; roomI
       peerUsers.get(voice.sessionId) ?? voice.sessionId)).size) })}</p>}
     {file && <ul className="c3-connection-note c3-route-legend">{files.map(entry => {
       const userId = peerUsers.get(entry.sessionId);
-      return <li key={entry.sessionId}>{userId && fileNames.get(userId) || t("voice.participant")} · {
+      return <li key={entry.sessionId}><strong>{userId && fileNames.get(userId) || t("voice.participant")}</strong>{
         t(entry.sending && entry.receiving ? "channel.roomParticipants.sendingAndReceivingFiles"
           : entry.sending ? "channel.roomParticipants.sendingFiles" : "channel.roomParticipants.receivingFiles")}</li>;
     })}</ul>}
     {available && preparation.map(attempt => {
       const userId = peerUsers.get(attempt.peerId);
       return <p className="c3-connection-note" key={attempt.connectionId}>
-        {userId && peerNames.get(userId) || t("voice.participant")} · {t(udpPreparationCopy[attempt.state])}
+        <strong>{userId && peerNames.get(userId) || t("voice.participant")}</strong> {t(udpPreparationCopy[attempt.state])}
       </p>;
     })}
     {available && preparation.some(attempt => attempt.state === "unsuccessful") && <p className="c3-connection-note">

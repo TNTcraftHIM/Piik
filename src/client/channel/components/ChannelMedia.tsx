@@ -512,11 +512,12 @@ export function ScreenStageCaption({ stage }: { stage: ScreenStageStatus }) {
   let label: string;
   switch (stage.step) {
     case "requesting": case "routing": label = t("screen.connectingPicture"); break;
-    case "connected":
-      label = t("screen.stage.connected");
-      if (stage.peer === "site") label += ` · ${t("connection.siteForwarding")}`;
-      else if (stage.peer) label += ` · ${t(stage.peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: stage.peer.name })}`;
+    case "connected": {
+      const route = stage.peer === "site" ? t("connection.siteForwarding")
+        : stage.peer ? t(stage.peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: stage.peer.name }) : undefined;
+      label = route ? t("screen.stage.connectedVia", { route }) : t("screen.stage.connected");
       break;
+    }
     case "connecting":
       if (stage.peer === "site") label = t("screen.stage.connectingSite");
       else if (stage.peer) label = t(stage.peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: stage.peer.name });

@@ -78,7 +78,7 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
               {listen && <AudioVolumeMenu volume={playback?.volume ?? 1} heading={name} label="voice.personVolume"
                 onVolume={value => channel.setVoiceVolume(user.id, value)}>
                 <Btn icon={playback?.muted ? "speakerOff" : "speaker"} size="compact" quiet
-                  title={{ text: `${name} · ${t("voice.listenPerson")}` }} pressed={!playback?.muted}
+                  title={{ text: t("voice.listenTo", { name }) }} pressed={!playback?.muted}
                   onClick={() => channel.setVoiceMuted(user.id, !playback?.muted)} />
               </AudioVolumeMenu>}
             </div>;

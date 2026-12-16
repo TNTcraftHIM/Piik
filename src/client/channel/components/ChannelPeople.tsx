@@ -204,7 +204,7 @@ function MemberCard({ user, trigger, state, self, online, owner, onPreviewAvatar
   return <div ref={panelRef} popover="auto" role="dialog" aria-label={name} className="lr-floating-surface c3-member-card"
     onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.matches(":popover-open")) onClose(); }}>
     <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner} onPreviewAvatar={onPreviewAvatar}
-      description={[t(online ? "channel.people.online" : "channel.people.offline"), owner && t("channel.user.roomOwner")].filter(Boolean).join(" · ")} />
+      description={t(online ? "channel.people.online" : "channel.people.offline")} />
     {rooms.map(room => {
       const label = <><ChannelIdentityMark icon={room.icon} size={18} /><span>{room.name}</span></>;
       return onOpenRoom

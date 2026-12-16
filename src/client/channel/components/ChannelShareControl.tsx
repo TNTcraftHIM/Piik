@@ -614,12 +614,10 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
     if (!rowCount && panel.current?.matches(":popover-open")) panel.current.hidePopover();
   }, [rowCount]);
   const failed = failures.length > 0;
-  const label = [
-    t("host.shareControls"),
-    publishedCount ? t("screen.shares", { count: String(publishedCount) }) : undefined,
-    !publishedCount && rowCount > failures.length ? t("screen.preparingShare") : undefined,
-    ...new Set(failures.map(failure => failure.label ?? t("host.shareStartFailed"))),
-  ].filter(Boolean).join(" · ");
+  const label = t("host.shareControls");
+  const state = failed ? "host.shareStartFailed" : publishedCount ? "screen.shares"
+    : rowCount > failures.length ? "screen.preparingShare" : undefined;
+  const stateVars = { count: String(publishedCount) };
   const updateEngagement = useCallback(() => {
     const list = panel.current;
     setEngaged(!!list && (list.contains(list.ownerDocument.activeElement) && list.ownerDocument.activeElement?.id !== "c3-start-sharing"
@@ -642,7 +640,8 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
       <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={showLabel
         ? { text: publishedCount ? t("screen.shares", { count: String(publishedCount) }) : t("host.shareControls") }
-        : publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+        : publishedCount ? { text: String(publishedCount) } : undefined} textTooltip hintText={state} hintVars={stateVars}
+        title={{ text: state ? t("host.shareControlsState", { state: t(state, stateVars) }) : label }}
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}
