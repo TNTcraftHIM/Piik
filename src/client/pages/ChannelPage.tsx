@@ -37,7 +37,8 @@ import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
-import { ChannelLayoutChoice, FriendsOnCouch } from "../channel/components/ChannelLayoutChoice";
+import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
+import { ChannelLayoutChoice } from "../channel/components/ChannelLayoutChoice";
 import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName } from "../channel/components/ChannelRoomControls";
 import { RoomCreationInterrupted, roomCreationPolicyFor, recentRoom, roomDraft, roomSettings } from "../channel/room-creation";
 import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
@@ -56,7 +57,8 @@ import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-play
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton, canSuggestApp } from "../components/living/AppConnectionButton";
-import { channelAppDiscovery, externalInputError, type NativeExternalInput } from "../channel/app-link";
+import { channelAppDiscovery, externalInputError } from "../channel/app-link";
+import { obsWaiting } from "../channel/components/ChannelExternalInput";
 import { useClientNavigationTarget } from "../channel/client-navigation";
 import { DEFAULT_ROOM_LAYOUT, readLastRoom, readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
@@ -84,12 +86,6 @@ function workspaceLayout(width: number) {
     picturesFitWithRoomList: width >= ROOM_LIST + PICTURE_STAGE_MIN,
     picturesFitWithRoomListAndCompanion: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
   };
-}
-
-/** Your share's OBS input for its tile while OBS sends it no picture: nothing while OBS sends one, while no started OBS
- *  input feeds the share, or while the input waits to replace the picture the share still sends. */
-function obsWaiting(input: (NativeExternalInput & { replacing: boolean; started: boolean }) | undefined): NativeExternalInput | undefined {
-  return input?.started && !input.replacing && (externalInputError(input) || input.state !== "live") ? input : undefined;
 }
 
 export function ChannelPage() {
@@ -194,11 +190,10 @@ export function ChannelRoomPage(props: RoomPageProps) {
     dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
 }
 
-// The header's steps toward one row, in order: the end tools stop reserving the companion pane's width, the tools
-// leave their captions to tooltips while the invitation keeps its short word, People and Connections move into More
-// options, and the invitation keeps only its icon. The first two steps make room for the whole name, the last two for
+// The header's steps toward one row, in order: the tools leave their captions to tooltips while the invitation keeps
+// its short word, then the invitation keeps only its icon. The first step makes room for the whole name, the second for
 // its first characters.
-const headerSteps = [["unaligned", true], ["condensed", true], ["folded", false], ["inviteIcon", false]] as const;
+const headerSteps = [["condensed", true], ["inviteIcon", false]] as const;
 
 function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
@@ -251,9 +246,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const [companionChoice, setCompanionChoice] = useState<Companion | { connections: string }>();
   const [toolTriggerHome, setToolTriggerHome] = useState<HTMLDivElement | null>(null);
   const [connectionsTriggerHome, setConnectionsTriggerHome] = useState<HTMLDivElement | null>(null);
-  const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
   const [roomHeadingNode, setRoomHeadingNode] = useState<HTMLDivElement | null>(null);
-  const [panesFolded, setPanesFolded] = useState(false);
   const siteHome = useRef<HTMLButtonElement>(null);
   const [managedSettings, setManagedSettings] = useState<{ id: string; section?: "relay" } | null>(null);
   const managedRoomId = managedSettings?.id;
@@ -326,7 +319,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   // the entry's picture and the chosen scene.
   const minimalRoom = minimal && !overview;
   const bar = phone || minimalRoom;
-  // The television and couch mount separate forms. Keep a submitted code in its original
+  // The two layouts mount separate forms. Keep a submitted code in its original
   // form so that its reply can open the room or ask for the password after a layout change.
   const [joinEntry, setJoinEntry] = useState<{ channelId: string; layout: RoomLayout }>();
   const joining = pending.has("enter-room-code");
@@ -826,13 +819,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     if (!connectionsOpen) keepRoomListBeside();
     setCompanionChoice(connectionsOpen ? "none" : { connections: roomId });
   };
-  // Pane toggles without room in the header are checkable items atop More options: People on a phone, People and
-  // Connections where the measured header folds them.
+  // A phone's header has no room for People, so it is a checkable item atop More options.
   const morePanes: HeaderPane[] = [];
-  if (!overview && (phone ? !roomListOpen : panesFolded)) morePanes.push({ icon: "users", label: t("channel.people.users"),
+  if (!overview && phone && !roomListOpen) morePanes.push({ icon: "users", label: t("channel.people.users"),
     controls: "c3-people", open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people") });
-  if (!phone && panesFolded && connectionsAvailable) morePanes.push({ icon: "gauge", label: t("host.details"),
-    controls: "c3-connections-panel", open: connectionsOpen, toggle: toggleConnections });
   const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" cap={phone ? undefined : "conversation.chat"} capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
         textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
   // The room tool acts on the room, as the invitation does: both sit by its name. The toolbar changes only this window's view.
@@ -852,15 +842,14 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const roomHeading = <div ref={setRoomHeadingNode} className="c3-room-heading" inert={roomListScrim || undefined}>
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
+        openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
       <Tooltip className="c3-room-title" overflow={{ text: headingTitle, selector: "h2" }}>
         <h2>{headingTitle}</h2>
       </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
-        openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
       {standingTools}
     </div>
     <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
-      {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
       {state && !overview && <>
         {!chatInBar && chatToggle}
         {!phone && <Btn id="c3-people-trigger" icon="users" cap="channel.people.users" capOverflowTooltip disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
@@ -886,7 +875,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
         if (title.clientWidth >= (wholeName ? title.scrollWidth : firstCharacters)) break;
         bar.dataset[step] = "";
       }
-      setPanesFolded("folded" in bar.dataset);
     };
     measure();
     // A step resizes what it observes, so a change is measured outside resize delivery. The toolbar shows a tool
@@ -1176,7 +1164,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                     </div>}
                   </div></StageTv>
                 </div> : <div className="c3-living-couch">
-                  <FriendsOnCouch className="c3-living-couch-picture" faces />
+                  {!joinOpen && <ChannelIdentityMark icon={state?.channel.icon ?? "couch"} size={48} />}
                   {lastRoom && !joinOpen ? <div className="c3-recent-room">
                     <h2>{t("channel.previewPage.lastRoom")}</h2>
                     <div className="c3-overview-rooms">
@@ -1184,7 +1172,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                         settingsOpen={managedRoomId === lastRoom.id} unopened={channel.roomOpenFailures.has(lastRoom.id)}
                         onSelect={() => openRoomChat(lastRoom.id)} onManage={() => setManagedSettings({ id: lastRoom.id })} />
                     </div>
-                  </div> : firstRoom && <h2>{t("channel.previewPage.startWithARoom")}</h2>}
+                  </div> : firstRoom && !joinOpen && <h2>{t("channel.previewPage.startWithARoom")}</h2>}
                   {joinForm || <div className="c3-living-couch-actions">
                     {firstRoom && <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
                       disabled={busy("create-room")} busy={busy("create-room")}
@@ -1205,7 +1193,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                 disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />}
             </div></StageTv>
           </div>}
-          <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+          <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} theaterMode={theaterMode}
             diagnosticAppPort={diagnosticAppPort} selectedRoomId={roomId}
             onOpenConnections={!connectionsAvailable ? undefined : !phone ? () => {
               theaterMode[1](false);

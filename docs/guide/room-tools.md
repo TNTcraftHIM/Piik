@@ -124,7 +124,7 @@ To keep chat and voice within reach, select **Pop out room** beside the room nam
 
 **Note:** Keep the original page open. In a browser that doesn't offer a separate window, **Room panel** opens a movable panel inside the page instead.
 
-Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** shows who's speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
+Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** lists everyone in that voice room, including you, and highlights whoever is speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
 
 In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
 
@@ -138,7 +138,7 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Open **People** at the top right and select an avatar to view a profile card. If **People** is hidden, open **More options → People**. On a narrow desktop window, you can also find **Connection details** there. Channel owners can hide offline members from the list. The voice panel lists everyone in the call and highlights whoever is speaking.
+Open **People** at the top right and select an avatar to view a profile card. On a phone, select **More options → People**. Channel owners can hide offline members from the list.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.

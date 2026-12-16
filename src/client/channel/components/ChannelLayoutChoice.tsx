@@ -11,14 +11,12 @@ const FRIEND = "var(--pawn-5)";
 
 const who = (color: string) => ({ "--mini-who": color }) as CSSProperties;
 
-/** Three friends on the shared couch: a room's own picture, large on the overview with their faces and small in the
-    layout scenes, where faces would only blur. */
-export function FriendsOnCouch({ className, faces = false }: { className: string; faces?: boolean }) {
-  return <svg className={className} viewBox="0 0 240 116" aria-hidden="true">
+function FriendsOnCouch() {
+  return <svg className="c3-layout-mini-couch" viewBox="0 0 240 116" aria-hidden="true">
     <g transform="translate(0 8)"><CouchShape width={240} /></g>
-    <Pawn x={72} yb={92} s={24} color={SKY} eyes={faces} gaze={1} />
-    <Pawn x={120} yb={92} s={24} color={FRIEND} eyes={faces} />
-    <Pawn x={168} yb={92} s={24} color={YOU} eyes={faces} gaze={-1} />
+    <Pawn x={72} yb={92} s={24} color={SKY} />
+    <Pawn x={120} yb={92} s={24} color={FRIEND} />
+    <Pawn x={168} yb={92} s={24} color={YOU} />
   </svg>;
 }
 
@@ -38,7 +36,7 @@ function LayoutMiniature({ layout }: { layout: RoomLayout }) {
       <path d="M0 100V68q28-22 56-6t50-8q30-10 54 12v34Z" fill="var(--frame-highlight)" />
       <path d="M0 100V84q40-14 82-4t78-2v22Z" fill="var(--frame)" />
     </svg></span>
-    <FriendsOnCouch className="c3-layout-mini-couch" />
+    <FriendsOnCouch />
     {full && <span className="c3-layout-mini-chat">
       <span className="c3-layout-mini-message" style={who(SKY)}><span /><span /></span>
       <span className="c3-layout-mini-message" style={who(YOU)}><span /><span /></span>

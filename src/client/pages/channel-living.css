@@ -64,35 +64,24 @@
   width: min(100%, 640px);
   margin-inline: auto;
 }
-/* One box holds either layout's entry, so choosing a layout moves nothing outside it: Minimal's television at
-   most its 16:9 picture across the home, Full's couch in the same place. The least height keeps the television's
-   controls clear, with a line more for a last room's name. */
+/* Both layouts reserve the same entry above the choices. The last room needs space for the channel mark,
+   room card and Join. */
 .c3-room-entry {
-  --entry-least: 160px;
+  --entry-least: 216px;
   flex: 0 1 min(320px, 56cqi + 20px);
   min-height: var(--entry-least);
   display: grid;
   grid-template: minmax(0, 1fr) / minmax(0, 1fr);
 }
-.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 216px; }
+.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 252px; }
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
   .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
   .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
 }
-/* Full's entry centres the room's own picture over its words and actions. The picture takes the height they
-   leave, up to a size at which it stays their company rather than the page's subject. */
-.c3-living-couch { container: living-couch / size; display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
-.c3-living-couch-picture { flex: 0 1 176px; min-height: 0; max-width: 100%; }
-/* The picture goes where it would shrink below about 64px: beside a last room's card and Join (194px) or the join
-   form with its shortcut under a heading (136px), each with its gaps. */
-@container living-couch (height < 280px) {
-  .c3-living-couch-picture:has(+ .c3-recent-room) { display: none; }
-}
-@container living-couch (height < 216px) {
-  .c3-living-couch-picture:has(~ #c3-room-join) { display: none; }
-}
+
+.c3-living-couch { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
 .c3-living-couch > h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-living-couch-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
@@ -117,11 +106,13 @@
 @container channel-living (width < 360px) {
   .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
 }
-/* On a phone's entry the password step keeps one row, so it ends inside Join a room's place: its actions keep
-   their words and leave their marks. */
-@container channel-home (width < 400px) {
-  #c3-room-join .c3-input[type="password"] { flex-basis: 30%; }
-  #c3-room-join .c3-room-link-form:has(input[type="password"]) .lr-btn:not([aria-busy]) > svg { display: none; }
+/* A narrow television uses the full entry height for the form. Let the shortcut use both columns
+   beneath the form so a wrapped error and the shortcut both fit. */
+@container room-home (width < 400px) {
+  .c3-living-tv .lr-tv-screen.has-entry:has(#c3-room-join) { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
+  #c3-room-join > .lr-btn { grid-column: 1 / -1; justify-self: center; }
+  #c3-room-join .c3-input { flex-basis: 30%; }
+  #c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
 }
 .c3-room-link-form > :is([role="alert"], .c3-settings-error) {
   flex-basis: 100%;
@@ -413,9 +404,6 @@
 [data-layout="living"] .c3-site-bar:not([data-condensed]) .c3-room-tools :is(#c3-chat-trigger, #c3-people-trigger, #c3-connections-in-header-trigger) .lr-cap {
   position: static; inline-size: auto;
 }
-/* Folded People and Connections are items of More options. */
-[data-layout="living"] .c3-site-bar[data-folded] .c3-room-tools > :has(> :is(#c3-people-trigger, #c3-connections-in-header-trigger)) { display: none; }
-.c3-living-stage-view:empty { display: none; }
 
 [data-layout="living"] .c3-pane-navigation {
   display: flex;
@@ -596,7 +584,7 @@
 [data-layout="living"] .c3-monitor-source-row { flex-wrap: nowrap; padding: 2px var(--room-inset); }
 [data-layout="living"] .c3-monitor-tile:not([data-compact-caption], .is-thumbnail) {
   & > footer > .c3-settings-error { padding-inline: var(--room-inset); }
-  & .c3-monitor-tile-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+  & .c3-monitor-tile-actions > .c3-monitor-close:last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 [data-layout="living"] :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
 [data-layout="living"] .c3-monitor-source-row { overflow-x: auto; }
@@ -714,8 +702,6 @@
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
 /* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
 .c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
-[data-layout="living"][data-sidebars="phone"] .c3-monitor:not(.is-theater) .c3-monitor-heading:has(.c3-monitor-layout) { display: flex; justify-content: flex-end; }
-[data-layout="living"][data-sidebars="phone"] .c3-monitor-heading > div:first-child { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
 /* OBS's setup is read and copied from, so the stage gives it the height it needs and leaves the chat its compose row. */
@@ -819,11 +805,6 @@
 [data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 /* The bar ends with its More control: the glyph ends on the end line and the target reaches into the margin. */
 [data-layout="living"] .c3-global-tools .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-
-/* The divider follows the side panel while the room's name has room beside it. App and More stay together at the end. */
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-bar:not([data-unaligned]):has(.c3-room-tools button) .c3-global-tools {
-  min-inline-size: var(--room-companion);
-}
 
 html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
   display: flex;

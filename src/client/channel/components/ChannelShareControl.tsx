@@ -33,7 +33,8 @@ import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-prese
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
-import { ObsConnection, ObsState, ObsSteps } from "./ChannelExternalInput";
+import { ObsConnection, ObsState, ObsSteps, obsWaiting } from "./ChannelExternalInput";
+import { ObsFormat } from "../../components/living/ObsFormat";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
@@ -503,8 +504,9 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       {sharing && <div className="c3-quality-description">{t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })}</div>}
       {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
       {externalInput ? settingsOpen && <div className="c3-settings-panels">
-        {/* Stop ends a share whose OBS sends no picture; Cancel retires only an input that waits to replace a running picture. */}
-        <ObsConnection input={externalInput} busy={externalBusy} onCancel={externalInput.replacing ? cancelExternal : undefined} />
+        {/* The waiting tile owns setup and status, even if OBS goes live before the room lists the share. */}
+        {!sharing || obsWaiting(externalInput) ? <ObsFormat />
+          : <ObsConnection input={externalInput} busy={externalBusy} onCancel={externalInput.replacing ? cancelExternal : undefined} />}
         {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
       </div>
         : sharingSettings(settingsOpen, `${id}-quality`)}</>}

@@ -31,7 +31,7 @@ Check that the new picture appears before closing its source. If the replacement
 
 1. On a friend's share, select **Watch**.
 2. To watch more than one, select **Watch** on each picture you want.
-3. Select **Focus** to enlarge one picture, or **Grid view** to arrange them together.
+3. Select **Focus** on the picture you want to enlarge. Select **Grid view** on that picture to see them all together again.
 
 The eye beside a share shows how many people are watching. Select it to see their names.
 
@@ -132,13 +132,13 @@ If the video doesn't start, play it on the original website and check your acces
 ## Share from OBS
 
 1. On the computer running OBS, open Piik App and enter the room.
-2. Select **Start sharing → OBS**. Copy **Server** and **Bearer Token** into OBS under **Settings → Stream** with **Service** set to **WHIP**.
+2. Select **Start sharing → OBS**. Copy **Server** and **Bearer Token** into OBS under **Settings → Stream** with **Service** set to **WHIP**. Use the copy button beside the token to copy it without revealing it.
 3. In OBS, choose H.264 video and Opus audio, then select **Start Streaming**. You can check the input status in Piik before anyone sees the picture.
 4. Select **Start sharing** in Piik. Friends can now select **Watch** once the picture arrives.
 
-You can also start sharing in Piik first. Your tile shows the connection details until OBS sends the picture. Leaving the OBS tab before you start sharing discards the new connection details. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter them.
+You can also start sharing in Piik first. Your tile shows the connection details until OBS sends the picture. Switching sources or closing the picker before you start sharing discards these connection details. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter them.
 
-If you stop streaming in OBS, restart with the same settings. Friends who keep the waiting picture open will rejoin automatically. To check the connection details, open the share’s settings and expand **OBS stream settings**. To end the share, select **Stop sharing** in Piik or close the Piik page that started it.
+If you stop streaming in OBS, restart with the same settings. Friends who keep the waiting picture open will rejoin automatically. While Piik is waiting for a picture, the connection details appear on your tile. During a live stream, open the share’s settings and expand **OBS stream settings** to see them. To end the share, select **Stop sharing** in Piik or close the Piik page that started it.
 
 If Piik reports an unsupported format, stop streaming and check **OBS stream settings** in Piik. Adjust the format in OBS, then restart the stream. If your OBS build can't use WHIP, use its virtual camera as described below.
 

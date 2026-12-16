@@ -33,7 +33,7 @@ class Socket {
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
 
-test("OBS's page holds its values while shown and starts as every source does, before the picker closes and releases", async () => {
+test("OBS setup passes from the picker to the waiting tile and returns to settings while a picture is shared", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const create = vi.mocked(document.createElement).getMockImplementation()!;
@@ -51,8 +51,8 @@ test("OBS's page holds its values while shown and starts as every source does, b
   const button = (name: string, within: Element = container) => Array.from(within.getElementsByTagName("button"))
     .find(node => node.getAttribute("aria-label") === name)!;
   const click = (node: Element) => act(async () => dispatch("click", node));
-  const render = () => act(async () => root.render(createElement(ChannelShareControl, {
-    channel, roomId: "room", disabled: false, onWatch() {}, startAction: { run, clearError() {} },
+  const render = (target?: { kind: "screen"; id: string }) => act(async () => root.render(createElement(ChannelShareControl, {
+    channel, target, roomId: "room", disabled: false, onWatch() {}, startAction: { run, clearError() {} },
   })));
   const toggle = (panel: Element, name: string, newState: string) => act(async () => {
     const listener = vi.mocked(panel.addEventListener).mock.calls.find(([event]) => event === name)![1];
@@ -90,6 +90,39 @@ test("OBS's page holds its values while shown and starts as every source does, b
     expect(channel.releaseExternalScreen).toHaveBeenCalledWith("room", target);
     expect(vi.mocked(channel.releaseExternalScreen).mock.invocationCallOrder[0])
       .toBeGreaterThan(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]!);
+    await toggle(panel, "toggle", "closed");
+
+    // The waiting tile still owns the fields when the App goes live before the room lists the share.
+    const screen = { kind: "screen" as const, id: "p" };
+    input = { ...input, started: true, state: "live" };
+    await render(screen);
+    const settings = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-quality-picker"))!;
+    await toggle(settings, "toggle", "open");
+    expect(settings.textContent).toContain("Opus");
+    expect(settings.textContent).not.toContain("Bearer Token");
+    expect(settings.textContent).not.toContain(t("en", "screen.obsLive"));
+    Object.assign(channel, {
+      state: { publications: [{ ...screen, roomId: "room", source: { name: "OBS" } }], channel: { rooms: [] }, voice: [] },
+      ownedScreens: new Set(["p"]), streams: new Map(), screenCodec: vi.fn(), screenEncodingExecution: vi.fn(),
+      screenQuality: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(),
+    });
+    await render(screen);
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "screen.obsLive"));
+    input = { ...input, state: "waiting" };
+    await render(screen);
+    expect(settings.textContent).not.toContain("Bearer Token");
+    expect(settings.textContent).not.toContain(t("en", "screen.obsWaitingToStart"));
+    input = { ...input, state: "error" };
+    await render(screen);
+    expect(settings.textContent).toContain("Opus");
+    expect(settings.textContent).not.toContain("Bearer Token");
+    expect(settings.textContent).not.toContain(t("en", "channel.error.externalInputFailed"));
+    input = { ...input, replacing: true };
+    await render(screen);
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "channel.error.externalInputFailed"));
+    expect(button(t("en", "screen.obsCancel"), settings)).toBeDefined();
   } finally { await act(async () => root.unmount()); }
 });
 

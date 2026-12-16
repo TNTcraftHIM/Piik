@@ -373,7 +373,6 @@ function SourceSocial({ source }: { source: ScreenStageSource | WatchStageSource
 }
 
 export interface ChannelStageProps {
-  layoutHome?: HTMLElement | null;
   /** Measure the settled living-room area before painting a companion change. */
   companion: "chat" | "people" | "connections" | "none";
   theaterMode: ReturnType<typeof useTheaterMode>;
@@ -411,7 +410,7 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
-export function ChannelStage({ layoutHome, companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
+export function ChannelStage({ companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
@@ -498,7 +497,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       tiles.removeEventListener("resize", measure, true);
       window.removeEventListener("resize", measure);
     };
-  }, [layoutSources, focused?.id, theater, lang, companion, layoutHome, fitGrid, preparations?.length, hasPublishedShare]);
+  }, [layoutSources, focused?.id, theater, lang, companion, fitGrid, preparations?.length, hasPublishedShare]);
   useLayoutEffect(() => {
     for (const tile of grid.current?.querySelectorAll<HTMLElement>('article[hidden], article.is-thumbnail') ?? []) {
       for (const panel of tile.querySelectorAll<HTMLElement>('[popover]:popover-open')) panel.hidePopover();
@@ -528,7 +527,6 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
   const hasFocusedMedia = focused?.kind === "watch" ? !!focused.player?.video : focused?.kind === "screen" && hasPicture(focused);
   useEffect(() => { if (!hasFocusedMedia) setTheater(false); }, [focused?.id, hasFocusedMedia, setTheater]);
   if (!sources.length && !preparations?.length) return null;
-  const layoutInToolbar = layoutHome && !theater;
   const layoutControls = active.length > 1 && <div className="c3-monitor-layout">
     {focused && <label className="c3-theater-source">
       <select className="lr-select" aria-label={t("screen.switchScreen")} value={focused.id} onChange={event => onFocus(event.target.value)}>
@@ -561,9 +559,9 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
       </div>
     </article>)}
     {retained.length > 0 && <>
-      <header className="c3-monitor-heading" hidden={!active.length || !!layoutInToolbar}>
+      <header className="c3-monitor-heading" hidden={!active.length}>
         <div><Glyph name="tv" size={18} /><Cap k={{ text: t("screen.screens") }} /><small>{active.length}</small></div>
-        {layoutInToolbar ? createPortal(layoutControls, layoutHome) : layoutControls}
+        {layoutControls}
       </header>
       <div ref={grid} data-fitted={fitGrid && !!tileSizes || undefined} data-side-strip={!fitGrid && !!focused && !theater && sideStrip || undefined} hidden={!active.length} className={`c3-monitor-grid${focused ? " is-focused" : active.length > 1 ? " is-grid" : ""}`}
         style={{
@@ -576,6 +574,11 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
           const isFocused = source.id === focused?.id;
           const thumbnail = !source.hidden && !!focused && !isFocused;
           const focusable = active.length > 1 && !isFocused;
+          // Each picture carries its place in the layout: the others offer Focus, the focused one returns to the grid.
+          const layoutAction = active.length > 1 && <span className="c3-monitor-layout-action">{isFocused
+            ? <Btn icon="screenGrid" quiet size="dense" title="screen.gridView" textTooltip onClick={() => onFocus(null)} />
+            : <Btn icon="screenFocus" quiet size="dense" title={{ text: t("screen.focusNamed", { title: stageTitle(source, t) }) }} textTooltip
+              onClick={() => onFocus(source.id)} />}</span>;
           const remainder = active.length % (columns ?? 1);
           const centeredStart = !source.hidden && !focused && remainder && index === active.length - remainder ? (columns ?? 1) - remainder + 1 : undefined;
           const size = fitGrid ? tileSizes?.[index] : undefined;
@@ -588,7 +591,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
             "--stage-picture-height": size && `${size.height}px`,
           } as CSSProperties;
           if (source.kind === "watch") return <WatchStageTile key={`watch:${source.owned ? source.player?.presentationKey ?? source.id : source.id}`} source={source} thumbnail={thumbnail} focused={isFocused} automaticPlayback={source.id === automaticEmbed}
-            compactCaption={compactCaption} focusable={focusable} style={tileStyle} onFocus={onFocus} theaterMode={theater && isFocused}
+            compactCaption={compactCaption} focusable={focusable} layoutAction={layoutAction} style={tileStyle} onFocus={onFocus} theaterMode={theater && isFocused}
             onToggleTheater={() => { onFocus(source.id); setTheater(!theater); }} />;
           const waiting = source.kind === "waiting";
           const unwatchBusy = !waiting && source.unwatchPending;
@@ -660,8 +663,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                   {!waiting && !source.unpublished && <SourceSocial source={source} />}
                 </div>
                 <div className="c3-monitor-tile-actions">
-                  {active.length > 1 && !isFocused && <span className="c3-monitor-layout-action"><Btn icon="screenFocus" quiet size="dense"
-                    title={{ text: t("screen.focusNamed", { title }) }} textTooltip onClick={() => onFocus(source.id)} /></span>}
+                  {layoutAction}
                   {!waiting && source.owned && <div className="c3-monitor-publishing" role="group"
                     aria-label={t("screen.sharingControls", { title })}>
                     {source.shareControls ? !source.hidden && source.shareControls(publishingActions, compactCaption) : publishingActions()}
@@ -711,8 +713,8 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
   </section>;
 }
 
-function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable, style, onFocus, theaterMode, onToggleTheater, automaticPlayback }: {
-  source: WatchStageSource; thumbnail: boolean; compactCaption: boolean; focused: boolean; focusable: boolean; style: CSSProperties;
+function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable, layoutAction, style, onFocus, theaterMode, onToggleTheater, automaticPlayback }: {
+  source: WatchStageSource; thumbnail: boolean; compactCaption: boolean; focused: boolean; focusable: boolean; layoutAction: ReactNode; style: CSSProperties;
   onFocus(id: string | null): void; theaterMode: boolean; onToggleTheater(): void;
   automaticPlayback: boolean;
 }) {
@@ -761,8 +763,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         <SourceSocial source={source} />
       </div>
       <div className="c3-monitor-tile-actions">
-        {focusable && !focused && <span className="c3-monitor-layout-action"><Btn icon="screenFocus" quiet size="dense"
-          title={{ text: t("screen.focusNamed", { title: source.title }) }} textTooltip onClick={() => onFocus(source.id)} /></span>}
+        {layoutAction}
         {source.owned ? <div className="c3-monitor-publishing" role="group" aria-label={t("screen.sharingControls", { title: source.title })}>
           {!source.hidden && source.shareControls}
           <span className="c3-monitor-close"><Btn icon="stop" tone="danger" size="dense"

@@ -5,16 +5,7 @@
     content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width)) 0;
   }
 }
-/* The room's name keeps its space first: a condensed header says the short word, the narrowest only the icon. */
-.c3-site-bar[data-condensed] {
-  .c3-room-invitation-entry > :not([popover]) .lr-cap:not(.lr-cap-short) { display: none; }
-  .c3-room-invitation-entry > :not([popover]) .lr-cap-short { display: inline; }
-}
-.c3-site-bar[data-invite-icon] .c3-room-invitation-entry > :not([popover]) .lr-cap-short { display: none; }
-[data-sidebars="phone"] .c3-room-invitation-entry > :not([popover]) {
-  .lr-cap:not(.lr-cap-short) { display: none; }
-  .lr-cap-short { display: inline; }
-}
+.c3-site-bar[data-invite-icon] .c3-room-invitation-entry > :not([popover]) .lr-cap { display: none; }
 .c3-room-invitation { width: min(384px, calc(100vw - 24px)); }
 .c3-room-invitation-content { display: grid; gap: 8px; padding: 8px var(--floating-inset) var(--floating-inset); }
 .c3-room-invitation-content > :is(.lr-comic-tip-wrap, .lr-btn) { justify-self: start; }

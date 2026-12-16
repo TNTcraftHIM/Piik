@@ -67,6 +67,11 @@ export function ObsSteps({ input, status }: { input?: NativeExternalInput; statu
   </ol>;
 }
 
+/** A published share keeps its old picture while OBS waits to replace it. */
+export function obsWaiting(input: (NativeExternalInput & { replacing: boolean; started: boolean }) | undefined): NativeExternalInput | undefined {
+  return input?.started && !input.replacing && (externalInputError(input) || input.state !== "live") ? input : undefined;
+}
+
 /** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: the steps with the values
  *  OBS asks for, where OBS stands after the step that starts the stream, and the guide. The tile's own controls stop it. */
 export function ObsWaiting({ input }: { input: NativeExternalInput }) {

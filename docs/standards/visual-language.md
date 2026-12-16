@@ -236,21 +236,20 @@ opposite side. Personal voice and identity stay lower left.
 The left list contains the site's rooms. The Piik mark and site name open
 the channel menu with the room overview and site settings. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
-dots sit beside the site identity. The room toolbar holds only what changes
-this window's view, the stage arrangement and the companion controls, and ends
-at the panel edge where space permits. A divider separates the room
+dots sit beside the site identity. Place Invite before the room name and the room window control after it.
+The room toolbar opens the companion panels. A divider separates the room
 controls from App and More options, followed by the native caption controls
 when present. Opening a companion pane changes the width of the body and keeps
 the header controls in place. Site maintenance is separate from a room's access settings.
 
-On desktop, keep the room header on one line. Grid and Focus use labelled
-icons with tooltips. Measure the room name with the current tools and language.
-As space runs out, let App and More options use only their own width. Then
-use icons for the panel controls and App, with a short label for Invite.
-If less than about four characters of the room name would fit, move People
-and Connection details to the top of More options with their selection state.
-Finally, show just the invitation icon. Keep chat and the room window available
-in place. A truncated room name reveals its full text on hover or focus.
+On desktop, keep the room header on one line. Give App and More options
+only the space they need. Before shortening the room name, use icons
+for the pane controls and App, then for Invite. A truncated name reveals
+its full text on hover or focus.
+
+When two or more pictures are open, each picture offers Focus. The
+focused picture offers Grid view in the same place. In theater mode,
+keep the source selector and layout controls in the theater header.
 
 The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow
@@ -595,7 +594,7 @@ that every popup should acquire.
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
 | Choose what to share | Use a centred task panel. On wide panels, scroll sources and options independently. Put source controls first, starting with sound when available. On narrow panels, keep sound below the list and open More options on a second page. Back restores the selection, scroll position and focus. Select a listed window, screen or camera before confirming. Keep the confirmation action visible on both pages. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
-| Connect OBS and follow its status | The OBS tab shows the local connection fields and input status. Start sharing closes the picker and places the share on the stage and in the dock. Until the first picture arrives, only the sharer sees the waiting tile. Use the ordinary settings and stop controls. Show pause only with a live picture. When replacing a live source, keep it visible and offer cancellation of the pending replacement in settings. |
+| Connect OBS and follow its status | The OBS tab shows the local connection fields and input status. Start sharing closes the picker and places the share on the stage and in the dock. Until the first picture arrives, only the sharer sees the waiting tile. Show setup and status once, on the waiting tile while there is no picture or in share settings while a picture is live. Use the ordinary settings and stop controls. Show pause only with a live picture. When replacing a live source, keep it visible and offer cancellation of the pending replacement in settings. |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 Independent windows serve an ongoing task alongside other applications.
