@@ -142,6 +142,7 @@ export async function openPanelWindow(container: HTMLElement, signal: AbortSigna
     const base = pip.document.createElement("base");
     base.href = home.baseURI;
     pip.document.head.append(base);
+    for (const icon of home.head.querySelectorAll('link[rel~="icon"]')) pip.document.head.append(icon.cloneNode(true));
     // Loaded same-origin rules avoid a second stylesheet fetch/unstyled frame.
     // Cross-origin sheets keep their original link when CSSOM access is denied.
     for (const sheet of home.styleSheets) {

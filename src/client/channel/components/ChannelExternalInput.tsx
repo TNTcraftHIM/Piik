@@ -78,16 +78,13 @@ export function obsWaiting(input: (NativeExternalInput & { replacing: boolean; s
   return input?.started && !input.replacing && (externalInputError(input) || input.state !== "live") ? input : undefined;
 }
 
-/** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: the values OBS asks for,
- *  and a failure when there is one. The picker walked through the steps; they, where OBS stands and the guide are in the
- *  share's settings, and the picture itself shows when OBS starts. A thumbnail keeps only where OBS stands, in the text
- *  every waiting thumbnail uses. The tile's own controls stop it. */
+/** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: one set of steps, values
+ *  and status, prioritized by the television's available width and height so a roomy desktop screen shows the full guide
+ *  while a compact tile or phone keeps the two copyable values (and any error) without squeezing surrounding layout. A
+ *  thumbnail keeps only where OBS stands, in the text every waiting thumbnail uses. The tile's own controls stop it. */
 export function ObsWaiting({ input, thumbnail }: { input: NativeExternalInput; thumbnail: boolean }) {
-  return <div className="c3-monitor-wait c3-obs-waiting">
-    {thumbnail ? <ObsState input={input} /> : <>
-      <div className="c3-obs-fields"><ObsFields input={input} /></div>
-      {externalInputError(input) && <ObsState input={input} />}
-    </>}
+  return <div className="c3-monitor-wait c3-obs-waiting" data-has-error={externalInputError(input) ? "" : undefined}>
+    {thumbnail ? <ObsState input={input} /> : <ObsSteps input={input} status={<ObsState input={input} />} />}
   </div>;
 }
 

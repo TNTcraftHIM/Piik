@@ -172,7 +172,8 @@ export function AppLauncherPage() {
     let restoredSettings = false;
     const params = new URLSearchParams(window.location.search);
     const openOwned = params.has("enter");
-    const managingSite = !bookmarksOnly && new URLSearchParams(window.location.hash.slice(1)).has("site");
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const managingSite = !bookmarksOnly && (hash.has("site") || hash.has("recent"));
     let enterOnReady = !managingSite && (openOwned || params.get("start") === "1");
     // Another launcher can acquire or replace a temporary address while this page stays open.
     const watchEvery = 5_000;

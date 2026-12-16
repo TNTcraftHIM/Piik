@@ -490,6 +490,52 @@ it("opens App settings once over the launcher and preserves other URL state on r
   } finally { await page.close(); }
 });
 
+it("saves the just visited origin once from the launcher without granting App access", async () => {
+  const origin = "https://weekend.example:9443";
+  const posts: unknown[] = [];
+  const fetcher = vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
+    if (url === "/api/app-launcher/bookmarks") {
+      if (init?.method === "POST") posts.push(JSON.parse(String(init.body)));
+      return Response.json({ bookmarks: posts.length ? [{ id: "1", origin, name: "" }] : [] });
+    }
+    return Response.json({ ...saved, windowNavigation: true });
+  });
+  const page = mount(fetcher, "#recent=" + encodeURIComponent(origin));
+  const replaceState = vi.fn();
+  vi.stubGlobal("history", { state: null, replaceState });
+  try {
+    await page.render();
+    expect(replaceState).toHaveBeenCalledWith(null, "", new URL(page.location.origin + "/app"));
+    const row = () => Array.from(page.container.getElementsByTagName("button"))
+      .filter(button => button.getAttribute("class") === "lr-site-row-open");
+    expect(row()).toHaveLength(1);
+    expect(row()[0].textContent).toContain(copy("client.sites.recent"));
+    expect(page.container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(posts).toHaveLength(0);
+    const star = Array.from(page.container.getElementsByTagName("button"))
+      .find(button => button.getAttribute("aria-label") === `${copy("client.bookmarks.add")} weekend.example:9443`)!;
+    await act(() => page.dispatch("click", star));
+    expect(posts).toEqual([{ origin, name: "" }]);
+    expect(row()).toHaveLength(1);
+    expect(row()[0].textContent).toContain(copy("client.sites.saved"));
+    expect(row()[0].textContent).not.toContain(copy("client.sites.allowed"));
+    expect(fetcher.mock.calls.every(([url]) => url === "/api/app-launcher" || url === "/api/app-launcher/bookmarks")).toBe(true);
+  } finally { await page.close(); }
+});
+
+it.each(["https://weekend.example/#room=private", "https://guest@weekend.example", "not-an-origin", "http://127.0.0.1:39731"])(
+  "drops a recent entry that is not an external channel origin (%s)", async recent => {
+    const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved),
+      "#recent=" + encodeURIComponent(recent));
+    vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+    try {
+      await page.render();
+      expect(page.container.textContent).not.toContain(copy("client.sites.recent"));
+      expect(page.container.textContent).not.toContain("weekend.example");
+    } finally { await page.close(); }
+  },
+);
+
 it("opens the bookmark editor directly from the empty launcher sidebar", async () => {
   const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved));
   try {

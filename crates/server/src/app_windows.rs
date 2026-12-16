@@ -580,7 +580,12 @@ impl WorkspaceOrigins {
         {
             return None;
         }
-        Some(format!("{}/app{}", launcher.ascii_serialization(), if settings { "?settings=1" } else { "" }))
+        let mut target = format!("{}/app{}", launcher.ascii_serialization(), if settings { "?settings=1" } else { "" });
+        if site != launcher {
+            target.push_str("#recent=");
+            target.extend(url::form_urlencoded::byte_serialize(site.ascii_serialization().as_bytes()));
+        }
+        Some(target)
     }
 
     // The launcher adds presentation and App affinity for a fresh document. Only
@@ -737,15 +742,16 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
 #[test]
 fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters() {
     let launcher = url::Url::parse("http://127.0.0.1:19883/app").unwrap();
-    let site = url::Url::parse("https://site.example/?start=1#room=two").unwrap();
+    let site = url::Url::parse("https://user:pass@SITE.example:443/path?start=1#recent=other").unwrap();
     let mut origins = WorkspaceOrigins {
         launcher: Some(launcher.origin()),
         site: Some(site.origin()),
         ..Default::default()
     };
     let target = origins.launcher_from_site(site.as_str(), site.as_str(), false);
-    assert_eq!(target.as_deref(), Some(launcher.as_str()));
-    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(), Some("http://127.0.0.1:19883/app?settings=1"));
+    assert_eq!(target.as_deref(), Some("http://127.0.0.1:19883/app#recent=https%3A%2F%2Fsite.example"));
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(),
+        Some("http://127.0.0.1:19883/app?settings=1#recent=https%3A%2F%2Fsite.example"));
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), true).is_none());
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), false).is_none());
     assert!(origins.launcher_from_site(site.as_str(), launcher.as_str(), false).is_none());
@@ -753,6 +759,13 @@ fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters()
     assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
     assert!(origins.commit_opening(Some(&launcher.origin())));
     assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str(), false).is_none());
+    let local = "http://127.0.0.1:19883/?start=1";
+    assert_eq!(origins.launcher_from_site(local, local, false).as_deref(), Some(launcher.as_str()));
+
+    let ipv6 = "http://[2001:db8::1]:8080/";
+    origins.site = Some(url::Url::parse(ipv6).unwrap().origin());
+    assert_eq!(origins.launcher_from_site(ipv6, ipv6, false).as_deref(),
+        Some("http://127.0.0.1:19883/app#recent=http%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A8080"));
 }
 
 #[cfg(test)]

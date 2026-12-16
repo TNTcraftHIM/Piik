@@ -56,6 +56,8 @@ To choose headphones or speakers, open **Personal settings** (the sliders icon b
 
 To close a picture you are watching, select **Stop watching**. Other pictures and the person's share keep going.
 
+Select **Pause sharing** beside **Stop sharing** to pause that picture and its audio. Select it again to resume. Room voice is separate.
+
 To end your own share, select **Stop sharing**. Its source sound, commentary and remote control also end; chat and joined room voice continue. To leave voice, select **Leave voice**.
 
 Closing or refreshing the Piik page ends the activities started by that page. To share again after reopening it, select **Start sharing**.
@@ -68,7 +70,9 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 Piik adjusts picture quality within your chosen settings as the content and network change.
 
 
-To set your own values, expand **Fine-tune picture**. **Resolution limit** keeps the picture's proportions; **FPS limit** and **Bitrate limit** set the other ceilings. Choose the video codec here. You can change it during sharing when the current source supports it; otherwise it keeps its current codec, and you can choose another before starting the next share.
+Expand **Fine-tune picture** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
+
+For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware** or **Software** where available. If hardware encoding is unavailable, Piik may use software. If the setting is locked, choose it before starting your next share.
 
 ### Name your share
 

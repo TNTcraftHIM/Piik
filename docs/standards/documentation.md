@@ -18,7 +18,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | Names, terminology, voice and interface languages | [Naming and copy](./naming.md) | Product/tool names, role labels, Chinese/English writing conventions and [UI language selection](./naming.md#interface-languages) |
 | Translation contributions | [Translation guide](../guide/translating.md) and its Chinese counterpart | Catalog editing, new-language registration and translation review |
 | Action grouping, surfaces, accessible layout, illustration, palette and motion | [Visual language](./visual-language.md) | Shared Browser/App design grammar |
-| Website, README and introduction-film composition | [Public introduction](./public-introduction.md) | Content structure of the website and README |
+| Website, README, public LLM index and introduction-film composition | [Public introduction](./public-introduction.md) · [LLM index](../../site/llms.txt) | Website and README structure, public guide links |
 | Status projection | [Media status](./media-status.md) | Which facts each display surface may express |
 | Diagnostic coverage and export | [Diagnostics](./diagnostics.md) | Technical evidence, module ownership, collection outcomes and optional network detail |
 | 3.0 media | [Media quality](./media-quality.md) | Browser and App capture, encoders, adaptation and audio |

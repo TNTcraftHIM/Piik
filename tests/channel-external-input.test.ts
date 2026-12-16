@@ -132,13 +132,17 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
   } finally { await act(async () => root.unmount()); }
 });
 
-test("Your OBS share's tile shows the values OBS asks for, and its thumbnail where OBS stands, while OBS sends no picture", () => {
+test("Your OBS share's tile renders one prioritized setup/values composition, and its thumbnail keeps only status", () => {
   setCopy({ lang: "en" });
   const input = { endpoint: "https://inert.example/whip", token: "test", state: "waiting" as const };
   const html = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: false }));
+  expect(html).toContain(t("en", "screen.obsStepService"));
   expect(html).toContain("Bearer Token");
-  expect(html).not.toContain(t("en", "screen.obsWaitingToStart"));
+  expect(html.match(/<input\b/g)).toHaveLength(2);
+  expect(html.match(/type="password"/g)).toHaveLength(1);
+  expect(html).toContain(t("en", "screen.obsWaitingToStart"));
   const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const }, thumbnail: false }));
+  expect(failed).toContain("data-has-error");
   expect(failed).toContain(t("en", "channel.error.externalInputFailed"));
   const thumbnail = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: true }));
   expect(thumbnail).toContain(t("en", "screen.obsWaitingToStart"));

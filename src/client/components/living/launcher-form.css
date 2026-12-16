@@ -16,7 +16,7 @@
 .lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
 /* A temporary address: its state and what can be done about it, then what asking it found and help, each on its own
    line, so a new message or countdown never moves an action. */
-.lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; container-type: inline-size; }
+.lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }
 .lr-launcher-address p { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-address p.lr-launcher-public-address,
 .lr-launcher-address p[role="status"] { color: var(--ink); }
@@ -29,14 +29,11 @@
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
 .lr-launcher-address p[role="alert"] > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
-/* The state's actions hold the line's end with Stop last, so Retry appears beside Stop without moving it. Where Retry and
-   Stop, about 13rem in the longest languages, would leave the state less than half the line, they sit under it
-   together, still at the end, whether or not Retry is offered. */
-.lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 6px 8px; }
-.lr-launcher-address-request > :first-child { align-self: center; }
-.lr-launcher-address-request .lr-loading { text-align: start; }
+/* Let the status wrap beside its actions. Stop stays last, even when Retry appears. */
+.lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
+.lr-launcher-address-request > :first-child { min-width: 0; overflow-wrap: anywhere; margin: 0; }
+/* A state that wraps beside its actions breaks between its phrases, as OBS's steps do, so no word is left alone. */
+.lr-launcher-address-request > :first-child:not(:lang(ja)) { word-break: keep-all; }
+.lr-launcher-address-request > :first-child:lang(ja) { word-break: auto-phrase; }
+.lr-launcher-address-request .lr-loading { text-align: start; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-address-request .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
-@container (width < 26rem) {
-  .lr-launcher-address-request { grid-template-columns: minmax(0, 1fr); }
-  .lr-launcher-address-request > .lr-launcher-address-actions { justify-content: flex-end; }
-}

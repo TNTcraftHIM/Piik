@@ -11,12 +11,14 @@ vi.mock("../src/client/channel/components/ChannelVoiceRooms", () => ({ ChannelVo
 
 it("keeps self and quiet participants in place while speaking changes within the focused voice room", async () => {
   const { state, sessionId, roomId } = channelConnectionPreview("voice");
-  const { root } = mountReactDOM();
+  const { root, dispatch } = mountReactDOM();
   const target = document.createElement("div");
-  const props = { channel: { state, sessionId, interactionsByRoom: new Map(), profiles: new Map() },
+  const setVoiceMuted = vi.fn();
+  const props = { channel: { state, sessionId, self: state.users.find(user => user.id === "self-user"), setVoiceMuted,
+    voicePlaybackByUser: new Map([["friend-user", { volume: 0.65, muted: true }]]), interactionsByRoom: new Map(), profiles: new Map() },
     directRoomId: roomId, shortcuts: {} } as unknown as ComponentProps<typeof ChannelVoiceDock>;
-  const render = () => act(() => root.render(createElement(VoiceOverlay.Provider,
-    { value: { mode: "pinned", target } }, createElement(ChannelVoiceDock, props))));
+  const render = (mode: "pinned" | "editing" = "pinned") => act(() => root.render(createElement(VoiceOverlay.Provider,
+    { value: { mode, target } }, createElement(ChannelVoiceDock, props))));
   const rows = () => Array.from(target.getElementsByTagName("div")).filter(row => row.parentNode &&
     (row.parentNode as Element).getAttribute("class") === "c3-speaking-overlay-people");
   try {
@@ -27,6 +29,7 @@ it("keeps self and quiet participants in place while speaking changes within the
     await render();
     const initial = rows();
     expect(initial.map(row => row.textContent)).toEqual(["Momo", "Nori", "Kiki"]);
+    expect(initial.map(row => row.getElementsByTagName("span")[1].hasAttribute("data-muted"))).toEqual([false, false, true]);
     levels.set("self", 1);
     levels.set("friend", 1);
     await render();
@@ -36,7 +39,17 @@ it("keeps self and quiet participants in place while speaking changes within the
     await render();
     expect(rows().filter(row => row.hasAttribute("data-speaking"))).toEqual([initial[0]]);
     rows().forEach((row, index) => expect(row).toBe(initial[index]));
+    await render("editing");
+    expect(rows().map(row => row.getElementsByTagName("button").length)).toEqual([1, 0, 1]);
+    const friend = rows()[2];
+    expect(friend.getElementsByTagName("input")[0].getAttribute("aria-valuetext")).toBe("65%");
+    await act(() => dispatch("click", friend.getElementsByTagName("button")[0]));
+    expect(setVoiceMuted).toHaveBeenCalledWith("friend-user", false);
+    await render();
+    expect(target.getElementsByTagName("button")).toHaveLength(0);
+    expect(target.getElementsByTagName("input")).toHaveLength(0);
   } finally {
+    levels.clear();
     await act(() => root.unmount());
     vi.restoreAllMocks();
     vi.unstubAllGlobals();

@@ -130,12 +130,13 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
           onCancel={channel.cancelTemporaryAddress} />;
     }
     const status = channel.state?.invitationStatus;
-    return <><p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
+    const note = <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
       : status === "retrying" ? "invite.room.addressRetrying"
-      : channel.canManageSiteAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>
-      {applying && channel.cancelTemporaryAddress && <ChannelAction icon="x" quiet
-        label={t("client.launch.address.cancel")}
-        onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} />}
+      : channel.canManageSiteAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>;
+    // Stop shares the state's line, as it does when the App reports the request itself.
+    return <>{applying && channel.cancelTemporaryAddress ? <div className="lr-launcher-address-request">{note}
+      <ChannelAction icon="x" quiet label={t("client.launch.address.cancel")}
+        onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} /></div> : note}
       {reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}</>;
   };
   if (!roomURL && !supportsCode) return <>{addressStatus()}<ChannelSettingsError error={error} /></>;

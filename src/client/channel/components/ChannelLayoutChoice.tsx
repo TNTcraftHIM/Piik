@@ -47,6 +47,11 @@ function LayoutMiniature({ layout }: { layout: RoomLayout }) {
   </span>;
 }
 
+// The personal bar can move below the overview and shorten it while the choice still has focus.
+function revealChoice(button: HTMLButtonElement | null) {
+  if (button?.matches(":focus")) button.scrollIntoView({ block: "nearest" });
+}
+
 /** The overview choice between the room layouts: a press applies its layout at once and stays reversible. */
 export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; onChange(value: RoomLayout): void }) {
   const { t } = useCopy();
@@ -59,6 +64,7 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
     <h3 id={`${id}-heading`}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-layout-options">
       {LAYOUTS.map(layout => <button key={layout} type="button" className={`lr-tile c3-layout-option${value === layout ? " is-selected" : ""}`}
+        ref={value === layout ? revealChoice : undefined}
         data-preview={preview === layout || undefined}
         aria-pressed={value === layout} aria-labelledby={`${id}-${layout}`} aria-describedby={`${id}-${layout}-description`}
         onPointerEnter={event => { if (event.pointerType === "mouse") setPointed(layout); }}

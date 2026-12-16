@@ -51,8 +51,7 @@ test.each(["full", "minimal"])("the %s overview retains voice recovery until re-
   phase = "left";
   const left = render();
   expect(left).not.toContain(`aria-label="${say("voice.leave")}"`);
-  // The chosen layout frames rooms; the overview keeps the same frame in either.
-  expect(left).not.toContain("data-minimal");
+  expect(left.includes('data-minimal="true"')).toBe(layout === "minimal");
 });
 
 test("Full keeps an offline last room only while the member can still read it", () => {
@@ -64,7 +63,7 @@ test("Full keeps an offline last room only while the member can still read it", 
     vi.stubGlobal("location", new URL(`https://room.test/?layout=full&host-offline${extra}`));
     return renderToStaticMarkup(createElement(ChannelRoomPreview));
   };
-  expect(render("")).toContain(say("channel.previewPage.lastRoom"));
+  expect(render("")).toContain(`<h2>${say("channel.previewPage.lastRoom")}</h2>`);
   expect(render("&offline-locked")).not.toContain(say("channel.previewPage.lastRoom"));
 });
 
@@ -171,6 +170,7 @@ test("empty-room overview keeps its playful welcome line stable across join and 
     const fullBtn = Array.from(container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-labelledby")?.endsWith("-full"))!;
     await act(() => dispatch("click", minimalBtn));
+    expect(container.textContent).toContain(initial);
     await act(() => dispatch("click", fullBtn));
     expect(headingText()).toBe(initial);
 

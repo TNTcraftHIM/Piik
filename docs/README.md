@@ -21,6 +21,16 @@ This page indexes developer and maintainer references.
 | Translate Piik or improve wording | [Translation guide](./guide/translating.md) · [中文翻译教程](./guide/translating.zh-CN.md) |
 | Check release and platform readiness | [Current status](./status.md) |
 
+## Quick Lookup For Agents And Contributors
+
+| Need | Start here |
+| --- | --- |
+| Wire protocol, room actions and shared size limits | [`crates/core/src/wire.rs`](../crates/core/src/wire.rs) · [`protocol.ts`](../src/client/channel/protocol.ts) · [`core-limits.ts`](../src/shared/core-limits.ts) |
+| Localized UI copy (`zh`, `en`, `zh-Hant`, `ja`, `ko`) | [`src/client/locales/zh.ts`](../src/client/locales/zh.ts) · [`en.ts`](../src/client/locales/en.ts) |
+| Reading exported diagnostics | [Diagnostics standard](./standards/diagnostics.md#reading-exported-reports) · [Browser export](../src/client/lib/diagnostic-export.ts) · [Native diagnostics](../crates/native/src/diagnostics.rs) |
+| Public homepage FAQ and LLM index | [Homepage source](../site/index.html) · [llms.txt](../site/llms.txt) |
+| Documentation hygiene and link checks | [`scripts/check-project-state.mjs`](../scripts/check-project-state.mjs) (`node scripts/check-project-state.mjs`) |
+
 ## Run from source
 
 This branch uses the shared Rust 3.0 runtime and Browser/WASM frontend. Install

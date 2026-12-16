@@ -75,7 +75,10 @@ test.each([
     addEventListener: vi.fn((_type: string, listener: (event: MessageEvent) => void) => { notify = listener; }),
     removeEventListener,
   });
+  const icon = { href: "/favicon.svg" };
+  const querySelectorAll = vi.fn(() => [{ cloneNode: () => icon }]);
   Object.assign(home, {
+    head: { querySelectorAll },
     baseURI: "https://fixture.example/", styleSheets: [],
     documentElement: { lang: "en", dataset: { theme: "dark" }, getAttribute: () => null },
   });
@@ -105,6 +108,8 @@ test.each([
   finish(pip);
   if (capability && !late) notify?.({ source: pip, data: "piik-native-window-ready" } as MessageEvent);
   await opening;
+  expect(querySelectorAll).toHaveBeenCalledWith('link[rel~="icon"]');
+  expect(pip.document.head.append).toHaveBeenCalledWith(icon);
   if (late) {
     expect(postMessage).not.toHaveBeenCalled();
     if (retireFirst) controller.abort();

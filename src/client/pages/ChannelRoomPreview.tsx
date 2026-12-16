@@ -524,13 +524,12 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     captureSystemPicker: systemPickerSample, externalScreenInputAvailable: query.has("obs"),
     ...(addressSample && addressSample !== "none" ? {
       canManageSiteAddress: true, appPort: 8787,
+      getRoomInvite: async (roomId: string) => ({ state: "available" as const,
+        url: effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample` }),
+      cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
       ...(previewAddress ? {
         temporaryAddress: previewAddress,
-        ...(previewAddress.state === "published" ? {
-          getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: `${previewAddress.origin}/#room=${encodeURIComponent(roomId)}&invite=sample` }),
-        } : {}),
         retryTemporaryAddress: async () => setPreviewAddress(current => current?.state === "acquiring" ? { state: "acquiring", attempt: current.attempt + 1 } : current),
-        cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
       } : {}),
     } : {}),
@@ -549,7 +548,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       createRoomInvite: async (roomId: string) => {
         const url = await sample.channel.createRoomInvite(roomId);
         if (roomId === "friday" && codes !== "password") previewCode.current = String(Number(previewCode.current) + 1).padStart(6, "0");
-        return url;
+        return effectiveSiteURL ? url : null;
       },
     }),
     pending,

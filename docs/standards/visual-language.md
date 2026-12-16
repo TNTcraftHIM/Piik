@@ -222,7 +222,9 @@ The main Windows caption contains only window controls. **My channels** opens
 from the channel menu or the Windows tray menu. A linked browser offers it
 in the App status card. Opening channel management preserves the current
 page until an explicit switch. The interface lists saved channels,
-channels with App access and the App's own channel. **Save a channel** opens
+channels with App access and the App's own channel. On return from a channel,
+the launcher can show its origin for this visit. Merge it with any existing
+row. A star saves an eligible address without granting App access. **Save a channel** opens
 the address form and **Manage** opens an existing channel's details. The
 launcher's channel list opens saved addresses. The ellipsis opens More options
 in both workspaces. The settings icon opens a settings surface; a chevron opens
@@ -390,15 +392,15 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-The overview keeps the same navigation and personal controls in both modes.
-Keep the entry above two side-by-side previews. Selecting a mode changes
-the entry's contents in place. Its bounds, the divider and both preview
-targets stay put. Hover and focus animate the picture inside each target.
+Apply the chosen layout immediately to the overview and the room. The room
+list and personal controls follow the same layout in both places. Keep the
+entry above the two previews and preserve their position as space permits.
+Hover and focus animate the picture inside each target.
 Reserve one space for either description. In short windows, shrink the
 previews first, then hide the desktop reminder about the top-left menu,
 then reduce the entry height. Allow vertical scrolling if the actions
 still need space. Inside a room the room list can slide along its edge.
-Full shows the last room while the member can still read it. An offline
+Full shows the last room under **Last visited** while the member can still read it. An offline
 room keeps its card and shows the same status as in the room list.
 A first visit offers room
 creation when the member can create a room and has none of their own. Minimal
@@ -408,15 +410,17 @@ puts **Start sharing** in the television when sharing is available.
 room card. Back restores the entry and returns focus to **Join a room**.
 On a phone, wait for a tap on the field before opening the keyboard. Accept a
 channel address, an invitation link or a six-digit code for this channel.
-Name the destination before switching to another channel. Offer a shortcut to the room list only when
-it contains rooms and is collapsed. Inside a room the header offers **Invite
+Name the destination before switching to another channel. Offer a shortcut beside the join heading
+when the room list contains rooms and is collapsed. Inside a room the header offers **Invite
 friends**. The launcher sidebar owns saved addresses and App permissions.
 App settings open in the main window.
 The recipient's saved choice takes precedence. Otherwise an invitation can
 suggest Minimal for this visit. Only an explicit choice saves a layout.
 The mascot, channel name and chevron open one menu at the top left. It
 contains the room overview, layout choices, and any available channel settings
-and return to the launcher. Each site saves the choice on its own origin.
+and return to the launcher. With the menu open, pressing the mascot again
+opens the room overview. Pressing the chevron again dismisses the menu.
+Each site saves the choice on its own origin.
 Keep focus on the selected preview as the layout changes.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
@@ -608,7 +612,7 @@ that every popup should acquire.
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
 | Choose what to share | Use a centred task panel. On wide panels, scroll sources and options independently. Group picture options before sound options. Lead each section with the selected source’s controls and place device choices after the switch they depend on. On narrow panels, keep sound below the list and open More options on a second page. Back restores the selection, scroll position and focus. Select a listed window, screen or camera before confirming. Keep the confirmation action visible on both pages. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
-| Connect OBS and follow its status | The OBS tab shows the local connection fields and input status. Start sharing closes the picker and places the share on the stage and in the dock. Until the first picture arrives, only the sharer sees the waiting tile. On the waiting tile, show the Server and Bearer Token fields and any input error. Keep setup steps, status and guide in the share’s settings. Use the ordinary settings and stop controls. Show pause only with a live picture. When replacing a live source, keep it visible and offer cancellation of the pending replacement in settings. |
+| Connect OBS and follow its status | The OBS tab shows the local connection fields and input status. Start sharing closes the picker and places the share on the stage and in the dock. Until the first picture arrives, only the sharer sees the waiting tile. On the waiting tile, prioritize content by the tile’s available width and height: show the setup steps, Server and Bearer Token fields and status when space allows, drop the step text on smaller tiles to keep both copyable fields (and any input error) unobstructed, and show only status on thumbnails. Keep the full setup steps, status and guide available in the share’s settings. Use the ordinary settings and stop controls. Show pause only with a live picture. When replacing a live source, keep it visible and offer cancellation of the pending replacement in settings. |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 Independent windows serve an ongoing task alongside other applications.

@@ -72,11 +72,13 @@ If you’re watching:
 
 - Give the picture a few seconds to recover.
 - Pause other downloads or video streams using the same network.
+- For brief network jitter, open **Playback settings → Playback & connection settings** and turn on **Increase playback buffering** (this adds some latency).
 - Try another network if it can reach the room.
+- Open **Room sidebar → Connections** (or **Playback settings → Connection details**) and expand **Detailed metrics** to check bitrate, packet loss, jitter and, in Piik App, **Local display hop**.
 
 If you’re sharing:
 
-- Choose a lower resolution or frame rate in **Share settings → Picture**.
+- Lower the resolution or frame rate in **Share settings → Picture**. For supported App sources, try another [encoding method](./sharing.md) under **Fine-tune picture**.
 - Close other programs that are putting the computer under load.
 - If it happens only with a particular source, try sharing the window or screen another way.
 
@@ -330,13 +332,14 @@ A temporary address can stop working when the App closes or the computer sleeps.
 
 If your friend sent you the link:
 
-- Check that you opened the complete invitation.
+- Check that you opened the complete invitation. If a freshly created link returns host-not-found or 503 during its first few seconds, wait a moment and refresh once.
 - Ask your friend to check that Piik App is running and the computer is awake.
 - Ask for a fresh room link. The address may have changed after the App restarted.
+- If the link repeatedly times out, your network may not reach Cloudflare’s temporary domain. Try a phone hotspot or ask the host to use one of the alternatives below.
 
 If you sent the link:
 
-- Check that Piik App is running and your computer is awake.
+- Keep Piik App running and your device awake. Give a new address a few seconds before asking friends to refresh. Restarting the App may change the address.
 - In the room, open the invitation beside the room title and select **Copy** beside the link.
 - Open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel. Under **Channels**, open the controls for that channel, select **Get another address** and confirm.
 
@@ -346,7 +349,12 @@ If Cloudflare returns **HTTP 429**, the App makes up to four initial attempts, o
 
 Select **Stop** to cancel automatic retries. If you request an address again or restart the App during the longer wait, the countdown resumes where it left off. A successful request resets the retry interval.
 
-To skip the wait, select **Open a channel or invitation** and enter an existing channel’s permanent address. If everyone can reach each other on the same network, select **Local network** instead.
+**Alternatives when requests keep waiting or friends still cannot open the temporary link:**
+
+- If everyone can join the same networking tool, select **Local network** in the launcher with a [virtual LAN](./network.md#optional-a-virtual-lan).
+- Select **Open a channel or invitation** and enter an existing channel’s permanent address, or set up [your own public address](./network.md#use-an-existing-public-address) or a [fixed frp address](./frp.md).
+
+**If the page opens but voice or video won’t connect**, check that both friends are in the room and can exchange chat messages. The temporary tunnel doesn’t carry media. If the network blocks P2P, try a [virtual LAN](./network.md#optional-a-virtual-lan) or a channel whose server offers forwarding for the affected traffic. The room manager must also allow **Use server forwarding** under **Room settings → Network**.
 
 If the link uses a permanent domain, ask the channel operator to check it.
 
@@ -390,7 +398,7 @@ App or Server hosting it.
 
 ### If the page opens but won’t connect
 
-Open **Connection help** on the connection screen. If Piik answered the web
+Open **Connection help** on the connection screen. Try another network, such as a phone hotspot, to compare results. If Piik answered the web
 request but the channel still cannot connect, ask the channel administrator to check
 that the proxy forwards WebSockets to the same Piik service as the webpage.
 If the check cannot confirm a Piik response, ask the channel administrator for the current channel address.

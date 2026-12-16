@@ -261,7 +261,14 @@ final class AppWebView implements AutoCloseable {
       boolean settings = uri.toString().equals("piik://launcher/settings");
       if (settings || uri.toString().equals("piik://launcher")) {
         if (request.hasGesture() && !request.isRedirect()) {
-          view.loadUrl(runtime.entryURL() + (settings ? "?settings=1" : ""));
+          String launcher = runtime.entryURL();
+          String target = launcher + (settings ? "?settings=1" : "");
+          String current = view.getUrl();
+          Uri site = current == null ? null : origin(Uri.parse(current));
+          if (site != null && !site.getHost().isEmpty() && !site.equals(origin(Uri.parse(launcher)))) {
+            target += "#recent=" + Uri.encode(site.toString());
+          }
+          view.loadUrl(target);
         }
       } else if (uri.toString().equals("piik://open-browser")) {
         if (request.hasGesture()) openLauncherInBrowser(view.getUrl());

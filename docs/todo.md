@@ -692,6 +692,10 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Transparent background for pinned room windows.** Verify per-pixel
+  composition with WebView2 on Windows. Keep names, avatars and microphone
+  indicators readable over light and dark content. Check click-through,
+  unlocking and opacity on the same window.
 - [ ] **Images in chat.** Review inline images and previews of attachments
   and links in the message flow, including mobile layout, consent to load
   external resources and what remains available after the sender leaves.

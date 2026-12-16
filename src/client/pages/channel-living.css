@@ -64,18 +64,18 @@
   margin-inline: auto;
 }
 /* Both layouts reserve the same entry above the choices. The last room needs space for the channel mark,
-   room card and Join. */
+   heading, room card and Join. */
 .c3-room-entry {
   --entry-least: 216px;
   flex: 0 1 min(320px, 56cqi + 20px);
-  min-height: var(--entry-least);
   display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  grid-template: minmax(var(--entry-least), auto) / minmax(0, 1fr);
 }
 .c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 252px; }
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
 .c3-room-home .c3-quick-start { padding: 8px; }
 @container media-stage (width < 320px) {
+  .c3-tv-greeting { display: none; }
   .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
   .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
 }
@@ -116,16 +116,12 @@
     visibility 0s linear var(--motion-control);
 }
 
-.c3-living-couch { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
-.c3-living-couch-body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
+.c3-living-couch, .c3-living-couch-body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; min-width: 0; text-align: center; }
 .c3-living-couch-body > h2,
 .c3-living-couch .c3-room-join-title { max-width: 24em; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; text-align: center; }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-living-couch-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
-.c3-recent-room { display: grid; align-self: stretch; min-width: 0; gap: 8px; text-align: start; }
-.c3-recent-room > h2 { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-/* The join step shares the entry's place and heading rhythm so opening it reads as one complete step: Back,
-   then the field with its action, and the room list's shortcut under the field. */
+/* The join title takes the place of the entry heading, with Back beside the field. */
 .c3-room-join-step {
   display: flex;
   flex-direction: column;
@@ -140,6 +136,9 @@
     opacity var(--motion-surface) ease,
     translate var(--workspace-pane-motion);
 }
+.c3-room-join-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch; min-width: 0; }
+.c3-room-join-heading > .lr-btn { flex-shrink: 0; }
+.c3-room-join-heading .c3-room-join-title { min-width: 0; text-align: start; }
 .c3-quick-start .c3-room-join-step { align-self: center; gap: 10px; }
 .c3-quick-start .c3-room-join-title { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); text-align: center; }
 @container room-empty-stage (height < 160px) {
@@ -176,15 +175,6 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   justify-self: stretch;
   text-align: start;
 }
-.c3-room-join > .lr-btn { grid-column: 2; justify-self: start; }
-/* The password step belongs to the code just entered, so the room list's shortcut, the first step's
-   alternative, steps aside until the step ends and leaves its place to the step's fields and actions. */
-.c3-room-join:has(> .c3-room-link-form input[type="password"]) > .lr-btn { display: none; }
-/* A television below 192px is too narrow for the field and its action on one row, and too short for the shortcut
-   under them; the navigation button above still opens the list. */
-@container room-empty-stage (height < 192px) {
-  .c3-room-join > .lr-btn { display: none; }
-}
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
 /* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
    usable field, the actions move to a row of their own. */
@@ -192,11 +182,9 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 @container channel-living (width < 360px) {
   .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
 }
-/* A narrow television uses the full entry height for the form. Let the shortcut use both columns
-   beneath the form so a wrapped error and the shortcut both fit. */
+/* Reserve room for wrapped errors before opening the form so the television stays in place. */
 @container room-home (width < 400px) {
-  .c3-living-tv .lr-tv-screen.has-entry:has(#c3-room-join) { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
-  .c3-room-join > .lr-btn { grid-column: 1 / -1; justify-self: center; }
+  .c3-room-home .c3-room-entry .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
   .c3-room-join .c3-input { flex-basis: 30%; }
   .c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
 }
@@ -217,6 +205,9 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 }
 .c3-overview-rooms {
   display: grid;
+  align-self: stretch;
+  min-width: 0;
+  text-align: start;
   grid-template-columns: minmax(0, 1fr);
   > .c3-room-list-item { min-width: 0; }
   .c3-room-list-item > .c3-room-item {
@@ -383,6 +374,7 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   --control-edge: var(--piik-dark-control-edge); --control-hover: var(--piik-dark-hover);
   display: grid; place-items: center; align-content: center; gap: 16px; padding: 24px;
 }
+.c3-tv-greeting { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-quick-start p { margin: 0; overflow-wrap: anywhere; }
 /* A balanced line ends between words: at punctuation and spaces in Chinese and Korean, by phrase in Japanese. */
 .c3-quick-start p:not(:lang(ja)) { word-break: keep-all; }

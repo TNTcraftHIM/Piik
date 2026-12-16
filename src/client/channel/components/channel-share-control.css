@@ -124,13 +124,34 @@
 .c3-watch-source-list { gap: 12px; }
 /* A share's settings are one column, as wide as a single-column playback settings card. */
 .lr-anchored-card.c3-quality-picker { width: min(360px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
-/* While OBS sends no picture, your share's tile shows the values OBS asks for where the picture will be, at the steps'
-   reading measure. The television is dark in both themes, so the fields on it take the dark surface's colours, as the
-   quick start's controls do. A thumbnail keeps where OBS stands in the text every waiting thumbnail uses. */
+/* While OBS sends no picture, the tile renders one steps/values/status composition and scales detail by its actual
+   available width and height: roomy screens keep the full three-step guide, tighter tiles drop the step chrome to keep
+   both copyable values (and any error) readable without pushing surrounding phone chrome. The television is dark in both
+   themes, so controls on it take the dark surface's colours. A thumbnail keeps only the single status line. */
 .c3-monitor-wait.c3-obs-waiting {
   --paper: var(--piik-dark-paper); --control-edge: var(--piik-dark-control-edge); --line: var(--piik-dark-line);
 }
-.c3-obs-fields { display: grid; gap: 12px; inline-size: min(100%, 36rem); text-align: start; }
+.c3-monitor-tile:not(.is-thumbnail) > .c3-monitor-wait.c3-obs-waiting {
+  container: obs-wait / size;
+  min-height: 184px;
+  aspect-ratio: 16 / 9;
+  justify-content: safe center;
+}
+.c3-monitor-tile:not(.is-thumbnail) > .c3-monitor-wait.c3-obs-waiting[data-has-error] { min-height: 224px; }
+.c3-obs-waiting > .c3-obs-steps { inline-size: min(100%, 36rem); text-align: start; }
+@container obs-wait (width < 480px) or (height < 350px) {
+  .c3-obs-waiting > .c3-obs-steps { gap: 10px; }
+  .c3-obs-waiting > .c3-obs-steps > li:first-child { display: none; }
+  .c3-obs-waiting > .c3-obs-steps > li { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .c3-obs-waiting > .c3-obs-steps > li::before,
+  .c3-obs-waiting > .c3-obs-steps > li::after,
+  .c3-obs-waiting > .c3-obs-steps > li > span { display: none; }
+  .c3-obs-waiting > .c3-obs-steps > li > * { grid-column: 1; }
+  .c3-obs-waiting > .c3-obs-steps .c3-external-input-field > label { color: var(--ink); font-weight: 650; }
+}
+@container obs-wait (height < 250px) {
+  .c3-obs-waiting:not([data-has-error]) > .c3-obs-steps > li:last-child { display: none; }
+}
 .c3-monitor-tile.is-thumbnail .c3-obs-waiting .c3-obs-status { color: inherit; font: inherit; }
 .c3-share-settings-content { display: contents; }
 .c3-quality-picker .lr-sharing-panel { margin: 0; padding: var(--floating-inset); border: 0; background: transparent; box-shadow: none; animation: none; }

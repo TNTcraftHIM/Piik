@@ -16,6 +16,8 @@ To open another channel, enter its address in the same field and select **Open c
 
 In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access. In **Minimal**, the TV offers **Open room** or **Start sharing**.
 
+Select the TV in the top left to open the channel menu. Select it again to return to the room overview. In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a fixed address to save it.
+
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
 ## Share with Piik App

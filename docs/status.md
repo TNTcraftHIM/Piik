@@ -72,15 +72,16 @@ lists published versions and packages.
 The 3.0 shared UI brings conversations, files, screen sharing, selective
 watching, room voice and attended input into the same room. Full and Minimal
 share one room layout and activity lifecycle. Full is the default.
-[Interaction design](./research/room-interactions.md#workspace-hierarchy)
+The [room guide](./guide/room-tools.md) covers sidebar tabs, layout changes
+and leaving private rooms. The [sharing guide](./guide/sharing.md) covers
+pausing, encoding options and OBS WHIP.
+[Interaction design](./research/room-interactions.md#workspace-hierarchy) ·
+[Visual language](./standards/visual-language.md)
 
 ## Deployment
 
 The [Server/App reference](../crates/server/README.md) covers runtime setup.
 [Deployment](./deployment.md) covers packaging and rollout.
-
-## 3.0 Internal Beta
-
-Windows x64 upgrade checks used beta.154 at `8bcf15adc`. The matched
-Windows x64 App, Linux x64 Server and Android checks used beta.150 at
-`36e42e875`. See [verification status](./verification-status.md) for coverage.
+See [verification status](./verification-status.md) for current platform,
+browser and media evidence bounds; exact shipped build identities belong to
+release metadata.

@@ -39,10 +39,11 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const addressOrigin = useSyncExternalStore(watchEntry, readAddressEntry, () => null);
   const [entry] = useState(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
-    const startup = render && !hash.has("site") && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
+    const recent = render ? hash.get("recent") : null;
+    const startup = render && !hash.has("site") && recent === null && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
       ? access.startupSite : undefined;
     const external = !render ? hash.get("open") : null;
-    return { site: hash.get("site"), activeSite: hash.get("site") ?? hash.get("address"), open: external, startup };
+    return { site: hash.get("site"), activeSite: hash.get("site") ?? hash.get("address"), open: external, startup, recent };
   });
   const [bookmarks, setBookmarks] = useState<z.infer<typeof bookmarksSchema>["bookmarks"]>();
   const [loadError, setLoadError] = useState(false);
@@ -93,7 +94,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       url.searchParams.delete("start");
       history.replaceState(history.state, "", url);
       void open(entry.startup);
-    } else if (render && entry.site !== null) {
+    } else if (render && (entry.site !== null || entry.recent !== null)) {
       url.hash = "";
       url.searchParams.delete("start");
       url.searchParams.delete("enter");
@@ -194,6 +195,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       }
     }
   }
+  // A return from the App carries one origin. A visit gives no permission and never saves an invitation.
+  const recent = entry.recent && siteEntryURL(entry.recent)?.origin === entry.recent
+    && entry.recent !== location.origin && entry.recent !== access.localSite && !access.ownedSites.includes(entry.recent)
+    ? entry.recent : undefined;
   const manage = (origin: string) => setManagement({ origin });
   const add = () => setManagement({ adding: true });
   // With the launcher around it, one channel's management is its own dialog; the directory stays in the sidebar.
@@ -202,7 +207,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     sidebar={compact === undefined ? undefined : { compact, manage, managing: management?.origin }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
     addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
       returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
-    currentOrigin={activeSite}
+    currentOrigin={activeSite} recentOrigin={recent}
     onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />;
   const editor = (compact?: boolean) => <>
     {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}

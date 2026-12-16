@@ -4,6 +4,7 @@ use super::{
     MODAL_BACKDROP, PALETTE, TYPOGRAPHY,
 };
 use anyhow::Result;
+use base64ct::{Base64, Encoding};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tao::{
@@ -105,6 +106,7 @@ impl Caption {
         super::disable_drag_regions(&view);
         view.load_html(
             &CAPTION
+                .replace("__PIIK_PANEL_ICON__", &Base64::encode_string(include_bytes!("../../../../public/favicon.svg")))
                 .replace("__PIIK_CAPTION_TOUCH__", super::CAPTION_TOUCH)
                 .replace("__PIIK_PALETTE__", PALETTE)
                 .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)

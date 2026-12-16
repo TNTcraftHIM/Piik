@@ -2,6 +2,7 @@ import { memberName, duplicateMemberNames } from "../member-name";
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Btn, SwitchItem } from "../../components/living/primitives";
+import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
@@ -61,11 +62,27 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
       <div className="c3-speaking-overlay">
         <div className="c3-speaking-overlay-people" aria-label={roomName}>
           {!participants.length && <p>{t("channel.roomTool.silent")}</p>}
-          {participants.map(user => <div key={user.id} data-speaking={(appearances?.get(user.id)?.level ?? 0) > SPEAKING_LEVEL || undefined}>
-            <PawnSvg centered color={participantColor(user.id)} identity={user.id}
-              avatar={profileAvatar(user, channel.profiles.get(user.id)) ?? undefined} voice={appearances?.get(user.id)} />
-            <span>{memberName(user.id, user.name, duplicates.has(user.name))}</span>
-          </div>)}
+          {participants.map(user => {
+            const voice = appearances!.get(user.id)!;
+            const name = memberName(user.id, user.name, duplicates.has(user.name));
+            const listen = overlay.mode === "editing" && channel.self && user.id !== channel.self.id;
+            const playback = listen ? channel.voicePlaybackByUser.get(user.id) : undefined;
+            return <div key={user.id} data-speaking={(voice.level ?? 0) > SPEAKING_LEVEL || undefined}>
+              <PawnSvg centered color={participantColor(user.id)} identity={user.id}
+                avatar={profileAvatar(user, channel.profiles.get(user.id)) ?? undefined} voice={voice} />
+              <span className="c3-speaking-overlay-name">{name}</span>
+              <span className="c3-speaking-overlay-mic" data-muted={!voice.microphone || undefined} role="img"
+                aria-label={t(voice.microphone ? "voice.microphoneActive" : "voice.microphoneInactive")}>
+                <Glyph name={voice.microphone ? "microphone" : "microphoneOff"} size={18} />
+              </span>
+              {listen && <AudioVolumeMenu volume={playback?.volume ?? 1} heading={name} label="voice.personVolume"
+                onVolume={value => channel.setVoiceVolume(user.id, value)}>
+                <Btn icon={playback?.muted ? "speakerOff" : "speaker"} size="compact" quiet
+                  title={{ text: `${name} · ${t("voice.listenPerson")}` }} pressed={!playback?.muted}
+                  onClick={() => channel.setVoiceMuted(user.id, !playback?.muted)} />
+              </AudioVolumeMenu>}
+            </div>;
+          })}
         </div>
         <div className="c3-speaking-overlay-chat">
           <RoomChatOverlay session={interaction} visible />

@@ -75,12 +75,18 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
     menu.current?.hidePopover();
     trigger.current?.focus({ preventScroll: true });
   };
+  const overview = () => { dismiss(); onOverview(); };
   const channelName = current?.name ?? "Piik";
   const channelIdentity = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{channelName}</strong></>;
   return <>
     <Tooltip disabled={expanded} {...brief ? { text: channelName, place: "below", align: "start" } as const : { overflow: { text: channelName, selector: "strong" } }}>
       <button ref={trigger} className={`lr-btn is-quiet c3-site-name-action ${compact ? "is-compact" : "is-dense"}${expanded ? " is-on" : ""}`}
         type="button" aria-label={channelName} aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
+        onClick={event => {
+          if (!menu.current?.matches(":popover-open") || !event.currentTarget.querySelector(".lr-brand-mark")?.contains(event.target as Node)) return;
+          event.preventDefault();
+          overview();
+        }}
         onKeyDown={event => {
           if (event.key === "ArrowDown") { event.preventDefault(); menu.current?.showPopover(); }
         }}>
@@ -106,7 +112,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
         <div role="separator" className="lr-menu-separator" /></>}
       <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
         aria-label={t("channel.previewPage.roomsOverview")} aria-describedby={`${id}-overview`}
-        onClick={() => { dismiss(); onOverview(); }}><Glyph name="couch" size={18} />
+        onClick={overview}><Glyph name="couch" size={18} />
         <span><span className="lr-choice-menu-label">{t("channel.previewPage.roomsOverview")}</span>
           <small className="lr-menu-description" id={`${id}-overview`}>{t("channel.previewPage.roomsOnThisSite")}</small></span></button>
       <div role="separator" className="lr-menu-separator" />
