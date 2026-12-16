@@ -10,9 +10,17 @@ function fitTitle(row: HTMLElement, title: HTMLElement, steps: readonly TitleSte
   for (const [step] of steps) delete row.dataset[step];
   const view = title.ownerDocument.defaultView;
   if (!view) return;
-  const firstCharacters = Math.min(title.scrollWidth, 4 * parseFloat(view.getComputedStyle(title).fontSize));
+  // Whole-pixel clientWidth and scrollWidth pass a title over by less than half a pixel while it shows an ellipsis.
+  // A range keeps the text's full width while the box clips it.
+  const text = title.ownerDocument.createRange();
+  text.selectNodeContents(title);
+  const style = view.getComputedStyle(title);
+  const frame = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight)
+    + parseFloat(style.borderLeftWidth) + parseFloat(style.borderRightWidth);
+  const firstCharacters = 4 * parseFloat(style.fontSize);
   for (const [step, wholeTitle] of steps) {
-    if (title.clientWidth >= (wholeTitle ? title.scrollWidth : firstCharacters)) return;
+    const textWidth = text.getBoundingClientRect().width;
+    if (title.getBoundingClientRect().width - frame >= (wholeTitle ? textWidth : Math.min(textWidth, firstCharacters))) return;
     row.dataset[step] = "";
   }
 }

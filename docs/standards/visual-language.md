@@ -336,10 +336,11 @@ area and preserves keyboard access after the focus trigger moves.
 
 In a picture's caption, group source, audio, microphone, sharing settings and
 remote access before Pause and Stop. Pause is a toggle with a stable name.
-Keep it beside Stop when shown. Stop is the last action and gives up its
-caption when the title needs the space. Keep the row on one line. A compact
-picture moves source and sound adjustments into sharing settings. Label
-these actions in the single-column settings card.
+Keep it beside Stop when shown. Keep remote access after settings so its
+request count stays visible. Stop ends the row. Drop its label first when
+the title would get less than its first four em. A compact picture moves
+source and sound adjustments into sharing settings. Label those actions
+in a single column up to 360 px wide. Keep the row on one line.
 
 In full-size synchronized playback, the timeline takes the width of the playback
 bar and the time readout sits beside the transport controls. The sharer can
