@@ -276,9 +276,8 @@ export function ControlsPreview() {
           onBrowser={() => { setSourceOpen(false); notify(); }}
           onCamera={() => { setSourceOpen(false); notify(); }}
           external={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty" ? {
-            steps: <ObsSteps />, status: t("host.sourcePicker.externalHint"),
-            action: <Btn icon="cast" size="compact" tone="primary" title="host.sourcePicker.externalAction" cap="host.sourcePicker.externalAction"
-              onClick={() => { setSourceOpen(false); notify(); }} />,
+            steps: <ObsSteps />, status: t("host.sourcePicker.externalHint"), ready: true, onOpen() {}, onLeave() {},
+            onStart: () => { setSourceOpen(false); notify(); },
           } : undefined}
           loadCameras={previewCameras}
           onNative={({ target, showCaptureBorder: showBorder, showCursor: cursor }) => {

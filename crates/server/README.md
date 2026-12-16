@@ -552,15 +552,18 @@ and ordinary viewer routes remain the existing owners.
 
 Configure input picture and sound in OBS. Piik retains automatic delivery
 adaptation without treating its capture presets as OBS's encoding limits.
-Closing the settings panel leaves the connection active. Stopping the stream in
+Selecting OBS prepares a local input. The source picker owns this permission
+until the user starts sharing. Leaving the tab or dismissing the picker first
+revokes the unused permission. Starting the share transfers it to the page
+and allows the first complete picture to be published, including one already
+received. Closing the settings panel leaves the connection active. Stopping the stream in
 OBS ends that picture but retains the input connection. Viewers who keep the
 waiting picture open automatically rejoin when the same share returns.
-**Stop OBS sharing**, closing the controlling page, or losing room
+**Stop sharing**, closing the controlling page, or losing room
 authority revokes the connection and joins its receiver. Credentials stay in
 memory and are not part of room history or backups.
-Before OBS starts sharing, **Cancel OBS input** closes its pending input while
-preserving an existing screen share. Cancellation is disabled while a source
-change is being committed.
+When switching an existing share to OBS, **Cancel OBS input** cancels the
+pending replacement and preserves the previous source until a switch commits.
 
 The shared Native capability controls availability. Android lacks the
 received-video adaptation used by this input and does not expose this choice.

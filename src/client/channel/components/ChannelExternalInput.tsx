@@ -1,6 +1,6 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { LoadingStatus } from "../../components/living/WaitingStatus";
+import { useId, useState, type ReactNode } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
+import { GuideLink } from "../../components/GuideLink";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -36,18 +36,21 @@ export function ConnectionField({ label, value, glyph, placeholder, secret = fal
   </div>;
 }
 
-/** The words for where an OBS input stands while nothing has gone wrong with it. */
-export function obsStateLabel(input: Pick<NativeExternalInput, "state">) {
-  return input.state === "live" ? "screen.obsLive" : input.state === "prepared" ? "screen.obsConnecting" : "screen.obsWaitingToStart";
+/** The App reports a complete local picture as prepared until the sharer commits it. */
+export function obsStateLabel(input: Pick<NativeExternalInput, "state"> & { started?: boolean }) {
+  if (input.started === false && (input.state === "prepared" || input.state === "live")) return "screen.obsReceiving";
+  if (input.state === "live") return "screen.obsLive";
+  return input.state === "prepared" ? "screen.obsConnecting" : "screen.obsWaitingToStart";
 }
 
 /** Where an OBS input stands, or what went wrong with it. */
-export function ObsState({ input }: { input: NativeExternalInput }) {
+export function ObsState({ input }: { input: NativeExternalInput & { started?: boolean } }) {
   const { t } = useCopy();
   const error = externalInputError(input);
   if (error) return <ChannelSettingsError error={error} fallback="channel.error.externalInputFailed"
     unsupportedVideoFormat={input.unsupportedVideoFormat} showHelp={false} />;
-  return <strong className="c3-obs-status" role="status" data-tone={input.state === "live" ? "live" : "busy"}>{t(obsStateLabel(input))}</strong>;
+  const label = obsStateLabel(input);
+  return <strong className="c3-obs-status" role="status" data-tone={label === "screen.obsLive" || label === "screen.obsReceiving" ? "live" : "busy"}>{t(label)}</strong>;
 }
 
 /** The steps in OBS, in order. The values OBS asks for stand in the step that uses them, under OBS's own names, and
@@ -64,29 +67,13 @@ export function ObsSteps({ input, status }: { input?: NativeExternalInput; statu
   </ol>;
 }
 
-/** The last step of the same picker. Closing its presentation leaves the input with the share. */
-export function ObsWait({ input, busy, onClose, onCancel }: {
-  input: NativeExternalInput; busy: boolean; onClose(): void; onCancel(): void;
-}) {
-  const { t } = useCopy();
-  const title = useRef<HTMLHeadingElement>(null);
-  const failed = externalInputError(input);
-  const live = input.state === "live" && !failed;
-  useLayoutEffect(() => { title.current?.focus({ preventScroll: true }); }, []);
-  useLayoutEffect(() => { if (live) onClose(); }, [live, onClose]);
-  return <>
-    <header><div className="lr-anchored-dialog-heading">
-      <h3 ref={title} tabIndex={-1}>{t("screen.obsSettings")}</h3>
-      <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")} onClick={onClose} />
-    </div></header>
-    <div className="lr-anchored-dialog-body">
-      <ObsSteps input={input} status={<div className="c3-obs-well">
-        {failed || live ? <ObsState input={input} />
-          : <><LoadingStatus compact label={obsStateLabel(input)} /><small>{t("screen.obsAutoClose")}</small></>}
-      </div>} />
-    </div>
-    <footer><ChannelAction icon="stop" danger quiet label={t("screen.obsCancel")} busy={busy} onClick={onCancel} /></footer>
-  </>;
+/** Your OBS share's picture while OBS sends none, before its first picture or after OBS stops: the steps with the values
+ *  OBS asks for, where OBS stands after the step that starts the stream, and the guide. The tile's own controls stop it. */
+export function ObsWaiting({ input }: { input: NativeExternalInput }) {
+  return <div className="c3-monitor-wait c3-obs-waiting">
+    <ObsSteps input={input} status={<ObsState input={input} />} />
+    <div className="c3-monitor-wait-actions"><GuideLink topic="obs" /></div>
+  </div>;
 }
 
 /** The picker already walks through setup. Reopen it on demand while the status and cancel action stay in view. */

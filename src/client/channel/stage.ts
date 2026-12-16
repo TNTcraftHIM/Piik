@@ -581,11 +581,11 @@ export class Stage {
     if (!available) for (const selection of this.selections.values()) this.finishSelection(selection);
   }
 
-  selectScreen(target: SourceTarget, defaults: ScreenDefaults, sourceKind = "screen"): ScreenSelection {
+  selectScreen(target: SourceTarget, defaults: ScreenDefaults, sourceKind = "screen", preparedId?: string): ScreenSelection {
     const existing = this.screenFor(target);
     const selection = this.selectSource(target, undefined, sourceKind);
     try {
-      const share = existing ?? makeScreen(target.kind === "watch" ? crypto.randomUUID() : target.id, selection.order, defaults);
+      const share = existing ?? makeScreen(preparedId ?? (target.kind === "watch" ? crypto.randomUUID() : target.id), selection.order, defaults);
       if (share.audioChange || share.microphoneChange?.current() || share.qualityEdit?.current()) throw new Error("operation_pending");
       // An armed OBS permission retains the publication ID until a new capture starts.
       if (existing && !share.browser && !this.capture.app()?.hasCapture(share.id)) {
@@ -740,7 +740,6 @@ export class Stage {
     share.native = undefined;
     share.paused = undefined;
     share.codec = automaticVideoCodecPreference(codec);
-    if (share.browser) this.detachBrowser(share.id, share.browser);
   }
 
   commitNativeScreen(share: ScreenShare, selection: SourceSelection, native: NativeCaptureSelection, codec: BrowserVideoCodec, mode: BrowserVideoCodecMode): void {

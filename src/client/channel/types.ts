@@ -301,7 +301,10 @@ export interface ChannelActions {
   startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
   cameraPreviews: typeof loadCameraPreviews;
   nativeSources(signal?: AbortSignal): Promise<NativeCaptureSources>;
-  externalInput(roomId: string, target: SourceTarget): (NativeExternalInput & { publicationId: string }) | undefined;
+  /** A share's OBS input. It is `replacing` while the share still sends the picture the input is to replace. */
+  externalInput(roomId: string, target: SourceTarget): (NativeExternalInput & { publicationId: string; replacing: boolean; started: boolean }) | undefined;
+  prepareExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
+  releaseExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   startExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   cancelExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   nativePreview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null>;

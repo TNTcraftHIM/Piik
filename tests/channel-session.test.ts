@@ -7150,7 +7150,7 @@ test.each([false, true])("switching to a room video retires waiting OBS with Bro
   } finally { session.close(); }
 });
 
-test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserves its same-room siblings on %s", async outcome => {
+test.each(["connect", "stop predecessor", "stream before start"])("OBS armed for a named Watch preserves its same-room siblings on %s", async outcome => {
   vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
   const { session, socket } = await setup();
   const app = await startFixtureApp(session);
@@ -7169,7 +7169,8 @@ test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserve
     const sibling = watch(secondShare.id, true);
     const predecessor = watch(fixtureWatch.id, true);
     const preparing = nextSocketCommand(app, "prepare_external_input");
-    const opening = session.startExternalScreen("first", fixtureWatch);
+    const opening = outcome === "stream before start" ? session.prepareExternalScreen("first", fixtureWatch)
+      : session.startExternalScreen("first", fixtureWatch);
     const prepare = await preparing;
     app.receive({ id: prepare.id, result: { endpoint: "http://127.0.0.1:8793/whip/fixture", token: "synthetic" } });
     await opening;
@@ -7187,12 +7188,19 @@ test.each(["connect", "stop predecessor"])("OBS armed for a named Watch preserve
       await stopping;
       expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
     } else {
-      const cancelling = session.cancelExternalScreen("first", { kind: "screen", id: publicationId });
-      app.receive({ id: app.sent.at(-1)!.id, error: "capture_pending" });
-      await expect(cancelling).rejects.toThrow("capture_pending");
-      expect(session.externalInput("first", fixtureWatch)?.publicationId).toBe(publicationId);
       const committing = nextSocketCommand(app, "commit_prepared_capture");
-      app.receive(ready);
+      if (outcome === "stream before start") {
+        app.receive(ready);
+        expect(predecessor.signal.aborted).toBe(false);
+        expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
+        await session.startExternalScreen("first", fixtureWatch);
+      } else {
+        const cancelling = session.cancelExternalScreen("first", { kind: "screen", id: publicationId });
+        app.receive({ id: app.sent.at(-1)!.id, error: "capture_pending" });
+        await expect(cancelling).rejects.toThrow("capture_pending");
+        expect(session.externalInput("first", fixtureWatch)?.publicationId).toBe(publicationId);
+        app.receive(ready);
+      }
       const stop = nextSocketCommand(socket, "stop_watch");
       app.receive({ id: (await committing).id, result: null });
       const retirement = await stop;
@@ -7569,6 +7577,127 @@ test("pending Native capture stays page-owned through same-page stop and close",
     expect(app.readyState).toBe(3);
     expect(session.getSnapshot().ownedScreens.size).toBe(0);
     expect(session.nativeCaptureRequest("first", fixtureAdd)).toBeUndefined();
+  } finally { session.close(); }
+});
+
+test.each(["before start", "after start", "cancel replacement", "replace", "restart during transfer"] as const)("OBS picker keeps input local until Start: %s", async order => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session, socket } = await setup();
+  const app = await startFixtureApp(session);
+  const watch = vi.spyOn(session, "watch").mockResolvedValue();
+  const video = remoteTrack("video"), stream = remoteStream("incumbent", [video]);
+  const replacing = order === "cancel replacement" || order === "replace" || order === "restart during transfer";
+  const target = replacing ? fixtureScreen : fixtureAdd;
+  try {
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    if (replacing) {
+      vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: vi.fn(async () => stream) } });
+      const publishing = nextSocketCommand(socket, "publish");
+      const sharing = session.startScreen("first", fixtureAdd);
+      socket.receive({ type: "reply", requestId: (await publishing).requestId, result: { type: "done" } });
+      await sharing;
+    }
+    const before = session.shareTargets("first");
+    const preparing = nextSocketCommand(app, "prepare_external_input");
+    const opening = session.prepareExternalScreen("first", target);
+    const repeat = session.prepareExternalScreen("first", target);
+    const request = await preparing;
+    expect(request.publicationId).toBe(target.id);
+    const descriptor = { endpoint: "http://127.0.0.1:8793/whip/fixture", token: "synthetic-input" };
+    app.receive({ id: request.id, result: descriptor });
+    await Promise.all([opening, repeat]);
+    const ready = { type: "external_input_state", publicationId: target.id, state: "prepared",
+      captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" };
+    if (order !== "after start") app.receive(ready);
+    expect(session.externalInput("first", target)).toMatchObject({ ...descriptor, started: false, replacing });
+    expect(session.shareTargets("first")).toEqual(before);
+    expect(session.getSnapshot().ownedScreens.has(target.id)).toBe(replacing);
+    expect(watch).not.toHaveBeenCalled();
+    expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
+    expect(socket.sent.some(command => command.type === "transfer_source")).toBe(false);
+    if (order === "cancel replacement") {
+      const closing = session.releaseExternalScreen("first", target);
+      expect(app.sent.at(-1)).toMatchObject({ type: "cancel_external_input", publicationId: target.id });
+      app.receive({ id: app.sent.at(-1)!.id, result: null });
+      await closing;
+      expect(session.externalInput("first", target)).toBeUndefined();
+      expect(session.getSnapshot().streams.get(target.id)).toBe(stream);
+      expect(video.stop).not.toHaveBeenCalled();
+      return;
+    }
+    const committing = nextSocketCommand(app, "commit_prepared_capture");
+    const transferring = replacing && nextSocketCommand(socket, "transfer_source");
+    const starting = session.startExternalScreen("first", target);
+    await session.releaseExternalScreen("first", target);
+    await starting;
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ ...descriptor, started: true });
+    expect(session.shareTargets("first")).toEqual([fixtureScreen]);
+    if (order === "after start") app.receive(ready);
+    if (transferring) {
+      const transfer = await transferring;
+      expect(transfer).toMatchObject({ publicationId: target.id, toSessionId: ready.sessionId });
+      expect(video.stop).not.toHaveBeenCalled();
+      if (order === "restart during transfer") {
+        app.receive({ type: "external_input_state", publicationId: target.id, state: "waiting" });
+        ready.captureId = crypto.randomUUID();
+        app.receive({ ...ready });
+      }
+      socket.receive({ type: "reply", requestId: transfer.requestId, result: { type: "done" } });
+    }
+    const commit = await committing;
+    expect(socket.sent.filter(command => command.type === "transfer_source")).toHaveLength(replacing ? 1 : 0);
+    expect(commit).toMatchObject({ publicationId: target.id, captureId: ready.captureId });
+    app.receive({ id: commit.id, result: null });
+    await vi.waitFor(() => expect(watch).toHaveBeenCalledOnce());
+    if (replacing) expect(video.stop).toHaveBeenCalledOnce();
+    await session.prepareExternalScreen("first", fixtureScreen);
+    await session.releaseExternalScreen("first", fixtureScreen);
+    expect(app.sent.filter(command => command.type === "prepare_external_input")).toHaveLength(1);
+    expect(app.sent.filter(command => command.type === "commit_prepared_capture")).toHaveLength(1);
+    expect(app.sent.some(command => command.type === "cancel_external_input")).toBe(false);
+  } finally { session.close(); }
+});
+
+test.each(["pending", "prepared"] as const)("reopening the OBS picker retires only the %s permit", async phase => {
+  vi.spyOn(appLink, "discoverChannelAppHealth").mockResolvedValue({ service: "piik-app", ...PRODUCT_VERSION, port: 8793, token: "approved" });
+  const { session } = await setup();
+  const app = await startFixtureApp(session);
+  try {
+    await app.onopen?.(); app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    const preparing = nextSocketCommand(app, "prepare_external_input");
+    const first = session.prepareExternalScreen("first", fixtureAdd).catch(error => error);
+    const old = await preparing;
+    const endpoint = "http://127.0.0.1:8793/whip/fixture";
+    if (phase === "prepared") {
+      app.receive({ id: old.id, result: { endpoint, token: "first" } });
+      await first;
+      app.receive({ type: "external_input_state", publicationId: fixtureAdd.id, state: "prepared",
+        captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" });
+    }
+    const releasing = session.releaseExternalScreen("first", fixtureAdd);
+    const cancel = app.sent.at(-1)!;
+    expect(cancel.type).toBe("cancel_external_input");
+    const reopening = nextSocketCommand(app, "prepare_external_input");
+    const second = session.prepareExternalScreen("first", fixtureAdd);
+    expect(session.externalInput("first", fixtureAdd)).toBeUndefined();
+    if (phase === "pending") {
+      app.receive({ id: old.id, result: { endpoint, token: "first" } });
+      expect(await first).toMatchObject({ name: "AbortError" });
+    }
+    app.receive({ type: "external_input_state", publicationId: fixtureAdd.id, state: "closed" });
+    app.receive({ id: cancel.id, result: null });
+    await releasing;
+    app.receive({ id: (await reopening).id, result: { endpoint, token: "second" } });
+    await second;
+    expect(session.externalInput("first", fixtureAdd)).toMatchObject({ started: false, state: "waiting", token: "second" });
+    const starting = session.startExternalScreen("first", fixtureAdd);
+    await session.releaseExternalScreen("first", fixtureAdd);
+    await starting;
+    expect(session.externalInput("first", fixtureScreen)).toMatchObject({ started: true, state: "waiting", token: "second" });
+    expect(app.sent.filter(command => command.type === "cancel_external_input")).toHaveLength(1);
+    expect(app.sent.some(command => command.type === "commit_prepared_capture")).toBe(false);
   } finally { session.close(); }
 });
 

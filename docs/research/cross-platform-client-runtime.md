@@ -217,10 +217,17 @@ A loopback SSH replay isolated a defect in the experimental forwarder.
 When the peer finished writing its HTTP request, the forwarder closed both
 directions before the response arrived. Closing only the TCP write side
 and draining the reply recovered all 24 delayed responses, up from zero.
-All 24 ordinary requests succeeded in both runs. No trace shows whether
-the public service half-closed those requests. The App therefore does
-not offer localhost.run in this release. Reconsider it after repeated cold
-loads, room entry and signaling recovery succeed across independent networks.
+All 24 ordinary requests succeeded in both runs. A separate Windows replay
+against Piik's channel HTTP listener received none of 80 precompressed script
+and stylesheet responses when the client closed its write side immediately
+after the request. Allowing HTTP/1 half-close on the channel recovered all
+80. The App control listener still cancels requests on disconnect. No trace
+shows whether the public service half-closed the original failed requests.
+
+On one network both the helper and OpenSSH took about 20 seconds for an
+80 kB file. The [free tier](https://localhost.run/docs/free-tier) shares
+bandwidth and rotates names. That measurement cannot predict another
+network's throughput. The App does not offer this service in this release.
 
 ## 3.0 App Update Delivery
 

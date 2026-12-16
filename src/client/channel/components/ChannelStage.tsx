@@ -17,7 +17,8 @@ import "./channel-stage.css";
 import type { InputTransport } from "../../remote-control/input-route";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import type { RemoteControlMode } from "../../remote-control/protocol";
-import type { ChannelRemoteControlState, ChannelStopShortcut } from "../app-link";
+import type { ChannelRemoteControlState, ChannelStopShortcut, NativeExternalInput } from "../app-link";
+import { ObsWaiting } from "./ChannelExternalInput";
 import { HostRemoteControl } from "../../components/living/HostRemoteControl";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout";
@@ -201,8 +202,11 @@ export interface ScreenStageSource extends StagePictureSource {
   playbackError?: ScreenPlaybackError;
   /** The last Watch or Retry picture failure, shown wherever this picture currently is. */
   pictureFailure?: string;
-  /** Your share fed by OBS while OBS sends no picture: the share stays in the room and resumes when OBS streams again. */
-  obs?: "waiting" | "failed";
+  /** Your share's OBS input while OBS sends it no picture, before the first or after OBS stops. OBS streaming starts the
+   *  share for the room or resumes it there. */
+  obs?: NativeExternalInput;
+  /** Your OBS share before its first picture: only this page has it, so nobody watches it yet. */
+  unpublished?: boolean;
   clearPictureFailure?(): void;
   roomAdmitted?: boolean;
   deliveryScope?: string;
@@ -605,13 +609,14 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               selectedRoomId={selectedRoomId} diagnosticAppPort={diagnosticAppPort}
               onRetryPicture={onRetryPicture} onOpenConnections={onOpenConnections} />
           );
+          // Pause holds the picture a share sends, so a share whose OBS sends none has nothing to pause.
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton title="host.commentary.device" draw="voice-microphone" active={microphone.enabled}
               quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
-            <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} compact={compactCaption} />
+            {!source.obs && <ScreenPauseControl source={source} onPause={onPause} resultHost={resultHost} compact={compactCaption} />}
           </>;
           return <article key={`${source.kind}:${source.id}`} data-compact-caption={compactCaption || undefined} hidden={source.hidden} inert={source.hidden} className={`c3-monitor-tile${isFocused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
             style={tileStyle}
@@ -622,9 +627,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
               onFocus(source.id);
             }}>
             {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div>
-              : source.obs ? <div className="c3-monitor-wait" data-failed={source.obs === "failed" || undefined}>
-                <Glyph name={source.obs === "failed" ? "alert" : "cast"} size={24} />
-                <span role="status">{t(source.obs === "failed" ? "screen.obsFailed" : "screen.obsWaitingToStart")}</span></div>
+              : source.obs ? <ObsWaiting input={source.obs} />
               : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
               onOpenConnections={!source.owned && !source.localSource && !source.hidden && !thumbnail && source.roomId === selectedRoomId ? onOpenConnections : undefined} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
@@ -649,7 +652,7 @@ export function ChannelStage({ layoutHome, companion, theaterMode: [theater, set
                   <div className="c3-monitor-source">
                     <PictureCaption source={source} title={title} />
                   </div>
-                  {!waiting && <SourceSocial source={source} />}
+                  {!waiting && !source.unpublished && <SourceSocial source={source} />}
                 </div>
                 <div className="c3-monitor-tile-actions">
                   {active.length > 1 && !isFocused && <span className="c3-monitor-layout-action"><Btn icon="screenFocus" quiet size="dense"

@@ -72,15 +72,15 @@ describe("native capture source selection", () => {
     };
     const unavailable = renderToStaticMarkup(createElement(CaptureSourcePicker, props));
     expect(unavailable).not.toContain('data-source-tab="external"');
-    const supported = { ...props, external: { steps: createElement(ObsSteps), status: "OBS state",
-      action: createElement("button", { type: "button" }, t("en", "host.sourcePicker.externalAction")) } };
+    const supported = { ...props, external: { steps: createElement(ObsSteps), status: "OBS state", ready: false,
+      onOpen() {}, onLeave() {}, onStart() {} } };
     const browser = renderToStaticMarkup(createElement(CaptureSourcePicker, supported));
     expect(browser).toContain('data-source-tab="external"');
-    expect(browser).not.toContain(t("en", "host.sourcePicker.externalAction"));
     expect(browser).not.toContain("OBS state");
     const external = renderToStaticMarkup(createElement(CaptureSourcePicker, { ...supported, initialTab: "external" }));
     expect(external).toMatch(/data-source-tab="external"[^>]*aria-selected="true"/);
-    expect(external).toContain(t("en", "host.sourcePicker.externalAction"));
+    // Its foot starts the share with every source's button, which waits for the values.
+    expect(external).toMatch(/<footer class="lr-source-picker-foot"><span role="status">OBS state<\/span><button[^>]*disabled/);
     expect(external).toContain(t("en", "screen.obsStepService"));
     expect(external).toContain(t("en", "screen.obsStepFieldsPending"));
     expect(external).toMatch(/<footer class="lr-source-picker-foot"><span role="status">OBS state<\/span>/);
@@ -283,7 +283,7 @@ describe("native capture source selection", () => {
 
   it("shows source refresh on its own tab and retains retry after native sources disappear", () => {
     const props = {
-      onBrowser: () => {}, onCamera: () => {}, onNative: () => {}, external: { steps: null, status: null, action: null },
+      onBrowser: () => {}, onCamera: () => {}, onNative: () => {}, external: { steps: null, status: null, ready: false, onOpen() {}, onLeave() {}, onStart() {} },
       onPreview: async () => null, onRefresh: () => {}, onCancel: () => {},
     };
     const nativeSources = { kind: "failed" } as const;

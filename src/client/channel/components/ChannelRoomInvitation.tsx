@@ -144,7 +144,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const chooseAccess = room.access === "private" && room.hasPassword && manage;
   const showCode = supportsCode && !busy && (!codeFromInvitation || invitation.state === "available");
   const reset = room.access === "private" && !passwordLink && manage && available && !busy && invitation.state === "available" &&
-    <ChannelInlineConfirm key={owner} icon="refresh" quiet label={t("invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
+    <ChannelInlineConfirm key={owner} icon="refresh" size="dense" quiet label={t("invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
       question={joinCompleteSentences(lang, [
         t(supportsCode && !room.hasPassword ? "invite.room.resetNoteCode" : "invite.room.resetNote"),
         room.hasPassword && t("invite.room.resetPassword"), t("invite.room.resetKept"),

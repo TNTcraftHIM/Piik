@@ -703,6 +703,8 @@
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-heading > div:first-child { display: none; }
 [data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
+/* OBS's setup is read and copied from, so the stage gives it the height it needs and leaves the chat its compose row. */
+.c3-shell[data-layout="living"][data-sidebars="phone"][data-companion="chat"] .c3-workspace.has-screens > .c3-monitor:has(.c3-monitor-tile:not(.is-thumbnail) > .c3-obs-waiting) { max-height: 75svh; }
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
 /* Leave the room tool clear of the couch paging targets and keep the couch feet unclipped above the dock. */
 [data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 24px 12px; }

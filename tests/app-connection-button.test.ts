@@ -484,20 +484,21 @@ describe("Native sharing capabilities", () => {
     expect(html).toContain(`aria-label="${t("en", "host.sourcePicker.display", { title: "Display" })}"`);
   });
 
-  it("shows failed OBS input while the settings dialog is closed", () => {
+  it("leaves an OBS input to the picker until its share starts, then gives that share the ordinary settings", () => {
     setCopy({ lang: "en" });
-    let input = { state: "error", error: "external_video_format_unsupported" };
+    let input = { state: "error", error: "external_video_format_unsupported", started: false };
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: true,
       browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
       nativeCaptureSelection: () => undefined, externalInput: () => input, sourceSelectionCommitting: () => false,
     } as unknown as ChannelController;
     const render = () => renderToStaticMarkup(createElement(ChannelShareControl, {
       startAction: idleStart, channel, roomId: "room", target: adding, row: true, disabled: false, onWatch() {} }));
-    expect(render()).toContain('aria-label="OBS input failed"');
-    expect(render()).not.toContain('aria-label="Waiting for OBS"');
-    input = { state: "waiting", error: "" };
-    expect(render()).toContain('aria-label="Waiting for OBS"');
-    expect(render()).not.toContain('aria-label="OBS input failed"');
+    const settingsButton = /<button[^>]*aria-label="Share settings"/;
+    expect(render()).not.toMatch(settingsButton);
+    input = { ...input, started: true };
+    // Where OBS stands shows on the share's own picture, not on its controls.
+    expect(render()).toMatch(settingsButton);
+    expect(render()).not.toContain(t("en", "screen.obsFailed"));
   });
 
   it("counts published shares in the compact sharing controls", () => {

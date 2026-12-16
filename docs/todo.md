@@ -330,10 +330,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Field-test the four initial Quick Tunnel attempts on the reporting networks
   with and without a provider delay. Check the extended wait after the fourth
   HTTP 429, including cancellation, restart and reset after success.
-  Before offering [localhost.run](./research/cross-platform-client-runtime.md#localhostrun-probe),
-  resolve the guest HTTP 502 and the failed OpenSSH cold load. Repeat fresh
-  browser loads and room entry on real devices across independent networks.
-  Verify that chat and signaling recover after reconnection.
+  Compare a stable static client and a temporary signaling entry with
+  [forwarding the entire page](./research/cross-platform-client-runtime.md#localhostrun-probe).
+  Measure first load, admission, refresh, late joins and recovery after the
+  entry expires on independent networks. Verify how clients without a direct
+  path reconnect and how a self-hosted channel stays independent.
   Prepare matching final 2.x packages for the next maintenance release, including
   the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
   verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
@@ -691,6 +692,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Images in chat.** Review inline images and previews of attachments
+  and links in the message flow, including mobile layout, consent to load
+  external resources and what remains available after the sender leaves.
 - [ ] **Browser tab icon.** During the interface review after 3.0.2,
   compare the current icon with transparent versions of the mascot with
   and without feet. Review actual tab sizes in light and dark themes with

@@ -1006,6 +1006,10 @@ export class ChannelSession {
     }
     // Keep room facts independently of the current view.
     this.roomSnapshot = withoutRoomPictures(state);
+    for (const [key, { roomId }] of this.externalPreviews) {
+      if (!state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available))
+        void this.releaseExternalPreview(key).catch(() => {});
+    }
     for (const [roomId, stage] of this.stages) {
       stage.updateAvailability(state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available));
       if (stage.empty && !state.channel.rooms.some(room => room.id === roomId)) this.stages.delete(roomId);
@@ -1662,6 +1666,7 @@ export class ChannelSession {
   }
 
   private releaseApp(): void {
+    this.clearExternalPreviews();
     this.retireAppDefaultAdoption(false);
     this.nativeShares.clear();
     this.appHelper = undefined;
@@ -1689,6 +1694,7 @@ export class ChannelSession {
           onClose: () => {
             if (this.app !== app) return;
             this.app = undefined;
+            this.clearExternalPreviews();
             this.nativeShares.clear();
             for (const stage of this.stages.values()) {
               for (const id of stage.screens.keys()) stage.forgetInactiveScreen(id);
@@ -1733,8 +1739,13 @@ export class ChannelSession {
           },
           onExternalInput: event => {
             if (this.app !== app) return;
-            if (event.state === "prepared") void this.commitExternalScreen(app, event).catch(() => {});
-            if (event.state === "closed") this.forgetInactiveScreen(event.publicationId);
+            if (event.state === "prepared" && app.externalInput(event.publicationId)?.started)
+              void this.commitExternalScreen(app, event).catch(() => {});
+            if (event.state === "closed") {
+              for (const [key, preview] of this.externalPreviews)
+                if (preview.id === event.publicationId) this.externalPreviews.delete(key);
+              this.forgetInactiveScreen(event.publicationId);
+            }
             this.patch({});
           },
           canReceiveVoiceShortcut: () => this.app === app && this.view.connection === "connected" && this.voice.joined(),
@@ -4259,7 +4270,7 @@ export class ChannelSession {
     if (!stage) return;
     const selection = stage.selectionFor(target);
     const screen = stage.screenFor(target);
-    const work: Promise<unknown>[] = [];
+    const work: Promise<unknown>[] = [this.releaseExternalScreen(stage.roomId, target)];
     if (selection) {
       stage.finishSelection(selection);
       if (target.kind === "watch" && selection.screenId) {
@@ -4477,16 +4488,62 @@ export class ChannelSession {
     options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">): string | undefined =>
     this.stages.get(roomId)?.soundCarrier(target, source, options);
 
+  // A picker owns its permit until Start takes it. Only started inputs get a stage row.
+  private externalPreviews = new Map<string, { roomId: string; id: string; controller: AbortController; ready: Promise<void> }>();
+
+  prepareExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => {
+    const key = sourceActionKey(roomId, target);
+    const previous = this.externalPreviews.get(key);
+    if (previous) return previous.ready;
+    const stage = this.stages.get(roomId), share = stage?.screenFor(target);
+    if (share && this.app?.externalInput(share.id)?.started) return Promise.resolve();
+    if (stage?.selectionFor(target) || this.pendingActions.has(key) || this.pendingActions.has(`stop:${target.id}`))
+      return Promise.reject(new Error("operation_pending"));
+    if (target.kind === "screen" && !share) return Promise.reject(new Error("capture_unavailable"));
+    if (target.kind === "watch" && !stage?.watch(target.id)?.owner) return Promise.reject(new Error("watch_unavailable"));
+    const id = share?.id ?? (target.kind === "watch" ? crypto.randomUUID() : target.id);
+    const controller = new AbortController();
+    const ready = this.connectApp(controller.signal).then(async app => {
+      await app.prepareExternalInput(id, roomId, controller.signal);
+      controller.signal.throwIfAborted();
+      this.patch({});
+    }).catch(error => {
+      if (this.externalPreviews.get(key)?.controller === controller) this.externalPreviews.delete(key);
+      throw error;
+    });
+    this.externalPreviews.set(key, { roomId, id, controller, ready });
+    return ready;
+  };
+
+  releaseExternalScreen = (roomId: string, target: SourceTarget): Promise<void> =>
+    this.releaseExternalPreview(sourceActionKey(roomId, target));
+
+  private async releaseExternalPreview(key: string): Promise<void> {
+    const preview = this.externalPreviews.get(key);
+    if (!preview) return;
+    this.externalPreviews.delete(key);
+    preview.controller.abort();
+    const releasing = this.app?.releaseExternalInput(preview.id);
+    this.patch({});
+    await releasing;
+  }
+
+  private clearExternalPreviews(): void {
+    for (const key of this.externalPreviews.keys()) void this.releaseExternalPreview(key).catch(() => {});
+  }
+
   externalInput = (roomId: string, target: SourceTarget) => {
     const share = this.stages.get(roomId)?.screenFor(target);
-    const input = share && this.app?.externalInput(share.id);
-    return input && { ...input, publicationId: share!.id };
+    const publicationId = share?.id ?? this.externalPreviews.get(sourceActionKey(roomId, target))?.id;
+    if (!publicationId) return;
+    const input = this.app?.externalInput(publicationId);
+    return input && { ...input, publicationId, replacing: !!(share?.browser || share?.native) };
   };
   cancelExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => {
     if (this.sourceSelectionCommitting(roomId, target)) return Promise.resolve();
     const share = this.stages.get(roomId)?.screenFor(target), app = this.app;
     const candidate = share && app?.externalInput(share.id);
-    if (!share || !app || !candidate || candidate.state === "live") return Promise.resolve();
+    if (!share || !app || !candidate?.started || candidate.state === "live") return Promise.resolve();
     return this.action(`stop:${share.id}`, async () => {
       const armed = share.armedTarget;
       await app.cancelExternalInput(share.id);
@@ -4496,15 +4553,35 @@ export class ChannelSession {
     });
   };
   startExternalScreen = (roomId: string, target: SourceTarget): Promise<void> => this.action(sourceActionKey(roomId, target), async () => {
-    const { share, selection, current } = this.stage(roomId).selectScreen(target, this.screenDefaults());
+    const key = sourceActionKey(roomId, target);
+    const preview = this.externalPreviews.get(key);
+    // Claim synchronously, before closing the picker runs its cleanup.
+    this.externalPreviews.delete(key);
+    let selection: SourceSelection | undefined;
     try {
-      const app = await this.connectApp(selection.controller.signal);
+      const selected = this.stage(roomId).selectScreen(target, this.screenDefaults(), "obs", preview?.id);
+      const { share, current } = selected;
+      selection = selected.selection;
+      const signal = selection.controller.signal;
+      if (preview) {
+        signal.addEventListener("abort", () => preview.controller.abort(), { once: true });
+        await preview.ready;
+      }
+      const app = preview ? this.app : await this.connectApp(signal);
+      if (!current() || !app) throw new DOMException("Input cancelled", "AbortError");
+      if (!preview && !app.externalInput(share.id)) await app.prepareExternalInput(share.id, roomId, signal);
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
-      if (!app.externalInput(share.id)) await app.prepareExternalInput(share.id, roomId, selection.controller.signal);
-      if (!current()) throw new DOMException("Input cancelled", "AbortError");
+      const prepared = app.startExternalInput(share.id);
       share.armedTarget = target;
       this.patch({});
-    } finally { this.finishSourceSelection(roomId, selection); }
+      // Commit waits for this source action to finish, just like a later WHIP event.
+      if (prepared) void this.commitExternalScreen(app, prepared).catch(() => {});
+    } catch (error) {
+      preview?.controller.abort();
+      const id = preview?.id ?? selection?.screenId;
+      if (id && this.app?.externalInput(id)?.started === false) await this.app.releaseExternalInput(id).catch(() => {});
+      throw error;
+    } finally { if (selection) this.finishSourceSelection(roomId, selection); }
   }, false);
   private async commitExternalScreen(app: ChannelApp, event: Extract<NativeExternalInputState, { state: "prepared" | "live" }>): Promise<void> {
     const stage = this.screenStage(event.publicationId);
@@ -4539,7 +4616,13 @@ export class ChannelSession {
         let codec;
         try {
           codec = captureCodec(event.codec);
-          if (share.browser) await this.request({ type: "transfer_source", publicationId: share.id, toSessionId: event.sessionId }, undefined, roomId);
+          const browser = share.browser;
+          if (browser) {
+            await this.request({ type: "transfer_source", publicationId: share.id, toSessionId: event.sessionId }, undefined, roomId);
+            // The room has handed this publication to the App, even if OBS
+            // restarted while the reply was in flight. Never transfer it twice.
+            stage.detachBrowser(share.id, browser);
+          }
           if (!current()) throw new DOMException("Input cancelled", "AbortError");
           await app.commitCapture(share.id, event.captureId);
         } catch (error) {
@@ -4856,6 +4939,7 @@ export class ChannelSession {
     this.roomSnapshot = undefined;
     this.clearReadings();
     this.readingRooms.clear();
+    this.clearExternalPreviews();
     this.captureLifetime.abort();
     this.captureLifetime = new AbortController();
     if (readmit) {

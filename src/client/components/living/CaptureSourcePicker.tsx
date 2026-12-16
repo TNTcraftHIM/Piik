@@ -1,5 +1,5 @@
 import type { NativeCaptureSelection } from "../../native/capture-selection";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { NativeCaptureTarget } from "../../native/wire";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
@@ -123,8 +123,9 @@ export function CaptureSourcePicker({
   onNative: (selection: NativeCaptureSelection) => void;
   /** A switch the person changes is reported on its own, whether or not a source is picked. */
   onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
-  /** OBS connects to Piik itself: its page holds the steps in OBS, and its foot where the input stands and its next action. */
-  external?: { steps: React.ReactNode; status: React.ReactNode; action: React.ReactNode; onLeave?(): void };
+  /** OBS connects to Piik itself. Its page holds the steps in OBS with the values Piik makes when the page opens and
+   *  releases when it is left; its foot starts the share as every source's does once the values are ready. */
+  external?: { steps: React.ReactNode; status: React.ReactNode; ready: boolean; onOpen(): void; onLeave(): void; onStart(): void };
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
@@ -236,6 +237,16 @@ export function CaptureSourcePicker({
   const stageable = activeTab === "camera" ? cameraSources.sources.length > 0 : sources.some(target => target.kind !== "picker");
   const commitLabel = switching ? "host.sourcePicker.switch" : "host.start";
   const settingsOffered = !!settings && activeTab !== "external";
+  // The OBS page holds its input while it is shown, as the camera page holds its cameras.
+  const obsPage = activeTab === "external" ? external : undefined;
+  const obsPageShown = !!obsPage;
+  const openObsPage = useEffectEvent(() => external?.onOpen());
+  const leaveObsPage = useEffectEvent(() => external?.onLeave());
+  useEffect(() => {
+    if (!obsPageShown) return;
+    openObsPage();
+    return () => leaveObsPage();
+  }, [obsPageShown]);
   const sourceOptions = nativeTab && nativeSources.kind === "ready";
   const moreSourceOptions = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor || outputs !== undefined || !!showExclusion);
   const soundSwitch = !sourceOptions ? null : computerCarrier ? <p className="lr-source-picker-status" role="status">
@@ -332,7 +343,6 @@ export function CaptureSourcePicker({
               aria-label={t(`host.sourcePicker.tab.${value}`)}
               tabIndex={activeTab === value ? 0 : -1}
               onClick={() => {
-                if (activeTab === "external" && value !== activeTab) external?.onLeave?.();
                 setTab(value);
               }}
             >
@@ -466,13 +476,12 @@ export function CaptureSourcePicker({
           {split && settingsElsewhere}
         </div>}
 
-        {activeTab === "external" && external ? <footer className="lr-source-picker-foot">
-          <span role="status">{external.status}</span>{external.action}
-        </footer> : staging && <footer className="lr-source-picker-foot">
-          <span role="status">{stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
+        {(obsPage || staging) && <footer className="lr-source-picker-foot">
+          <span role="status">{obsPage ? obsPage.status : stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
             : stageable ? t("host.sourcePicker.choose") : null}</span>
           <Btn icon={switching ? "switchSource" : "cast"} size="compact" tone="primary" title={commitLabel} cap={commitLabel}
-            disabled={!commit || selectionDisabled || !!stagedTarget && exclusionUnavailable} onClick={commit} />
+            disabled={obsPage ? !obsPage.ready || selectionDisabled : !commit || selectionDisabled || !!stagedTarget && exclusionUnavailable}
+            onClick={obsPage ? obsPage.onStart : commit} />
         </footer>}
       </div>
     </div>

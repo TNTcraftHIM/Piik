@@ -5,7 +5,7 @@ import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
 import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { ObsConnection } from "../src/client/channel/components/ChannelExternalInput";
+import { ObsConnection, ObsWaiting } from "../src/client/channel/components/ChannelExternalInput";
 import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
 import type { ChannelController } from "../src/client/channel/types";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
@@ -33,59 +33,74 @@ class Socket {
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
 
-test.each(["stay", "switch", "reopen"])("the same picker follows only its own OBS connection: %s", async path => {
+test("OBS's page holds its values while shown and starts as every source does, before the picker closes and releases", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const create = vi.mocked(document.createElement).getMockImplementation()!;
   const close = vi.fn();
   vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { scrollTo() {}, hidePopover: close }));
-  let input: ReturnType<ChannelController["externalInput"]>;
   const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, captureOptions: {}, externalScreenInputAvailable: true,
     browserCapturePreparation: vi.fn(), nativeCaptureRequest: vi.fn(), nativeCaptureSelection: vi.fn(),
-    sourceSelectionCommitting: vi.fn(), startExternalScreen: vi.fn(), externalInput: () => input,
+    sourceSelectionCommitting: vi.fn(), externalInput: () => input,
+    prepareExternalScreen: vi.fn(async () => { input = { publicationId: "p", state: "waiting", endpoint: "https://inert.example/whip", token: "test", replacing: false, started: false }; }),
+    startExternalScreen: vi.fn(async () => {}), releaseExternalScreen: vi.fn(async () => {}),
   } as unknown as ChannelController;
+  let input: object | undefined;
+  // As the page does, the start runs its operation at once.
+  const run = vi.fn((_target: unknown, operation: () => Promise<void>, _onSuccess?: () => void, _title?: string) => { void operation(); });
+  const button = (name: string, within: Element = container) => Array.from(within.getElementsByTagName("button"))
+    .find(node => node.getAttribute("aria-label") === name)!;
+  const click = (node: Element) => act(async () => dispatch("click", node));
   const render = () => act(async () => root.render(createElement(ChannelShareControl, {
-    channel, roomId: "room", disabled: false, onWatch() {}, startAction: { run() {}, clearError() {} },
+    channel, roomId: "room", disabled: false, onWatch() {}, startAction: { run, clearError() {} },
   })));
-  const click = (name: string) => act(async () => dispatch("click", Array.from(container.getElementsByTagName("button"))
-    .find(button => button.getAttribute("aria-label") === name)!));
+  const toggle = (panel: Element, name: string, newState: string) => act(async () => {
+    const listener = vi.mocked(panel.addEventListener).mock.calls.find(([event]) => event === name)![1];
+    (listener as (event: object) => void)({ type: name, target: panel, newState });
+  });
   try {
     await render();
     const panel = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-share-picker"))!;
-    const toggle = (type: string, newState: string) => act(async () => {
-      const listener = vi.mocked(panel.addEventListener).mock.calls.find(([name]) => name === type)![1];
-      (listener as (event: object) => void)({ type, target: panel, newState });
-    });
-    await click(t("en", "host.start"));
-    await toggle("toggle", "open");
-    await click("OBS");
-    await click(t("en", "host.sourcePicker.externalAction"));
-    expect(channel.startExternalScreen).toHaveBeenCalledOnce();
-    if (path === "switch") await click(t("en", "host.sourcePicker.tab.browser"));
-    if (path === "reopen") {
-      await toggle("beforetoggle", "closed");
-      await toggle("toggle", "open");
-      await click("OBS");
-    }
-    close.mockClear();
-    input = { publicationId: "test", endpoint: "https://inert.example/whip", token: "test", state: "waiting" };
+    await click(button(t("en", "host.start")));
+    await toggle(panel, "toggle", "open");
+    await click(button("OBS"));
+    const prepare = vi.mocked(channel.prepareExternalScreen);
+    expect(prepare).toHaveBeenCalledOnce();
+    const [, target] = prepare.mock.calls[0]!;
+    expect(target).toMatchObject({ kind: "add" });
+    // Start waits for the values OBS asks for, then takes them as every source's start does.
+    expect(button(t("en", "host.start"), panel).hasAttribute("disabled")).toBe(true);
     await render();
-    expect(panel.getAttribute("role") === "dialog").toBe(path === "stay");
-    if (path === "stay") {
-      expect(panel.textContent).toContain("Bearer Token");
-      expect(panel.textContent).toContain(t("en", "screen.obsAutoClose"));
-      input = { ...input, state: "error" };
-      await render();
-      expect(panel.textContent).toContain(t("en", "channel.error.externalInputFailed"));
-      expect(panel.textContent).not.toContain(t("en", "screen.obsAutoClose"));
-    }
+    expect(button(t("en", "host.start"), panel).hasAttribute("disabled")).toBe(false);
+    // Where OBS stands closes its steps; before the share starts, its picture is only received.
+    expect(panel.textContent).toContain(t("en", "screen.obsWaitingToStart"));
     input = { ...input, state: "prepared" };
     await render();
-    expect(close).not.toHaveBeenCalled();
-    input = { ...input, state: "live" };
-    await render();
-    expect(close).toHaveBeenCalledTimes(path === "stay" ? 1 : 0);
+    expect(panel.textContent).toContain(t("en", "screen.obsReceiving"));
+    expect(panel.textContent).not.toContain(t("en", "screen.obsLive"));
+    const closed = close.mock.calls.length;
+    await click(button(t("en", "host.start"), panel));
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0]![3]).toBe("OBS");
+    expect(channel.startExternalScreen).toHaveBeenCalledWith("room", target);
+    // The share starts before the picker closes.
+    expect(close.mock.calls.length).toBeGreaterThan(closed);
+    expect(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder.at(-1)!);
+    await toggle(panel, "beforetoggle", "closed");
+    expect(channel.releaseExternalScreen).toHaveBeenCalledWith("room", target);
+    expect(vi.mocked(channel.releaseExternalScreen).mock.invocationCallOrder[0])
+      .toBeGreaterThan(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]!);
   } finally { await act(async () => root.unmount()); }
+});
+
+test("Your OBS share's tile shows the values OBS asks for and where OBS stands while OBS sends no picture", () => {
+  setCopy({ lang: "en" });
+  const input = { endpoint: "https://inert.example/whip", token: "test", state: "waiting" as const };
+  const html = renderToStaticMarkup(createElement(ObsWaiting, { input }));
+  expect(html).toContain("Bearer Token");
+  expect(html).toContain(t("en", "screen.obsWaitingToStart"));
+  const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const } }));
+  expect(failed).toContain(t("en", "channel.error.externalInputFailed"));
 });
 
 async function setup() {
@@ -249,6 +264,9 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     const status = () => renderToStaticMarkup(createElement(ObsConnection, {
       input: app.externalInput(publicationId)!, busy: false, onCancel() {},
     }));
+    expect(status()).toContain('role="status" data-tone="live"');
+    expect(status()).toContain(t(lang, "screen.obsReceiving"));
+    expect(app.startExternalInput(publicationId)).toMatchObject({ state: "prepared", publicationId });
     expect(status()).toContain('role="status" data-tone="busy"');
     // As OBS masks its Bearer Token, the token stays masked until shown, while the Server reads in full.
     expect(status()).toMatch(new RegExp(`<input[^>]*type="password"[^>]*value="${permit.token}"`));

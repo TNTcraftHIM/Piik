@@ -489,9 +489,11 @@ export class ChannelApp {
   private endpoint: string | null = null;
   private readonly lifetime = new AbortController();
   private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
-  private externalInputs = new Map<string, NativeExternalInput>();
+  private externalInputs = new Map<string, NativeExternalInput & { started: boolean }>();
   private audioStates = new Map<string, z.infer<typeof audioStateSchema>>();
-  private prepared = new Map<string, { kind: "capture"; requestId: string } | { kind: "external"; requestId?: string }>();
+  private prepared = new Map<string, { kind: "capture"; requestId: string } | {
+    kind: "external"; requestId?: string; event?: Extract<NativeExternalInputState, { state: "prepared" | "live" }>;
+  }>();
   private cancelling = new Map<string, Promise<void>>();
   private activationURL?: string;
   private renderEndpoints?: { id: string }[];
@@ -516,10 +518,14 @@ export class ChannelApp {
 
   get connected(): boolean { return this.authenticated && this.socket.readyState === WebSocket.OPEN; }
   get admittedEndpoint(): string | null { return this.connected ? this.endpoint : null; }
-  get screens(): ReadonlySet<string> { return new Set([...this.captures.keys(), ...this.externalInputs.keys()]); }
+  get screens(): ReadonlySet<string> {
+    const ids = new Set(this.captures.keys());
+    for (const [id, input] of this.externalInputs) if (input.started) ids.add(id);
+    return ids;
+  }
   hasCapture(publicationId: string): boolean { return this.captures.has(publicationId); }
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
-  externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
+  externalInput(publicationId: string) { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
   get captureFormats(): readonly SenderVideoCodec[] { return this.captureCodecs; }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
@@ -728,7 +734,7 @@ export class ChannelApp {
               captureId: "captureId" in event ? event.captureId : undefined, error: "error" in event ? event.error : undefined,
               unsupportedVideoFormat: event.error === "external_video_format_unsupported" ? event.unsupportedVideoFormat : undefined });
             if (event.state === "live") this.captures.set(event.publicationId, { id: event.captureId, kind: "external" });
-            else if (event.state === "prepared") this.prepared.set(event.publicationId, { kind: "external" });
+            else if (event.state === "prepared") this.prepared.set(event.publicationId, { kind: "external", event });
             else if (this.captures.get(event.publicationId)?.id === input.captureId) this.captures.delete(event.publicationId);
           }
           handlers.onExternalInput?.(event);
@@ -1027,7 +1033,26 @@ export class ChannelApp {
       throw input.error;
     }
     this.prepared.delete(publicationId);
-    this.externalInputs.set(publicationId, { ...input.data, state: "waiting" });
+    this.externalInputs.set(publicationId, { ...input.data, state: "waiting", started: false });
+  }
+
+  startExternalInput(publicationId: string) {
+    const input = this.externalInputs.get(publicationId);
+    if (!input) throw new DOMException("Input cancelled", "AbortError");
+    if (input.started) return;
+    input.started = true;
+    const prepared = this.prepared.get(publicationId);
+    return prepared?.kind === "external" ? prepared.event : undefined;
+  }
+
+  async releaseExternalInput(publicationId: string): Promise<void> {
+    const input = this.externalInputs.get(publicationId);
+    if (!input) return this.cancelling.get(publicationId);
+    if (input.started) return;
+    // Detach before another picker can reuse this ID. The App orders cancellation before its next prepare.
+    this.externalInputs.delete(publicationId);
+    if (this.prepared.get(publicationId)?.kind === "external") this.prepared.delete(publicationId);
+    if (this.connected) await this.request({ type: "cancel_external_input", publicationId });
   }
 
   async setSourceAudio(publicationId: string, bitrate: number, gain: number): Promise<void> {

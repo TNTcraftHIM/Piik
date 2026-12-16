@@ -1,8 +1,19 @@
 /* A value to give a friend: its name, then the value and its copy action on one row. The field takes what the
-   action leaves and ends a long link with an ellipsis; the whole value stays selectable. */
-.c3-invitation-value { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; min-width: 0; }
+   action leaves and ends a long link with an ellipsis; the whole value stays selectable. The name's row is as tall as
+   a dense action reaching 6 px into the space above and below it, with or without that action, so every name stands
+   at the same distance from its field and on the action's line. */
+.c3-invitation-value {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(calc(var(--control-dense-size) - 12px), auto);
+  align-items: center; gap: 6px; min-width: 0;
+}
 .c3-invitation-value > label { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-invitation-value > .c3-inline-confirm:not(:has(.c3-inline-confirm-panel)) { margin-block: -6px; margin-inline-end: calc(-1 * var(--button-edge)); }
+/* A finger still gets the compact target: it grows upward, into the space above the name, never over the field. */
+@media (pointer: coarse) {
+  .c3-invitation-value > .c3-inline-confirm > .lr-btn.is-dense::after {
+    content: ""; position: absolute; inset: calc(var(--control-dense-size) - var(--control-compact-size) - var(--control-border-width)) 0 0;
+  }
+}
 .c3-invitation-value > .c3-inline-confirm:has(.c3-inline-confirm-panel) { grid-area: 3 / 1 / 4 / -1; }
 .c3-invitation-value > :is(.c3-invitation-value-row, p, .c3-settings-error) { grid-column: 1 / -1; }
 .c3-invitation-value > .c3-invitation-value-row { grid-row: 2; }
