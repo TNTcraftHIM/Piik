@@ -4,21 +4,27 @@ import { useRoomOrder } from "../channel/room-order";
 import { hasPeerTransport } from "../webrtc/availability";
 import { GuideLink } from "../components/GuideLink";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
-import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
+import { SidebarHeading, SidebarToggle, WorkspaceSidebar } from "../components/living/SidebarHeading";
 import { Btn, Notice } from "../components/living/primitives";
-import { PawnSvg } from "../components/living/Pawn";
 import { participantColor } from "../components/living/participant-color";
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
+import { locales, type WelcomeEntry } from "../locales";
+import { motionDuration } from "../ui/animation";
+import { useRotatingText } from "../ui/use-text-rotation";
 import { joinCompleteSentences, useCopy } from "../ui/copy";
 import { useChannel } from "../channel/use-channel";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { diagnoseChannelFact } from "../ui/diagnosis";
-import { selectedRoom } from "../channel/navigation";
-import { useRoomPane } from "../channel/use-room-pane";
-import { useLayer } from "../ui/layer-history";
+import { roomAddress, selectedRoom } from "../channel/navigation";
+import { observeTitleFit } from "../ui/title-fit";
+import { navigateTabs } from "../ui/tab-navigation";
+import { useRoomPane, type RoomPanel } from "../channel/use-room-pane";
+import { openLayers, useLayer } from "../ui/layer-history";
+import { isDismissKey } from "../ui/shortcut-key";
 import { useSurfaceDocument } from "../ui/panel-window";
 import { composeDocumentTitle, usePageTitle } from "../ui/document-title";
 import { ChannelAudio } from "../channel/components/ChannelMedia";
@@ -30,7 +36,6 @@ import { can, viewSourceKey, type ChannelPublication } from "../channel/protocol
 import { type ClosedFormOutcome, type ClosedFormSuccess, settingsActionFailure, useKeyedSettingsAction, useSettingsAction } from "../ui/use-settings-action";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { focusAfterShareAction, ChannelShareControl, ChannelShareListDisclosure, type PublicationActions, type ShareStartAction, useWatchSourceDialog, WatchSourceDialog } from "../channel/components/ChannelShareControl";
-import { ChannelExternalInput } from "../channel/components/ChannelExternalInput";
 import { ChannelConversation } from "../channel/components/ChannelConversation";
 import { ChannelJoinVoice } from "../channel/components/ChannelJoinVoice";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
@@ -38,36 +43,37 @@ import { ChannelPeople } from "../channel/components/ChannelPeople";
 import { ChannelProfileEditor } from "../channel/components/ChannelProfileEditor";
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
-import { ChannelInterfaceMenu, ChannelInterfaceSuggestion } from "../channel/components/ChannelInterfaceControl";
-import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName, roomAccessNoteKey, roomHostingNoteKey } from "../channel/components/ChannelRoomControls";
-import { RoomCreationInterrupted, roomCreationPolicyFor, readSimpleShareRoom, rememberSimpleShareRoom, roomDraft, roomSettings, simpleShareRoom, simpleShareRoomKey } from "../channel/room-creation";
-import { ChannelRoomEntry, ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
+import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
+import { ChannelLayoutChoice } from "../channel/components/ChannelLayoutChoice";
+import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog, defaultRoomName } from "../channel/components/ChannelRoomControls";
+import { RoomCreationInterrupted, roomCreationPolicyFor, recentRoom, roomDraft, roomSettings } from "../channel/room-creation";
+import { ChannelRoomEntry, ChannelUnlistedRoomEntry, RoomLinkForm } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { ChannelRoomListItem } from "../channel/components/ChannelRoomListItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
 import { useLongWait } from "../ui/long-wait";
 import { ChannelSiteEntry, SiteConnectionHelp } from "../channel/components/ChannelSiteEntry";
-import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
 import { ChannelCouch } from "../channel/components/ChannelCouch";
 import { isRoomToolPinned, isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { requiredForwarding, roomHasUnread, roomPeople, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
+import { listeningUserIds, requiredForwarding, roomHasUnread, roomPeople, roomSettingsAvailable, roomSessionViewing, viewingAppearance, screenAudience, screenDeliveryFailed, stagePeer, receivingUdpPreparation, compareShareKeys, shareTitle, shareTitleKey, shareTitles, userProfile, watchAudience } from "../channel/presentation";
 import { useVoicePlayback, type VoiceRendering } from "../channel/use-voice-playback";
 import { VoicePlaybackContext } from "../media/viewer-audio";
 import { resolveVoiceDockControls } from "../channel/voice-dock-controls";
 import { AppConnectionButton, canSuggestApp } from "../components/living/AppConnectionButton";
 import { channelAppDiscovery, externalInputError } from "../channel/app-link";
+import { obsWaiting } from "../channel/components/ChannelExternalInput";
 import { useClientNavigationTarget } from "../channel/client-navigation";
-import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
+import { DEFAULT_ROOM_LAYOUT, readLastRoom, readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../lib/room-preferences";
 import { PHONE_WIDTH, useElementWidthLayout } from "../lib/use-element-width";
 import { sourceActionKey, type ChannelController, type SourceTarget } from "../channel/types";
 import { peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls } from "../channel/watch-media";
 import "../channel/bootstrap";
 import "./channel-living.css";
 
-type Companion = "chat" | "people" | "none";
+type Companion = RoomPanel | "none";
 type AfterRoomCreation = "invite" | "share";
 
 // A picture keeps 640 px, inside the stage's 16 px inset on each side, before a column beside it gives way.
@@ -79,7 +85,6 @@ function workspaceLayout(width: number) {
   const phone = width <= PHONE_WIDTH;
   return {
     phone,
-    chatInBar: phone,
     roomListFits: width >= 900,
     // The room list folds to its rail first; the companion pane closes after it.
     picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
@@ -91,7 +96,7 @@ function workspaceLayout(width: number) {
 export function ChannelPage() {
   const [selected, setSelected] = useState(selectedRoom);
   // Capture incoming hashes before the session's admission listener can consume them.
-  const { targetURL, retireInvitation } = useClientNavigationTarget(selected);
+  const { targetURL, suggestedLayout, retireInvitation } = useClientNavigationTarget(selected);
   const [layout, setLayout] = useState(() => readRoomPreferences("roomLayout"));
   const changeLayout = useCallback((value: RoomLayout) => {
     setLayout(value); saveRoomPreferences({ roomLayout: value });
@@ -106,7 +111,7 @@ export function ChannelPage() {
   useEffect(() => {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} layout={layout ?? "full"} offerLayout={layout === undefined} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? suggestedLayout ?? DEFAULT_ROOM_LAYOUT} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;
@@ -115,7 +120,8 @@ export function ChannelPage() {
 type RoomPageProps = {
   channel: ChannelController; selected: string; onSelect(id: string): void; appControl: ReactNode;
   restoreRoom?: (id: string) => void;
-  layout: RoomLayout; offerLayout?: boolean;
+  incomingURL?: string;
+  layout: RoomLayout;
   onLayoutChange(value: RoomLayout): void;
   previewOptions?: ReactNode;
 };
@@ -135,7 +141,8 @@ export function ChannelRoomPage(props: RoomPageProps) {
     waitingWatches: ChannelController["waitingWatchPages"];
     waiting: WaitingSource[];
   }>({ focus: null, snapshot: state, sessionId, ownedPreviews: [], waitingWatches: channel.waitingWatchPages, waiting: [] });
-  const activeFocus = sourceView.focus && sourceView.focus.roomId !== selected ? null : sourceView.focus;
+  const activeFocus = sourceView.focus && (sourceView.focus.roomId !== selected ||
+    (props.layout === "minimal" && "chat" in sourceView.focus)) ? null : sourceView.focus;
   const old = sourceView.snapshot;
   const sameSession = old && state && old.channel.id === state.channel.id && sourceView.sessionId === sessionId;
   // AppControl can retire a preview before the room removes its subscribed publication.
@@ -154,7 +161,8 @@ export function ChannelRoomPage(props: RoomPageProps) {
     const waiting = sourceView.waiting.flatMap(source => {
       if (channel.recoveringViews?.get(source.id)?.roomId === source.roomId) return [{ ...source, recovering: true }];
       return !source.recovering && sameSession && state.channel.rooms.some(room => room.id === source.roomId && can(room, "read"))
-      && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
+      && !state.publications.some(live => live.kind === "screen" && live.id === source.id &&
+        live.roomId === source.roomId && live.userId === source.userId)
       && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id))) ? [source] : [];
     });
     if (old && state && old.channel.id === state.channel.id) {
@@ -187,7 +195,10 @@ export function ChannelRoomPage(props: RoomPageProps) {
     dismissWaiting={id => setView(previous => ({ ...previous, waiting: previous.waiting.filter(source => source.id !== id) }))} />;
 }
 
-function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, layout, offerLayout = false, onLayoutChange, previewOptions,
+// Keep room actions in reach as the title runs out of space.
+const headerSteps = [["unaligned", true], ["condensed", true], ["inviteIcon", true]] as const;
+
+function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, appControl, layout, onLayoutChange, previewOptions,
   activeFocus, waiting, setSourceView, dismissWaiting }: RoomPageProps & {
     activeFocus: SourceFocus; waiting: WaitingSource[];
     setSourceView(focus: SourceFocus): void; dismissWaiting(id: string): void;
@@ -200,19 +211,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   const [invitationRoom, setInvitationRoom] = useState<string | null>(null);
   if (invitationRoom !== null && invitationRoom !== selected) setInvitationRoom(null);
   const stageShareButton = useRef<HTMLButtonElement>(null);
-  const focusRoomListOnOpen = useRef(false);
   const [appWatchId, setAppWatchId] = useState<string | null>(null);
-  const [externalSource, setExternalSource] = useState<{ roomId: string; target: SourceTarget } | null>(null);
-  const externalSourceScope = useMemo(() => ({}), [selected, channel.sessionId]);
-  const currentExternalSourceScope = useRef(externalSourceScope);
-  useLayoutEffect(() => { currentExternalSourceScope.current = externalSourceScope; }, [externalSourceScope]);
-  const openExternalSource = (roomId: string, target: SourceTarget) => {
-    const input = channel.externalInput(roomId, target);
-    if (input && currentExternalSourceScope.current === externalSourceScope)
-      setExternalSource(current => current === externalSource ? { roomId, target: { kind: "screen", id: input.publicationId } } : current);
-  };
   const creatingRoom = useRef<object | null>(null);
-  const { pane: mobilePane, navigate: setMobilePane } = useRoomPane(restoreRoom);
+  const { pane: mobilePane, navigate: setMobilePane, layerOpen } = useRoomPane(restoreRoom);
   const selectRoom = useCallback((id: string, focus: SourceFocus = null) => {
     creatingRoom.current = null; setPickerRoom(null);
     onSelect(id); setSourceView(focus); setMobilePane("room", id);
@@ -231,28 +232,26 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
       setWatchSource(null);
     }
   }, [selected, watchRoomId, watchTarget, watchCommitting, channel.cancelScreenSelection]);
-  useEffect(() => { setExternalSource(null); }, [selected]);
   useEffect(() => () => { creatingRoom.current = null; }, []);
   const { state, self, sessionId, connection, pending, streams } = channel;
   const titles = shareTitles(state, t);
   const screenTitleFor = (id: string) => titles.get(shareTitleKey("screen", id))?.text;
   const roomRemoval = useSettingsAction(true, JSON.stringify([state?.channel.id, sessionId]));
-  const [removalRoom, setRemovalRoom] = useState<{ id: string; name: string } | null>(null);
-  const roomRemovalPending = !!removalRoom && pending.has(`delete:${removalRoom.id}`);
+  const [removalRoom, setRemovalRoom] = useState<{ id: string; name: string; action: string } | null>(null);
+  const roomRemovalPending = !!removalRoom && pending.has(removalRoom.action);
   const creationPolicy = state && self ? roomCreationPolicyFor(state.channel, self.id) : "owner_only";
   const canCreateRoom = can(state?.channel, "create_room");
   const ownerDocument = useSurfaceDocument();
   const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
-  const { phone, chatInBar } = workspace;
+  const { phone } = workspace;
   const minimal = layout === "minimal";
-  const bar = phone || minimal;
   const [roomListFolded, setRoomListFolded] = useState(() => readRoomPreferences("roomListFolded"));
   const [companionChoice, setCompanionChoice] = useState<Companion>();
+  const lastPanels = useMemo(() => new Map<string, RoomPanel>(), [state?.channel.id, self?.id]);
   const [toolTriggerHome, setToolTriggerHome] = useState<HTMLDivElement | null>(null);
-  const [connectionsTriggerHome, setConnectionsTriggerHome] = useState<HTMLDivElement | null>(null);
-  const [stageLayoutHome, setStageLayoutHome] = useState<HTMLDivElement | null>(null);
+  const [roomHeadingNode, setRoomHeadingNode] = useState<HTMLDivElement | null>(null);
   const siteHome = useRef<HTMLButtonElement>(null);
-  const [managedSettings, setManagedSettings] = useState<{ id: string; task?: "relay" } | null>(null);
+  const [managedSettings, setManagedSettings] = useState<{ id: string; section?: "relay" } | null>(null);
   const managedRoomId = managedSettings?.id;
   const [newRoom, setNewRoom] = useState<{ after: AfterRoomCreation; interruption?: RoomCreationInterrupted } | null>(null);
   const [closedOutcome, setClosedOutcome] = useState<{ target: string; code: string | null; success?: ClosedFormSuccess; interruption?: RoomCreationInterrupted }>();
@@ -286,10 +285,11 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   };
   const voiceShortcuts = useChannelVoiceShortcuts(channel, toolSurface.open ? toolSurface.document ?? undefined : undefined);
   useLayoutEffect(() => { setToolSurface({ open: false, document: null }); }, [state?.channel.id, sessionId]);
-  const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
+  const couchSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
+  const entrySlot = useRef<HTMLDivElement>(null), chatSlot = useRef<HTMLDivElement>(null), sideChatSlot = useRef<HTMLDivElement>(null);
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
-    if (recovering?.kind === "screen") attemptPicture(id, () => channel.unwatch(id));
+    if (recovering?.kind === "screen" || channel.waitingForScreen?.(id)) attemptPicture(id, () => channel.unwatch(id));
     else if (recovering?.kind === "watch" || channel.watchPlayers.has(id) || channel.waitingWatchPages?.has(id)) watchAction(id, () => channel.leaveWatch(id));
     else if (state?.publications.some(p => p.id === id && p.kind === "screen") && channel.pending.has(`watch:${id}`)) attemptPicture(id, () => channel.unwatch(id));
     dismissWaiting(id);
@@ -319,6 +319,21 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   usePageTitle(composeDocumentTitle(room?.name, siteName === "Piik" ? null : siteName));
   const roomId = room?.id ?? "";
   const overview = !room;
+  const bar = phone || minimal;
+  // The two layouts mount separate forms. Keep a submitted code in its original
+  // form so that its reply can open the room or ask for the password after a layout change.
+  const [joinEntry, setJoinEntry] = useState<{ channelId: string; layout: RoomLayout }>();
+  const [joinExiting, setJoinExiting] = useState<{ channelId: string; layout: RoomLayout }>();
+  const joinSession = useRef(0);
+  const joinPanel = useRef<HTMLDivElement>(null);
+  const overviewGreeting = useRotatingText<WelcomeEntry>(
+    locales[lang].playful.welcome,
+    `${lang}:${state?.channel.id ?? ""}`,
+    { rotate: false },
+  )?.text ?? t("channel.previewPage.startWithARoom");
+  const greeting = <p className="c3-tv-greeting">{overviewGreeting}</p>;
+  const joining = pending.has("enter-room-code");
+  const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
   const unlistedRoom = Boolean(state && selected && !room);
   const knownSelection = useRef<{ siteId: string; userId: string | undefined; roomId: string; name: string } | null>(null);
   useEffect(() => {
@@ -326,20 +341,26 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     const previous = knownSelection.current;
     knownSelection.current = room ? { siteId: state.channel.id, userId: self?.id, roomId: room.id, name: room.name } : null;
     if (!room && previous?.siteId === state.channel.id && previous.roomId === selected) {
+      if (removalRoom?.id === selected && roomAddress(location.hash).invite) return;
       if (previous.userId === self?.id && removalRoom?.id !== selected)
         setClosedOutcome({ target: previous.name, code: "room_unavailable" });
       selectRoom("");
     }
   }, [state?.channel.id, self?.id, connection, room?.id, room?.name, selected, selectRoom, removalRoom?.id]);
-  const managedRoom = rooms.find(value => value.id === managedRoomId && (can(value, "read") || can(value, "manage") || can(value, "remove")));
+  const managedRoom = rooms.find(value => value.id === managedRoomId && roomSettingsAvailable(value));
   const managedRemovableRoom = removableRooms.find(value => value.id === managedRoomId);
-  const removeRoom = (deleting: { id: string; name: string }, deleteData: boolean) => {
-    setRemovalRoom(deleting);
+  const removeRoom = (deleting: { id: string; name: string }, deleteData: boolean | "leave") => {
+    const action = deleteData === "leave" ? `revoke:${deleting.id}:${self?.id}` : `delete:${deleting.id}`;
+    setRemovalRoom({ id: deleting.id, name: deleting.name, action });
     return roomRemoval.run(async signal => {
+      if (deleteData === "leave") {
+        if (!self) throw new Error("room_unavailable");
+        return channel.revokeRoomAccess(deleting.id, self.id);
+      }
       const result = await channel.deleteRoom(deleting.id, deleteData, signal);
       if (deleteData && !result.dataRemoved) throw new Error("room_data_removal_unconfirmed");
     }, () => {
-      if (knownSelection.current?.roomId === deleting.id) {
+      if (knownSelection.current?.roomId === deleting.id && !(deleteData === "leave" && roomAddress(location.hash).invite)) {
         knownSelection.current = null;
         selectRoom("");
       }
@@ -358,37 +379,28 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   const liveMedia = hasPeerTransport();
   const [mediaNoticeDismissed, dismissMediaNotice] = useState(false);
   const offerApp = connected && !channel.appConnected && !channel.appControlConnected && canSuggestApp();
-  const chooseInitialLayout = (value: RoomLayout) => {
-    onLayoutChange(value);
-    requestAnimationFrame(() => (document.getElementById("c3-first-action")
-      ?? document.getElementById("c3-first-room-heading"))?.focus());
-  };
   const busy = (action: string, id?: string) => pending.has(action) || pending.has(`${action}:${id}`);
-  const simpleShareKey = simpleShareRoomKey(state?.channel.id, self?.id);
-  const rememberedShareRoom = minimal && self
-    ? simpleShareRoom(rooms, self.id, readSimpleShareRoom(simpleShareKey)) : undefined;
-  // Returning to one's own room needs no permission to make another.
-  const quickShare = minimal && (canCreateRoom || !!rememberedShareRoom);
-  const rememberedRoomOffline = rememberedShareRoom?.available === false;
-  const quickStartLabel = rememberedRoomOffline ? "channel.previewPage.openRoom" : "host.start";
+  const recentId = overview && connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
+  const lastRoom = recentRoom(rooms, recentId);
+  const firstRoom = !lastRoom && connected && canCreateRoom && self && !rooms.some(value => value.creatorId === self.id);
+  const quickShare = !!lastRoom || (canCreateRoom && !!self && !recentId);
   // A creation with the form's defaults shows its failure at its button; another site retires it.
-  const quickStart = useSettingsAction(true, simpleShareKey ?? state?.channel.id);
+  const quickStart = useSettingsAction(true, JSON.stringify([state?.channel.id, self?.id]));
   const openCreatedRoom = (id: string, after: AfterRoomCreation) => {
     selectRoom(id);
     if (after === "share") setPickerRoom(id);
     else setInvitationRoom(id);
   };
-  const createDefaultRoom = async (name: string, after: AfterRoomCreation) => {
-    if (creatingRoom.current || pending.has("create-room")) return;
+  const createDefaultRoom = async (after: AfterRoomCreation) => {
+    if (!self || creatingRoom.current || pending.has("create-room")) return;
     const operation = creatingRoom.current = {};
     await quickStart.run(async () => {
       try {
-        const id = await channel.createRoom(roomSettings({ ...roomDraft(), name }, creationPolicy === "invite_only"),
+        const draft = { ...roomDraft(), name: defaultRoomName(self, t) };
+        const id = await channel.createRoom(roomSettings(draft, creationPolicy === "invite_only"),
           () => creatingRoom.current === operation);
-        if (after === "share") rememberSimpleShareRoom(simpleShareKey, id);
         if (creatingRoom.current === operation) openCreatedRoom(id, after);
       } catch (error) {
-        if (after === "share" && error instanceof RoomCreationInterrupted && error.committed && error.roomId) rememberSimpleShareRoom(simpleShareKey, error.roomId);
         if (creatingRoom.current !== operation) return;
         if (!(error instanceof RoomCreationInterrupted)) throw error;
         setNewRoom({ after, interruption: error });
@@ -397,10 +409,10 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     if (creatingRoom.current === operation) creatingRoom.current = null;
   };
   const prepareShare = () => {
-    if (!rememberedShareRoom) return createDefaultRoom(t("channel.previewPage.screenSharing", { name: nameOfUser(self!.id) }), "share");
+    if (!lastRoom) return createDefaultRoom("share");
     quickStart.clearError();
-    selectRoom(rememberedShareRoom.id);
-    if (rememberedShareRoom.available && !sharesIn(rememberedShareRoom.id)) setPickerRoom(rememberedShareRoom.id);
+    selectRoom(lastRoom.id);
+    if (!openOnly) setPickerRoom(lastRoom.id);
   };
   const publications = state?.publications ?? [];
   const screens = publications.filter(value => value.kind === "screen");
@@ -424,6 +436,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   const ownsWatch = (id: string) => watches.some(activity => activity.id === id && activity.sessionId === sessionId);
   const activeWatches = watches.filter(activity => ownsWatch(activity.id) || channel.waitingWatchPages?.has(activity.id) || state?.watchSubscriptions.some(value => value.id === activity.id));
   const sharesIn = (id: string) => mine.some(source => source.roomId === id) || activeWatches.some(source => source.roomId === id && ownsWatch(source.id));
+  const openOnly = lastRoom && (!lastRoom.available || sharesIn(lastRoom.id));
+  const quickStartLabel = openOnly ? "channel.previewPage.openRoom" : "host.start";
   const waitingSources = waiting.filter(source => !channel.waitingWatchPages?.has(source.id) && screenStages.get(source.id)?.step !== "requesting");
   const activeSources = [...activeScreens, ...activeWatches, ...waitingSources];
   // Returning to chat keeps the players mounted, just like visiting another room.
@@ -434,20 +448,15 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   const theaterMode = useTheaterMode();
   const theaterVisible = theaterMode[0] && visibleScreens.some(source => source.id === focusedScreen);
   function openRoomChat(id: string) {
-    const returning = id === roomId && !roomToolOpen && activeSources.some(source => source.roomId === id);
-    selectRoom(id, returning ? { roomId, chat: true } : null);
+    const hasStage = activeSources.some(source => source.roomId === id);
+    const returning = id === roomId && !roomToolOpen && hasStage;
+    selectRoom(id, returning ? minimal ? activeFocus : { roomId, chat: true } : null);
     theaterMode[1](false);
-    setCompanionChoice(returning && !minimal ? undefined : "chat");
+    setCompanionChoice(returning || (minimal && hasStage) ? undefined : "chat");
   }
   const showSource = (sourceRoom: string, focusedId: string | null) => {
     onSelect(sourceRoom); setSourceView({ roomId: sourceRoom, focusedId }); setMobilePane("room", sourceRoom);
   };
-  useEffect(() => {
-    const owned = [...mine, ...watches.filter(activity => activity.sessionId === sessionId)];
-    const added = owned.find(source => source.roomId === roomId && !previousOwnedScreens.current.has(source.id));
-    previousOwnedScreens.current = new Set(owned.map(source => source.id));
-    if (added) setSourceView({ roomId: added.roomId, focusedId: added.id });
-  }, [roomId, mine.map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
   const shareTargets = channel.shareTargets(roomId);
   const preparations = shareTargets.flatMap(target => {
     if (target.kind !== "add") return [];
@@ -458,43 +467,126 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         void channel.cancelScreenSelection(roomId, target).catch(() => {}).finally(restoreFocus);
       } }] : [];
   });
-  const hasPictures = visibleScreens.length > 0 || preparations.length > 0;
-  const chatHasToggle = hasPictures || minimal;
-  const defaultCompanion = !minimal && (!hasPictures || (phone ? visibleScreens.length + preparations.length === 1 : workspace.picturesFitWithChat)) ? "chat" : "none";
-  const baseCompanion = companionChoice ?? defaultCompanion;
-  const companionPane = phone && (mobilePane === "people" || mobilePane === "chat") ? mobilePane : baseCompanion;
+  // OBS before its first picture is your share on this page alone: it stands on the stage and in the dock as it will once
+  // OBS sends, waiting for OBS, and the room has it from its first picture.
+  const obsWaits = shareTargets.flatMap(target => {
+    const input = target.kind !== "watch" && !screens.some(screen => screen.id === target.id) ? channel.externalInput(roomId, target) : undefined;
+    return input?.started ? [{ target, input }] : [];
+  });
+  useEffect(() => {
+    const owned = [...mine, ...obsWaits.map(({ target }) => ({ id: target.id, roomId })), ...watches.filter(activity => activity.sessionId === sessionId)];
+    const added = owned.find(source => source.roomId === roomId && !previousOwnedScreens.current.has(source.id));
+    previousOwnedScreens.current = new Set(owned.map(source => source.id));
+    if (added) setSourceView({ roomId: added.roomId, focusedId: added.id });
+  }, [roomId, [...mine, ...obsWaits.map(({ target }) => target)].map(source => source.id).join(","), watches.map(source => source.id).join(",")]);
+  const pictures = visibleScreens.length + preparations.length + obsWaits.length;
+  const hasPictures = pictures > 0;
   const roomToolOpen = toolSurface.open && !isSpeakerOverlay(toolSurface.mode);
   const voiceInTool = toolSurface.open && !isRoomToolPinned(toolSurface.mode);
-  const companionShown = !overview && !roomToolOpen && companionPane !== "none";
+  const connectionsAvailable = !overview && can(room, "read");
+  const mainChatOpen = connectionsAvailable && !hasPictures && !minimal && !roomToolOpen;
+  const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
+  const defaultCompanion = !minimal && chatInPanel && (phone ? pictures === 1 : workspace.picturesFitWithChat) ? "chat" : "none";
+  const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
+  const requested = (phone && drawer) || companionChoice || defaultCompanion;
+  const visibleCompanion = overview || (phone && mobilePane === "rooms")
+    || (requested === "chat" && !chatInPanel) || (requested === "connections" && !connectionsAvailable)
+    ? "none" : requested;
+  const companionShown = visibleCompanion !== "none";
+  const connectionsOpen = visibleCompanion === "connections";
   // Beside a picture the room list counts the companion's column only while the companion takes it.
   const roomListForced = phone || !workspace.roomListFits || (hasPictures
     && !(companionShown ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList));
   const minimalDesktop = minimal && !phone;
   const [minimalRoomListOpen, setMinimalRoomListOpen] = useState(false);
   if (!minimalDesktop && minimalRoomListOpen) setMinimalRoomListOpen(false);
-  const roomListRail = !phone && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
+  // That fold is the layout's own. Where the list is a column, one the person opens stays one beside the picture and
+  // the companion, as Minimal's pinned list does, until they fold it: neither side covers the picture or closes the other.
+  // The opening belongs to the room it was made in; another room keeps its own fold.
+  const roomListDocked = !phone && workspace.roomListFits && !minimalDesktop;
+  const [roomListBeside, setRoomListBeside] = useState<string | null>(null);
+  const roomListBesidePicture = roomListDocked && !!roomId && roomListBeside === roomId;
+  const roomListRail = !phone && !roomListBesidePicture && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
   const roomListOpen = minimalDesktop ? minimalRoomListOpen : roomListForced && mobilePane === "rooms";
   const roomListCoversRoom = roomListOpen && !minimalDesktop;
   const roomListScrim = roomListCoversRoom && !phone;
-  const roomListExpanded = roomListForced || minimalDesktop ? roomListOpen : !roomListFolded;
+  const roomListExpanded = roomListBesidePicture || (roomListForced || minimalDesktop ? roomListOpen : !roomListFolded);
+  // Opening a pane beside a picture keeps a list that is on screen, as opening the list keeps an open pane.
+  const keepRoomListBeside = () => { if (roomListDocked && roomListExpanded && hasPictures) setRoomListBeside(roomId); };
   const minimalRail = minimal && roomListRail && !roomListOpen;
   const [roomListPeek, setRoomListPeek] = useState(false);
   if (!minimalRail && roomListPeek) setRoomListPeek(false);
   const roomListCompact = roomListRail && !roomListOpen;
   const roomListHidden = minimalRail && !roomListPeek;
-  const focusRoomListHeading = useCallback(() => ownerDocument?.getElementById("c3-room-list-heading")?.focus({ preventScroll: true }), [ownerDocument]);
-  useLayoutEffect(() => {
-    if (!roomListExpanded || !focusRoomListOnOpen.current) return;
-    focusRoomListOnOpen.current = false;
-    const surface = ownerDocument?.getElementById("c3-room-list")?.querySelector(".c3-room-list-surface");
-    let active = true;
-    void Promise.allSettled(surface?.getAnimations().map(animation => animation.finished) ?? []).then(() => {
-      if (active) focusRoomListHeading();
-    });
-    return () => { active = false; };
-  }, [roomListExpanded, focusRoomListHeading, ownerDocument]);
   const roomSidebar = useRef<HTMLElement>(null);
+  if (layoutMotion && (phone || (layoutMotion !== "to-full" && (roomListPeek || roomListOpen)))) setLayoutMotion(undefined);
+  const switchLayout = (value: RoomLayout) => {
+    if (value === layout) return onLayoutChange(value);
+    if (overview && !joining) {
+      setJoinEntry(undefined);
+      setJoinExiting(undefined);
+    }
+    const sidebar = roomSidebar.current;
+    const view = sidebar?.ownerDocument.defaultView;
+    const animated = !phone && Boolean(sidebar && view && typeof view.getComputedStyle === "function"
+      && !sidebar.closest?.("[data-comic-reduced-motion]")
+      && motionDuration(sidebar, "surface") > 0);
+    setLayoutMotion(animated
+      ? (value === "minimal" ? (roomListExpanded ? "to-minimal" : "to-minimal-rail") : "to-full")
+      : undefined);
+    onLayoutChange(value);
+  };
+  useLayoutEffect(() => {
+    if (!layoutMotion) return;
+    const target = layoutMotion === "to-full"
+      ? roomSidebar.current?.parentElement
+      : roomSidebar.current?.querySelector<HTMLElement>(".c3-room-list-surface");
+    if (!target) { setLayoutMotion(undefined); return; }
+    let current = true;
+    const finish = () => { if (current) setLayoutMotion(undefined); };
+    const animations = target.getAnimations?.() ?? [];
+    if (!animations.length) finish();
+    else void Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
+    return () => { current = false; };
+  }, [layoutMotion, layout, phone]);
   const roomListTrigger = useCallback(() => ownerDocument?.getElementById("c3-rooms-trigger"), [ownerDocument]);
+  const joinOpen = joinEntry !== undefined;
+  if (joinEntry && (joinEntry.channelId !== state?.channel.id || !overview || unlistedRoom)) setJoinEntry(undefined);
+  if (joinExiting && (joinExiting.channelId !== state?.channel.id || joinExiting.layout !== layout || !overview || unlistedRoom)) setJoinExiting(undefined);
+  const activeJoin = joinEntry ?? joinExiting;
+  const joinClosing = !joinOpen && joinExiting !== undefined;
+  const openJoin = () => {
+    if (!state) return;
+    joinSession.current += 1;
+    setJoinExiting(undefined);
+    setJoinEntry({ channelId: state.channel.id, layout });
+  };
+  // The form stands in the place of the entry's actions, so closing it brings Join a room back to take the focus.
+  const closeJoin = () => {
+    const panel = joinPanel.current;
+    const view = panel?.ownerDocument.defaultView;
+    const reduced = !panel || !view || typeof view.getComputedStyle !== "function"
+      || !!panel.closest("[data-comic-reduced-motion]")
+      || !(motionDuration(panel, "control") > 0);
+    flushSync(() => {
+      setJoinExiting(reduced ? undefined : joinEntry);
+      setJoinEntry(undefined);
+    });
+    ownerDocument?.getElementById("c3-join-room")?.focus();
+  };
+  useLayoutEffect(() => {
+    const panel = joinPanel.current;
+    if (!joinClosing || !panel) return;
+    let current = true;
+    const finish = () => { if (current) setJoinExiting(undefined); };
+    const exits = panel.getAnimations?.() ?? [];
+    if (!exits.length) finish();
+    else void Promise.allSettled(exits.map(animation => animation.finished)).then(finish);
+    return () => { current = false; };
+  }, [joinClosing]);
+  useLayer(joinOpen && !joining && !roomListCoversRoom, closeJoin);
+  const joinRoom = <Btn id="c3-join-room" icon="door" size="compact" title="channel.previewPage.joinRoom"
+    cap="channel.previewPage.joinRoom" onClick={openJoin} />;
   useLayer(roomListPeek || (minimalDesktop && minimalRoomListOpen), () => {
     if (roomSidebar.current?.contains(ownerDocument?.activeElement ?? null)) roomListTrigger()?.focus();
     setRoomListPeek(false);
@@ -506,72 +598,66 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
       setMinimalRoomListOpen(!minimalRoomListOpen);
       return;
     }
-    if (roomListForced) {
+    if (roomListForced && !roomListDocked) {
       setMobilePane(roomListOpen ? "room" : "rooms");
       return;
     }
-    const next = !roomListFolded;
-    setRoomListFolded(next);
-    saveRoomPreferences({ roomListFolded: next });
+    const open = !roomListExpanded;
+    // Beside a picture the fold is the layout's, not the person's preference: opening there lasts while this room is open.
+    setRoomListBeside(open && roomListForced ? roomId : null);
+    if (roomListForced) return;
+    setRoomListFolded(!open);
+    saveRoomPreferences({ roomListFolded: !open });
   };
+  // The form takes the place of the last room and the actions until Back returns them. A phone's focus waits on Back
+  // so that no keyboard opens before the field is tapped.
+  const joinForm = activeJoin && <div ref={joinPanel} key={joinSession.current}
+    className="c3-room-join-step"
+    data-entry-state={joinClosing ? "closing" : "open"}
+    inert={joinClosing || undefined}
+    aria-hidden={joinClosing || undefined}>
+    <div className="c3-room-join-heading">
+      <h2 className="c3-room-join-title">{t("channel.previewPage.joinRoom")}</h2>
+      {rooms.length > 0 && !roomListExpanded && <Btn icon="sidebar" size="compact" quiet title="room.entry.chooseFromList"
+        cap="room.entry.chooseFromList" controls="c3-room-list" disabled={joining || joinClosing} onClick={() => {
+          flushSync(toggleRoomList);
+          ownerDocument?.defaultView?.requestAnimationFrame(() => ownerDocument.defaultView?.requestAnimationFrame(() => ownerDocument.getElementById("c3-room-list-heading")?.focus({ preventScroll: true })));
+        }} />}
+    </div>
+    <div id={joinOpen ? "c3-room-join" : undefined} className="c3-room-join">
+      <Btn icon="arrowLeft" quiet size="compact" title="common.back" textTooltip autoFocus={phone && joinOpen} disabled={joining || joinClosing} onClick={closeJoin} />
+      <RoomLinkForm key={state?.channel.id} channel={channel} autoFocus={!phone && joinOpen}
+        onJoinedRoom={state?.channel.roomInviteCodes ? openRoomChat : undefined} />
+    </div>
+  </div>;
   useEffect(() => {
-    if (((!roomListForced || minimalDesktop) && mobilePane === "rooms") || (phone && mobilePane === "chat" && !chatHasToggle)) setMobilePane("room");
-    else if (!phone && (mobilePane === "people" || mobilePane === "chat")) {
-      setCompanionChoice(mobilePane);
+    // Resize the workspace underneath a dialog without navigating out of its current page.
+    if (layerOpen) return;
+    // A drawer the window widened under becomes the column the list is there.
+    if (roomListDocked && roomListForced && mobilePane === "rooms") {
+      setRoomListBeside(roomId);
       setMobilePane("room");
-    } else if (phone && mobilePane === "room" && (companionChoice === "people" || (companionChoice === "chat" && chatHasToggle))) {
-      setMobilePane(companionChoice);
+    } else if ((!roomListForced || minimalDesktop) && mobilePane === "rooms") setMobilePane("room");
+    else if (drawer && !phone) {
+      setCompanionChoice(drawer);
+      setMobilePane("room");
+    } else if (phone && drawer && !companionShown && state) setMobilePane("room");
+    else if (phone && mobilePane === "room" && companionChoice && companionShown) {
+      setMobilePane(visibleCompanion);
       setCompanionChoice("none");
     }
-  }, [roomListForced, minimalDesktop, phone, mobilePane, companionChoice, chatHasToggle, setMobilePane]);
+  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companionChoice, visibleCompanion, companionShown, !!state, setMobilePane, layerOpen]);
 
-  const companionVisible = companionShown && !(phone && roomListOpen);
-  const inlineChatOpen = companionVisible && companionPane === "chat";
-  const chatAside = inlineChatOpen && chatHasToggle;
   const chatPanel = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const panel = chatPanel.current;
-    if (!phone || !chatAside || !panel) return;
-    // The phone chat shares a row with free height. Retain that height while it slides out of the grid.
-    const rememberHeight = () => panel.style.setProperty("--chat-panel-height", panel.offsetHeight + "px");
-    rememberHeight();
-    const observer = new ResizeObserver(rememberHeight);
-    observer.observe(panel);
-    return () => observer.disconnect();
-  }, [phone, chatAside]);
-  const mainChatOpen = !chatHasToggle && !overview && !roomToolOpen && !(phone && roomListOpen);
-  const toggleCompanion = (kind: Exclude<Companion, "none">) => {
-    if (!phone) setCompanionChoice(companionPane === kind ? "none" : kind);
-    else if (mobilePane !== "room" && (mobilePane === kind || baseCompanion === kind)) setMobilePane("room");
-    else if (mobilePane === "room" && companionPane === kind) setCompanionChoice("none");
-    else setMobilePane(kind);
-  };
-  const toggleCompanionRef = useRef(toggleCompanion);
-  toggleCompanionRef.current = toggleCompanion;
-  const togglePeople = useCallback(() => toggleCompanionRef.current("people"), []);
+  const panelCoversRoom = phone && companionShown && !hasPictures;
+  const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen &&
+    (theaterVisible || panelCoversRoom && mainChatOpen || phone && roomListOpen || !(mainChatOpen || visibleCompanion === "chat")));
+  const conversationSlot = !connectionsAvailable ? entrySlot : mainChatOpen ? chatSlot : sideChatSlot;
   const canEditChat = can(room, "read") ? channel.editMessage : undefined;
   const editChatMessage = useMemo(() => canEditChat
     ? (id: string, message: { seq: number; id: string }, text: string, mentions: Parameters<NonNullable<typeof channel.editMessage>>[4]) =>
       canEditChat(id, message.seq, message.id, text, mentions)
     : undefined, [canEditChat]);
-  const visibleCompanion = companionVisible && (companionPane === "people" || chatAside) ? companionPane : "none";
-  useLayoutEffect(() => {
-    if (visibleCompanion === "none") return;
-    const details = chatPanel.current?.parentElement?.querySelector<HTMLElement>(".c3-connections:popover-open");
-    if (!details) return;
-    const pane = visibleCompanion === "people" ? ownerDocument?.getElementById("c3-people") : chatPanel.current;
-    if (!pane?.offsetParent) return;
-    // Layout offsets ignore the drawer's slide-in translation. Leave a palette moved clear of it open.
-    const parent = pane.offsetParent;
-    const origin = parent.getBoundingClientRect();
-    const left = origin.left + parent.clientLeft + pane.offsetLeft - parent.scrollLeft;
-    const top = origin.top + parent.clientTop + pane.offsetTop - parent.scrollTop;
-    const rect = details.getBoundingClientRect();
-    if (rect.right > left && rect.left < left + pane.offsetWidth &&
-        rect.bottom > top && rect.top < top + pane.offsetHeight) details.hidePopover();
-  }, [visibleCompanion, ownerDocument]);
-  const peopleCoverRoom = phone && visibleCompanion === "people";
-  const conversationHidden = (!!room && !can(room, "read")) || (!roomToolOpen && (theaterVisible || peopleCoverRoom || !(mainChatOpen || chatAside)));
   useLayoutEffect(() => {
     if (bar || !mainChatOpen || conversationHidden) return;
     const panel = chatPanel.current, sidebar = roomSidebar.current?.parentElement;
@@ -595,9 +681,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     setConversationPopout(roomId, popout);
     return () => setConversationPopout(roomId, null);
   }, [roomId, conversationHidden, roomToolOpen, toolSurface.document, setConversationPopout]);
-  const chatInPanel = hasPictures || !!can(room, "read");
-  const mainConversationHome = useCallback((node: HTMLDivElement | null) => { if (!chatInPanel) conversationSlot.current = node; }, [chatInPanel]);
-  const sideConversationHome = useCallback((node: HTMLDivElement | null) => { if (chatInPanel) conversationSlot.current = node; }, [chatInPanel]);
   const availableScreens = screens.filter(value => value.roomId === roomId && !activeScreens.includes(value));
   const displayedSources = new Set([...visibleScreens, ...availableScreens].map(source => source.id));
   const myVoice = state?.voice.filter(value => value.sessionId === sessionId) ?? [];
@@ -640,18 +723,17 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     channel.browse(roomId);
   }, [state?.channel.id, roomId, can(room, "read"), room?.available]);
   useEffect(() => {
-    const closedDrawer = previousDrawer.current;
+    const previous = previousDrawer.current;
     previousDrawer.current = mobilePane;
     if (mobilePane === "room") {
-      if (closedDrawer !== "room") {
-        const trigger = document.getElementById(`c3-${closedDrawer}-trigger`);
-        (trigger ?? (closedDrawer === "chat" ? document.querySelector<HTMLElement>("#c3-chat .c3-message-log") : null))?.focus({ preventScroll: true });
+      if (previous !== "room" && (phone || previous === "rooms")) {
+        document.getElementById(previous === "rooms" ? "c3-rooms-trigger" : "c3-companion-trigger")?.focus({ preventScroll: true });
       }
       return;
     }
-    const target = mobilePane === "rooms" ? "#c3-room-list-heading" : mobilePane === "people" ? "#c3-people-heading" : "#c3-chat .c3-message-log";
+    const target = mobilePane === "rooms" ? "#c3-room-list-heading" : "#c3-companion [aria-selected=true]";
     document.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
-  }, [mobilePane]);
+  }, [mobilePane, phone]);
   // The page owns viewing results across the source offer, tile, help dialog and detached panel.
   const sourceAction = useKeyedSettingsAction(JSON.stringify([state?.channel.id, sessionId, connected]), [
     ...publications.map(publication => ({ id: `picture:${publication.id}` })), ...watches.map(activity => ({ id: `watch:${activity.id}` })),
@@ -739,7 +821,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         onDirect: () => { showSource(activity.roomId, activity.id); watchAction(activity.id, () => channel.joinWatch(activity.id, "direct")); } } : undefined,
       shareControls: owned && <ChannelShareControl channel={channel} roomId={activity.roomId} target={target} title={title}
         onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(activity.roomId, target, onOtherSources, restoreFocus)} compact disabled={!available}
-        onExternal={target => openExternalSource(activity.roomId, target)}
         startAction={shareStartAction(activity.roomId, target)} screenTitleFor={screenTitleFor} />,
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
       hidden: activity.roomId !== roomId || (stageRoom === null && activeWatches.includes(activity)),
@@ -756,7 +837,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
   const slowReconnect = useLongWait(useMemo(() => reconnectingInRoom ? performance.now() : undefined, [reconnectingInRoom]));
   const connectionTone = connection === "closed" ? "bad" : connection === "reconnecting" ? "warn" : "busy";
   const connectionLabel = connected ? t("channel.previewPage.connected") : connection === "connecting"
-    ? t("channel.previewPage.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
+    ? t("channel.siteEntry.connecting") : connection === "reconnecting" ? t("channel.previewPage.reconnecting") : t("channel.previewPage.disconnected");
   const connectionNotice = state && !connected && <Notice bar tone={connectionTone} icon="signal">
     <div className="lr-notice-message">
       {slowReconnect ? <><strong>{connectionLabel}</strong><p>{t("common.waitingLong")}</p></> : connectionLabel}
@@ -764,45 +845,60 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     </div>
   </Notice>;
 
-  const chatToggle = state && !overview && chatHasToggle && can(room, "read") && <Btn id="c3-chat-trigger" icon="chat" disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("conversation.chat")} (${t("channel.roomTool.inWindow")})` : t("conversation.chat") }} size="compact" quiet={!chatInBar} className={chatInBar ? "is-tonal" : undefined}
-        textTooltip pressed={!conversationHidden} controls="c3-chat" onClick={() => toggleCompanion("chat")} />;
-  const standingTools = <div className="c3-standing-room-tools">
-    {!phone && can(room, "read") && <><div id="c3-connections-in-header" ref={setConnectionsTriggerHome} /><div ref={setToolTriggerHome} /></>}
-  </div>;
+  const panelLabel = t("channel.previewPage.roomPanel");
+  const panelTabs: RoomPanel[] = chatInPanel ? ["chat", "people", "connections"] : connectionsAvailable ? ["people", "connections"] : ["people"];
+  const unreadChat = chatInPanel && conversationHidden && room && roomHasUnread(room, channel.readByRoom[room.id]);
+  const openPanel = (panel: RoomPanel) => {
+    keepRoomListBeside();
+    lastPanels.set(roomId, panel);
+    if (phone) {
+      setCompanionChoice("none");
+      setMobilePane(panel);
+    } else setCompanionChoice(panel);
+  };
+  const closePanel = () => {
+    setCompanionChoice("none");
+    if (drawer) setMobilePane("room");
+    else ownerDocument?.getElementById("c3-companion-trigger")?.focus({ preventScroll: true });
+  };
+  const togglePanel = () => {
+    if (companionShown) return closePanel();
+    const last = lastPanels.get(roomId);
+    openPanel(last && panelTabs.includes(last) ? last : panelTabs[0]!);
+  };
+  const standingTools = !phone && can(room, "read") && <div ref={setToolTriggerHome} className="c3-standing-room-tools" />;
   const listUnread = !roomListExpanded && rooms.some(value => value.id !== roomId && roomHasUnread(value, channel.readByRoom[value.id]));
   const roomListToggle = <SidebarToggle id="c3-rooms-trigger" size={phone ? "compact" : "dense"}
     className={listUnread ? "c3-room-list-unread" : undefined}
     title={{ text: listUnread ? `${t("channel.previewPage.roomList")} (${t("room.item.unread")})` : t("channel.previewPage.roomList") }} controls="c3-room-list"
     expanded={roomListExpanded} onClick={toggleRoomList} />;
+  const listOrdering = !roomListCompact && orderingRooms;
   const toggleRoomOrdering = () => {
-    if (!orderingRooms && !roomListExpanded) { focusRoomListOnOpen.current = true; toggleRoomList(); }
     setOrderingRooms(!orderingRooms);
     setDraggedRoom(null);
     setOrderAnnouncement("");
   };
-  const interfaceMenu = <ChannelInterfaceMenu value={layout} onChange={onLayoutChange} narrow={phone} fallbackFocus={roomListTrigger}
-    order={self ? { editing: orderingRooms, disabled: !orderingRooms && !canOrderRooms, toggle: toggleRoomOrdering } : undefined} />;
-  const roomHeading = <div className="c3-room-heading" inert={roomListScrim || undefined}>
+  const headingTitle = room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"));
+  const roomHeading = <div ref={setRoomHeadingNode} className="c3-room-heading" inert={roomListScrim || undefined}>
     {phone && <span className="c3-pane-navigation lr-embedded-actions">{roomListToggle}</span>}
     <div className="c3-room-name">
-      <Tooltip className="c3-room-title" overflow={{ text: room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview")), selector: "h2" }}>
-        <h2>{room?.name ?? (unlistedRoom ? t("channel.previewPage.openRoom") : t("channel.previewPage.roomsOverview"))}</h2>
-      </Tooltip>
-      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} onManageAccess={() => setManagedSettings({ id: room.id })}
+      {room && <ChannelRoomInvitation key={room.id} channel={channel} room={room} layout={layout} incomingURL={incomingURL} onManageAccess={() => setManagedSettings({ id: room.id })}
         openRequested={invitationRoom === room.id && newRoom === null && mobilePane === "room"} onOpened={() => setInvitationRoom(null)} />}
-    </div>
-    <div className="c3-room-toolbar"><div className="c3-room-tools" role="group" aria-label={t("channel.previewPage.viewTools")}>
-      {!phone && <div ref={setStageLayoutHome} className="c3-living-stage-view" />}
+      <Tooltip className="c3-room-title" overflow={{ text: headingTitle, selector: "h2" }}>
+        <h2>{headingTitle}</h2>
+      </Tooltip>
       {standingTools}
-      {state && overview && !roomListExpanded && (!offerLayout || rooms.length > 0) &&
-        interfaceMenu}
-      {state && !overview && <>
-        {!chatInBar && chatToggle}
-        {!phone && <Btn id="c3-people-trigger" icon="users" disabled={roomToolOpen} title={{ text: roomToolOpen ? `${t("channel.people.users")} (${t("channel.roomTool.inWindow")})` : t("channel.people.users") }} size="compact" quiet textTooltip
-          pressed={companionVisible && companionPane === "people"} controls="c3-people" onClick={() => toggleCompanion("people")} />}
-      </>}
-    </div></div>
+    </div>
   </div>;
+  // The header keeps one row: from its full form it takes each step in turn until the room's name fits
+  // (visual language, Space Priority). The steps are measured on the bar, which they change.
+  useLayoutEffect(() => {
+    const heading = roomHeadingNode, bar = heading?.parentElement, view = heading?.ownerDocument.defaultView;
+    const title = heading?.querySelector<HTMLElement>(".c3-room-name h2");
+    const toolbar = bar?.querySelector<HTMLElement>(".c3-global-tools");
+    if (!heading || !bar || !view || !title || !toolbar) return;
+    return observeTitleFit(view, [[bar, title, heading, toolbar]], headerSteps);
+  }, [roomHeadingNode, headingTitle, lang]);
   const publishedCount = mine.filter(screen => screen.roomId === roomId).length
     + confirmedWatches.filter(watch => watch.roomId === roomId && watch.sessionId === sessionId).length;
   const startPrefix = sourceActionKey(roomId, { kind: "add", id: "" });
@@ -811,41 +907,44 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     const id = key.slice(startPrefix.length);
     return shareTargets.some(target => target.id === id) ? [] : [{ id, title: error.label, code: error.code }];
   });
-  // Minimal's empty television carries the room's start action.
-  const stageOffersStart = minimal && !!room && can(room, "read") && room.available && !hasPictures;
+  const emptyStage = minimal && !!room && can(room, "read") && room.available && !hasPictures
+    && !screens.some(source => source.roomId === roomId) && !watches.some(source => source.roomId === roomId);
+  const stageOffersStart = emptyStage && can(room, "manage");
   const shareControl = (target: SourceTarget | undefined, compact: boolean, failed?: { title?: string }) => {
     const displayTitle = target && target.kind !== "add" ? titles.get(shareTitleKey(target.kind, target.id)) : undefined;
-    const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target) ? "OBS" : t("screen.preparingShare")));
+    const title = target && (displayTitle?.text ?? failed?.title ?? (channel.externalInput(roomId, target)?.started ? "OBS" : t("screen.preparingShare")));
     const ownScreen = target?.kind === "screen" && channel.ownedScreens.has(target.id);
     const ownWatch = target?.kind === "watch" && (ownsWatch(target.id) || channel.watchPlayers.get(target.id)?.owner);
+    // A started OBS input is already an owned screen, even before the room lists it.
     const canStop = target && (ownScreen || ownWatch);
     return <ChannelShareControl key={target ? sourceActionKey(roomId, target) : roomId} channel={channel} roomId={roomId}
       target={target} title={title} displayTitle={displayTitle} row={!!target} failed={!!failed}
-      variant={publishedCount > 0 ? "start" : "split"} compact={compact}
-      secondaryStart={publishedCount > 0 || stageOffersStart && !peopleCoverRoom} disabled={!connected || !room?.available}
+      dock compact={compact}
+      secondaryStart={publishedCount > 0 || obsWaits.length > 0 || stageOffersStart && !panelCoversRoom} disabled={!connected || !room?.available}
       stopAction={canStop ? { run: () => ownScreen ? stopScreen(roomId, target.id) : stopWatch(roomId, target.id),
         busy: busy("stop", target.id) } : undefined}
       openRequested={!target && pickerRoom === roomId} pickerSource={stageShareButton} onPickerRequestHandled={() => { stageShareButton.current = null; setPickerRoom(null); }}
       onWatch={(target, onOtherSources, restoreFocus) => openWatchSource(roomId, target, onOtherSources, restoreFocus)}
-      onExternal={target => openExternalSource(roomId, target)} startAction={shareStartAction(roomId, target)}
+      startAction={shareStartAction(roomId, target)}
       screenTitleFor={screenTitleFor} />;
   };
   const railDock = !bar && roomListCompact;
-  const compactShareDock = bar || railDock;
   const orderedShareTargets = shareTargets.filter(target => target.kind !== "add" || !channel.browserCapturePreparation(roomId, target)).sort((a, b) => {
     // Pending Add rows still follow local operation order.
     if (a.kind === "add") return b.kind === "add" ? 0 : 1;
     if (b.kind === "add") return -1;
     return compareShareKeys(shareTitleKey(a.kind, a.id), shareTitleKey(b.kind, b.id));
   });
+  const shareRows = orderedShareTargets.length + failedAdds.length;
+  const compactShareDock = bar || railDock || shareRows > 1;
   const captureRequest = compactShareDock && orderedShareTargets.map(target => channel.nativeCaptureRequest(roomId, target)).find(Boolean);
   const failedInputs = orderedShareTargets.flatMap(target => {
     const input = channel.externalInput(roomId, target);
-    return input && externalInputError(input) ? [{ id: target.id, label: t("screen.obsFailed") }] : [];
+    return input?.started && externalInputError(input) ? [{ id: target.id, label: t("screen.obsFailed") }] : [];
   });
   const shareActions = room && can(room, "read") && <div className="c3-share-dock" data-tooltip-controls
     data-density={railDock ? "rail" : bar ? "bar" : "rows"}>
-    <ChannelShareListDisclosure rowCount={orderedShareTargets.length + failedAdds.length} publishedCount={publishedCount}
+    <ChannelShareListDisclosure rowCount={shareRows} publishedCount={publishedCount} showLabel={!bar && !railDock}
       confirmation={captureRequest ? { request: captureRequest, compact: railDock } : undefined}
       failures={[...failedAdds, ...failedInputs]} compact={compactShareDock}>
       {shareControl(undefined, (phone || railDock) && !orderedShareTargets.length && !failedAdds.length)}
@@ -853,19 +952,16 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
       {failedAdds.map(({ id, title }) => shareControl({ kind: "add", id }, true, { title: title ?? t("host.start") }))}
     </ChannelShareListDisclosure>
   </div>;
-  const closeExternalSource = () => setExternalSource(current => current === externalSource ? null : current);
-  const external = externalSource?.roomId === roomId ? channel.externalInput(roomId, externalSource.target) : undefined;
   const identity = self && <div className="c3-identity" key={JSON.stringify([state?.channel.id, self.id])}>
-      {(bar || !roomListCompact) && <PawnSvg centered color={participantColor(self.id)} identity={self.id} avatar={self.avatar ?? undefined} />}
       <ChannelProfileEditor triggerStyle={!bar && roomListCompact ? "pawn" : "name"}
-        displayName={nameOfUser(self.id)}
+        displayName={self.name || t("channel.people.guest")}
         siteId={state?.channel.id} askUnnamedMemberName={Boolean(state?.channel.askUnnamedMemberName) && !unlistedRoom && (!room || can(room, "read")) && !pending.has(`enter:${selected}`)}
         userId={self.id} name={self.name} avatar={self.avatar} color={participantColor(self.id)} connection={connection} profileReady={channel.profiles.has(self.id)}
         busy={busy("profile")} onSave={channel.updateProfile} />
       <Btn id={personalSettingsId} icon="sliders" title="personal.settings" textTooltip quiet size="dense" hasPopup="dialog"
-        onClick={event => { if (event) openPersonalSettings({ section: "interface", trigger: event.currentTarget }); }} />
+        onClick={event => { if (event) openPersonalSettings({ trigger: event.currentTarget }); }} />
     </div>;
-  const identityOnly = (minimal || phone) && overview && !hasVoiceIntent;
+  const identityOnly = phone && overview && !hasVoiceIntent;
   const personal = <div className="c3-personal" data-identity-only={identityOnly || undefined}>
     {/* Keep the actions in place across the phone breakpoint. Moving their DOM closes native popovers. */}
     {minimal && identity}
@@ -874,7 +970,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
-      {shareActions && <div className="c3-dock-end">{chatInBar && chatToggle}{shareActions}</div>}
+      {shareActions && <div className="c3-dock-end">{shareActions}</div>}
     </div>
     {!minimal && identity}
   </div>;
@@ -886,7 +982,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
     </div>;
   }
   return <div className="lr-app c3-app c3-living-app-frame">
-    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={onLayoutChange}
+    {personalSettings && <ChannelPersonalSettings channel={channel} layout={layout} onLayout={switchLayout}
       shortcuts={voiceShortcuts} entry={personalSettings} onClose={closePersonalSettings} />}
     {stageWatches.map(activity => {
       const media = channel.watchEmbedPreparation(activity.id);
@@ -896,13 +992,6 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         <WatchEmbedPreview media={media} busy={false} onCancel={cancel} />
       </ChannelSettingsDialog>;
     })}
-    {external && externalSource && <ChannelExternalInput input={external} key={external.publicationId}
-      busy={busy("stop", external.publicationId) || channel.sourceSelectionCommitting(roomId, externalSource.target)}
-      onStop={() => {
-        if (external.state === "live") { closeExternalSource(); void stopScreen(roomId, external.publicationId); }
-        else void channel.cancelExternalScreen(roomId, { kind: "screen", id: external.publicationId })
-          .then(closeExternalSource).catch(() => {});
-      }} onClose={closeExternalSource} />}
     {watchSource && <WatchSourceDialog key={sourceActionKey(watchSource.roomId, watchSource.target)}
       channel={channel} roomId={watchSource.roomId} target={watchSource.target} operationOwner={watchSource}
       onOtherSources={watchSource.onOtherSources}
@@ -918,24 +1007,25 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
       }} />}
     {watches.filter(activity => activity.id === appWatchId).map(activity => <WatchSourceDialog key={activity.id} channel={channel}
       roomId={activity.roomId} target={activity.id} initialURL={activity.source.url} onClose={() => setAppWatchId(null)} />)}
-    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} initialTask={managedSettings?.task} onClosedOutcome={reportClosedOutcome}
-      deleteError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} deleting={roomRemovalPending}
-      onDelete={deleteData => removeRoom(managedRoom, deleteData)}
+    {managedRoom && <ChannelRoomSettingsDialog key={managedRoom.id} channel={channel} room={managedRoom} initialSection={managedSettings?.section} onClosedOutcome={reportClosedOutcome}
+      onOpenRoom={managedRoom.id === roomId ? undefined : () => openRoomChat(managedRoom.id)}
+      removalError={managedRoom.id === removalRoom?.id ? roomRemoval.error : null} removing={roomRemovalPending}
+      onDelete={deleteData => removeRoom(managedRoom, deleteData)} onLeave={() => removeRoom(managedRoom, "leave")}
       onClose={closeRoomSettings} />}
     {newRoom !== null && <ChannelRoomCreateDialog channel={channel} creationPolicy={creationPolicy} onClosedOutcome={reportClosedOutcome}
       initialInterruption={newRoom.interruption}
-      onCreated={id => {
-        if (newRoom.after === "share") rememberSimpleShareRoom(simpleShareKey, id);
-        openCreatedRoom(id, newRoom.after);
-      }} onClose={() => setNewRoom(null)} />}
+      onCreated={id => openCreatedRoom(id, newRoom.after)} onClose={() => setNewRoom(null)} />}
     <main ref={workspaceElement} className="c3-shell lr-workspace-shell" data-app-shell data-layout="living" data-pane={mobilePane}
       data-sidebars={phone ? "phone" : roomListRail ? "rail" : "list"}
+      data-layout-motion={layoutMotion}
       data-room-list-peek={roomListPeek || undefined} data-minimal={minimal || undefined} data-main-chat={mainChatOpen && can(room, "read") || undefined} data-room-list-open={roomListOpen || undefined} data-overview={overview || undefined}
-      data-companion={visibleCompanion}>
+      data-companion={visibleCompanion} data-panel-below={phone && hasPictures && companionShown || undefined}>
       <header className="c3-site-bar" data-tooltip-controls>
         <div className="lr-sidebar-identity c3-site-identity lr-embedded-actions">
-          <SidebarHome ref={siteHome} compact={phone} label={t("channel.previewPage.roomsOnThisSite")} onClick={() => selectRoom("")} />
-          <div className="c3-site-name"><ChannelSiteSettings compact={phone} channel={channel} onClosedOutcome={reportClosedOutcome} /></div>
+          <ChannelSiteSettings ref={siteHome} compact={phone} brief={roomListCompact} channel={channel} onClosedOutcome={reportClosedOutcome}
+            layout={layout} onLayoutChange={switchLayout} onOverview={() => selectRoom("")}
+            confirmLeave={hasVoiceIntent || activeScreens.length > 0 || activeWatches.length > 0
+              || rooms.some(room => room.delivery?.hostSessionId === sessionId)} />
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {!connected && phone && roomListOpen && <LedStrip state={connectionTone}
             label={connectionLabel} comic={connection === "closed" ? "signal-failed"
@@ -943,26 +1033,27 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         </div>
         {roomHeading}
         <div className="lr-top c3-global-tools" inert={roomListScrim || undefined}>
-          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }}
-            people={phone && !overview && !roomListOpen ? {
-              open: companionVisible && companionPane === "people", disabled: roomToolOpen, toggle: () => toggleCompanion("people"),
-            } : undefined} />
+          {!overview && !(phone && roomListOpen) && <SidebarToggle id="c3-companion-trigger" size="compact"
+            className={unreadChat ? "c3-room-list-unread" : undefined} controls="c3-companion"
+            title={{ text: unreadChat ? panelLabel + " (" + t("room.item.unread") + ")" : panelLabel }}
+            expanded={companionShown} onClick={togglePanel} />}
+          <HeaderControls appControl={appControl} previewControls={previewOptions} diagnosticControl={{ appPort: diagnosticAppPort }} />
         </div>
       </header>
       <div className="c3-workspace-notices">
-        {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}>
+        {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}
+          action={<Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
+            onClick={error.retry} />}>
           <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
-          <Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
-            onClick={error.retry} />
         </Notice>)}
         {state && failure.message && <Notice bar tone="bad" icon="alert" role="group" onDismiss={channel.clearError}>
           <div className="lr-notice-message">{errorRoomName && <strong>{errorRoomName}</strong>}<ChannelSettingsError error={channel.error} /></div>
         </Notice>}
         {closedOutcome && <Notice bar tone={closedOutcome.success ? "live" : "bad"} role={closedOutcome.success ? "status" : "group"}
-          icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}>
+          icon={closedOutcome.success ? "check" : "alert"} onDismiss={() => setClosedOutcome(undefined)}
+          action={closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
+            onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}>
           <div className="lr-notice-message"><strong>{closedOutcome.target}</strong>{closedOutcome.success ? <p>{t(closedOutcome.success)}</p> : <ChannelSettingsError error={closedOutcome.code} />}</div>
-          {closedOutcome.interruption && <Btn icon="couch" title="room.create.reviewResult" cap="room.create.reviewResult" size="compact"
-            onClick={() => { setNewRoom({ after: "invite", interruption: closedOutcome.interruption }); setClosedOutcome(undefined); }} />}
         </Notice>}
         {roomRemoval.error && managedRoomId !== removalRoom?.id && <Notice bar tone="bad" icon="alert" role="group" onDismiss={() => { roomRemoval.clearError(); setRemovalRoom(null); }}>
           <div className="lr-notice-message"><strong>{removalRoom?.name}</strong><ChannelSettingsError error={roomRemoval.error} /></div>
@@ -976,31 +1067,30 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         onFocus={event => { if (minimalRail && event.target.matches(":focus-visible")) setRoomListPeek(true); }}
         onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) setRoomListPeek(false); }} className="c3-sidebar" aria-label={t("channel.previewPage.rooms")}
         hidden={phone && !roomListOpen} inert={phone && !roomListOpen || undefined}>
-        {minimal && !phone && <div className="c3-minimal-nav-entry lr-embedded-actions">{roomListToggle}</div>}
+        {minimalDesktop && <div className="c3-minimal-nav-entry lr-embedded-actions">{roomListToggle}</div>}
         <div className="c3-room-list-surface" inert={roomListHidden || undefined}>
         <SidebarHeading className="is-rail-heading c3-room-list-heading lr-embedded-actions">
           {!phone && !minimal && roomListToggle}
-          <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
+          <h2 id="c3-room-list-heading" tabIndex={-1} className={roomListCompact || listOrdering ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("channel.previewPage.rooms")}</h2>
+          {/* Ordering changes the heading in place, as a list's Edit becomes Done: its note takes the title's place and
+              the same button finishes, so the rooms below and the keyboard focus stay where they are. */}
+          {listOrdering && <p className="c3-room-order-scope">{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>}
           {!roomListCompact && <div className="c3-room-list-actions">
-              {interfaceMenu}
-              {canCreateRoom && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
-              title={{ text: t("channel.previewPage.createRoom") }}
+              {self && <Btn icon={listOrdering ? "check" : "grip"} cap={listOrdering ? "room.action.done" : undefined} size={phone ? "compact" : "dense"} quiet textTooltip
+                title={listOrdering ? "room.order.done" : "room.order.edit"} disabled={!listOrdering && !canOrderRooms}
+                hintText={listOrdering || canOrderRooms ? undefined : "room.order.needTwo"} onClick={toggleRoomOrdering} />}
+              {canCreateRoom && !listOrdering && <Btn icon="plus" size={phone ? "compact" : "dense"} quiet textTooltip
+              title={{ text: t("channel.previewPage.createRoom") }} hasPopup="dialog"
               expanded={newRoom !== null} disabled={!connected} onClick={() => setNewRoom({ after: "invite" })} />}
           </div>}
         </SidebarHeading>
         <div className="c3-sidebar-browse">
         <div className="c3-room-navigation">
-          {!roomListCompact && orderingRooms && <div className="c3-room-order-help">
-            <p>{t("room.order.scope")}<span id="c3-room-order-help" className="visually-hidden">{t("room.order.help")}</span></p>
-            {/* The mode's exit stays where the mode is explained; the list heading keeps focus once the row leaves. */}
-            <Btn icon="check" size="dense" quiet cap="room.order.done" title="room.order.done"
-              onClick={() => { toggleRoomOrdering(); focusRoomListHeading(); }} />
-          </div>}
           <span className="visually-hidden" role="status">{orderAnnouncement}</span>
           <nav className="c3-rooms" aria-label={t("channel.previewPage.rooms")}>
             {rooms.map((value, index) => <ChannelRoomListItem key={`room-${value.id}`} channel={channel} room={value}
                 selected={roomId === value.id} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
-                compact={roomListCompact} ordering={!roomListCompact && orderingRooms && canOrderRooms ? { index, total: rooms.length,
+                compact={roomListCompact} ordering={listOrdering && canOrderRooms ? { index, total: rooms.length,
                   active: !!activeDrag && activeDrag !== value.id,
                   onDrag: () => setDraggedRoom(value.id), onEnd: () => setDraggedRoom(null),
                   onDrop: () => { if (activeDrag) reorderRoom(activeDrag, value.id); setDraggedRoom(null); },
@@ -1014,20 +1104,19 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
               error={removalRoom?.id === value.id ? roomRemoval.error : null}
               onDelete={(name, deleteData) => removeRoom({ id: value.id, name }, deleteData)} />)}
           </nav>
-          {!roomListCompact && state && !rooms.length && <p className="c3-room-list-empty">{t("channel.previewPage.noRoomsAvailableYet")}</p>}
+          {!roomListCompact && state && !rooms.length && !removableRooms.length && <p className="c3-room-list-empty">{t(canCreateRoom ? "channel.roomStart.noRoomsYet" : "channel.previewPage.noRoomsAvailableYet")}</p>}
         </div>
         </div>
         </div>
       </WorkspaceSidebar>
       {personal}
       </div>
-      {connectionNotice && !peopleCoverRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
-      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
+      {connectionNotice && !panelCoversRoom && <div className="c3-connection-notice" hidden={phone && roomListOpen} inert={roomListCoversRoom || undefined}>{connectionNotice}</div>}
+      <section className="c3-main" aria-label={room?.name ?? t("channel.previewPage.room")} inert={roomListCoversRoom || panelCoversRoom || undefined}>
         <div className="c3-main-body">
         {connected && room?.available && !liveMedia && !mediaNoticeDismissed &&
-          <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)}>
+          <Notice bar tone="off" icon="signal" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
             <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
-            <GuideLink topic="webrtcBlocked" />
           </Notice>}
         {channel.hostingRestoreFailure && <Notice bar tone="bad" icon="alert" role="group">
           <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
@@ -1035,9 +1124,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
         {requiredKinds && room?.serviceRelay && (!room.serviceRelay.enabled || !room.serviceRelay.available) && <Notice bar tone="warn" icon="signal"><span className="lr-notice-message">{t(room.serviceRelay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds: requiredKinds })}</span></Notice>}
         {room && !room.available && pending.has(`reopen:${room.id}`) ? <Notice bar tone="busy" icon="loader">
           <span className="lr-notice-message">{t("room.entry.opening")}</span></Notice>
-          : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert">
-          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span><ChannelDiagnosisHelp diagnosis={roomOpenFailure} /></Notice>
-          : room && !room.available && <Notice bar tone="off" icon="couch">
+          : room && !room.available && roomOpenFailure ? <Notice bar tone="bad" icon="alert" action={<ChannelDiagnosisHelp diagnosis={roomOpenFailure} />}>
+          <span className="lr-notice-message">{joinCompleteSentences(lang, [t(roomOpenFailure.message), roomOpenFailure.next && t(roomOpenFailure.next)])}</span></Notice>
+          : room && !room.available && <Notice bar tone="off" icon="couch" action={connected && <GuideLink topic="offline" />}>
           <span className="lr-notice-message">{t(can(room, "read") && channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</span></Notice>}
         {(otherScreens.length > 0 || retainedShares.length > 0) && <div className="c3-other-activities" aria-label={t("channel.previewPage.ongoingScreens")}>
           {retainedShares.map(share => <div key={share.id} className="c3-other-activity">
@@ -1079,51 +1168,75 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
           {unlistedRoom
             ? <ChannelUnlistedRoomEntry key={selected} channel={channel} roomId={selected} onBack={() => selectRoom("")} />
             : overview && <section className="c3-site-overview">
-            {quickShare ? <div className="c3-living-tv"><StageTv hasEntry label={t(quickStartLabel)}><div className="c3-quick-start">
-              {rememberedShareRoom
-                ? <p>{t(rememberedShareRoom.available ? "channel.previewPage.quickReuseHint" : "channel.previewPage.quickOfflineHint", { name: rememberedShareRoom.name })}</p>
-                : <p>{t("channel.previewPage.quickCreateHint", {
-                  hosting: t(roomHostingNoteKey(channel)),
-                  access: t(roomAccessNoteKey(creationPolicy === "invite_only" ? creationPolicy : roomDraft().access)),
-                })}</p>}
-              <div className="c3-quick-start-action"><Btn id="c3-first-action" icon={rememberedRoomOffline ? "couch" : "cast"} tone="primary" title={quickStartLabel} cap={quickStartLabel}
-                disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />
-                {rooms.length > 0 && <Btn icon="couch" title="channel.previewPage.joinRoom" cap="channel.previewPage.joinRoom"
-                  controls="c3-room-list" expanded={roomListExpanded} onClick={() => {
-                    if (roomListExpanded) focusRoomListHeading();
-                    else { focusRoomListOnOpen.current = true; toggleRoomList(); }
-                  }} />}
-                <ChannelSettingsError error={quickStart.error} /></div>
-            </div></StageTv></div> : rooms.length ? <div className="c3-overview-rooms">{rooms.map(value => <ChannelRoomListItem key={value.id} overview
-              channel={channel} room={value} selected={false} settingsOpen={managedRoomId === value.id} unopened={channel.roomOpenFailures.has(value.id)}
-              onSelect={() => openRoomChat(value.id)} onManage={() => setManagedSettings({ id: value.id })} />)}</div>
-              : <div className="c3-first-room"><span className="c3-room-start-mark"><ChannelIdentityMark icon="couch" size={46} /></span>
-                <h2 id="c3-first-room-heading" tabIndex={-1}>{t(canCreateRoom ? "channel.previewPage.startWithARoom" : "channel.previewPage.noRoomsAvailableYet")}</h2>
-                <p>{t(canCreateRoom ? "channel.previewPage.firstRoomHint" : "channel.previewPage.ownerCreatesRooms")}</p>
-                {canCreateRoom && self && <Btn id="c3-first-action" icon="plus" size="compact" tone="primary"
-                  title={{ text: t("channel.previewPage.createYourFirstRoom") }} cap={{ text: t("channel.previewPage.createYourFirstRoom") }}
-                  disabled={!connected || busy("create-room")} busy={busy("create-room")}
-                  onClick={() => { void createDefaultRoom(defaultRoomName(self, t), "invite"); }} />}
-                <ChannelSettingsError error={quickStart.error} />
-                {offerLayout && connected && <ChannelInterfaceSuggestion value={layout}
-                  onChange={chooseInitialLayout} />}
-              </div>}
+            {/* Whether a last room exists decides the entry's least height, the same fact in either layout. */}
+            <div className="c3-room-home" data-last-room={lastRoom ? "" : undefined}>
+              <div className="c3-room-entry">
+                {(joinEntry?.layout ?? layout) === "minimal" ? <div className="c3-living-tv">
+                  <StageTv hasEntry label={t(quickShare ? quickStartLabel : "channel.previewPage.joinRoom")}><div className="c3-quick-start c3-entry-swap">
+                    <div className="c3-entry-panel c3-quick-start-body" data-entry-hidden={joinOpen ? "" : undefined}
+                      inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
+                      {lastRoom && <div className="c3-quick-start-last-room">
+                        <small>{t("channel.previewPage.lastRoom")}</small>
+                        <p>{lastRoom.name}</p>
+                      </div>}
+                      {!lastRoom && quickShare && greeting}
+                      <div className="c3-quick-start-action">
+                        {quickShare && <Btn icon={openOnly ? "couch" : "cast"} size="compact" tone="primary" title={quickStartLabel} cap={quickStartLabel}
+                          disabled={!connected || busy("create-room")} busy={busy("create-room")} onClick={() => { void prepareShare(); }} />}
+                        {joinRoom}
+                        <ChannelSettingsError error={quickStart.error} />
+                      </div>
+                    </div>
+                    {joinForm}
+                  </div></StageTv>
+                </div> : <div className="c3-living-couch">
+                  <ChannelIdentityMark icon={state?.channel.icon ?? "couch"} size={48} />
+                  <div className="c3-entry-swap">
+                    <div className="c3-entry-panel c3-living-couch-body" data-entry-hidden={joinOpen ? "" : undefined}
+                      inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
+                      {(lastRoom || firstRoom) && <h2>{overviewGreeting}</h2>}
+                      {lastRoom && <div className="c3-overview-rooms">
+                        <small>{t("channel.previewPage.lastRoom")}</small>
+                        <ChannelRoomListItem key={lastRoom.id} overview channel={channel} room={lastRoom} selected={false}
+                          settingsOpen={managedRoomId === lastRoom.id} unopened={channel.roomOpenFailures.has(lastRoom.id)}
+                          onSelect={() => openRoomChat(lastRoom.id)} onManage={() => setManagedSettings({ id: lastRoom.id })} />
+                      </div>}
+                      <div className="c3-living-couch-actions">
+                        {firstRoom && <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
+                          disabled={busy("create-room")} busy={busy("create-room")}
+                          onClick={() => { void createDefaultRoom("invite"); }} />}
+                        {joinRoom}
+                      </div>
+                      <ChannelSettingsError error={quickStart.error} />
+                    </div>
+                    {joinForm}
+                  </div>
+                </div>}
+              </div>
+              {connected && <ChannelLayoutChoice value={layout} onChange={switchLayout} />}
+            </div>
           </section>}
-        <div className={`c3-workspace${hasPictures ? " has-screens" : ""}${inlineChatOpen && !roomToolOpen ? "" : " chat-collapsed"}`} hidden={overview}>
-          {stageOffersStart && <div className="c3-living-tv">
+        <div className={`c3-workspace${hasPictures ? " has-screens" : ""}`} hidden={overview}>
+          {emptyStage && <div className="c3-living-tv">
             <StageTv hasEntry label={t("channel.previewPage.shareAScreen")}><div className="c3-quick-start">
-              <p>{t("channel.previewPage.quickStartHint")}</p>
-              <Btn icon="cast" tone="primary" title="host.start" cap="host.start"
+              {stageOffersStart && greeting}
+              {stageOffersStart ? <Btn icon="cast" tone="primary" title="host.start" cap="host.start"
                 disabled={!connected} onClick={event => { stageShareButton.current = event?.currentTarget ?? null; setPickerRoom(roomId); }} />
+                : <p>{t("channel.previewPage.waitingForShare")}</p>}
             </div></StageTv>
           </div>}
-          <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} layoutHome={!phone ? stageLayoutHome : undefined} theaterMode={theaterMode}
+          <ChannelStage preparations={preparations} hasPublishedShare={publishedCount > 0} companion={visibleCompanion} theaterMode={theaterMode}
             diagnosticAppPort={diagnosticAppPort} selectedRoomId={roomId}
-            onOpenConnections={connectionsTriggerHome ? () => {
-              const trigger = ownerDocument?.getElementById(`${connectionsTriggerHome.id}-trigger`);
-              if (trigger?.getAttribute("aria-expanded") !== "true") trigger?.click();
-            } : undefined}
-            onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...[...activeScreens, ...availableScreens].map(publication => ({
+            onOpenConnections={connectionsAvailable ? () => { theaterMode[1](false); openPanel("connections"); } : undefined}
+            onPlaybackSettings={trigger => openPersonalSettings({ section: "playback", trigger })} sources={[...obsWaits.map(({ target, input }) => ({
+            kind: "screen" as const, id: target.id, roomId, userId: self!.id, name: nameOfUser(self!.id), source: { kind: "screen", name: "OBS" }, title: null,
+            avatar: userProfile(state, channel.profiles, self!.id)?.avatar ?? undefined, roomName: nameOfRoom(roomId),
+            owned: true, localSource: false, subscribed: false, paused: false, audience: [], available: true, unpublished: true, obs: input,
+            shareControls: (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
+              roomId={roomId} target={target} title="OBS" onWatch={(next, onOtherSources) => openWatchSource(roomId, next, onOtherSources)}
+              compact disabled={!connected || !room?.available} startAction={shareStartAction(roomId, target)} screenTitleFor={screenTitleFor} />,
+            pending: busy("stop", target.id),
+          })), ...[...activeScreens, ...availableScreens].map(publication => ({
             kind: "screen" as const, id: publication.id, roomId: publication.roomId, predecessor: publication.predecessor, pictureAdmitted: rooms.some(room => room.id === publication.roomId && can(room, "read")), userId: publication.userId, name: nameOfUser(publication.userId),
             hidden: !displayedSources.has(publication.id),
             source: publication.source, title: screenTitleFor(publication.id) ?? publication.title,
@@ -1134,13 +1247,14 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
             shareControls: channel.ownedScreens.has(publication.id) ? (publicationActions: PublicationActions, compactCaption: boolean) => <ChannelShareControl channel={channel} publicationActions={publicationActions} compactCaption={compactCaption}
               roomId={publication.roomId} target={{ kind: "screen", id: publication.id }} title={screenTitleFor(publication.id)}
               onWatch={(target, onOtherSources) => openWatchSource(publication.roomId, target, onOtherSources)}
-              onExternal={target => openExternalSource(publication.roomId, target)} compact
+              compact
               disabled={!connected || !rooms.find(room => room.id === publication.roomId)?.available}
               startAction={shareStartAction(publication.roomId, { kind: "screen", id: publication.id })} screenTitleFor={screenTitleFor} /> : undefined,
             paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),
             pauseAvailable: publication.sessionId === sessionId || connected,
             deliveryFailed: screenDeliveryFailed(publication, sessionId),
             pictureFailure: pictureFailure(publication.id), clearPictureFailure: () => clearPictureFailure(publication.id),
+            obs: obsWaiting(channel.ownedScreens.has(publication.id) ? channel.externalInput(publication.roomId, { kind: "screen", id: publication.id }) : undefined),
             playbackError: channel.screenPlaybackError(publication.id),
             roomAdmitted: rooms.some(value => value.id === publication.roomId && can(value, "read")),
             deliveryScope: JSON.stringify([roomId, sessionId, publication.sessionId,
@@ -1152,7 +1266,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
             onOpenRoomRelaySettings: (() => {
               const sourceRoom = rooms.find(value => value.id === publication.roomId);
               return sourceRoom && can(sourceRoom, "manage") && can(sourceRoom, "read") && sourceRoom.available && sourceRoom.serviceRelay?.available && !sourceRoom.serviceRelay.enabled
-                ? () => setManagedSettings({ id: sourceRoom.id, task: "relay" }) : undefined;
+                ? () => setManagedSettings({ id: sourceRoom.id, section: "relay" }) : undefined;
             })(),
             available: rooms.find(value => value.id === publication.roomId)?.available ?? false,
             subscribed: state?.subscriptions.includes(publication.id) ?? false, stream: streams.get(publication.id), inputs: channel.screenInputs.get(publication.id),
@@ -1185,7 +1299,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
             onStop={id => { void stopScreen(roomId, id); }} onPresentation={channel.screenPresentation}
             onInputPolicy={channel.inputPolicy} onInputDecide={channel.inputDecide} onInputSimultaneous={channel.inputSimultaneous} onInputShortcut={channel.inputShortcut} />
           {roomToolOpen && room && <div ref={setReturnHome} className="c3-room-return" />}
-          <div ref={mainConversationHome} className="c3-room-slot" />
+          <div ref={entrySlot} className="c3-room-slot" />
         </div>
         </div>
         {voiceStreams.map(publication => <ChannelAudio key={publication.sessionId} publicationId={publication.id} stream={streams.get(publication.id)!}
@@ -1194,23 +1308,54 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
           muted={(myVoice.find(value => value.roomId === publication.roomId)?.deafened ?? true) || (channel.voicePlaybackByUser.get(publication.userId)?.muted ?? false)}
           label={`${nameOfUser(publication.userId)} — ${nameOfRoom(publication.roomId)}`} />)}
       </section>
-      <div ref={chatPanel} className="c3-chat-panel" inert={!(chatAside || mainChatOpen) || peopleCoverRoom || roomListCoversRoom || undefined}><div ref={sideConversationHome} className="c3-room-slot" /></div>
-      <ChannelPeople channel={channel} roomId={roomId} active={companionVisible && companionPane === "people"} onBack={togglePeople}
-        inert={roomListCoversRoom} notice={peopleCoverRoom ? connectionNotice : undefined} />
-      {can(room, "read") && <ChannelConnections key={roomId} channel={channel} roomId={roomId}
-        triggerHome={connectionsTriggerHome} triggerId={connectionsTriggerHome ? `${connectionsTriggerHome.id}-trigger` : undefined} />}
-      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || peopleCoverRoom || undefined}>
-        {phone && <div className="c3-presence-tools" data-tooltip-controls>{can(room, "read") && <div id="c3-connections-in-presence" ref={setConnectionsTriggerHome} />}<div ref={setToolTriggerHome} /></div>}
+      <div ref={chatPanel} className="c3-chat-panel" hidden={!mainChatOpen} inert={panelCoversRoom || roomListCoversRoom || undefined}>
+        <div ref={chatSlot} className="c3-room-slot" />
+      </div>
+      <aside id="c3-companion" className="c3-companion" aria-label={panelLabel} hidden={!companionShown}
+        inert={!companionShown || theaterVisible || roomListCoversRoom || undefined}
+        onKeyDown={event => {
+          if (!drawer && isDismissKey(event.nativeEvent) && !openLayers(event.currentTarget.ownerDocument).next().value) {
+            event.preventDefault(); closePanel();
+          }
+        }}>
+        <div className="lr-toggle c3-companion-tabs" role="tablist" aria-label={panelLabel} onKeyDown={navigateTabs}
+          style={{ "--lr-segments": panelTabs.length } as React.CSSProperties}>
+          {panelTabs.map(tab => <button key={tab} type="button" id={`c3-${tab}-tab`} role="tab"
+            aria-selected={visibleCompanion === tab} tabIndex={visibleCompanion === tab ? 0 : -1}
+            aria-controls={tab === "people" ? "c3-people" : `c3-${tab}-panel`}
+            className={visibleCompanion === tab ? "is-selected" : undefined}
+            onClick={() => { if (tab !== visibleCompanion) openPanel(tab); }}>
+            {tab === "chat" ? <span className={unreadChat ? "c3-room-list-unread" : undefined}>{t("conversation.chat")}
+              {unreadChat && <span className="visually-hidden"> {t("room.item.unread")}</span>}</span>
+              : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
+          </button>)}
+        </div>
+        {panelCoversRoom && connectionNotice}
+        <div id="c3-chat-panel" role="tabpanel" aria-labelledby="c3-chat-tab" className="c3-chat-panel" hidden={visibleCompanion !== "chat"}>
+          <div ref={sideChatSlot} className="c3-room-slot" />
+        </div>
+        <ChannelPeople channel={channel} roomId={roomId} onOpenRoom={openRoomChat} active={visibleCompanion === "people"}
+          inert={roomListCoversRoom} />
+        {connectionsAvailable && <div id="c3-connections-panel" className="c3-connections-panel" role="tabpanel"
+          aria-labelledby="c3-connections-tab" hidden={!connectionsOpen} tabIndex={0}>
+          <ChannelConnections channel={channel} roomId={roomId} active={connectionsOpen && !theaterVisible && !roomListCoversRoom} />
+        </div>}
+      </aside>
+      {/* The companion's place, where a settings sheet opened in the room docks. */}
+      <div className="c3-sheet-slot" data-sheet-slot aria-hidden="true" />
+      <div className="c3-room-presence" data-empty={!can(room, "read") || undefined} inert={roomListCoversRoom || panelCoversRoom || undefined}>
+        {phone && <div className="c3-presence-tools" data-tooltip-controls><div ref={setToolTriggerHome} /></div>}
         <ChannelRoomTool key={JSON.stringify([state?.channel.id, self?.id])} sessionId={sessionId} title={room?.name ?? t("channel.previewPage.room")} voiceRoomName={voiceRoomName}
           returnHome={returnHome} triggerHome={toolTriggerHome} surface={toolSurface} onSurfaceChange={setToolSurface}
           caption={room ? t("channel.previewPage.roomFriends", { name: room.name }) : t("channel.previewPage.friendsInThisRoom")}
           home={{ couch: couchSlot, conversation: conversationSlot, voice: voiceSlot }}
           couch={can(room, "read") && <ChannelCouch compact={phone && visibleScreens.length >= 2} className="c3-room-company" people={state ? roomPeople(state, roomId, channel.profiles, channel) : []}
-            floating={roomToolOpen} selfUserId={self?.id ?? null} session={channel.interactionsByRoom.get(roomId) ?? null} />}
+            floating={roomToolOpen} selfUserId={self?.id ?? null} session={channel.interactionsByRoom.get(roomId) ?? null}
+            listening={{ users: listeningUserIds(state, sessionId, streams, roomId), controls: channel }} />}
           conversation={<>{room?.available && !can(room, "read") && <ChannelRoomEntry key={JSON.stringify([sessionId, room.id])} channel={channel} room={room} />}
             <ChannelConversation domainId={state?.channel.id} directoryVersion={state?.channel.directoryVersion} roomId={roomId} bindingId={room?.delivery?.bindingId} roomName={room?.name ?? ""} messages={channel.messagesByRoom[roomId] ?? []}
             users={state?.users ?? []} profiles={channel.profiles} queryProfiles={channel.queryProfiles} loadProfiles={channel.loadProfiles} entry={self ? { kind: "site" } : { kind: "entry" }}
-            authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)}
+            authorized={room ? can(room, "read") : undefined} canSend={connected && !!room && can(room, "read") && room.available} sending={busy("chat", roomId)} sendingMessage={channel.sendingByRoom[roomId]}
             attachments={channel.attachments} attachmentsAvailable={room?.capabilities.attachments ?? false} available={connected && !!room && can(room, "read") && room.available}
             history={channel.historyByRoom[roomId]} loadingHistory={busy("history", roomId)}
             onHistory={channel.loadHistory} onLatest={channel.loadLatestHistory}
@@ -1224,7 +1369,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, appControl, l
             onSend={channel.sendMessage} onDiscardSend={channel.discardMessageRetry} floating={roomToolOpen} hidden={conversationHidden} /></>}
           voice={(!overview || hasVoiceIntent) && <ChannelVoiceDock density={voiceInTool || bar ? "bar" : roomListCompact ? "rail" : "rows"} directRoomId={voiceFocus} channel={channel} browsingRoomId={roomId}
             shortcuts={voiceShortcuts} onSettings={trigger => openPersonalSettings({ section: "audio", microphone: true, trigger })}
-            joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong>{room?.name}</strong></div>}{joinVoice}</>}
+            joinRoom={joinVoice && <>{!bar && <div><small>{t("channel.previewPage.currentRoom")}</small><strong title={room?.name}>{room?.name}</strong></div>}{joinVoice}</>}
             renderingBySpeaker={renderingBySpeaker} onBrowse={id => { setVoiceFocus(id); openRoomChat(id); }} />} />
         <div ref={couchSlot} className="c3-room-slot" />
       </div>

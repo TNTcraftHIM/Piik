@@ -1,9 +1,9 @@
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { act, createElement, type ReactNode } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ChannelConnectionReport, ChannelConnections, WatchConnectionStatus } from "../src/client/channel/components/ChannelConnections";
-import { channelConnectionGraph, channelConnectionRows, connectionMemberNames } from "../src/client/channel/components/channel-connection-data";
+import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, screenRouteLabel } from "../src/client/channel/components/channel-connection-data";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import type { NativeConnectionMetrics } from "../src/client/channel/app-link";
@@ -14,18 +14,31 @@ import { screenAudience } from "../src/client/channel/presentation";
 
 const t = (key: CopyKey) => key;
 
-const floatingPanelControl = vi.hoisted(() => ({
-  open: true,
-  setOpen: null as ((open: boolean) => void) | null,
-}));
+describe("current screen route", () => {
+  it.each([["app", "app", "connection.pictureDirect"], ["both", "host", "connection.pictureDirect"],
+    ["sfu-branches", "site-service", "connection.pictureViaServer"]] as const)("traces %s to this page only", (mode, peer, expected) => {
+    const { state, topology, sessionId } = channelConnectionPreview(mode);
+    const screen = state.publications.find(item => item.id === "screen-host")!;
+    expect(screenRouteLabel(state, topology, sessionId, screen, peer, t)).toBe(expected);
+    expect(screenRouteLabel(state, topology, sessionId, screen, "previous-peer", t)).toBeUndefined();
+  });
 
-vi.mock("../src/client/components/living/FloatingPanel", async () => {
-  const { useEffect } = await import("react");
-  return { FloatingPanel({ children, onOpenChange }: { children: ReactNode; onOpenChange(open: boolean): void }) {
-    floatingPanelControl.setOpen = onOpenChange;
-    useEffect(() => onOpenChange(floatingPanelControl.open), [onOpenChange]);
-    return children;
-  } };
+  it("names a proven relay and drops the verdict on a pending, missing or ambiguous upstream", () => {
+    const { state, topology, sessionId } = channelConnectionPreview("both");
+    const screen = state.publications.find(item => item.id === "screen-host")!;
+    const edges = topology.screen!.edges;
+    const upstream = { sender: "host", receiver: "friend", proof: "forwardable", selected: true, presentation: false };
+    edges.splice(0, edges.length, upstream, { ...upstream, sender: "friend", receiver: "self", proof: "decoded" });
+    const label = () => screenRouteLabel(state, topology, sessionId, screen, "friend", say);
+    expect(label()).toBe(say("connection.pictureViaMember", { name: "Kiki" }));
+    upstream.proof = "pending";
+    expect(label()).toBeUndefined();
+    upstream.proof = "forwardable";
+    edges.push({ ...upstream, sender: "app" });
+    expect(label()).toBeUndefined();
+    edges.shift();
+    expect(label()).toBeUndefined();
+  });
 });
 
 describe("connection sampling lifetime", () => {
@@ -52,7 +65,7 @@ describe("connection sampling lifetime", () => {
       Object.defineProperty(document, "visibilityState", { value: state, configurable: true });
       visibility();
     });
-    const render = () => act(() => root.render(createElement(ChannelConnections, { roomId, channel })));
+    const render = () => act(() => root.render(createElement(ChannelConnections, { roomId, channel, active: true })));
     Object.defineProperty(document, "visibilityState", { value: "hidden", configurable: true });
     try {
       await render();
@@ -102,15 +115,15 @@ describe("connection sampling lifetime", () => {
     room.available = true;
     room.can = ["read"];
     room.delivery = { bindingId: "binding", hostSessionId: "host" };
-    const firstSignals: AbortSignal[] = [];
+    const signals: AbortSignal[] = [];
     const secondTopology = vi.fn((_room: string, _source: string | undefined, signal: AbortSignal) => {
-      firstSignals.push(signal);
+      signals.push(signal);
       return Promise.resolve(topology);
     });
     const firstChannel = {
       state, sessionId, screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(),
       roomTopology: (_room: string, _source: string | undefined, signal: AbortSignal) => {
-        firstSignals.push(signal);
+        signals.push(signal);
         return new Promise<typeof topology>(() => {});
       },
       connectionMetrics: vi.fn(async () => ({ samples: [], unavailable: false })),
@@ -122,27 +135,30 @@ describe("connection sampling lifetime", () => {
     } as unknown as ChannelController;
     const { root } = mountReactDOM();
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-    floatingPanelControl.open = true;
+    const render = (channel: ChannelController, active: boolean, id = roomId) =>
+      act(() => root.render(createElement(ChannelConnections, { roomId: id, channel, active })));
     try {
-      await act(() => root.render(createElement(ChannelConnections, { roomId, channel: firstChannel })));
-      expect(firstSignals).toHaveLength(1);
-      expect(firstSignals[0].aborted).toBe(false);
+      await render(firstChannel, false);
+      expect(signals).toHaveLength(0);
+      await render(firstChannel, true);
+      expect(signals).toHaveLength(1);
+      expect(signals[0].aborted).toBe(false);
 
-      // Closing retires in-flight sampling cleanly.
-      floatingPanelControl.open = false;
-      await act(() => floatingPanelControl.setOpen?.(false));
-      expect(firstSignals[0].aborted).toBe(true);
-
-      // Updating channel while closed does not start sampling.
-      await act(() => root.render(createElement(ChannelConnections, { roomId, channel: secondChannel })));
+      await render(firstChannel, false);
+      expect(signals[0].aborted).toBe(true);
+      await render(secondChannel, false);
       expect(secondTopology).not.toHaveBeenCalled();
+      expect(secondChannel.connectionMetrics).not.toHaveBeenCalled();
 
-      // Reopening samples against the latest channel instance.
-      floatingPanelControl.open = true;
-      await act(() => floatingPanelControl.setOpen?.(true));
+      await render(secondChannel, true);
       expect(secondTopology).toHaveBeenCalledOnce();
+      expect(secondChannel.connectionMetrics).toHaveBeenCalledOnce();
+
+      state.channel.rooms.push({ ...room, id: "next" });
+      await render(secondChannel, true, "next");
+      expect(signals[1].aborted).toBe(true);
+      expect(secondTopology).toHaveBeenLastCalledWith("next", undefined, signals[2]);
     } finally {
-      floatingPanelControl.open = true;
       await act(() => root.unmount());
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
@@ -299,7 +315,7 @@ describe("channel connection presentation", () => {
     // What the App sends of this page's own voice is sent, not forwarded.
     const ownVoice = { ...fixture.metrics.find(sample => sample.publicationId === "voice-self")!, ownerSessionId: "app" };
     expect(channelConnectionRows(fixture.state, fixture.sessionId, fixture.topology, [ownVoice], t)[0].label).toBe("voice.details.sendTo");
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0]
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1].split("</ul></div>")[0]
       .replace(/<\/?span>/g, "");
     expect(reader).toContain(`<li>Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}</li>`);
     expect(reader).toContain(`<li>Kiki ← Nori · ${say("state.route.p2p")} · ${say("host.topology.pending")}</li>`);
@@ -324,7 +340,7 @@ describe("channel connection presentation", () => {
     expect(otherSource.nodes.find(node => node.id === "self")?.owner).toBe(true);
     expect(otherSource.nodes.find(node => node.id === "friend")?.owner).toBe(false);
     fixture.topology.screen!.edges.push({ ...fixture.topology.screen!.edges[0], sender: "friend", receiver: "app", presentation: false });
-    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1];
+    const reader = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1];
     expect(reader.replace(/<\/?span>/g, "")).toContain(`<li>Nori · ${say("channel.user.roomOwner")} · ${say("channel.user.you")} ← Kiki`);
     // Without a picture or a declared helper nothing links the two endpoints: they are one person's two connections.
     fixture.topology.screen = null;
@@ -336,7 +352,7 @@ describe("channel connection presentation", () => {
     fixture.state.channel.rooms[0].delivery!.hostSessionId = "server";
     const serverHosted = channelConnectionGraph(fixture.state, fixture.roomId, fixture.sessionId, fixture.topology, t);
     expect(serverHosted.nodes.filter(node => node.owner).map(node => node.id)).toEqual(["app", "self"]);
-    const owned = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('</summary><ul>')[1].split("</ul></details>")[0];
+    const owned = renderToStaticMarkup(createElement(ChannelConnectionReport, fixture)).split('<ul class="visually-hidden">')[1].split("</ul></div>")[0];
     expect(owned).toContain(`<li>Nori · ${say("channel.user.roomOwner")}<ul>`);
     expect(owned.split(say("channel.user.roomOwner"))).toHaveLength(2);
   });

@@ -61,6 +61,7 @@ vi.mock("node:fs", async (original) => {
     return fs.cpSync(...args);
   } };
 });
+vi.mock("../scripts/cloudflared.mjs", () => ({ buildDesktopTunnel: vi.fn() }));
 vi.mock("../scripts/package-licenses.mjs", () => ({ writeAppLicenseNotices: () => undefined }));
 vi.mock("../scripts/build-web.mjs", () => ({
   buildWeb: (root: string) => {
@@ -177,9 +178,10 @@ it("assembles a macOS bundle that retains its executable, frontend and tunnel wh
     const helper = Buffer.alloc(64);
     helper.set([0xcf, 0xfa, 0xed, 0xfe]);
     helper.writeUInt32LE(source.machine, 4);
-    writeFileSync(join(root, "helper"), helper);
+    const { buildDesktopTunnel } = await import("../scripts/cloudflared.mjs");
+    vi.mocked(buildDesktopTunnel).mockImplementationOnce(async (_target, path) => writeFileSync(path, helper));
     process.argv = [process.execPath, "assemble-app.mjs", output, "--target", "darwin-arm64",
-      "--tunnel", join(root, "helper")];
+      "--with-tunnel"];
     vi.resetModules();
     await import("../scripts/assemble-app.mjs");
     const relocated = join(root, "Moved Piik.app");

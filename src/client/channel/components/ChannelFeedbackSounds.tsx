@@ -1,6 +1,5 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import { DisclosureSummary, Btn, RangeSlider, SwitchItem } from "../../components/living/primitives";
-import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { FEEDBACK_CUES, type FeedbackCue } from "../feedback-audio";
@@ -37,7 +36,6 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
     <h3 id={`${id}-heading`}>{label}</h3>
     <SwitchItem checked={enabled} label={t("common.enable", { name: label })} onChange={enabled => channel.setFeedbackSound({ enabled })} />
     {enabled && <>
-      <p>{t("interaction.feedbackSoundsHint")}</p>
       <div className="c3-setting-row c3-setting-wide lr-audio-settings">
         <label htmlFor={id}><span>{volumeLabel}</span><output htmlFor={id}>{percent}%</output></label>
         <RangeSlider id={id} min={0} max={100} step={1} value={percent} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
@@ -45,17 +43,16 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
       </div>
       <details className="c3-settings-details c3-feedback-customize">
       <DisclosureSummary>{t("interaction.feedbackCustomize")}</DisclosureSummary>
+      <p>{t("interaction.feedbackSoundsHint")}</p>
       {FEEDBACK_CUES.map(cue => {
         const title = t(FEEDBACK_CUE_LABELS[cue]);
         const muted = channel.feedbackSound.muted?.[cue] ?? false;
         const clip = channel.feedbackSound.clips?.[cue];
         const name = clip?.name ?? t("interaction.feedbackBuiltIn");
         return <div key={cue} className="c3-feedback-clip">
-          <SwitchItem checked={!muted} label={title} onChange={on => channel.setFeedbackSound({
+          <SwitchItem checked={!muted} label={title} description={name} truncateDescription={!!clip} onChange={on => channel.setFeedbackSound({
             muted: { [cue]: !on },
           })} />
-          <div className="c3-feedback-clip-name">
-            <Tooltip overflow={{ text: name, selector: "span" }}><span>{name}</span></Tooltip></div>
           <div className="c3-feedback-clip-actions">
             <Btn icon="arrowUp" quiet size="compact" cap={{ text: t("interaction.feedbackChooseClip") }}
               title={{ text: t("interaction.feedbackChooseClipHint", { cue: title }) }} busy={busy === cue} disabled={busy !== null}

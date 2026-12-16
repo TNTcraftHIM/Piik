@@ -22,6 +22,7 @@ import { POSTER, SOURCES, previewCameras, previewSource } from "./preview-source
 import { Tooltip } from "../components/living/Tooltip";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
+import { ObsSteps } from "../channel/components/ChannelExternalInput";
 import { PeoplePreview } from "./PeoplePreview";
 import { ChannelConnectionsPreview } from "./ChannelConnectionsPreview";
 import { RemoteControlsPreview } from "./RemoteControlsPreview";
@@ -51,7 +52,6 @@ export function ControlsPreview() {
   const releaseVersion = majorUpdate ? "v3.0.0" : previewRelease.tag_name;
   const releaseURL = `https://github.com/TNTcraftHIM/Piik/releases/tag/${releaseVersion}`;
   const [launchSites, setLaunchSites] = useState(["https://demo.piik.tv"]);
-  const [startupSite, setStartupSite] = useState("");
   const [launchLan, setLaunchLan] = useState("192.0.2.10");
   const [launchReady, setLaunchReady] = useState(() => new URLSearchParams(location.search).has("local-address"));
   const [policy, setPolicy] = useState<"open" | "private">("open");
@@ -275,8 +275,10 @@ export function ControlsPreview() {
           initialTab={displayPreview ? "display" : "window"}
           onBrowser={() => { setSourceOpen(false); notify(); }}
           onCamera={() => { setSourceOpen(false); notify(); }}
-          onExternalInput={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty"
-            ? () => { setSourceOpen(false); notify(); } : undefined}
+          external={sourceState === "ready" || sourceState === "refreshing" || sourceState === "empty" ? {
+            steps: <ObsSteps />, status: t("host.sourcePicker.externalHint"), ready: true, onOpen() {}, onLeave() {},
+            onStart: () => { setSourceOpen(false); notify(); },
+          } : undefined}
           loadCameras={previewCameras}
           onNative={({ target, showCaptureBorder: showBorder, showCursor: cursor }) => {
             setShowCursor(cursor);
@@ -299,18 +301,17 @@ export function ControlsPreview() {
           {en ? "Preview major update" : "预览跨大版本更新"}
         </button>
         <SwitchItem checked={launchSites.length > 1} label={en ? "Multiple approved addresses" : "多个已授权网址"}
-          onChange={many => { setLaunchSites(many ? ["https://demo.piik.tv", "https://friends.example.org", "https://screen-sharing-with-friends.preview.example.org:8443", "https://movie-night.example.net", "https://192.0.2.10:8787", "https://weekend-games.example.org"] : ["https://demo.piik.tv"]); setStartupSite(""); }} />
+          onChange={many => { setLaunchSites(many ? ["https://demo.piik.tv", "https://friends.example.org", "https://screen-sharing-with-friends.preview.example.org:8443", "https://movie-night.example.net", "https://192.0.2.10:8787", "https://weekend-games.example.org"] : ["https://demo.piik.tv"]); }} />
         <SwitchItem checked={launchSites.length === 0} label={en ? "No approved addresses" : "尚未授权网址"}
-          onChange={empty => { setLaunchSites(empty ? [] : ["https://demo.piik.tv"]); setStartupSite(""); }} />
+          onChange={empty => { setLaunchSites(empty ? [] : ["https://demo.piik.tv"]); }} />
         <SwitchItem checked={releaseHeadline} label={en ? "Sample release headline" : "示例版本主题"} onChange={setReleaseHeadline} />
         <SwitchItem checked={releaseNotes} label={en ? "Release notes" : "更新内容"} onChange={setReleaseNotes} />
       </div>
       <div className="lr-client-launch">
-        <div className="cp-card"><SiteManagement bookmarks={[]} sites={launchSites} startupSite={startupSite} ownedSites={[]} busy={false}
+        <div className="cp-card"><SiteManagement bookmarks={[]} sites={launchSites} startupSite="" ownedSites={[]} busy={false}
           onSave={async () => notify()} onRemove={async () => notify()} onOpen={notify}
           onApprove={async site => setLaunchSites(sites => [...sites, site])}
-          onRevoke={async site => { setLaunchSites(sites => sites.filter(value => value !== site)); if (startupSite === site) setStartupSite(""); }}
-          onStartup={async (site, enabled) => setStartupSite(enabled ? site : "")} /></div>
+          onRevoke={async site => { setLaunchSites(sites => sites.filter(value => value !== site)); }} /></div>
         <form className="lr-client-launch-panel" onSubmit={event => { event.preventDefault(); if (launchMode === "local") setLaunchReady(true); }}>
           <SiteStartControls mode={launchMode} onModeChange={setLaunchMode}
           target={launchReady ? "http://127.0.0.1:8787/" : undefined}

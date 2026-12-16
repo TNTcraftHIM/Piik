@@ -1,12 +1,42 @@
 //! Local site permission and its data namespace. Domain credentials stay in memory.
 use crate::web::origin;
+use super::tunnel::Cooldown;
 use anyhow::{bail, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroU16, path::Path};
+use std::time::{Duration, SystemTime};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 pub(super) struct Sites(Connection);
+
+#[derive(Deserialize, Serialize)]
+struct SavedCooldown {
+    attempt: u64,
+    saved: SystemTime,
+    remaining: Duration,
+    #[serde(default)]
+    manual_remaining: Option<Duration>,
+}
+
+impl SavedCooldown {
+    fn restore(self, wall: SystemTime, now: Instant) -> Option<Cooldown> {
+        // A clock correction cannot extend the wait beyond its original window.
+        let elapsed = wall.duration_since(self.saved).unwrap_or_default();
+        let remaining = self.remaining.checked_sub(elapsed)?;
+        if remaining.is_zero() || self.attempt == 0 || self.attempt == u64::MAX {
+            return None;
+        }
+        // Older records only know the automatic deadline, which may include Retry-After.
+        let manual = self.manual_remaining.unwrap_or(self.remaining).saturating_sub(elapsed);
+        Some(Cooldown {
+            attempt: self.attempt,
+            retry_at: now.checked_add(remaining)?,
+            manual_at: now.checked_add(manual.min(remaining))?,
+        })
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +82,34 @@ struct LocalNamespace {
 }
 
 impl Sites {
+    pub fn tunnel_cooldown(&self) -> Result<Option<Cooldown>> {
+        let saved: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key='tunnel_cooldown'", [], |row| row.get(0),
+        ).optional()?;
+        let Some(saved) = saved else { return Ok(None) };
+        let cooldown: SavedCooldown = serde_json::from_str(&saved)?;
+        Ok(cooldown.restore(SystemTime::now(), Instant::now()))
+    }
+
+    pub fn set_tunnel_cooldown(&self, cooldown: Option<Cooldown>) -> Result<()> {
+        let Some(cooldown) = cooldown else {
+            self.0.execute("DELETE FROM app_setting WHERE key='tunnel_cooldown'", [])?;
+            return Ok(());
+        };
+        let now = Instant::now();
+        let saved = SavedCooldown {
+            attempt: cooldown.attempt,
+            remaining: cooldown.retry_at.saturating_duration_since(now),
+            manual_remaining: Some(cooldown.manual_at.saturating_duration_since(now)),
+            saved: SystemTime::now(),
+        };
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('tunnel_cooldown',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&saved)?],
+        )?;
+        Ok(())
+    }
+
     pub fn quit_preference(&self) -> Result<QuitPreference> {
         let saved: Option<String> = self.0.query_row(
             "SELECT value FROM app_setting WHERE key='quit_preference'", [], |row| row.get(0),
@@ -322,6 +380,41 @@ impl Sites {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tunnel_cooldown_reopens_only_in_its_own_profile() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let other = tempfile::tempdir()?;
+        let delay = Duration::from_secs(86_400);
+        let retry_at = Instant::now() + delay;
+        let manual_at = retry_at - Duration::from_secs(120);
+        Sites::open(directory.path())?.set_tunnel_cooldown(Some(Cooldown { attempt: 4, retry_at, manual_at }))?;
+        assert!(Sites::open(other.path())?.tunnel_cooldown()?.is_none());
+        let reopened = Sites::open(directory.path())?;
+        let restored = reopened.tunnel_cooldown()?.unwrap();
+        assert_eq!(restored.attempt, 4);
+        assert_eq!(restored.retry_at - restored.manual_at, Duration::from_secs(120));
+        assert!(restored.retry_at > Instant::now() + Duration::from_secs(3_600));
+        assert!(restored.retry_at <= Instant::now() + delay);
+        assert_eq!(reopened.schema_version()?, FORMAT_VERSION);
+        reopened.0.execute("UPDATE app_setting SET value='{' WHERE key='tunnel_cooldown'", [])?;
+        assert!(reopened.tunnel_cooldown().is_err());
+        reopened.set_tunnel_cooldown(None)?;
+        assert!(reopened.tunnel_cooldown()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn tunnel_cooldown_counts_downtime_without_extending_a_rewound_clock() {
+        let now = Instant::now();
+        let saved = SystemTime::now();
+        let remaining = Duration::from_secs(90);
+        let restore = |wall| SavedCooldown { attempt: 2, saved, remaining, manual_remaining: None }.restore(wall, now);
+        assert_eq!(restore(saved).unwrap().manual_at, now + remaining);
+        assert_eq!(restore(saved - remaining).unwrap().retry_at, now + remaining);
+        assert_eq!(restore(saved + Duration::from_secs(30)).unwrap().retry_at, now + Duration::from_secs(60));
+        assert!(restore(saved + remaining).is_none());
+    }
 
     #[test]
     fn a_site_s_publication_is_one_record_and_the_startup_preference_carries_no_copy() -> Result<()> {

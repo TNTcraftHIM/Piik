@@ -32,9 +32,7 @@ settings** to choose **Public address** (**Automatic** or **Your own address**)
 or **Local network**, then select **Open Piik**. App remembers a successful
 setup. To return to a running channel, select **Continue**.
 
-To change a running channel's setup, clear **Open my channel when App starts (mode)** if
-enabled, finish your activities and quit App normally. Reopen App and select
-**Change settings**.
+To change a running channel's setup, open **App settings → On startup** and choose **Launcher** if another option is active, finish your activities and quit App normally. Reopen App and select **Change settings**.
 
 ### Local Network
 
@@ -54,9 +52,10 @@ opened Piik page. Keep App running: stopping it ends access through that
 address. A later run may get a different temporary address, while the saved
 channel and rooms remain the same.
 
-Text, history and attachment descriptions use the channel connection. Pictures,
-room voice and file content use peer connections separately. If chat works but a
-transfer fails, use the [matching connection checks](../../docs/guide/troubleshooting.md#common-problems).
+The temporary tunnel serves the webpage and signaling. Pictures, voice and files
+travel between participants. If the App cannot get an address or friends cannot
+open it, see [public address help](../../docs/guide/troubleshooting.md#if-a-friends-link-wont-open).
+If chat works but media won’t connect, see [network checks](../../docs/guide/network.md).
 
 ## Join Or Create A Room
 
@@ -92,26 +91,22 @@ You can also use **Open a channel or invitation** in the launcher to enter and a
 Approval applies to that exact web address. Another address or browser may need
 its own connection step. Room admission and remote-control consent remain separate.
 
-Open **My channels** in the launcher. Use **Open** beside a channel to visit it, or
-**Manage** to change its separate settings:
+Open **Channels** in the launcher sidebar. Select a channel to visit it, or open the controls on its row to manage its settings:
 
 - **Save for later** saves the channel's address and optional name for later visits.
-- **Open this address when App starts** opens an external channel's fixed address.
-  For the current App-owned channel, it uses the saved setup and opens the new
-  ready address. The launcher names
-  this choice **Open my channel when App starts (mode)**. Clear it to return to
-  the launcher on the next start; the current channel keeps running.
+- Select **Open this address when App starts** on the approval page to reopen that channel automatically. In the launcher, **App settings → On startup** lets you choose **Launcher** (default), **Local channel (last settings)** or an approved external channel’s fixed address. This changes the next launch and leaves the current channel running.
 - **Revoke App access** stops App hosting and control connections for that address.
   Saved rooms remain and other channels continue. Reapprove the same address and use
   the same channel account to reopen its rooms.
 
 ## Return To App Or Stop It
 
-On Windows, when visiting someone else's channel, open **My channels** using
-the TV button in the title bar and choose **Return to launcher**.
-This leaves the current page and keeps your saved access and startup choice.
-With a terminal entry, reopen the launcher address printed there.
-On Android, open Piik or its running notification.
+On Windows or Android, when visiting a channel in Piik App, open the channel menu
+at the top left (or **Personal settings** at the bottom-left) and choose **Return
+to launcher**. On a phone, open the room list first. This leaves the current page
+and keeps your saved access and startup choice. With a terminal entry, reopen the
+launcher address printed there. Android can also open Piik or its running
+notification.
 
 Closing a page stops its personal voice, shares, watches and control permission.
 App-hosted rooms continue; Browser-hosted rooms need their hosting page.

@@ -1,5 +1,9 @@
 /* One track for language, settings and source tabs, including native radio
-   groups. Callers own semantics, selection and content-specific proportions. */
+   groups. Callers own semantics, selection and content-specific proportions.
+   A track holds a choice, so it is a rounded rectangle at the inset radius and
+   its selection is concentric with it: that radius less the track's edge and padding.
+   A language's short mark in its menu previews the segment it would fill, so it takes the segment's shape. */
+:root { --segment-radius: calc(var(--c3-inset-radius) - var(--control-border-width) - 4px); }
 .lr-toggle, .lr-lang {
   --lr-segments: 2;
   --lr-selected-index: 0;
@@ -10,7 +14,7 @@
   grid-auto-columns: 1fr;
   padding: 4px;
   border: var(--control-border-width) solid var(--control-edge);
-  border-radius: 999px;
+  border-radius: var(--c3-inset-radius);
   background: var(--paper);
   box-shadow: var(--control-shadow);
 }
@@ -26,7 +30,7 @@
   position: absolute;
   top: 4px; bottom: 4px; left: 4px;
   width: calc((100% - 8px) / var(--lr-segments));
-  border-radius: 999px;
+  border-radius: var(--segment-radius);
   background: var(--control-selected);
   box-shadow: inset 0 0 0 var(--control-border-width) var(--action);
   transform: translateX(calc(var(--lr-selected-index) * 100%));
@@ -46,20 +50,17 @@
   grid-auto-flow: row;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: 1fr;
-  border-radius: var(--control-radius);
 }
 .lr-toggle.is-stacked::before {
   height: calc((100% - 8px) / var(--lr-segments));
   bottom: auto;
   width: calc(100% - 8px);
-  border-radius: var(--c3-inset-radius);
   transform: translateY(calc(var(--lr-selected-index) * 100%));
 }
 .lr-toggle.is-stacked > label > span {
   justify-content: flex-start;
   min-width: 0;
   padding-block: 4px;
-  border-radius: var(--c3-inset-radius);
   text-align: start;
 }
 @media (forced-colors: active) {
@@ -70,7 +71,6 @@
   grid-auto-flow: row;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--selection-item-min-width, var(--selection-item-size))), 1fr));
   gap: 4px;
-  border-radius: var(--control-radius);
 }
 .lr-toggle.is-wrapping:not([data-placed])::before { content: none; }
 .lr-toggle.is-wrapping::before {
@@ -96,7 +96,7 @@
   min-height: var(--selection-item-size);
   padding: 0 10px;
   border: 0;
-  border-radius: 999px;
+  border-radius: var(--segment-radius);
   background: transparent;
   color: color-mix(in srgb, var(--ink) 68%, var(--paper));
   font-size: var(--control-label-size);

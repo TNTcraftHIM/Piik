@@ -7,6 +7,25 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Forwarded HTTP requests.** A Windows loopback test finished writing an
+  HTTP/1.1 GET and kept reading the response. Before the channel listener
+  accepted half-close, none of 80 script and stylesheet requests reached
+  the response headers. With the change at `8c4685146`, all 80 returned
+  the complete Brotli files, both with and without `Connection: close`.
+  The App control listener still cancels a disconnected request. The
+  [public tunnel observations](./research/cross-platform-client-runtime.md#localhostrun-probe)
+  cover a separate network path.
+
+- **Local WHIP restart.** On Windows, FFmpeg supplied synthetic 640×360
+  H264 at 24 fps and Opus to the App. The changes at `b25bb87d7` let the
+  first independent picture start before the first usable sender report.
+  The viewer changed rooms during a pause in input and returned after
+  the sender restarted. Chrome 160 resumed without another click and
+  decoded 217 and 213 frames across the two samples, with advancing audio
+  and zero reported freezes. Dismissing the waiting picture instead kept
+  the viewer unsubscribed. This loopback run does not resolve the 4K
+  hardware-encoder case below.
+
 - **Concurrent first media offers.** Two Chrome 160 sessions on the Demo
   held their first voice and silent screen offers until both were pending.
   Audio energy and rendered frames then grew on the original connection.

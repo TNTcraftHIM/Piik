@@ -18,7 +18,7 @@ function ConnectedToggle({ session, ...appearance }: ToggleProps & { session: Ro
   return <span className="lr-chat-overlay-toggle"><Btn icon="danmaku" {...appearance}
     title={overlayEnabled ? "interaction.overlay.hide" : "interaction.overlay.show"}
     textTooltip
-    hintText={overlayEnabled ? "interaction.overlay.hideHint" : "interaction.overlay.showHint"}
+    hintText={overlayEnabled ? undefined : "interaction.overlay.showHint"}
     pressed={overlayEnabled} tone={overlayEnabled ? "on" : undefined}
     onClick={() => session.setOverlayEnabled(!overlayEnabled)} /></span>;
 }
@@ -39,9 +39,7 @@ export function RoomChatOverlaySettings({ session }: { session: RoomInteractionS
         <RangeSlider id={`${id}-${property}`} min={CHAT_OVERLAY_LIMITS[property][0] * 100}
           max={CHAT_OVERLAY_LIMITS[property][1] * 100} step={10} value={percent}
           aria-label={label} aria-valuetext={`${percent}%`}
-          aria-describedby={property === "speed" ? id + "-speed-hint" : undefined}
           onChange={event => session.setOverlayAppearance({ [property]: Number(event.target.value) / 100 })} />
-        {property === "speed" && <p id={id + "-speed-hint"}>{t("interaction.overlay.speedHint")}</p>}
       </div>;
     })}
     <div className="lr-chat-color-setting">

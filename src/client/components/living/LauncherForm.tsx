@@ -1,4 +1,5 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
+import { ChannelSettingsActions } from "../../channel/components/ChannelSettingsDialog";
 import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill } from "./primitives";
@@ -10,6 +11,7 @@ import type { TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
+import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
 export function LocalConnectionDetails({ origin }: { origin: string }) {
@@ -42,33 +44,48 @@ const PROVIDER_STAGES: Record<string, CopyKey> = {
   "edge-registered": "client.launch.address.stage.disconnected",
 };
 
-function RetryCountdown({ retryAt }: { retryAt: number }) {
+/** Show the next action available to the person, then the automatic retry. */
+function useRetryCountdown(retryAt?: number, manualAt?: number) {
   const { t } = useCopy();
-  const [now, setNow] = useState(() => performance.now());
-  const seconds = Math.max(0, Math.ceil((retryAt - now) / 1000));
+  const now = performance.now();
+  const locked = manualAt !== undefined && manualAt > now;
+  const manual = locked && retryAt !== undefined && manualAt < retryAt;
+  const deadline = manual ? manualAt : retryAt;
+  const seconds = deadline === undefined ? 0 : Math.max(0, Math.ceil((deadline - now) / 1000));
+  const [tick, refresh] = useState(0);
   useEffect(() => {
-    if (!seconds) return;
-    const timer = setTimeout(() => setNow(performance.now()), Math.max(1, Math.ceil(retryAt - (seconds - 1) * 1000 - performance.now())));
+    if (!seconds || deadline === undefined) return;
+    const next = deadline - (seconds - 1) * 1000;
+    const timer = setTimeout(() => refresh(n => n + 1), Math.max(1, Math.ceil(next - performance.now())));
     return () => clearTimeout(timer);
-  }, [retryAt, now, seconds]);
-  return <span role="timer">{seconds > 0
-    ? t(seconds === 1 ? "client.launch.address.retryInOne" : "client.launch.address.retryIn", { seconds: String(seconds) })
-    : t("client.launch.address.retryDue")}</span>;
+  }, [deadline, seconds, tick]);
+  const label = !seconds ? "client.launch.address.retryDue" : manual ? "client.launch.address.retryWait"
+    : seconds === 1 ? "client.launch.address.retryInOne" : "client.launch.address.retryIn";
+  return { text: t(label, { seconds: String(seconds) }), enabled: !locked && seconds > 0 };
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel }: {
+export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
   address: TemporaryAddress;
-  onCheck?(): Promise<void>;
   onReplace?(): Promise<void>;
+  onRetry?(): Promise<void>;
   onCancel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const [busy, setBusy] = useState<"check" | "replace" | "cancel">();
+  const [busy, setBusy] = useState<"replace" | "retry" | "cancel">();
   const origin = address.state === "published" ? address.origin : "";
   const clipboard = useClipboardResult(origin);
   const [unconfirmed, setUnconfirmed] = useState(false);
-  const run = (action: "check" | "replace" | "cancel", task: () => Promise<void>) => {
+  const [acquiringSince, setAcquiringSince] = useState<number | undefined>(() =>
+    address.state === "acquiring" ? performance.now() : undefined,
+  );
+  useEffect(() => {
+    setAcquiringSince(current => address.state === "acquiring" ? (current ?? performance.now()) : undefined);
+  }, [address.state]);
+  const waiting = address.state === "acquiring" && address.lastFailure ? address : undefined;
+  const retry = useRetryCountdown(waiting?.retryAt, onRetry ? waiting?.manualRetryAt : undefined);
+  const slowAcquiring = useLongWait(address.state === "acquiring" ? acquiringSince : undefined);
+  const run = (action: "replace" | "retry" | "cancel", task: () => Promise<void>) => {
     setBusy(action);
     setUnconfirmed(false);
     void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
@@ -82,29 +99,33 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
     if (stageKey) return t(stageKey);
     return t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
   };
+  // The state and what can be done about it share the first line; what asking found follows, so a new message or a
+  // countdown never moves an action.
+  const request = (status: ReactNode, actions: ReactNode) => <div className="lr-launcher-address-request">
+    {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
+  </div>;
   if (address.state === "acquiring") {
+    const retryAction = onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
+      disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />;
+    const cancelAction = onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
+      busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />;
     return <div className="lr-launcher-address" data-state="acquiring">
-      <div className="lr-launcher-address-request">
-        <LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
-          vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />
-        {onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
-          busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />}
-      </div>
+      {request(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
+        vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />, (retryAction || cancelAction) && <>{retryAction}{cancelAction}</>)}
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
-        {address.retryAt !== undefined && <RetryCountdown key={address.retryAt} retryAt={address.retryAt} />}
+        {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
+      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
   }
   if (address.state === "unavailable") {
     const stopped = address.reason === "tunnel-stopped";
     return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
-      <p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>
+      {request(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
+        onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
+          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
-      {onReplace && <div className="lr-launcher-address-actions">
-        <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
-          busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />
-      </div>}
       {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
@@ -119,18 +140,7 @@ export function LauncherTemporaryAddress({ address, onCheck, onReplace, onCancel
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
     </div>
-    {(onCheck || address.reachable !== null) && <details className="lr-client-access-options lr-launcher-address-diagnostics">
-      <DisclosureSummary>{t("diagnosis.details")}</DisclosureSummary>
-      <div>
-        {address.reachable !== null && <p role="status" data-reachable={address.reachable}>
-          <Glyph name={address.reachable ? "check" : "clock"} size={16} />
-          <span>{t(address.reachable ? "client.launch.address.reachable" : "client.launch.address.unreachable")}</span>
-        </p>}
-        {onCheck && <Btn icon="refresh" size="dense" quiet title="client.launch.address.check" cap="client.launch.address.check"
-          busy={busy === "check"} disabled={!!busy} onClick={() => run("check", onCheck)} />}
-        {address.reachable === false && <GuideLink topic="publicAddress" />}
-      </div>
-    </details>}
+    {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
   </div>;
 }
@@ -176,12 +186,14 @@ export interface SiteStartControlsProps {
     onChange: (address: string) => void;
   };
   roomError?: ReactNode;
+  /** The form the start action submits from a dialog's footer. */
+  form?: string;
 }
 
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
   mode, onModeChange, port, publicEntry, target, localOrigin, onOpen,
-  entryURL = target => target, lan, roomError,
+  entryURL = target => target, lan, roomError, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
@@ -289,16 +301,15 @@ export function SiteStartControls({
         <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.existing ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
       </details>}
       </div>
-      <div className="lr-site-start-actions">
-      <Btn
+      <ChannelSettingsActions><Btn
         icon={roomError ? "refresh" : "arrowRight"}
         title={roomError ? "common.retry" : "client.launch.go"}
         cap={roomError ? "common.retry" : "client.launch.go"}
         tone="primary"
         type="submit"
+        form={form}
         disabled={mode === "local" && lan !== undefined && !lan.selected}
-      />
-      </div>
+      /></ChannelSettingsActions>
       </>}
   </>;
 }

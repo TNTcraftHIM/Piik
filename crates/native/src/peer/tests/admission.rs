@@ -40,6 +40,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
     let pair = Uuid::new_v4();
     let (events, _tx_events) = mpsc::channel(256);
     let (demand, requested) = watch::channel(BandwidthDemand {
+        presentation: false,
         minimum_bps: 0,
         desired: Bitrate::bps(4_000_000),
     });
@@ -79,7 +80,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
 
         // The existing API asks the SDK to sustain the reported OBS-rate supply.
         // No fake estimate, private SDK queue mutation, loss or NACK is injected.
-        demand.send(BandwidthDemand { minimum_bps: 8_000_000, desired: Bitrate::bps(8_000_000) })?;
+        demand.send(BandwidthDemand { presentation: false, minimum_bps: 8_000_000, desired: Bitrate::bps(8_000_000) })?;
         let padding_packets = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
                 let padding = tx.call(move |engine| {
@@ -102,6 +103,19 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
         receive(&track, 93_000).await?;
         let admitted = tx.call(move |engine| Ok(engine.outputs[&id].video_outputs[""].frames)).await?;
         ensure!(admitted == 2, "next access unit did not reach the real SDK sender");
+
+        // The same live local ICE pair must resume ordinary pacing when the
+        // display is withdrawn, without replacing the peer or its estimator.
+        for presentation in [true, false] {
+            demand.send_modify(|value| value.presentation = presentation);
+            tx.call(move |engine| {
+                let observed = engine.bandwidth.borrow().feedback();
+                engine.drain();
+                ensure!(engine.unpaced_display == presentation);
+                ensure!(engine.bandwidth.borrow().feedback() == observed);
+                Ok(())
+            }).await?;
+        }
         eprintln!("{}", serde_json::json!({"paddingOnlyPackets":padding_packets,"admittedAccessUnits":admitted,"nextTimestampReceived":true,"decoderClaim":false}));
         Ok(())
     }.await;

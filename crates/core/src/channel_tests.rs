@@ -46,6 +46,33 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
 }
 
 #[test]
+fn ambiguous_room_code_never_routes_to_the_first_matching_writer() {
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    authority.channel.id = Uuid::from_u128(1);
+    let connection = Uuid::new_v4();
+    let request = serde_json::json!({"type":"join","name":"Host","major":crate::PRODUCT_VERSION.major,
+        "minor":crate::PRODUCT_VERSION.minor,"ownerKey":"owner"});
+    authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 0);
+    let channel = &mut authority.channel;
+    let session = channel.identity.session_for_connection(connection).unwrap();
+    let creator = channel.identity.sessions[&session].user_id;
+    // These different room identities both reduce to 040970 in this channel.
+    for id in ["example-592", "example-1160"] {
+        let policy = crate::RoomState::new(id.into(), id.into(), Default::default(), creator,
+            RoomAccess::Public, false, None).unwrap();
+        let projection = crate::RoomRuntime::new(policy).projection(&BTreeMap::new(), Uuid::nil());
+        let binding = Binding::for_test(Uuid::new_v4(), session, connection, 1, 1);
+        channel.remote.insert(id.into(), RemoteRoom::hosted_for_test(binding, projection));
+        if id == "example-592" {
+            assert!(matches!(channel.issue_room_code(session, id),
+                Ok(ReplyResult::RoomCode { code, .. }) if code == "040970"));
+        }
+    }
+    assert!(matches!(channel.issue_room_code(session, "example-592"), Err("room_code_ambiguous")));
+    assert!(matches!(channel.resolve_room_code(40970), Err("room_code_ambiguous")));
+}
+
+#[test]
 fn malformed_confirmation_replies_to_the_readers_request() {
     use serde_json::json;
     let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();

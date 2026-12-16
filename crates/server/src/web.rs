@@ -24,16 +24,25 @@ use tower_http::{
 // One HTTP drain budget for both bound entries, using the existing server owner.
 pub(crate) const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub(crate) enum HttpEntry {
+    App,
+    Channel,
+}
+
 pub(crate) async fn serve_http(
     listener: TcpListener,
     routes: Router,
+    entry: HttpEntry,
     stop: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
     let handle = axum_server::Handle::new();
-    let server = axum_server::from_tcp(listener.into_std()?)?
+    let mut server = axum_server::from_tcp(listener.into_std()?)?
         .acceptor(axum_server::accept::NoDelayAcceptor::new())
-        .handle(handle.clone())
-        .serve(routes.into_make_service());
+        .handle(handle.clone());
+    // An HTTP forwarder can finish its request before the asset is read.
+    // On the App control socket, disconnecting still cancels the request.
+    server.http_builder().http1().half_close(matches!(entry, HttpEntry::Channel));
+    let server = server.serve(routes.into_make_service());
     tokio::pin!(server, stop);
     tokio::select! {
         result = &mut server => result,
@@ -650,6 +659,29 @@ mod shutdown_tests {
     }
 
     #[tokio::test]
+    async fn channel_drains_a_half_closed_request_while_loading_an_asset() {
+        let directory = tempfile::tempdir().unwrap();
+        let asset = "x".repeat(114_101);
+        std::fs::write(directory.path().join("main.js"), &asset).unwrap();
+        let routes = Router::new().fallback_service(static_files(ServeDir::new(directory.path())));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = oneshot::channel();
+        let server = tokio::spawn(serve_http(listener, routes, HttpEntry::Channel, async {
+            let _ = stopped.await;
+        }));
+        let mut socket = TcpStream::connect(address).await.unwrap();
+        socket.write_all(b"GET /main.js HTTP/1.1\r\nHost: localhost\r\n\r\n").await.unwrap();
+        socket.shutdown().await.unwrap();
+        let mut reply = String::new();
+        timeout(Duration::from_secs(5), socket.read_to_string(&mut reply)).await.unwrap().unwrap();
+        stop.send(()).unwrap();
+        server.await.unwrap().unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200"));
+        assert_eq!(reply.split_once("\r\n\r\n").unwrap().1, asset);
+    }
+
+    #[tokio::test]
     async fn healthy_http_request_finishes_during_shutdown() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -669,7 +701,7 @@ mod shutdown_tests {
             }),
         );
         let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_http(listener, routes, async {
+        let server = tokio::spawn(serve_http(listener, routes, HttpEntry::App, async {
             let _ = stopped.await;
         }));
         let client = tokio::spawn(request(address, "/owned"));
@@ -694,7 +726,7 @@ mod shutdown_tests {
                 .post(|_: axum::Json<serde_json::Value>| async { "complete" }),
         );
         let (stop, stopped) = oneshot::channel();
-        let server = tokio::spawn(serve_http(listener, routes, async {
+        let server = tokio::spawn(serve_http(listener, routes, HttpEntry::Channel, async {
             let _ = stopped.await;
         }));
         let mut header = TcpStream::connect(address).await.unwrap();

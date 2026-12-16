@@ -10,6 +10,7 @@ const knownAddressSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("acquiring"), attempt: z.number().int().positive(), lastFailure: failureSchema.optional(),
     retryAfterMs: z.number().int().nonnegative().optional(),
+    manualRetryAfterMs: z.number().int().nonnegative().optional(),
   }),
   z.object({ state: z.literal("published"), origin: z.string().url(), reachable: z.boolean().nullable() }),
   failureSchema.extend({ state: z.literal("unavailable") }),
@@ -20,12 +21,17 @@ export const temporaryAddressSchema = knownAddressSchema.or(
   z.object({ state: z.string().min(1).refine(state => !knownStates.has(state)) }).transform(() => undefined),
 ).nullish().transform(address => {
   if (!address || address.state !== "acquiring") return address ?? undefined;
-  const { retryAfterMs, ...snapshot } = address;
-  return { ...snapshot, ...(retryAfterMs === undefined ? {} : { retryAt: performance.now() + retryAfterMs }) };
+  const { retryAfterMs, manualRetryAfterMs, ...snapshot } = address;
+  const now = performance.now();
+  return {
+    ...snapshot,
+    ...(retryAfterMs === undefined ? {} : { retryAt: now + retryAfterMs }),
+    ...(manualRetryAfterMs === undefined ? {} : { manualRetryAt: now + manualRetryAfterMs }),
+  };
 });
 
 export type TemporaryAddress = NonNullable<z.output<typeof temporaryAddressSchema>>;
-export type TemporaryAddressAction = "check" | "replace" | "cancel";
+export type TemporaryAddressAction = "check" | "replace" | "retry" | "cancel";
 
 const addressCheck = z.object({ origin: z.string().url(), reachable: z.boolean() });
 const addressRequest = z.object({ asked: z.literal(true) });

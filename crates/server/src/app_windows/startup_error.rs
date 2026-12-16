@@ -97,6 +97,13 @@ struct CopyStatus<'a> {
     failed: Vec<u16>,
 }
 
+pub(crate) fn copy_text(text: &str) -> bool {
+    // SAFETY: GetConsoleWindow borrows the window associated with the current console.
+    let window = unsafe { windows::Win32::System::Console::GetConsoleWindow() };
+    // EmptyClipboard with a null owner prevents SetClipboardData from succeeding.
+    !window.is_invalid() && copy_details(window, &wide(text))
+}
+
 unsafe extern "system" fn on_dialog(
     window: HWND,
     event: TASKDIALOG_NOTIFICATIONS,

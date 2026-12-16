@@ -1,10 +1,8 @@
-import { DisclosureSummary } from "./primitives";
 import { memo, useId, useMemo, useState, type KeyboardEvent } from "react";
 import { useElementWidth } from "../../lib/use-element-width";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
-import { Tooltip } from "./Tooltip";
 import { participantColor } from "./participant-color";
 import { routeGraphDrawing, tracePath } from "./route-graph-drawing";
 import { RADIUS, mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
@@ -30,7 +28,7 @@ function describeNode(
       const arrow = undirected ? "↔" : edge.to === node.id ? "←" : "→";
       const peer = fullLabel(byId.get(edge.to === node.id ? edge.from : edge.to)!);
       const route = undirected ? (edge.ready ? ` · ${t("state.peer.connected")}` : "")
-        : ` · ${t(edge.route === "sfu" ? "state.route.sfu" : "state.route.p2p")}`;
+        : edge.route === "sfu" ? "" : ` · ${t("state.route.p2p")}`;
       const pending = edge.selected && edge.ready ? "" : ` · ${t("host.topology.pending")}`;
       return `${arrow} ${peer}${route}${pending}`;
     });
@@ -62,7 +60,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
   const titleId = useId();
   const arrowId = useId();
   const [routeRef, containerWidth] = useElementWidth(640);
-  const [emphasis, setEmphasis] = useState<{ id: string; source: "pointer" | "keyboard" } | null>(null);
+  const [emphasis, setEmphasis] = useState<{ id: string; source: "pointer" | "keyboard" | "selected" } | null>(null);
   const undirected = rootId === null;
 
   // Separate geometry from transient pointer/keyboard emphasis.
@@ -96,15 +94,15 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
   const relatedNodes = useMemo(() => activeId
     ? new Set<string>([activeId, ...visible.flatMap(edge => edge.from === activeId ? [edge.to] : edge.to === activeId ? [edge.from] : [])])
     : null, [activeId, visible]);
-  const activeMembers = activeEmphasis?.source === "keyboard"
-    ? people.find(([first]) => first.id === activeEmphasis.id)
+  const activeMembers = activeId
+    ? people.find(([first]) => first.id === activeId)
     : undefined;
-  const keyboardAnnouncement = activeMembers
+  const description = activeMembers
     ? describeParticipant(activeMembers, drawable, byId, undirected, t)
     : "";
 
   const onGraphKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.target !== event.currentTarget || cards.length < 2) return;
+    if (event.target !== event.currentTarget || !cards.length) return;
     if (event.key === "Escape") {
       if (activeId) { event.preventDefault(); setEmphasis(null); }
       return;
@@ -123,7 +121,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     onKeyDown={onGraphKeyDown}
     onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setEmphasis(null); }}>
     <span id={titleId} className="visually-hidden">{graphLabel}</span>
-    <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{keyboardAnnouncement}</span>
+    <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{activeEmphasis?.source === "keyboard" ? description : ""}</span>
     {!drawable.length && <p className="lr-route-idle">{emptyLabel ?? t("host.topology.idle")}</p>}
     {!!cards.length && <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true"
       style={{ maxWidth: width }} data-focus-active={activeId ? "true" : undefined}
@@ -138,8 +136,12 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           data-you={person.you || undefined}
           data-service={person.kind === "sfu" || undefined}
           data-active={activeId === person.id ? "true" : undefined}
+          data-selected={activeId === person.id && activeEmphasis?.source === "selected" || undefined}
           data-related={relatedNodes?.has(person.id) ? "true" : undefined}
-          onMouseEnter={() => setEmphasis({ id: person.id, source: "pointer" })}
+          onClick={() => setEmphasis(current => current?.source === "selected" && current.id === person.id
+            ? null : { id: person.id, source: "selected" })}
+          onMouseEnter={() => setEmphasis(current => current?.source === "selected" && current.id === person.id
+            ? current : { id: person.id, source: "pointer" })}
           onMouseLeave={() => setEmphasis(current => current?.source === "pointer" && current.id === person.id ? null : current)}>
           <circle className="c3-route-card" cx={x} cy={y} r={RADIUS} />
           <foreignObject x={box.left + 1} y={box.top + 1} width={box.right - box.left - 2} height={box.bottom - box.top - 2}>
@@ -152,9 +154,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           </foreignObject>
           <foreignObject x={label.left} y={label.top} width={label.right - label.left} height={label.bottom - label.top}>
             <div className="c3-route-name" data-side={labelSide}>
-              <Tooltip overflow={{ text: person.label, selector: ".c3-route-person-label" }}>
-                <span className="c3-route-person-label">{person.label}</span>
-              </Tooltip>
+              <span className="c3-route-person-label">{person.label}</span>
             </div>
           </foreignObject>
         </g>)}
@@ -171,7 +171,8 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
         })}
       </g>
     </svg>}
-    <details><DisclosureSummary>{t("host.details")}</DisclosureSummary><ul>
+    {description && <p className="c3-route-description" aria-hidden="true">{description}</p>}
+    {!!people.length && <ul className="visually-hidden">
       {people.map(members => {
         const [person] = members;
         // Ownership is the person's: read once, beside the name, however many connections follow.
@@ -180,6 +181,6 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           ? <>{person.label}{role}<ul>{members.map(node => <li key={node.id}>{describeNode(node, "", drawable, byId, undirected, false, t)}</li>)}</ul></>
           : describeNode(person, role, drawable, byId, undirected, false, t)}</li>;
       })}
-    </ul></details>
+    </ul>}
   </div>;
 });

@@ -105,8 +105,11 @@ describe("App connection entry", () => {
       await act(async () => { handshake.resolve(); });
       await page.render({ ...props, available: true, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
-      const bookmark = Array.from(page.container.getElementsByTagName("a")).find(el => el.getAttribute("aria-label") === t("en", "client.sites.title"));
-      expect(new URL(bookmark!.getAttribute("href")!).searchParams.get("bookmarks")).toBe("1");
+      const access = Array.from(page.container.getElementsByTagName("a")).find(el => el.textContent === t("en", "client.connect.reviewAccess"));
+      const destination = new URL(access!.getAttribute("href")!);
+      expect(new URLSearchParams(destination.hash.slice(1)).get("site")).toBe(site);
+      destination.hash = "";
+      expect(destination.href).toBe(url);
       await page.render({ ...props, connected: true });
       expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
     } finally { await page.close(); }
@@ -364,7 +367,7 @@ describe("sharing and release controls", () => {
     const props = { channel, roomId: "room", disabled: false, startAction: idleStart, onWatch() {} };
     const render = () => root.render(createElement("section", null,
       createElement(ChannelShareControl, { ...props, target, compact: true }),
-      createElement(ChannelShareControl, { ...props, variant: "split" })));
+      createElement(ChannelShareControl, { ...props, dock: true })));
     try {
       await act(render);
       const buttons = Array.from(container.getElementsByTagName("button"));
@@ -460,7 +463,10 @@ describe("Native sharing capabilities", () => {
       await act(() => dispatch("click", cursor()));
       expect(captureOptions).toEqual({ showCursor: false });
       await open(existing);
+      // A click only stages the source; the picker's commit switches to it.
       await act(() => dispatch("click", buttons().find(button => button.getAttribute("class") === "lr-source-option")));
+      expect(startNativeScreen).not.toHaveBeenCalled();
+      await act(() => dispatch("click", buttons().find(button => button.getAttribute("aria-label") === t("en", "host.sourcePicker.switch"))));
       expect(startNativeScreen).toHaveBeenCalledWith("room", existing, expect.objectContaining({ showCursor: undefined }));
     } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
   });
@@ -478,20 +484,21 @@ describe("Native sharing capabilities", () => {
     expect(html).toContain(`aria-label="${t("en", "host.sourcePicker.display", { title: "Display" })}"`);
   });
 
-  it("shows failed OBS input while the settings dialog is closed", () => {
+  it("leaves an OBS input to the picker until its share starts, then gives that share the ordinary settings", () => {
     setCopy({ lang: "en" });
-    let input = { state: "error", error: "external_video_format_unsupported" };
+    let input = { state: "error", error: "external_video_format_unsupported", started: false };
     const channel = { quality: DEFAULT_QUALITY_SETTINGS, pending: new Set(), appConnected: true,
       browserCapturePreparation: () => undefined, nativeCaptureRequest: () => undefined,
       nativeCaptureSelection: () => undefined, externalInput: () => input, sourceSelectionCommitting: () => false,
     } as unknown as ChannelController;
-    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, { onExternal() {},
+    const render = () => renderToStaticMarkup(createElement(ChannelShareControl, {
       startAction: idleStart, channel, roomId: "room", target: adding, row: true, disabled: false, onWatch() {} }));
-    expect(render()).toContain('aria-label="OBS input failed"');
-    expect(render()).not.toContain('aria-label="Waiting for OBS"');
-    input = { state: "waiting", error: "" };
-    expect(render()).toContain('aria-label="Waiting for OBS"');
-    expect(render()).not.toContain('aria-label="OBS input failed"');
+    const settingsButton = /<button[^>]*aria-label="Share settings"/;
+    expect(render()).not.toMatch(settingsButton);
+    input = { ...input, started: true };
+    // Where OBS stands shows on the share's own picture, not on its controls.
+    expect(render()).toMatch(settingsButton);
+    expect(render()).not.toContain(t("en", "screen.obsFailed"));
   });
 
   it("counts published shares in the compact sharing controls", () => {
@@ -499,11 +506,12 @@ describe("Native sharing capabilities", () => {
     const html = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 3, publishedCount: 2, compact: true, children: null,
     }));
-    expect(html).toContain('aria-label="Sharing controls · 2 shares"');
-    expect(html).not.toContain("3 shares");
+    expect(html).toContain('aria-label="Sharing controls · Shares: 2"');
+    expect(html).not.toContain("Shares: 3");
     const single = renderToStaticMarkup(createElement(ChannelShareListDisclosure, {
       rowCount: 1, publishedCount: 1, compact: true, children: "Current share",
     }));
+    expect(single).toContain('aria-label="Sharing controls · Shares: 1"');
     expect(single).toContain('popover="auto"');
     expect(single).toContain('class="c3-share-list-trigger"');
   });

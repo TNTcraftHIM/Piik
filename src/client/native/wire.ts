@@ -155,7 +155,7 @@ export const nativeCaptureTargetSchema = z.discriminatedUnion("kind", [
   nativePickerTargetSchema,
 ]);
 
-export type NativeCaptureTarget = z.infer<typeof nativeCaptureTargetSchema>;
+export type NativeCaptureTarget = z.infer<typeof nativeCaptureTargetSchema> & { readonly appIcon?: string };
 
 export const remoteStopShortcutSchema = z.object({ key: remoteShortcutKeySchema, available: z.boolean() });
 

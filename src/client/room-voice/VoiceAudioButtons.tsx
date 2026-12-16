@@ -4,7 +4,7 @@ import { AudioVolumeMenu } from "../components/living/AudioVolumeMenu";
 import { MicrophoneLevel } from "./MicrophoneLevel";
 import "./voice-audio-buttons.css";
 
-type ButtonState = Pick<ComponentProps<typeof Btn>, "cap" | "disabled" | "busy" | "quiet" | "className" | "draw" | "hint" | "hintText" | "keyShortcuts" | "shortcutLabel" | "onClick">;
+type ButtonState = Pick<ComponentProps<typeof Btn>, "cap" | "capOverflowTooltip" | "disabled" | "busy" | "quiet" | "className" | "draw" | "hint" | "hintText" | "keyShortcuts" | "shortcutLabel" | "onClick">;
 
 /** A closed microphone and paused listening carry the calling convention's red mark. */
 const stateClass = (className: string | undefined, open: boolean) => open ? className : `${className ?? ""} is-voice-closed`.trim();

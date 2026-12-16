@@ -67,8 +67,10 @@ final class AppWebView implements AutoCloseable {
       settings.setSupportMultipleWindows(true);
       settings.setUseWideViewPort(true);
       settings.setMediaPlaybackRequiresUserGesture(false);
-      // Capability marker only. The navigation client validates and dispatches the picker.
+      // Capability markers only. The navigation client validates each request.
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
+      view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
+      view.addJavascriptInterface(new Object(), "piikAndroidLauncherSettings");
       view.setWebViewClient(new Navigation(this));
       view.setWebChromeClient(new Chrome(this));
       downloads = new WebViewDownloads(activity, view);
@@ -256,7 +258,19 @@ final class AppWebView implements AutoCloseable {
       if (request.isForMainFrame() && webAddress(uri)) page.loadingUrl = uri.toString();
       if (webAddress(uri) || uri.toString().equals("about:blank")) return false;
       if (page != active() || !request.isForMainFrame()) return true;
-      if (uri.toString().equals("piik://open-browser")) {
+      boolean settings = uri.toString().equals("piik://launcher/settings");
+      if (settings || uri.toString().equals("piik://launcher")) {
+        if (request.hasGesture() && !request.isRedirect()) {
+          String launcher = runtime.entryURL();
+          String target = launcher + (settings ? "?settings=1" : "");
+          String current = view.getUrl();
+          Uri site = current == null ? null : origin(Uri.parse(current));
+          if (site != null && !site.getHost().isEmpty() && !site.equals(origin(Uri.parse(launcher)))) {
+            target += "#recent=" + Uri.encode(site.toString());
+          }
+          view.loadUrl(target);
+        }
+      } else if (uri.toString().equals("piik://open-browser")) {
         if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
       } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {
         dispatchPiikIntent(uri, request.hasGesture());

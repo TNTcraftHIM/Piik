@@ -464,7 +464,11 @@ the bounded discovery.
 
 **Start sharing** reuses the product source picker for Browser capture and the
 App's available sources, with small Native window/display thumbnails. Closing
-the picker cancels its pending thumbnails. App capture publishes through that same Native participant;
+the picker cancels its pending thumbnails. On Windows, the App runs source
+discovery and each thumbnail in separate short-lived processes. If a worker
+exits unexpectedly, the picker keeps its selectable sources and stops asking
+for more thumbnails until the next source refresh. A window that closed
+normally only loses its own preview. App capture publishes through that same Native participant;
 the selecting page previews it as an ordinary subscriber. Stopping the share or
 closing its page stops only its captures, not its hosted rooms. Native capture
 uses the shared quality and codec settings, with optional source audio.
@@ -504,19 +508,31 @@ App shutdown retires its Native hosts before the domain and tunnel. A local-doma
 failure leaves hosting for unrelated approved addresses alone. In a terminal, Ctrl+C
 requests normal App shutdown.
 
-The Browser entry and WebView fallback offer an interactive terminal when stdin
-and stderr are terminals. Use O + Enter to open the launcher, S + Enter to open a
-ready channel, R + Enter to refresh, or Q + Enter / Ctrl+C for normal App shutdown.
-Use D + Enter to save an App report under the App data directory's `diagnostics/`
-folder.
-The terminal displays the build, actual startup state, local/public addresses
-and any WebView fallback cause. It reads the existing launcher projection once
-per second and appends only changed status; existing diagnostic lines stay in
-scrollback. Channel configuration and room actions remain in the Web UI.
+The Browser entry and WebView fallback offer a full-screen terminal when stdin
+and stderr are terminals. The key bar shows the available single-key actions.
+
+- O opens the launcher. S opens the channel once it is ready.
+- C copies the primary entry address on the main screen and redacted details
+  in the log view. Terminals using OSC 52 decide whether to accept the request.
+- L opens the details and recent logs. F filters for warnings and errors.
+  Scroll with the arrow or page keys. Esc or L returns to the main screen.
+- D saves an App report in the App data directory's `diagnostics/` folder.
+  It is available in the log view and on the main screen during a failure or fallback.
+- Q or Ctrl+C requests shutdown. If quitting would end sharing or leave rooms
+  unavailable, Y quits, A quits and stops asking, and N or Esc keeps the App running.
+
+The screen shows the build, actual startup state, local/public addresses, any
+WebView fallback cause and a failed start in the launcher's words with full
+wrapped technical detail, next-step guidance and recent sanitized diagnostic logs.
+It reads the existing launcher projection once per second and redraws in place
+when what it shows changes. On exit the terminal gets its previous contents back,
+followed by the last state, any failure, recent error logs when troubled and the
+path of a saved report. Channel configuration and room actions remain in the Web UI.
 
 Displayed addresses exclude query/fragment credentials; copy private invitations
-from the room UI. Channel event messages follow the launcher's language, while
-terminal commands use English/Chinese labels. Redirected streams, TERM=dumb and
+from the room UI. The interactive terminal speaks the console language saved with
+the App, otherwise the system's (English or Chinese); in plain output, channel
+event messages follow the launcher's language. Redirected streams, TERM=dumb and
 NO_BROWSER keep plain output with no input reader. The ordinary Native window
 also creates no terminal reader.
 
@@ -536,14 +552,18 @@ and ordinary viewer routes remain the existing owners.
 
 Configure input picture and sound in OBS. Piik retains automatic delivery
 adaptation without treating its capture presets as OBS's encoding limits.
-Closing the settings panel leaves the connection active. Stopping OBS ends that
-picture but retains the input connection; viewers select Watch again after a
-restart. **Stop OBS sharing**, closing the controlling page, or losing room
+Selecting OBS prepares a local input. The source picker owns this permission
+until the user starts sharing. Leaving the tab or dismissing the picker first
+revokes the unused permission. Starting the share transfers it to the page
+and allows the first complete picture to be published, including one already
+received. Closing the settings panel leaves the connection active. Stopping the stream in
+OBS ends that picture but retains the input connection. Viewers who keep the
+waiting picture open automatically rejoin when the same share returns.
+**Stop sharing**, closing the controlling page, or losing room
 authority revokes the connection and joins its receiver. Credentials stay in
 memory and are not part of room history or backups.
-Before OBS starts sharing, **Cancel OBS input** closes its pending input while
-preserving an existing screen share. Cancellation is disabled while a source
-change is being committed.
+When switching an existing share to OBS, **Cancel OBS input** cancels the
+pending replacement and preserves the previous source until a switch commits.
 
 The shared Native capability controls availability. Android lacks the
 received-video adaptation used by this input and does not expose this choice.
@@ -559,7 +579,9 @@ page open. In OBS on the same computer, select WHIP, copy the endpoint and
 bearer from that page, and stream a moving scene with audible sound using H264
 and Opus. Have a second room participant watch and listen. Stop streaming in
 OBS, confirm the picture ends, then restart with the same settings and confirm
-the viewer can watch and hear the new stream. Record the OBS package and
+the viewer sees and hears the new stream without selecting **Watch** again.
+Repeat with the viewer closing the waiting picture. Playback should now wait
+for the viewer to select **Watch**. Record the OBS package and
 version, whether its log reaches `Connected`, and the viewer result for each
 start. Keep the endpoint and bearer out of the report.
 
@@ -610,7 +632,7 @@ events and the latest stages of up to 256 connection pairs.
 
 The App keeps session checkpoints under the profile's `diagnostics` directory.
 It contains the build, start time and most recent 128 connection stages, capture
-configuration changes, capture catalog failures, encoder process exit codes,
+configuration changes, capture catalog failures, picker stages and worker exit codes,
 page/control retirements and sanitized warning/error causes with their source locations.
 Updates run once a second when these facts change. Each checkpoint fits in
 128 KiB; older entries are trimmed with an explicit count while the retained

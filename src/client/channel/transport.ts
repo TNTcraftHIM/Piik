@@ -28,7 +28,7 @@ import {
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
 import { samePictureAttempt } from "./picture-proof";
 import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
-import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
+import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, senderCaptureScale, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
 import { BROWSER_CARRIER_SIZE, BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
 import { nativeVideoBudget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
@@ -46,6 +46,18 @@ function initialBundleKind(): "audio" | "video" {
     ?.some(extension => extension.uri === "http://www.webrtc.org/experiments/rtp-hdrext/abs-send-time");
   return typeof RTCRtpSender !== "undefined" && !offersSendTime("audio") && offersSendTime("video")
     ? "video" : "audio";
+}
+
+// An App offer can reserve RID and repaired RID on audio without using them.
+// Chromium then assigns the same ID to repaired RID and video layers when adding
+// a bundled screen. Decline only unused audio mappings before it builds its answer.
+function withoutUnusedAudioRids(description: RTCSessionDescriptionInit): RTCSessionDescriptionInit {
+  if (description.type !== "offer" || !description.sdp?.includes("rtp-stream-id")) return description;
+  const sdp = description.sdp.split(/(?=^m=)/m).map(section => {
+    if (!section.startsWith("m=audio ") || /^a=(?:rid|simulcast):/m.test(section)) return section;
+    return section.replace(/^a=extmap:\d+(?:\/\w+)?[ \t]+urn:ietf:params:rtp-hdrext:sdes:(?:repaired-)?rtp-stream-id[ \t]*\r?(?:\n|$)/gm, "");
+  }).join("");
+  return sdp === description.sdp ? description : { type: description.type, sdp };
 }
 
 export type ReplayCandidates = (sdp: string, completed: boolean) => void;
@@ -70,11 +82,6 @@ export interface OutgoingMedia {
   better?: "offer" | "hold";
 }
 
-function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamTrack, layered: boolean) {
-  const count = layered ? 2 : 1;
-  return screenShareEncodings(profile, source.getSettings(), count, count);
-}
-
 /**
  * The settings of a candidate still on trial: the flow's, under the low layer ceiling of a screen sent at what its
  * floor is granted. The floor and the candidate share the pair's estimate while the trial lasts. The SDK grants a
@@ -84,16 +91,22 @@ function screenSenderEncodings(profile: VideoSenderProfile, source: MediaStreamT
  */
 function trialProfile(profile: VideoSenderProfile, granted: number): VideoSenderProfile {
   const floor = { ...profile, maxBitrate: Math.min(profile.maxBitrate, granted) };
-  return { ...profile, maxBitrate: screenShareEncodings(floor, undefined, 2, 2)[0]!.maxBitrate! };
+  return { ...profile, maxBitrate: lowerLayerBitrate(floor) };
 }
 
-export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean): number | undefined {
+export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean, forwarded = false): number | undefined {
   const picture = stream.getVideoTracks().find(track => track.readyState === "live");
   if (!picture) return;
-  const video = screenSenderEncodings(profile, picture, layered)
+  const video = screenShareEncodings(profile, picture.getSettings(), layered, forwarded)
     .reduce((sum, layer) => sum + (layer.active ? layer.maxBitrate! : 0), 0);
   const sound = stream.getAudioTracks().filter(track => track.readyState === "live").length * screenAudioBitrate(audioBitrate);
   return video > 0 ? video + sound : undefined;
+}
+
+function sameCaptureCeiling(left: VideoSenderProfile, right: VideoSenderProfile): boolean {
+  return left.resolution.width === right.resolution.width
+    && left.resolution.height === right.resolution.height
+    && left.maxFramerate === right.maxFramerate;
 }
 
 interface SenderBinding {
@@ -105,7 +118,10 @@ interface SenderBinding {
   lifetime: AbortController;
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
-  startup?: { controller: AbortController; observing: boolean };
+  /** A pause retires the observer but preserves this source's frame baseline. */
+  startup?: { baseline?: Map<string, number>; observer?: AbortController };
+  /** Capture ceiling last known on this sender's own cloned video track. */
+  capture?: { track: MediaStreamTrack; profile: VideoSenderProfile };
   /** A sender that began as a better picture names a stream of its own, beside its flow's. */
   stream?: MediaStream;
   /** The better family this sender supplies beside its flow's floor, whenever the flow's receiver asks for it. */
@@ -117,6 +133,19 @@ interface SenderBinding {
   tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; families: BetterVideoCodec[] };
   /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
   limitation?: OutboundLimitation;
+  attemptedSize?: { scale: number; lowerRate?: number };
+}
+
+function senderSize(binding: SenderBinding, profile: VideoSenderProfile, layers: number) {
+  return {
+    scale: senderCaptureScale(profile, binding.sender.track),
+    lowerRate: layers === 2 ? lowerLayerBitrate(profile, binding.source.getSettings()) : undefined,
+  };
+}
+
+function finishStartup(binding: SenderBinding): void {
+  binding.startup?.observer?.abort();
+  binding.startup = undefined;
 }
 
 interface OutgoingBinding {
@@ -229,6 +258,45 @@ export class ChannelTransport {
       .map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
   }
 
+  /** Local App copies also need capture size updates, without a route report. */
+  refreshScreenSize(flowId: string): boolean {
+    const owner = this.sending.get(flowId);
+    const binding = owner?.senders.find(item => item.source.kind === "video");
+    if (!owner?.profile || owner.paused || owner.fixedVideoCodec || !binding) return false;
+    if (!owner.editing && this.pc.connectionState === "connected") {
+      this.refreshVideoSize(flowId, owner, owner.profile);
+    }
+    return true;
+  }
+
+  private refreshVideoSize(id: string, owner: OutgoingBinding, profile: VideoSenderProfile): boolean {
+    let changed = false;
+    for (const binding of owner.senders) {
+      const { source, sender } = binding;
+      const track = sender.track;
+      if (!track || source.kind !== "video" || track === binding.encoded?.track) continue;
+      const { encodings } = sender.getParameters();
+      const high = encodings.at(-1);
+      if (!high) continue;
+      // A window can cross the resolution ceiling without changing the low layer's budget.
+      // Don't retry a refused or clamped setting until the input changes.
+      const size = senderSize(binding, profile, encodings.length);
+      if (binding.attemptedSize?.scale === size.scale && binding.attemptedSize.lowerRate === size.lowerRate) continue;
+      binding.attemptedSize = size;
+      if ((high.scaleResolutionDownBy ?? 1) === size.scale &&
+        (size.lowerRate === undefined || encodings[0]!.maxBitrate === size.lowerRate)) continue;
+      changed = true;
+      binding.limitation = undefined;
+      this.enqueue(async () => {
+        if (binding.attemptedSize !== size) return;
+        if (owner.profile === profile && binding.source === source && sender.track === track && !owner.editing && !owner.paused) {
+          await this.applyVideoProfile(id, owner, binding, profile);
+        } else binding.attemptedSize = undefined;
+      });
+    }
+    return changed;
+  }
+
   /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
   async screenLimited(flowId: string): Promise<LimitedWindow | null> {
     const owner = this.sending.get(flowId);
@@ -248,8 +316,9 @@ export class ChannelTransport {
     if (!this.ownsSender(flowId, owner, binding) || owner.paused || this.pc.connectionState !== "connected"
       || binding.source !== source || binding.sender.track !== track || owner.profile !== profile || binding.limitation !== previous) return null;
     if (!report) { binding.limitation = undefined; return null; }
-    const ceiling = binding.sender.getParameters().encodings
-      .reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
+    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshVideoSize(flowId, owner, profile)) return null;
+    const { encodings } = binding.sender.getParameters();
+    const ceiling = encodings.reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
     const { window, sample } = bandwidthLimited(report, binding.limitation,
       target => Number.isNaN(target) ? null : target < ceiling);
     binding.limitation = sample;
@@ -596,7 +665,7 @@ export class ChannelTransport {
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
           sender.limitation = undefined;
-          sender.startup?.controller.abort();
+          finishStartup(sender);
           this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
         }
       }
@@ -607,10 +676,7 @@ export class ChannelTransport {
           // A limited window covers only time the copy was sent.
           sender.limitation = undefined;
           if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
-          if (paused && sender.startup && !sender.startup.controller.signal.aborted) {
-            sender.startup.controller.abort();
-            if (owner.profile) this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
-          }
+          this.observeStartup(id, owner, sender);
           sender.encoded?.setPaused(paused);
           sender.pooled?.setPaused(paused);
           this.enqueue(() => this.applyPaused(id, owner, sender));
@@ -673,16 +739,11 @@ export class ChannelTransport {
         if (!output.senders.some(sender => sender.source === track)) {
           try {
             output.stream.addTrack(track);
-            const video = kind === "screen" && track.kind === "video";
             const sender = this.addSender(id, output, track, codec);
             output.senders.push(sender);
             if (track.kind === "audio") {
               const owner = output;
               this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
-            }
-            if (video && profile) {
-              const owner = output;
-              this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
             }
             if (output.paused) {
               const owner = output;
@@ -775,15 +836,15 @@ export class ChannelTransport {
     if (this.pendingOffer?.senders.has(sender)) this.pendingOffer.senders.set(sender, sender.track);
   }
 
-  private async encodedVideoFrames(binding: SenderBinding): Promise<number> {
-    let frames = 0;
+  private async encodedVideoFrames(binding: SenderBinding, signal = binding.lifetime.signal): Promise<Map<string, number>> {
+    const frames = new Map<string, number>();
     try {
-      const report = await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.getStats());
-      report.forEach(row => {
+      const report = await waitForConnectionOperation(signal, () => binding.sender.getStats());
+      report.forEach((row, id) => {
         if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
-          frames = Math.max(frames, row.framesEncoded);
+          frames.set(id, row.framesEncoded);
       });
-    } catch { /* Unavailable baseline falls back to zero. */ }
+    } catch { /* Statistics can be unavailable during negotiation. */ }
     return frames;
   }
 
@@ -791,8 +852,8 @@ export class ChannelTransport {
     const previous = binding.sender.track;
     const isolated = !!binding.encoded || previous !== binding.source;
     const profile = source.kind === "video" && owner.profile ? this.held(binding, owner.profile) : undefined;
-    const armStartup = !!profile && !owner.paused && needsStartupVideoProfile(profile);
-    const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : 0;
+    const armStartup = !!profile && needsStartupVideoProfile(profile);
+    const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : undefined;
     if (!this.ownsSender(id, owner, binding)) return;
     const next = isolated ? this.cloneVideo(id, owner, source) : source;
     let retained = false;
@@ -801,17 +862,18 @@ export class ChannelTransport {
       if (!this.ownsSender(id, owner, binding)) return;
       const pooled = binding.pooled;
       binding.pooled = undefined;
-      binding.startup?.controller.abort();
+      finishStartup(binding);
       binding.source = source;
+      binding.attemptedSize = undefined;
+      binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
       binding.limitation = undefined;
       retained = true;
       pooled?.dispose();
       if (isolated && next.readyState === "ended") throw new Error("Replacement video track ended");
       const attached = this.attachPool(id, owner, binding);
       if (armStartup && attached?.carrierScale() === undefined) {
-        const startup = { controller: new AbortController(), observing: true };
-        binding.startup = startup;
-        this.observeStartup(id, owner, binding, startup.controller, baseline);
+        binding.startup = { baseline };
+        this.observeStartup(id, owner, binding);
       }
       if (source.kind === "video" && owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
       if (!this.ownsSender(id, owner, binding)) return;
@@ -838,7 +900,7 @@ export class ChannelTransport {
     const profile = owner.profile;
     const layered = !!this.options.canReceiveVideoLayers;
     const pooled = video && allowPool && !layered && profile && this.options.videoPool && supportsBrowserEncoding();
-    const encodings = video && profile ? screenSenderEncodings(profile, source, layered)
+    const encodings = video && profile ? screenShareEncodings(profile, source.getSettings(), layered, owner.fixedVideoCodec)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
     const switchable = video && codec && !owner.fixedVideoCodec
@@ -853,7 +915,8 @@ export class ChannelTransport {
       const actual = (switchable || pooled) ? sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> : undefined;
       const codecSelection = !!(actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
       binding = { sender, transceiver, source, codecSelection,
-        initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController() };
+        initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController(),
+        ...(video && profile ? { capture: { track, profile } } : {}) };
       if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
       else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
       const selectedCodec = actual?.[0]?.codec;
@@ -874,10 +937,10 @@ export class ChannelTransport {
         binding.encoded.setPaused(owner.paused);
         this.attachPool(id, owner, binding);
       }
-      if (video && profile && !owner.paused && binding.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) {
-        const cold = binding;
-        cold.startup = { controller: new AbortController(), observing: false };
-        this.enqueue(() => this.applyVideoProfile(id, owner, cold, profile));
+      if (video && profile) {
+        const added = binding;
+        if (added.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) added.startup = {};
+        this.enqueue(() => this.applyVideoProfile(id, owner, added, profile));
       }
       return binding;
     } catch (error) {
@@ -975,7 +1038,7 @@ export class ChannelTransport {
    * offers to send (RFC 8829, 5.2.1), and a receiver that has not asked for it declines it in its answer.
    */
   private betterSender(profile: VideoSenderProfile, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): SenderBinding {
-    const encodings = screenSenderEncodings(profile, floor.source, false);
+    const encodings = screenShareEncodings(profile, floor.source.getSettings(), false);
     delete encodings[0].rid;
     Object.assign(encodings[0], { codec: codecs[0] });
     const stream = new MediaStream();
@@ -1145,19 +1208,20 @@ export class ChannelTransport {
         let parametersApplied = false;
         try {
           next.enabled = !owner.paused;
-          if (next !== encoded.track) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
+          if (next !== encoded.track && !owner.fixedVideoCodec) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
           if (!owns()) return false;
           if (switchingToCarrier) encoded.beginCarrierSwitch();
           if (next !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(next));
           const nextScale = member?.carrierScale();
-          const nextStartup = nextScale === undefined && !!binding.startup && !binding.startup.controller.signal.aborted;
+          const nextStartup = nextScale === undefined && !!binding.startup;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
             () => configureVideoSender(sender, this.held(binding, owner.profile!), nextScale, nextStartup));
           parametersApplied = true;
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
           if (!owns()) return false;
           if (next.readyState === "ended") throw new Error("Replacement video track ended");
-          if (next === encoded.track) binding.startup?.controller.abort();
+          if (next === encoded.track) finishStartup(binding);
+          binding.capture = next !== encoded.track && next !== binding.source ? { track: next, profile: owner.profile! } : undefined;
           this.commitSenderTrack(sender);
           if (previous !== next && previous !== encoded.track) stopSenderVideoTrack(previous);
           owner.metrics = undefined;
@@ -1166,9 +1230,10 @@ export class ChannelTransport {
           if (switchingToCarrier) encoded.cancelCarrierSwitch();
           if (owns() && (sender.track !== previous || parametersApplied)) {
             try {
+              binding.capture = undefined;
               if (sender.track !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous));
               if (owns() && parametersApplied) {
-                const startup = previousScale === undefined && !!binding.startup && !binding.startup.controller.signal.aborted;
+                const startup = previousScale === undefined && !!binding.startup;
                 const restored = await waitForConnectionOperation(binding.lifetime.signal,
                   () => configureVideoSender(sender, this.held(binding, owner.profile!), previousScale, startup));
                 if (restored.mismatches.length) throw new Error("capture_quality_unsupported");
@@ -1210,19 +1275,39 @@ export class ChannelTransport {
     } catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "sender-pause-failed", error, { ...this.options.identity, flowId: id }); }
   }
 
+  private async applySenderCaptureProfile(owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
+    const track = binding.sender.track;
+    if (owner.fixedVideoCodec || !track || track === binding.source || track === binding.encoded?.track) return;
+    if (binding.capture?.track === track && sameCaptureCeiling(binding.capture.profile, profile)) return;
+    try {
+      await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(track, profile));
+      if (binding.sender.track === track) binding.capture = { track, profile };
+    } catch (error) {
+      binding.capture = undefined;
+      throw error;
+    }
+  }
+
   private async applyVideoProfile(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
     const current = () => this.ownsSender(id, owner, binding);
     if (!current()) return;
     const sender = binding.sender;
-    if (!sender.getParameters().encodings.length) return;
+    const layers = sender.getParameters().encodings.length;
+    if (!layers) return;
     try {
       // Automatic projection owns no applied-setting acknowledgement. Pool
       // completion may need a carrier handoff on this same sender queue.
       void binding.pooled?.updateProfile(this.held(binding, profile)).catch(error => {
         if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
       });
+      await this.applySenderCaptureProfile(owner, binding, profile);
+      if (!current()) return;
+      if (!owner.fixedVideoCodec && sender.track && sender.track !== binding.encoded?.track) {
+        binding.attemptedSize = senderSize(binding, profile, layers);
+      }
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup && !binding.startup.controller.signal.aborted));
+        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup,
+          owner.fixedVideoCodec ? null : binding.source));
       if (current() && applied.mismatches.length) {
         debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
       }
@@ -1231,8 +1316,17 @@ export class ChannelTransport {
     }
   }
 
-  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding, startup: AbortController, baseline = 0): void {
-    // Only the first confirmed send starts this observation, even across renegotiation.
+  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding): void {
+    const pending = binding.startup;
+    if (!pending) return;
+    if (owner.paused) {
+      pending.observer?.abort();
+      pending.observer = undefined;
+      return;
+    }
+    if (pending.observer || !this.stableSenders?.has(binding.sender)) return;
+    const { baseline } = pending;
+    const startup = pending.observer = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     startup.signal.addEventListener("abort", () => {
       clearTimeout(timer);
@@ -1240,29 +1334,33 @@ export class ChannelTransport {
       track?.removeEventListener("ended", ended);
     }, { once: true });
     const track = binding.sender.track;
-    const ended = () => startup.abort();
+    const ended = () => finishStartup(binding);
     binding.source.addEventListener("ended", ended, { once: true });
     track?.addEventListener("ended", ended, { once: true });
-    if (binding.source.readyState === "ended" || track?.readyState === "ended") { startup.abort(); return; }
+    if (binding.source.readyState === "ended" || track?.readyState === "ended") return ended();
     const sample = async () => {
       if (startup.signal.aborted) return;
-      let frames: number | undefined;
-      try {
-        const report = await waitForConnectionOperation(startup.signal, () => binding.sender.getStats());
-        report.forEach(row => {
-          if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
-            frames = Math.max(frames ?? 0, row.framesEncoded);
-        });
-      } catch { if (startup.signal.aborted) return; }
-      const encoded = frames === undefined ? undefined : frames < baseline ? frames : frames - baseline;
-      if (encoded !== undefined && encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
+      const frames = await this.encodedVideoFrames(binding, startup.signal);
+      if (startup.signal.aborted) return;
+      let encoded = 0;
+      for (const [stream, count] of frames) {
+        // A new sender starts at zero. replaceTrack can retain each RTP stream's
+        // counter, so an unknown one needs a first sample before counting progress.
+        const before = baseline ? baseline.get(stream) : 0;
+        if (before === undefined) {
+          baseline?.set(stream, count);
+          continue;
+        }
+        if (count < before) baseline?.set(stream, 0);
+        encoded = Math.max(encoded, count < before ? count : count - before);
+      }
+      if (encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
         timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
         return;
       }
-      // An unavailable counter cannot establish startup progress.
       void this.senderOperation(async () => {
         if (startup.signal.aborted || !this.ownsSender(id, owner, binding)) return;
-        startup.abort();
+        finishStartup(binding);
         if (owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
       });
     };
@@ -1297,9 +1395,12 @@ export class ChannelTransport {
         if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
         for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
           binding.limitation = undefined;
-          binding.startup?.controller.abort();
+          binding.attemptedSize = undefined;
+          finishStartup(binding);
+          await this.applySenderCaptureProfile(owner, binding, profile);
+          if (!this.ownsSender(id, owner, binding)) continue;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
-            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale()));
+            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale(), false, binding.source));
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
         }
         if (this.sending.get(id) === owner) owner.profile = profile;
@@ -1359,7 +1460,7 @@ export class ChannelTransport {
       clearTimeout(this.trial.deadline);
       this.trial = undefined;
     }
-    binding.startup?.controller.abort();
+    finishStartup(binding);
     binding.lifetime.abort();
     encoded?.setPaused(true);
     binding.pooled = undefined;
@@ -1458,10 +1559,7 @@ export class ChannelTransport {
       if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
       if (sender.source.kind === "video" && owner.profile) {
         this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
-        if (sender.startup && !sender.startup.controller.signal.aborted && !sender.startup.observing) {
-          sender.startup.observing = true;
-          this.observeStartup(id, owner, sender, sender.startup.controller);
-        }
+        this.observeStartup(id, owner, sender);
       }
       this.enqueue(() => this.applyPaused(id, owner, sender));
     }
@@ -1479,7 +1577,7 @@ export class ChannelTransport {
     if (this.closed) return;
     const description = !payload.resync ? payload.description : undefined;
     const candidate = !payload.resync && !description && !payload.picture ? payload.candidate : undefined;
-    const applyDescription = description ? receiveRemoteDescription(this.pc, description) : undefined;
+    const applyDescription = description ? receiveRemoteDescription(this.pc, withoutUnusedAudioRids(description)) : undefined;
     if (candidate) debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
     let operation = "signal";
     this.enqueue(async () => {

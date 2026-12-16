@@ -72,11 +72,13 @@ If you’re watching:
 
 - Give the picture a few seconds to recover.
 - Pause other downloads or video streams using the same network.
+- For brief network jitter, open **Playback settings → Playback & connection settings** and turn on **Increase playback buffering** (this adds some latency).
 - Try another network if it can reach the room.
+- Open **Room sidebar → Connections** (or **Playback settings → Connection details**) and expand **Detailed metrics** to check bitrate, packet loss, jitter and, in Piik App, **Local display hop**.
 
 If you’re sharing:
 
-- Choose a lower resolution or frame rate in **Share settings → Picture**.
+- Lower the resolution or frame rate in **Share settings → Picture**. For supported App sources, try another [encoding method](./sharing.md) under **Fine-tune picture**.
 - Close other programs that are putting the computer under load.
 - If it happens only with a particular source, try sharing the window or screen another way.
 
@@ -180,7 +182,7 @@ If a virtual mixer is involved, check that it is sending the intended audio to t
 If you can’t hear a friend:
 
 - Check that both of you selected **Join voice** in the same room.
-- Check that **Listen to voice** is on and that you haven’t muted your friend in **Users**.
+- Check that **Listen to voice** is on and that you haven’t muted your friend in **People**.
 - Open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice** (or **Voice settings** in the voice controls) and check the **Playback device**.
 
 If friends can’t hear you:
@@ -279,7 +281,7 @@ with the codec comparison. If both codecs fail, also check
 ### If Piik App won’t start
 
 On Windows, if the launcher asks you to update WebView2, choose **Open in browser** and keep Piik running.
-If a terminal says WebView2 is unavailable, press **O** and then Enter to open the launcher in your browser.
+If a terminal says WebView2 is unavailable, press **O** to open the launcher in your browser.
 Update or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Piik.
 If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
 
@@ -298,10 +300,12 @@ update your browser, update **Android System WebView** and reopen Piik.
 You can also select **Open in browser** and leave the App running. When
 sharing, select **Confirm in App** if the system capture prompt does not open.
 
-If startup opens an expired temporary channel address, return to the App launcher,
-start your channel and select startup on its current entry again. **Open my channel
-when App starts (mode)** saves the launch mode. For an external channel, **Open this address when App starts** uses its fixed address. Clear your channel’s startup option before restarting App to choose
-a different mode.
+In Piik App on Windows or Android, open the channel menu at the top left
+and choose **Return to launcher**. On a phone, open the room list first.
+While connecting, choose **Return to launcher** on the page.
+Leaving ends voice, sharing and viewing on the current page. Rooms hosted by App stay online.
+
+If App opens an expired temporary address, return to the launcher. In **App settings → On startup**, choose **Launcher** (the default) to change the connection mode before starting, or **Local channel (last settings)** to reuse your last public or local network settings. For an external channel, **Open this address when App starts** uses its fixed address.
 
 ### If the APK won’t install on Android
 
@@ -328,18 +332,29 @@ A temporary address can stop working when the App closes or the computer sleeps.
 
 If your friend sent you the link:
 
-- Check that you opened the complete invitation.
+- Check that you opened the complete invitation. If a freshly created link returns host-not-found or 503 during its first few seconds, wait a moment and refresh once.
 - Ask your friend to check that Piik App is running and the computer is awake.
 - Ask for a fresh room link. The address may have changed after the App restarted.
+- If the link repeatedly times out, your network may not reach Cloudflare’s temporary domain. Try a phone hotspot or ask the host to use one of the alternatives below.
 
 If you sent the link:
 
-- Check that Piik App is running and your computer is awake.
-- In the room, open the invitation beside the room title and select **Copy room link**.
-- In the invitation, select **Manage the public address in Piik App**, expand **Diagnostic details**, then select **Check from this device**. If this computer cannot open the address either, select **Get another address**, then confirm **Get another address**.
-- If you are still waiting for the first address, select **View request progress in Piik App**. If it shows HTTP 429, give the App time to retry.
+- Keep Piik App running and your device awake. Give a new address a few seconds before asking friends to refresh. Restarting the App may change the address.
+- In the room, open the invitation beside the room title and select **Copy** beside the link.
+- Open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel. Under **Channels**, open the controls for that channel, select **Get another address** and confirm.
 
 **Note:** Replacing the address invalidates old links. Send the new room link to friends, including those already in the room.
+
+If Cloudflare returns **HTTP 429**, the App makes up to four initial attempts, one at a time, with a one-second pause between them. After a fourth refusal, the App waits for the longer of Cloudflare’s suggested delay and its own retry interval. The countdown shows when **Retry** becomes available and when the App will try automatically.
+
+Select **Stop** to cancel automatic retries. If you request an address again or restart the App during the longer wait, the countdown resumes where it left off. A successful request resets the retry interval.
+
+**Alternatives when requests keep waiting or friends still cannot open the temporary link:**
+
+- If everyone can join the same networking tool, select **Local network** in the launcher with a [virtual LAN](./network.md#optional-a-virtual-lan).
+- Select **Open a channel or invitation** and enter an existing channel’s permanent address, or set up [your own public address](./network.md#use-an-existing-public-address) or a [fixed frp address](./frp.md).
+
+**If the page opens but voice or video won’t connect**, check that both friends are in the room and can exchange chat messages. The temporary tunnel doesn’t carry media. If the network blocks P2P, try a [virtual LAN](./network.md#optional-a-virtual-lan) or a channel whose server offers forwarding for the affected traffic. The room manager must also allow **Use server forwarding** under **Room settings → Network**.
 
 If the link uses a permanent domain, ask the channel operator to check it.
 
@@ -383,7 +398,7 @@ App or Server hosting it.
 
 ### If the page opens but won’t connect
 
-Open **Connection help** on the connection screen. If Piik answered the web
+Open **Connection help** on the connection screen. Try another network, such as a phone hotspot, to compare results. If Piik answered the web
 request but the channel still cannot connect, ask the channel administrator to check
 that the proxy forwards WebSockets to the same Piik service as the webpage.
 If the check cannot confirm a Piik response, ask the channel administrator for the current channel address.
@@ -478,6 +493,10 @@ while to respond, choose **Save page report only**.
 
 After restarting the App, export a report from the launcher. It automatically
 includes recent App activity. Browser reports cover the current page only.
+
+If the page won't open and Piik shows a full-screen terminal, press **L** to
+view details, then **D** to save an App report. The terminal shows the file
+path. Press **Esc** to return.
 
 **Hide network addresses** is on by default. The report keeps connection types,
 timing and errors. Turn it off to compare exact IP addresses, hostnames and

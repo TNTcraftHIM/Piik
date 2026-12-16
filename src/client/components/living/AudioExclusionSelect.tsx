@@ -27,7 +27,7 @@ export function AudioExclusionSelect({ sources, value, onChange, disabled, busy,
         {applications.map(target => <option key={audioApplicationKey(target)} value={audioApplicationKey(target)}>{target.title}</option>)}
       </select>
       {!status && <HelpButton label={label} text={t("host.sourcePicker.excludeAudioChoose")} />}
-      {onRefresh && <Btn icon="refresh" className="lr-device-refresh" title="host.sourcePicker.refreshApplications" textTooltip
+      {onRefresh && <Btn icon="refresh" size="compact" quiet title="host.sourcePicker.refreshApplications" textTooltip
         disabled={disabled || busy} busy={busy} onClick={onRefresh} />}
     </div>
     {status && <small id={`${id}-hint`} role={failed ? "status" : undefined}>{status}</small>}

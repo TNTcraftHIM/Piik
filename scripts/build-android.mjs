@@ -7,9 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { writeAndroidLicenseNotices } from './package-licenses.mjs';
 import { copyChannelWeb } from './channel-web-artifact.mjs';
 import { buildWeb } from './build-web.mjs';
-import { CLOUDFLARED_VERSION, CLOUDFLARED_SOURCE_SHA256, ANDROID_APP_PACKAGE_TARGET, androidVersionCode } from './app-package-targets.mjs';
+import { CLOUDFLARED_VERSION, ANDROID_APP_PACKAGE_TARGET, androidVersionCode } from './app-package-targets.mjs';
 import { buildVersion } from './release-version.mjs';
 import { assertBuildInputRetained, assertCleanRevision } from './build-workspace.mjs';
+import { prepareCloudflared } from './cloudflared.mjs';
 import { sha256 } from './package-files.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -85,44 +86,7 @@ function prepareSharedFrontend(input) {
 }
 
 const reusedFrontend = webInput === undefined ? undefined : prepareSharedFrontend(webInput);
-// Build upstream in its own pinned module: the App never imports its CLI graph.
-const notice = JSON.parse(readFileSync(join(root, 'licenses', 'upstream.json'), 'utf8'))[`cloudflared@${CLOUDFLARED_VERSION}`];
-const commit = new URL(notice.source).pathname.split('/').at(-1);
-if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error('Cloudflared source must pin a commit.');
-const cache = join(root, 'build', 'android-cloudflared');
-mkdirSync(cache, { recursive: true });
-const archive = join(cache, `${commit}.tar.gz`);
-if (!existsSync(archive)) {
-  const response = await fetch(`https://codeload.github.com/cloudflare/cloudflared/tar.gz/${commit}`);
-  if (!response.ok) throw new Error(`Cloudflared source download failed: ${response.status}`);
-  writeFileSync(archive, Buffer.from(await response.arrayBuffer()));
-}
-if (sha256(archive) !== CLOUDFLARED_SOURCE_SHA256) {
-  rmSync(archive);
-  throw new Error('Cloudflared source archive differs from its pin.');
-}
-run('tar', ['-xzf', archive, '-C', cache]);
-const source = join(cache, `cloudflared-${commit}`);
-const adapter = join(root, 'mobile', 'cloudflared');
-const patched = join(cache, 'overlay');
-mkdirSync(join(patched, 'supervisor'), { recursive: true });
-copyFileSync(join(source, 'supervisor', 'tunnel.go'), join(patched, 'supervisor', 'tunnel.go'));
-run('git', ['apply', '--unidiff-zero', `--directory=${join('build', 'android-cloudflared', 'overlay').replaceAll('\\', '/')}`,
-  join(adapter, 'edge-fallback.patch')]);
-const overlay = join(cache, 'overlay.json');
-writeFileSync(overlay, JSON.stringify({ Replace: {
-  [join(source, 'cmd', 'cloudflared', 'piik_android_dns.go')]: join(adapter, 'android_dns.go'),
-  [join(source, 'supervisor', 'tunnel.go')]: join(patched, 'supervisor', 'tunnel.go'),
-  [join(source, 'supervisor', 'piik_fallback_test.go')]: join(adapter, 'fallback_test.go'),
-} }, null, 2));
-const [hostOS, hostArch] = execFileSync('go', ['env', 'GOHOSTOS', 'GOHOSTARCH'], {
-  cwd: root, encoding: 'utf8', windowsHide: true,
-}).trim().split(/\r?\n/);
-const fallbackTest = join(cache, `fallback.test${hostOS === 'windows' ? '.exe' : ''}`);
-run('go', ['test', '-c', '-mod=readonly', `-overlay=${overlay}`, '-tags=piik_cloudflared',
-  '-o', fallbackTest, './supervisor'], { cwd: source,
-  env: { ...process.env, GOOS: hostOS, GOARCH: hostArch, CGO_ENABLED: '0', GOWORK: 'off' } });
-run(fallbackTest, ['-test.run=^TestPiikExhaustedQuicHandshakeFallsBack$', '-test.count=1']);
+const { source, cache, overlay } = await prepareCloudflared(root, { android: true });
 const host = { win32: 'windows-x86_64', linux: 'linux-x86_64', darwin: 'darwin-x86_64' }[process.platform];
 if (!host) throw new Error('Unsupported NDK build host.');
 const tools = join(process.env.ANDROID_NDK_HOME, 'toolchains', 'llvm', 'prebuilt', host, 'bin');

@@ -1,8 +1,11 @@
 .c3-profile-editor { display: inline-flex; flex: none; }
 .c3-profile-editor:has(.c3-profile-name) { flex: 1; min-width: 0; }
 .c3-profile-editor > .lr-comic-tip-wrap { max-width: 100%; min-width: 0; }
+/* One profile action. The first track follows the sidebar's icon column. */
+.c3-profile-editor .lr-person { width: 26px; height: 34px; justify-self: center; }
 .c3-profile-name.lr-btn {
-  grid-template-columns: minmax(0, max-content);
+  grid-template-columns: var(--control-dense-size) minmax(0, max-content);
+  column-gap: var(--workspace-heading-gap);
   justify-content: start;
   min-width: 0;
   max-width: 100%;
@@ -10,6 +13,7 @@
   min-height: var(--button-size);
   border: 0;
   padding: 0;
+  padding-inline-end: var(--button-padding);
   text-align: start;
 }
 .c3-profile-label { display: flex; align-items: center; gap: 5px; min-width: 0; }

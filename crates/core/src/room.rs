@@ -529,6 +529,8 @@ impl RoomRuntime {
     fn project(&self, views: BTreeMap<Uuid, RoomRecipient>, limits: &RelayLimits) -> crate::host::RoomProjection {
         let (relay_session_ids, _) = self.relay_sessions(limits);
         let mut projection = crate::host::RoomProjection {
+            invitation_digest: self.policy.invitation_digest(),
+            password_code_digest: self.policy.password_code_digest(),
             delivery_frontiers: self.delivery_frontiers.clone(),
             relay_session_ids,
             allow_service_relay: self.policy.allow_service_relay,
@@ -564,6 +566,7 @@ impl RoomRuntime {
             },
             capabilities: crate::wire::RoomCapabilities {
                 attachments: true,
+                invite_code: true,
             },
             participant_session_ids: self
                 .media_sessions()
@@ -978,7 +981,9 @@ impl RoomRuntime {
     }
 
     pub fn revoke(&mut self, member: Member, target: Member) -> Result<(), &'static str> {
-        self.authorize(member, RoomPermission::Manage)?;
+        if member.user_id != target.user_id || !self.policy.can_leave(member.user_id) {
+            self.authorize(member, RoomPermission::Manage)?;
+        }
         if self.policy.access != RoomAccess::Private || self.policy.manages(target.user_id) {
             return Err("forbidden");
         }

@@ -33,14 +33,14 @@ join right in their browsers with no accounts or installs.
 
 ## Features
 
-- **Channels and persistent rooms.** Organize hangouts into multiple rooms inside a channel, with room links, QR codes, optional room passwords, private rooms, and saved chat history.
-- **Join with a link in any browser.** Friends open a room link on desktop or mobile with no installation or registration; **Piik App** adds local channel hosting, native capture, and remote control.
-- **Multi-screen P2P sharing.** Several friends can share in the same room at once—application windows, whole screens, browser tabs, cameras, webpage videos, or **OBS WHIP**—with participants sharing forwarding load automatically and optional **server forwarding** on self-hosted servers.
+- **Channels and rooms.** Create rooms for different groups, set a password or make a room private. Share an invitation link or QR code, or give friends on the same channel a six-digit room code.
+- **Join in a browser.** Friends can join from a supported desktop or mobile browser without installing Piik or registering. **Piik App** adds local channel hosting, native capture and remote control.
+- **Share several screens at once.** Share windows, screens, browser tabs, cameras or **OBS WHIP** streams. Pause and resume a share independently. Piik prefers P2P and supports optional server forwarding.
 - **Always-on room voice.** Join voice independently in any room (even before anyone shares), with per-user volume, noise suppression, push-to-talk, keyboard shortcuts, and an optional pop-out room window.
-- **Chat, reactions, and file attachments.** Persistent Markdown chat, replies, `@` mentions, on-screen chat, live couch reactions, and P2P image/file sharing.
+- **Chat, reactions and files.** Reply, mention friends with `@`, send images and files, and revisit saved Markdown messages. The room sidebar brings chat, people and connection details together.
 - **Watch together.** Synchronize webpage videos with shared play, pause, seek, and speed—playing directly from the website or forwarding from the sharer's App. [Watch a webpage video together](./docs/guide/sharing.md#watch-a-webpage-video-together)
 - **[Remote control and co-play](./docs/guide/remote-control.md).** Share a window or screen with Piik App. Let a friend help, or allow several friends to control the same share for a local multiplayer game. Take control back at any time.
-- **Self-hosted your way.** Host directly from **Piik App** (temporary **Public address**, your own reverse proxy, or **Local network**), or run an always-on **Piik Server** from a single packaged binary or Docker Compose.
+- **Self-hosting.** Host a channel from **Piik App** or run an always-on **Piik Server** from the release package or Docker Compose.
 
 <p align="center">
   <picture>
@@ -67,25 +67,28 @@ voice** even before anyone shares.
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="Choose a screen, send an invitation, watch together."></p>
 
-1. When the invitation opens, select **Copy room link** and send it to your friends (or let them scan the QR code).
+1. Select **Copy** beside the link in the room invitation and send it to friends. They can also scan the QR code or enter the **Room code** in **Join a room** on the same channel.
 2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
 3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
 Piik follows your browser language across Simplified Chinese, English,
 Traditional Chinese, Japanese, and Korean; switch languages anytime in
-**Personal settings → Appearance** at the bottom-left (or **Personal settings** at the bottom-left of the App launcher). On the launcher,
+**Personal settings → Appearance** at the bottom-left (or **App settings** at the
+bottom-left of the App launcher), and switch between **Full** and **Minimal**
+views in the top-left channel menu under **Interface**. On the launcher,
 **Change settings** lets you switch between **Public address** (**Automatic**
 temporary address or **Your own address** behind your reverse proxy) and **Local
 network** (LAN or virtual LAN). Keep Piik App running while friends use rooms
-hosted on your device, or connect it to an existing channel via **App** at the
+hosted on your device, or connect it to an existing channel via **Connect App** at the
 top right.
 
 [Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
 
 Browser capture, microphone access, and remote control require HTTPS or
-`localhost`. Automatic public addresses and `demo.piik.tv` use P2P media and
-need a usable UDP path between participants; for campus networks, strict NAT, or
-virtual LANs, see [Advanced network checks](./docs/guide/network.md).
+`localhost`. Piik App’s automatic public address uses Cloudflare Tunnel for the
+webpage and signaling. Media travels between participants. If a link won’t open,
+see [public address help](./docs/guide/troubleshooting.md#if-a-friends-link-wont-open).
+If chat works but media won’t connect, see [network checks](./docs/guide/network.md).
 
 > Looking for the 2.x maintenance release? See [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) (2.x and 3.0 run separately; see [keeping 2.x and 3.0 installations separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
 

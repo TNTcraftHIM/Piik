@@ -17,6 +17,13 @@
   font-size: var(--type-caption-size); line-height: var(--type-caption-line);
   font-weight: var(--type-weight-strong);
 }
+.c3-voice-rooms-summary {
+  margin: 0 0 4px;
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: var(--type-caption-size); line-height: var(--type-caption-line);
+}
+.c3-voice-rooms-popover > .c3-voice-rooms-summary { margin-block-end: 8px; }
 .c3-voice-tools-home { display: inline-flex; flex: none; }
 .c3-voice-tools-home:empty { display: none; }
 .c3-voice-room-row {
@@ -66,7 +73,8 @@
   display: flex;
   align-items: center;
 }
-.c3-voice-room-actions { gap: 8px; }
+/* Call controls are round, as a phone's buttons are. */
+.c3-voice-room-actions { --button-radius: 999px; gap: 8px; }
 .c3-voice-shared-tools {
   gap: 4px;
 }
@@ -77,20 +85,11 @@
 .c3-voice-audio-controls > .lr-audio-volume-menu:focus-within { z-index: 2; }
 .c3-voice-audio-controls:has(> .c3-voice-tools-home:empty:only-child) { display: none; }
 .c3-voice-audio-controls .c3-voice-mic { border-start-end-radius: 0; border-end-end-radius: 0; }
-.c3-voice-audio-controls .c3-voice-listening,
-.c3-voice-audio-controls:has(.c3-voice-mic) .c3-voice-options { border-start-start-radius: 0; border-end-start-radius: 0; }
+.c3-voice-audio-controls .c3-voice-listening { border-start-start-radius: 0; border-end-start-radius: 0; }
 .c3-voice-audio-controls:has(.c3-voice-options) .c3-voice-listening { border-radius: 0; }
-.c3-voice-audio-controls .c3-voice-options {
-  --button-padding: 0;
-  min-inline-size: var(--control-dense-size);
-}
-:is(.c3-voice-room-layout[data-density="rows"], [data-density="rail"] .c3-voice-room-row[data-direct]) .c3-voice-room-name > button {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
+/* The split's chevron overlaps the listening edge as the pair's halves overlap each other, so a lit listening border
+   is the one line at the joint. */
+.c3-voice-audio-controls > .c3-voice-tools-home { margin-inline-start: var(--joined-edge); }
 .c3-voice-room-layout[data-density="rows"] {
   .c3-voice-shared-tools { gap: 2px; }
   :is(.c3-voice-room-actions, .c3-voice-shared-tools) .lr-btn {
@@ -111,7 +110,7 @@
   gap: 0;
   padding: 0;
 }
-.c3-voice-room-row[data-direct] .c3-voice-room-info {
+.c3-voice-room-row[data-direct] > .c3-voice-room-info {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -136,16 +135,15 @@
   text-align: center;
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] .c3-voice-room-name > button { text-align: center; }
-.c3-voice-room-row[data-direct] .c3-voice-room-status { padding-inline: 4px; }
+.c3-voice-room-row[data-direct] > .c3-voice-room-status { padding-inline: 4px; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: 100%; justify-self: center; padding-inline: 0; text-align: center; }
 /* In the rail the lit controls already show a joined voice; the words stay for a screen reader. */
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-status > small[data-status="joined"] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {
   .c3-voice-audio-controls, .c3-voice-shared-tools { flex-direction: column; }
-  .c3-voice-audio-controls > .lr-audio-volume-menu + .lr-audio-volume-menu { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
-  .c3-voice-mic { border-radius: var(--c3-inset-radius) var(--c3-inset-radius) 0 0; }
-  .c3-voice-audio-controls .c3-voice-listening,
-  .c3-voice-audio-controls:has(.c3-voice-mic) .c3-voice-options { border-radius: 0 0 var(--c3-inset-radius) var(--c3-inset-radius); }
+  .c3-voice-audio-controls > :is(.lr-audio-volume-menu + .lr-audio-volume-menu, .c3-voice-tools-home) { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
+  .c3-voice-mic { border-radius: 999px 999px 0 0; }
+  .c3-voice-audio-controls .c3-voice-listening { border-radius: 0 0 999px 999px; }
   .c3-voice-audio-controls:has(.c3-voice-options) .c3-voice-listening { border-radius: 0; }
   .c3-voice-options { min-inline-size: var(--control-compact-size); }
 }

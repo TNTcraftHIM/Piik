@@ -3,12 +3,13 @@ import { flushSync } from "react-dom";
 import { closeLayer, layerHistoryChange, openLayers, useLayer } from "../ui/layer-history";
 import { rememberRoom, selectedRoom } from "./navigation";
 
-type RoomPane = "room" | "rooms" | "people" | "chat";
+export type RoomPanel = "people" | "chat" | "connections";
+type RoomPane = "room" | "rooms" | RoomPanel;
 type SidePane = Exclude<RoomPane, "room">;
 
 function paneFromHistory(): RoomPane {
   const pane = typeof history !== "undefined" && history.state?.piikRoomPane;
-  return pane === "rooms" || pane === "people" || pane === "chat" ? pane : "room";
+  return pane === "rooms" || pane === "people" || pane === "chat" || pane === "connections" ? pane : "room";
 }
 
 function rememberPane(pane: SidePane) {
@@ -17,32 +18,70 @@ function rememberPane(pane: SidePane) {
   else history.replaceState(entry, "");
 }
 
+// History entries belong to independently dismissible layers. Re-pushing an entry
+// from popstate can make WebView skip the entire room on the next system Back.
+function layerDepth(): number {
+  const depth = history.state?.piikRoomLayer;
+  return depth === true ? 1 : Number.isSafeInteger(depth) && depth > 0 ? depth : 0;
+}
+
+function layers() {
+  return [...openLayers(document, true)];
+}
+
 /** User-opened panes share one history entry above the room. */
 export function useRoomPane(restoreRoom?: (id: string) => void) {
   const [pane, display] = useState(paneFromHistory);
+  const [layerOpen, setLayerOpen] = useState(false);
   const closing = useRef<{ roomId?: string; source?: string; pane?: SidePane } | null>(null);
-  const layerEntry = useRef<"open" | "returning" | null>(null);
+  const traversing = useRef(false);
+
+  const move = useCallback((delta: number) => {
+    if (!delta || traversing.current) return;
+    traversing.current = true;
+    history.go(delta);
+  }, []);
+
   useEffect(() => {
-    const topLayer = () => openLayers(document, true).next().value;
-    const syncLayer = () => {
-      if (layerEntry.current === "returning" || closing.current) return;
-      if (topLayer()) {
-        if (!history.state?.piikRoomLayer) history.pushState({ ...history.state, piikRoomLayer: true }, "");
-        layerEntry.current = "open";
-      } else if (layerEntry.current === "open" && history.state?.piikRoomLayer) {
-        layerEntry.current = "returning";
-        history.back();
+    const syncLayer = (change?: Event) => {
+      if (traversing.current || closing.current) return;
+      const depth = layerDepth(), count = layers().length;
+      setLayerOpen(count > 0);
+      if (count < depth) {
+        // Only a live dismissal should navigate. Forward and reload can revisit
+        // a marker whose original layer no longer exists.
+        if (change) move(count - depth);
+        else {
+          const { piikRoomLayer: _layer, ...page } = history.state;
+          history.replaceState(count ? { ...page, piikRoomLayer: count } : page, "");
+        }
+        return;
+      }
+      for (let level = depth + 1; level <= count; level++) {
+        history.pushState({ ...history.state, piikRoomLayer: level }, "");
       }
     };
     const restore = () => {
-      if (layerEntry.current === "open" && !history.state?.piikRoomLayer && !closing.current) {
-        const top = topLayer();
-        // Commit a React-owned close before deciding whether the marker is still needed.
-        if (top) flushSync(() => closeLayer(top));
-      }
-      layerEntry.current = history.state?.piikRoomLayer ? "open" : null;
+      const depth = layerDepth();
+      const fromControl = traversing.current;
+      traversing.current = false;
       const destination = closing.current;
-      closing.current = null;
+      if (destination) {
+        // A previous close may already have started its own history traversal.
+        const remaining = depth + Number(!destination.pane && paneFromHistory() !== "room");
+        if (remaining) { move(-remaining); return; }
+        closing.current = null;
+      } else if (!fromControl) {
+        // A single dismissal can retire multiple layers. Stop at a dialog that refuses to close.
+        let opened = layers();
+        while (opened.length > depth) {
+          const top = opened[0]!;
+          flushSync(() => closeLayer(top));
+          const next = layers();
+          if (next.length >= opened.length) { move(opened.length - depth); return; }
+          opened = next;
+        }
+      }
       if (restoreRoom) {
         if (destination?.roomId !== undefined) rememberRoom(destination.roomId, destination.source);
         restoreRoom(destination?.roomId ?? selectedRoom());
@@ -56,7 +95,7 @@ export function useRoomPane(restoreRoom?: (id: string) => void) {
     document.addEventListener(layerHistoryChange, syncLayer, { signal: listeners.signal });
     syncLayer();
     return () => listeners.abort();
-  }, [restoreRoom]);
+  }, [move, restoreRoom]);
 
   const navigate = useCallback((next: RoomPane, roomId?: string) => {
     const previous = paneFromHistory();
@@ -64,30 +103,25 @@ export function useRoomPane(restoreRoom?: (id: string) => void) {
       if (roomId !== undefined) closing.current.roomId = roomId;
       return;
     }
-    if (previous !== next || next === "room" && roomId !== undefined && history.state?.piikRoomLayer) {
+    const depth = layerDepth();
+    if (previous !== next || next === "room" && roomId !== undefined && depth) {
       try {
-        if (next === "room") {
-          closing.current = { roomId, source: location.href };
-          const depth = Number(previous !== "room") + Number(!!history.state?.piikRoomLayer);
-          history.go(-depth);
-          return;
-        }
-        if (history.state?.piikRoomLayer) {
-          // Finish retiring the overlay's entry before recording the new pane.
-          closing.current = { pane: next };
+        if (next === "room" || depth) {
+          closing.current = next === "room" ? { roomId, source: location.href } : { pane: next };
           for (const layer of openLayers(document, true)) closeLayer(layer);
-          if (layerEntry.current !== "returning") history.back();
+          move(-depth - Number(next === "room" && previous !== "room"));
           return;
         }
         rememberPane(next);
       } catch {
+        traversing.current = false;
         closing.current = null;
       }
     }
     if (restoreRoom && roomId !== undefined) rememberRoom(roomId);
     display(next);
-  }, [restoreRoom]);
+  }, [move, restoreRoom]);
 
   useLayer(pane !== "room", () => navigate("room"));
-  return { pane, navigate };
+  return { pane, navigate, layerOpen };
 }

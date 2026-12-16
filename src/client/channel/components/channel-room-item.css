@@ -1,6 +1,6 @@
 /* A room's row is one object under the pointer: one highlight covers the whole row, quieter than the
    selection, and each control inside it answers for itself. */
-.c3-room-item { --row-hover: color-mix(in srgb, var(--ink) 6%, transparent); --row-action-hover: color-mix(in srgb, var(--ink) 14%, transparent);
+.c3-room-item { --row-hover: color-mix(in srgb, var(--ink) 6%, transparent); --row-action-hover: color-mix(in srgb, var(--ink) 14%, transparent); --face-size: 22px;
   position: relative; display: flex; align-items: center; min-width: 0; border-radius: 12px; transition: var(--control-motion), background-color var(--motion-feedback) ease; }
 /* A press is answered: the room's card gives under the pointer and springs back, and so does each control inside
    it. Nothing lifts on hover, so no control leaves its place in the row. */
@@ -21,7 +21,7 @@
 
 /* The name selects the room and is the row: it never paints a box of its own inside the row's. */
 .c3-room-link.lr-btn { --control-hover-transform: none; --control-press-transform: none; display: grid; grid-template-columns: var(--room-icon-size, 28px) minmax(0, 1fr); column-gap: var(--room-content-gap, 8px); row-gap: 0; align-items: center; justify-content: stretch;
-  width: 100%; height: auto; min-width: 0; padding: 8px 10px; border: 0; background: transparent; color: var(--muted); text-align: start; box-shadow: none; }
+  width: 100%; height: auto; min-width: 0; padding: 8px 10px; border: 0; border-radius: var(--c3-inset-radius); background: transparent; color: var(--muted); text-align: start; box-shadow: none; }
 .c3-room-item .c3-room-link.lr-btn { --control-hover: transparent; }
 /* The button reaches over the whole row, so the row is one target and one focus ring. */
 .c3-room-item > .c3-room-label, .c3-room-link.lr-btn { position: static; }
@@ -33,11 +33,16 @@
 .c3-room-link strong { grid-column: 2; grid-row: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-room-activity, .c3-room-activity > span { display: inline-flex; align-items: center; gap: 4px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-room-activity { grid-column: 2; grid-row: 2; }
-.c3-room-activity:empty { display: none; }
 
 /* The room name and its activity share a column. The disclosure centers on the card. */
 :is(.c3-room-navigation, .c3-overview-rooms) { --room-row-padding: 5px; --room-line: 28px; --room-disclosure-width: 18px; --room-icon-size: 24px; --room-content-gap: 8px; --room-end-inset: 6px;
   --room-text-start: calc(var(--room-disclosure-width) + var(--room-icon-size) + var(--room-content-gap)); }
+/* In the sidebar a room's mark centres on the rail line and its name starts on the label line, as the heading's
+   do, so neither moves when the sidebar folds to its rail. The disclosure takes the gutter left before the mark. */
+.c3-room-navigation {
+  --room-disclosure-width: calc(var(--workspace-rail) / 2 - var(--room-list-inset, 0px) - var(--room-icon-size) / 2);
+  --room-content-gap: calc(var(--workspace-heading-label-start) - var(--workspace-rail) / 2 - var(--room-icon-size) / 2);
+}
 .c3-room-list-item > .c3-room-item { display: grid; grid-template-columns: var(--room-disclosure-width) var(--room-icon-size) minmax(0, 1fr) auto; grid-template-rows: var(--room-line) auto;
   align-items: center; padding: var(--room-row-padding) var(--room-end-inset) var(--room-row-padding) 0; }
 /* The name's button takes the row's tracks from the mark to the end, through its tooltip wrapper. */
@@ -48,6 +53,8 @@
 /* The leading and trailing controls stand over the room button. */
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) { grid-row: 1; z-index: 1; display: flex; }
 .c3-room-list-item .c3-room-lead { grid-column: 1; grid-row: 1 / -1; justify-content: flex-end; }
+/* The room's settings appear only with the row's highlight, so they keep the highlight's own inset, about its
+   vertical padding, rather than the column's end line. */
 .c3-room-manage { grid-column: 4; }
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) > .lr-comic-tip-wrap { display: flex; }
 .c3-room-list-item :is(.c3-room-lead, .c3-room-manage) .lr-btn { --button-size: var(--room-line); --button-padding: 0; --button-icon-size: 16px; width: var(--room-line); min-width: var(--room-line); border: 0; border-radius: 8px; box-shadow: none; }
@@ -60,18 +67,27 @@
 .c3-room-lead .lr-btn > svg { position: relative; }
 .c3-room-lead [aria-expanded="false"] > svg { transform: rotate(-90deg); }
 .c3-room-lead [aria-expanded] > svg { transition: transform var(--motion-control) var(--spring); }
-.c3-room-order-handle { cursor: grab; }
-.c3-room-order-handle:active { cursor: grabbing; }
-.c3-room-list-item .c3-room-activity { min-height: var(--type-caption-line); }
+.c3-room-list-item[data-ordering], .c3-room-order-handle { cursor: grab; user-select: none; }
+.c3-room-list-item[data-ordering]:active, .c3-room-order-handle:active { cursor: grabbing; }
+.c3-room-list-item[data-dragging] > .c3-room-item:not([data-selected]) { background: var(--paper); }
+.c3-room-list-item[data-dragging] > .c3-room-item { box-shadow: inset 0 0 0 2px var(--action); }
+.c3-room-list-item[data-ordering] .c3-room-activity { overflow: hidden; }
+@media (pointer: coarse) {
+  .c3-room-list-item[data-ordering] .c3-room-link > strong { grid-column: 2 / -1; }
+  .c3-room-list-item[data-ordering] .c3-room-manage { grid-row: 2; }
+}
+/* The activity line keeps the faces' height whether or not anyone is in, so a row keeps its height as people come
+   and go, and the rows below stay where they are. */
+.c3-room-list-item .c3-room-activity { min-height: var(--face-size); }
 .c3-room-activity > .c3-room-faces { margin-inline-start: 4px; gap: 0; }
 .c3-room-activity > .c3-room-faces:first-child { margin-inline-start: 0; }
-.c3-room-faces { --face-size: 22px; display: flex; align-items: center; min-height: var(--face-size); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
+.c3-room-faces { display: flex; align-items: center; min-height: var(--face-size); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-variant-numeric: tabular-nums; }
 .c3-room-faces > .lr-person { width: var(--face-size); height: var(--face-size); flex: none; }
 .c3-room-faces > .lr-person + .lr-person { margin-inline-start: -4px; }
 .c3-room-faces > span { margin-inline-start: 4px; }
 /* The room list owns scrolling, including all members of expanded rooms. */
 .c3-room-people { padding-block: 4px 8px; padding-inline: var(--room-disclosure-width) var(--room-end-inset); }
-.c3-room-people > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--room-line); }
+.c3-room-people:empty { padding-block: 0; }
 .c3-room-people .c3-user { padding: 0; }
 .c3-room-people .c3-person { min-height: 28px; }
 .c3-room-people .c3-person-identity { display: grid; flex-basis: 0; grid-template-columns: var(--room-icon-size) minmax(0, 1fr); gap: var(--room-content-gap); }
@@ -80,19 +96,28 @@
 .c3-room-people .c3-person-identity :is(.lr-person, .c3-avatar-preview > .lr-person) { width: 18px; height: 22px; }
 .c3-room-people .c3-person-copy small { display: none; }
 
-/* Ordering has one note, in one line, over the names. */
-.c3-room-order-help { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 6px; padding-inline: var(--room-text-start) var(--room-end-inset); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-room-order-help > p { margin: 0; }
-.c3-room-list-item[data-drop] { outline: 2px solid var(--ink); outline-offset: -2px; }
+/* While the list is being ordered, its one note stands in the heading's title, on the names' line. */
+.c3-room-order-scope { flex: 1; min-width: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+/* moveRoom inserts at the target's original index, after it when moving down. */
+.c3-room-list-item[data-drop] > .c3-room-item::after {
+  content: ""; position: absolute; inset-inline: 0; top: 0; height: 3px; border-radius: 3px; background: var(--action); pointer-events: none;
+}
+.c3-room-list-item[data-dragging] ~ [data-drop] > .c3-room-item::after { top: auto; bottom: 0; }
 /* A finger gets the larger target; a mouse beside a touch screen does not pay for it. */
 @media (pointer: coarse) {
   :is(.c3-room-navigation, .c3-overview-rooms) { --room-line: var(--control-compact-size); --room-disclosure-width: var(--control-compact-size); }
+  /* With the list's inset the disclosure's target is still a full 44 px; its chevron starts on the content line,
+     as the heading above and the dock below do. */
+  .c3-room-navigation { --room-disclosure-width: calc(var(--control-compact-size) - var(--room-list-inset, 0px)); }
+  .c3-room-navigation .c3-room-lead .lr-btn { justify-content: start; padding-inline-start: var(--room-inset, 16px); }
 }
-@media (hover: hover) and (pointer: fine) {
-  .c3-room-manage { visibility: hidden; }
-  .c3-room-item:is(:hover, :focus-within, [data-selected], [data-settings-open]) > .c3-room-manage { visibility: visible; }
-  /* While the list is being ordered every room shows its steps. */
-  .c3-room-list-item[data-ordering] .c3-room-manage { visibility: visible; }
+/* Room settings open only from the room's row. The current room keeps its button in view, as a channel list does,
+   so touch reaches it too; other rows show theirs under a pointer or keyboard focus and stay in the keyboard order. */
+.c3-room-manage { opacity: 0; pointer-events: none; transition: opacity var(--motion-feedback) ease; }
+.c3-room-item:is([data-selected], :has(:focus-visible), [data-settings-open]) > .c3-room-manage, .c3-room-manage:focus-within,
+.c3-room-list-item[data-ordering] .c3-room-manage { opacity: 1; pointer-events: auto; }
+@media (hover: hover) {
+  .c3-room-item:hover > .c3-room-manage { opacity: 1; pointer-events: auto; }
 }
 
 /* A compact room stacks its 21px identity mark and the faces or participant count. */

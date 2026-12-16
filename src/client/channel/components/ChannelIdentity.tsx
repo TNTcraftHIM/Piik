@@ -109,7 +109,7 @@ export function ChannelIdentityFields({ name, icon, label, disabled, onName, onI
   name: string; icon: string; label: string; disabled: boolean;
   onName(name: string): void; onIcon(icon: string): void;
   imageBusy: boolean; onImageBusyChange(busy: boolean): void;
-  roomPicture?: { value: string | null; onChange(picture: string | null): void };
+  roomPicture?: { value?: string | null; onOpenRoom?(): void; onChange(picture: string | null): void };
   nameRef?: Ref<HTMLInputElement>; selectInitialName?: boolean;
 }) {
   const id = useId();
@@ -124,13 +124,18 @@ export function ChannelIdentityFields({ name, icon, label, disabled, onName, onI
         }} disabled={disabled} onChange={event => onName(event.target.value)} />
     </label>
     <details className="c3-identity-appearance">
-      <DisclosureSummary><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span></DisclosureSummary>
+      <DisclosureSummary><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span>
+        <span className="c3-settings-value"><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /></span></DisclosureSummary>
       {roomPicture ? <fieldset className="c3-identity-picker" disabled={disabled}>
         <legend>{t("room.settings.publicIcon")}</legend>
         <ChannelIconChoices value={icon} onChange={onIcon} disabled={disabled} />
         <p className="c3-room-picture-label">{t("room.settings.picture")}</p>
-        <ChannelIdentityImageInput value={roomPicture.value} onChange={roomPicture.onChange}
-          disabled={disabled} busy={imageBusy} onBusyChange={onImageBusyChange} />
+        {roomPicture.value !== undefined
+          ? <ChannelIdentityImageInput value={roomPicture.value} onChange={roomPicture.onChange}
+              disabled={disabled} busy={imageBusy} onBusyChange={onImageBusyChange} />
+          : roomPicture.onOpenRoom
+            ? <ChannelAction icon="couch" quiet label={t("room.settings.openForPicture")} disabled={disabled} onClick={roomPicture.onOpenRoom} />
+            : !disabled && <p role="status">{t("room.entry.opening")}</p>}
       </fieldset> : <ChannelIdentityPicker value={icon} onChange={onIcon} disabled={disabled} busy={imageBusy} onBusyChange={onImageBusyChange} />}
     </details>
   </>;

@@ -2,8 +2,10 @@ import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { LauncherTemporaryAddress } from "../src/client/components/living/LauncherForm";
-import type { TemporaryAddress } from "../src/client/native/temporary-address";
+import { temporaryAddressSchema, type TemporaryAddress } from "../src/client/native/temporary-address";
 import { setCopy, t } from "../src/client/ui/copy";
+import { diagnosisGuideLabel } from "../src/client/ui/diagnosis";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
@@ -11,7 +13,7 @@ vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children
 const origin = "https://weekend-couch-sample.trycloudflare.com";
 // The markup with its apostrophes as a person reads them.
 const show = (address: TemporaryAddress) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
-  address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+  address, onReplace: async () => {}, onCancel: async () => {},
 })).replaceAll("&#x27;", "'");
 
 test("a temporary address is shown as on its way, there with what asking it found, or gone with the reason", () => {
@@ -29,17 +31,13 @@ test("a temporary address is shown as on its way, there with what asking it foun
   const unchecked = show({ state: "published", origin, reachable: null });
   expect(unchecked).toContain(`href="${origin}"`);
   expect(unchecked).toContain(t("en", "common.copy"));
-  expect(unchecked).toContain(t("en", "client.launch.address.check"));
   expect(unchecked).toContain(t("en", "client.launch.address.replace"));
   expect(unchecked).not.toContain("data-reachable");
 
   const answering = show({ state: "published", origin, reachable: true });
   expect(answering).toContain(`href="${origin}"`);
-  expect(answering).toContain(t("en", "client.launch.address.reachable"));
-  // An address that does not answer from here is still the address: it is shown, with what was found.
   const silent = show({ state: "published", origin, reachable: false });
   expect(silent).toContain(`href="${origin}"`);
-  expect(silent).toContain(t("en", "client.launch.address.unreachable"));
 
   // Allocation, registration, and post-registration disconnects stay distinct in plain language.
   const allocFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
@@ -68,7 +66,7 @@ test("the countdown reaches the due state before the App confirms the next attem
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const render = (address: TemporaryAddress) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-    address, onCheck: async () => {}, onReplace: async () => {}, onCancel: async () => {},
+    address, onReplace: async () => {}, onCancel: async () => {},
   })));
   try {
     await render({
@@ -92,28 +90,87 @@ test("the countdown reaches the due state before the App confirms the next attem
   }
 });
 
-test("checking is available in diagnostic details, and replacing a working address asks only after it is confirmed", async () => {
+test("the manual retry opens after the provider wait and closes when the next attempt starts", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
-  const onCheck = vi.fn(async () => {}), onReplace = vi.fn(async () => {}), onCancel = vi.fn(async () => {});
+  const onRetry = vi.fn(async () => {});
+  const render = (address: unknown) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address: temporaryAddressSchema.parse(address)!, onRetry,
+  })));
+  const buttons = () => Array.from(dom.container.getElementsByTagName("button"));
+  const waiting = { state: "acquiring", attempt: 1, retryAfterMs: 96_000,
+    lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } };
+  try {
+    await render(waiting);
+    expect(buttons()).toHaveLength(0); // An older App offers automatic retries only.
+    await render({ ...waiting, manualRetryAfterMs: 21_000 });
+    expect(buttons()[0]!.hasAttribute("disabled")).toBe(true);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryWait", { seconds: "21" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
+    expect(buttons()[0]!.hasAttribute("disabled")).toBe(false);
+    expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "75" }));
+    await act(async () => dom.dispatch("click", buttons()[0]!));
+    expect(onRetry).toHaveBeenCalledOnce();
+    await render({ state: "acquiring", attempt: 2 });
+    expect(buttons()).toHaveLength(0);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("the public address guide appears during retry failures and after a long initial wait", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const guideLabel = t("en", diagnosisGuideLabel("publicAddress"));
+  expect(show({ state: "acquiring", attempt: 1 })).not.toContain(guideLabel);
+  expect(show({
+    state: "acquiring", attempt: 1, retryAt: performance.now() + 2000,
+    lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
+  })).toContain(guideLabel);
+
+  const dom = mountReactDOM();
+  const render = (address: TemporaryAddress) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+    address, onReplace: async () => {}, onCancel: async () => {},
+  })));
+  try {
+    await render({ state: "acquiring", attempt: 1 });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await act(async () => { await vi.advanceTimersByTimeAsync(LONG_WAIT_MS - 1); });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(dom.container.textContent).toContain(guideLabel);
+
+    // Leaving acquiring resets the wait clock for a later request.
+    await render({ state: "published", origin, reachable: true });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+    await render({ state: "acquiring", attempt: 1 });
+    expect(dom.container.textContent).not.toContain(guideLabel);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+test("replacing a working address asks only after it is confirmed", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const onReplace = vi.fn(async () => {}), onCancel = vi.fn(async () => {});
   const button = (key: Parameters<typeof t>[1]) => Array.from(dom.container.getElementsByTagName("button"))
     .find(candidate => candidate.textContent === t("en", key));
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "acquiring", attempt: 1 }, onCheck, onReplace, onCancel,
+      address: { state: "acquiring", attempt: 1 }, onReplace, onCancel,
     })));
     await act(async () => dom.dispatch("click", button("client.launch.address.cancel")!));
     expect(onCancel).toHaveBeenCalledOnce();
     expect(onReplace).not.toHaveBeenCalled();
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin, reachable: true }, onCheck, onReplace, onCancel,
+      address: { state: "published", origin, reachable: true }, onReplace, onCancel,
     })));
-    const diagnostics = dom.container.getElementsByTagName("details")[0]!;
-    expect(show({ state: "published", origin, reachable: true })).not.toMatch(/<details[^>]*\bopen(?:=|\s|>)/);
-    diagnostics.setAttribute("open", "");
-    expect(Array.from(diagnostics.getElementsByTagName("button"))).toContain(button("client.launch.address.check"));
-    await act(async () => dom.dispatch("click", button("client.launch.address.check")!));
-    expect(onCheck).toHaveBeenCalledOnce();
+    expect(dom.container.getElementsByTagName("details")).toHaveLength(0);
 
     const openReplacement = () => act(async () => dom.dispatch("click", button("client.launch.address.replace")!));
     await openReplacement();
@@ -126,9 +183,9 @@ test("checking is available in diagnostic details, and replacing a working addre
     expect(onReplace).not.toHaveBeenCalled();
     await openReplacement();
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.replaceNote"));
-    // A reachability check keeps the same confirmation; a different address requires its own.
+    // A background update keeps the same confirmation; a different address requires its own.
     const publish = (address: string, reachable: boolean) => act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin: address, reachable }, onCheck, onReplace, onCancel,
+      address: { state: "published", origin: address, reachable }, onReplace, onCancel,
     })));
     await publish(origin, false);
     expect(button("common.cancel")).toBeDefined();
@@ -142,7 +199,7 @@ test("checking is available in diagnostic details, and replacing a working addre
 
     // With no address there is nothing to lose, so one press asks.
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "unavailable", reason: "tunnel-exited", status: 3 }, onCheck, onReplace, onCancel,
+      address: { state: "unavailable", reason: "tunnel-exited", status: 3 }, onReplace, onCancel,
     })));
     await act(async () => dom.dispatch("click", button("client.launch.address.acquire")!));
     expect(onReplace).toHaveBeenCalledTimes(2);
@@ -155,20 +212,18 @@ test("checking is available in diagnostic details, and replacing a working addre
 test("an unconfirmed request is shown beside the address until the next request", async () => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
-  const onCheck = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValue();
-  const check = () => Array.from(dom.container.getElementsByTagName("button"))
-    .find(candidate => candidate.textContent === t("en", "client.launch.address.check"))!;
+  const onCancel = vi.fn<() => Promise<void>>().mockRejectedValueOnce(new Error("Response lost")).mockResolvedValue();
+  const cancel = () => Array.from(dom.container.getElementsByTagName("button"))
+    .find(candidate => candidate.textContent === t("en", "client.launch.address.cancel"))!;
   const unconfirmed = "Could not confirm the request. Check the current address status before trying again.";
   try {
     await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
-      address: { state: "published", origin, reachable: true }, onCheck, onReplace: async () => {}, onCancel: async () => {},
+      address: { state: "acquiring", attempt: 1 }, onCancel,
     })));
     expect(dom.container.textContent).not.toContain(unconfirmed);
-    await act(async () => dom.dispatch("click", check()));
+    await act(async () => dom.dispatch("click", cancel()));
     expect(dom.container.textContent).toContain(unconfirmed);
-    // The address is still the address, with what was last found about it.
-    expect(dom.container.textContent).toContain(t("en", "client.launch.address.reachable"));
-    await act(async () => dom.dispatch("click", check()));
+    await act(async () => dom.dispatch("click", cancel()));
     expect(dom.container.textContent).not.toContain(unconfirmed);
   } finally {
     await act(() => dom.root.unmount());
@@ -281,7 +336,6 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
     if (initial === "published") {
       expect(dom.container.textContent).toContain(origin);
       expect(dom.container.textContent).toContain(t("en", "common.copy"));
-      expect(dom.container.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
     } else {
       expect(dom.container.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "1" }));
       expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "2" }));
@@ -299,7 +353,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s changes while open", async kind => {
+test.each(["address", "private invitation", "code without address"])("ChannelRoomInvitation handles %s changes while open", async kind => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -318,7 +372,7 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
   } as unknown as import("../src/client/channel/protocol").ChannelRoom;
   const baseChannel = {
     connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
-    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying" },
+    canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying", channel: {} },
     getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
     cancelTemporaryAddress,
   } as unknown as import("../src/client/channel/types").ChannelController;
@@ -334,21 +388,60 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
   };
 
   try {
+    if (kind === "code without address") {
+      room.access = "private";
+      room.hasPassword = true;
+      room.capabilities = { attachments: false, inviteCode: true };
+      baseChannel.state!.channel.roomInviteCodes = true;
+      const createRoomInvite = vi.fn(async () => null);
+      const issueRoomCode = vi.fn(async () => "001234");
+      const dialog = await openPopover({ ...baseChannel, createRoomInvite, issueRoomCode });
+      const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
+      // A password room's code asks for the password, so it shows without an address or an invitation.
+      expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
+      expect(values()).toEqual(["001 234"]);
+      expect(createRoomInvite).not.toHaveBeenCalled();
+      const link = origin + "/#room=friday&invite=existing";
+      const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
+        getRoomInvite: async () => ({ state: "available" as const, url: link }) };
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
+      expect(values()).toEqual([link, "001 234"]);
+      // The password-free link leaves the code asking for the password.
+      expect(issueRoomCode).not.toHaveBeenCalledWith(room.id, false);
+      const reads = issueRoomCode.mock.calls.length;
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+        channel: { ...channel, sessionId: "other" }, room,
+      })));
+      // Another session reads the code again instead of keeping the last one.
+      expect(issueRoomCode).toHaveBeenCalledTimes(reads + 1);
+      return;
+    }
     if (kind === "private invitation") {
       room.access = "private";
       room.hasPassword = true;
+      room.capabilities = { attachments: false, inviteCode: true };
       const getRoomInvite = vi.fn(async () => ({ state: "missing" as const }));
       const link = `${origin}/#room=friday&invite=confirmed`;
       const createRoomInvite = vi.fn(async () => link);
-      const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite };
+      const issueRoomCode = vi.fn(async () => "001234");
+      const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite, issueRoomCode };
+      channel.state!.channel.roomInviteCodes = true;
       const dialog = await openPopover(channel);
       const click = async (label: Parameters<typeof t>[1]) => {
         const button = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", label));
         await act(async () => { dom.dispatch("click", button!); });
       };
       const input = () => dialog.getElementsByTagName("input")[0];
+      const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
+      // Until the invitation exists, only the password room's code shows.
       expect(createRoomInvite).not.toHaveBeenCalled();
+      expect(issueRoomCode).toHaveBeenCalledWith(room.id, true);
+      expect(values()).toEqual(["001 234"]);
       await click("invite.room.generate");
+      expect(values()).toEqual([link, "001 234"]);
+      await click("invite.room.reset");
+      await click("common.cancel");
+      expect(createRoomInvite).toHaveBeenCalledOnce();
       expect(input().value).toBe(link);
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);
@@ -356,6 +449,7 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       expect(input().value).toBe(link);
       let confirm!: (url: string) => void;
       createRoomInvite.mockReturnValueOnce(new Promise(resolve => { confirm = resolve; }));
+      await click("invite.room.reset");
       await click("invite.room.confirmReset");
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
         channel: { ...channel, pending: new Set(["invite:friday"]) }, room,
@@ -369,30 +463,57 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       expect(getRoomInvite).toHaveBeenCalledOnce();
       createRoomInvite.mockRejectedValueOnce(new Error("request_timeout"));
       getRoomInvite.mockRejectedValueOnce(new Error("disconnected"));
+      await click("invite.room.reset");
       await click("invite.room.confirmReset");
-      expect(input()).toBeUndefined();
+      expect(values()).toEqual(["001 234"]);
       expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
       expect(createRoomInvite).toHaveBeenCalledTimes(3);
+      const guest = { ...room, hasPassword: false, can: ["read"] };
+      const readInvite = vi.fn();
+      const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
+        dom.root.render(createElement(ChannelRoomInvitation, {
+          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL, layout: "minimal",
+        }));
+      });
+      await renderGuest(link + "&owner=unrelated");
+      expect(input().value).toBe(link + "&l=m");
+      expect(Array.from(dialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
+        .toContain(t("en", "invite.room.forward"));
+      await renderGuest(link.replace("friday", "another"));
+      expect(input()).toBeUndefined();
+      await renderGuest(link.replace(origin, "https://elsewhere.example"));
+      expect(input()).toBeUndefined();
+      guest.can = [];
+      await renderGuest(link);
+      expect(input()).toBeUndefined();
+      guest.can = ["read"];
+      await renderGuest(link, room.id);
+      expect(input()).toBeUndefined();
+      expect(readInvite).not.toHaveBeenCalled();
       return;
     }
-    // 1. Retrying acquisition shows attempt, stage reason, countdown, direct cancel and management route.
+    const retryTemporaryAddress = vi.fn(async () => {});
     const retryingDialog = await openPopover({
-      ...baseChannel,
+      ...baseChannel, retryTemporaryAddress,
       temporaryAddress: {
-        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000,
+        state: "acquiring", attempt: 3, retryAt: performance.now() + 12_000, manualRetryAt: performance.now(),
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } },
       },
     });
     expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.attemptFailed", { attempt: "3" }));
     expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.stage.registration"));
     expect(retryingDialog.textContent).toContain(t("en", "client.launch.address.cancel"));
-    expect(retryingDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    expect(retryingDialog.querySelector('a[href*="bookmarks"]')).toBeNull();
+    const retryButton = Array.from(retryingDialog.getElementsByTagName("button"))
+      .find(button => button.textContent === t("en", "common.retry"));
+    await act(async () => { dom.dispatch("click", retryButton!); });
+    expect(retryTemporaryAddress).toHaveBeenCalledOnce();
     const cancelButton = Array.from(retryingDialog.getElementsByTagName("button"))
       .find(button => button.textContent?.includes(t("en", "client.launch.address.cancel")));
     await act(async () => { dom.dispatch("click", cancelButton!); });
     expect(cancelTemporaryAddress).toHaveBeenCalledTimes(1);
 
-    // 2. Published invitations keep the room link and management route. The last device check belongs to management.
+    // 2. Published invitations stay focused on the room link.
     await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
       channel: {
         ...baseChannel,
@@ -402,11 +523,10 @@ test.each(["address", "private invitation"])("ChannelRoomInvitation handles %s c
       room,
     })));
     const publishedDialog = findDialog();
-    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.unreachable"));
-    expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.check"));
-    expect(publishedDialog.textContent).toContain(t("en", "invite.room.manageSiteAddress"));
+    expect(publishedDialog.querySelector('a[href*="bookmarks"]')).toBeNull();
     expect(publishedDialog.textContent).not.toContain(t("en", "client.launch.address.replace"));
-    expect(publishedDialog.textContent).toContain(t("en", "invite.room.copyLink"));
+    expect(Array.from(publishedDialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
+      .toContain(t("en", "invite.room.copyInvitation"));
   } finally {
     await act(() => dom.root.unmount());
     vi.unstubAllGlobals();

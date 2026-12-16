@@ -17,8 +17,8 @@ class InvitationCode extends Component<{ value: string; label: string; failure: 
 }
 
 /** Each invitation owner supplies its exact URL, including the complete fragment. */
-export function ChannelInviteQrCode({ url, disabled = false, label }: {
-  url: string; disabled?: boolean; label: string;
+export function ChannelInviteQrCode({ url, group, disabled = false, label }: {
+  url: string; group: string; disabled?: boolean; label: string;
 }) {
   const { t } = useCopy();
   const panel = useRef<HTMLDivElement>(null);
@@ -58,7 +58,7 @@ export function ChannelInviteQrCode({ url, disabled = false, label }: {
     </InvitationCode>
     {saveFailed && <p role="alert">{t("channel.inviteQrCode.saveFailed")}</p>}
   </>;
-  return <details className="c3-invite-qr-details" open={open}
+  return <details name={group} className="c3-invite-qr-details" open={open}
     onToggle={event => setOpen(event.currentTarget.open)}>
     <DisclosureSummary aria-label={label} aria-disabled={!url || disabled || undefined}
       onClick={event => { if (!url || disabled) event.preventDefault(); }}>{label}</DisclosureSummary>

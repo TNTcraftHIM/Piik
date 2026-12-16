@@ -1,17 +1,13 @@
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
-import { AppQuitSettings } from "../../pages/AppQuitSettings";
 import { AppHeader } from "./Header";
-import { PawnSvg } from "./Pawn";
 import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
-import { SiteRow } from "./SiteRow";
 import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEditor";
 import type { ProfileUpdate } from "../../channel/protocol";
-import type { SiteBookmark } from "../../lib/site-address";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import { PHONE_WIDTH, useElementWidthLayout } from "../../lib/use-element-width";
@@ -33,37 +29,30 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 }) {
   const { t } = useCopy();
   return <div className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
-    {profile && <>
-      {!compact && <PawnSvg centered color={participantColor("app-default")} identity="app-default" avatar={profile.avatar ?? undefined} />}
-      <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
-        triggerStyle={compact ? "pawn" : "name"}
-        displayName={profile.name || t("client.launcher.guest")}
-        editLabel={t("client.launcher.defaultProfile")}
-        dialogTitle={t("client.launcher.defaultProfile")}
-        hint={t("client.launcher.defaultProfileHint")}
-        name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
-        connection="connected" profileReady={profile.ready} busy={profile.busy}
-        onSave={profile.onSave} />
-    </>}
+    {profile && <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
+      triggerStyle={compact ? "pawn" : "name"}
+      displayName={profile.name || t("client.launcher.guest")}
+      editLabel={t("client.launcher.defaultProfile")}
+      dialogTitle={t("client.launcher.defaultProfile")}
+      hint={t("client.launcher.defaultProfileHint")}
+      name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
+      connection="connected" profileReady={profile.ready} busy={profile.busy}
+      onSave={profile.onSave} />}
     <Btn icon="sliders" title="client.appSettings" textTooltip quiet size="dense" hasPopup="dialog" onClick={onSettings} />
   </div>;
 }
 
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening = false, onRetryBookmarks, onOpenBookmark, onManageBookmarks, onAddBookmark,
-  profile, ready, starting = false, quitSettings = false, invitationForm, localSiteAction, published, footer, children }: {
+export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
+  profile, ready, starting = false, onSettings, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnosticControl" | "appControl">;
-  bookmarks?: readonly SiteBookmark[];
-  bookmarksError?: boolean;
-  opening?: boolean;
-  onRetryBookmarks(): void;
-  onOpenBookmark(site: SiteBookmark): void;
+  directory(compact: boolean): ReactNode;
+  addDisabled?: boolean;
   onAddBookmark(): void;
-  onManageBookmarks(origin?: string): void;
   profile?: LauncherProfile;
   ready: boolean;
   starting?: boolean;
-  quitSettings?: boolean;
+  onSettings(): void;
   invitationForm: ReactNode;
   localSiteAction: ReactNode;
   /** How this device's site was last published, said in place of the first-run hint. */
@@ -80,7 +69,6 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
   const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
   if (!narrow && drawerOpen) setDrawerOpen(false);
   const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
   useEffect(() => {
@@ -109,19 +97,16 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         {!narrow && toggle}
         <h2 ref={drawerHeading} tabIndex={-1} className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
-        {sidebarOpen && window.piikNativeWindow !== "integrated" && <Btn icon="sliders" quiet size={narrow ? "compact" : "dense"} title="client.sites.manage" cap="client.sites.manage"
-          onClick={() => onManageBookmarks()} />}
+        {sidebarOpen && <Btn icon="plus" quiet size={narrow ? "compact" : "dense"} title="client.bookmarks.add" disabled={addDisabled}
+          onClick={onAddBookmark} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
-        {sidebarOpen && (bookmarksError ? <div className="lr-launcher-empty"><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" quiet size="compact" cap="common.retry" title="common.retry" onClick={onRetryBookmarks} /></div>
-          : bookmarks?.length === 0 ? <div className="lr-launcher-empty"><p>{t("client.sites.empty")}</p><Btn icon="plus" quiet size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" onClick={onAddBookmark} /></div>
-          : !bookmarks ? <p className="lr-launcher-empty" role="status">{t("common.loading")}</p> : null)}
-        {bookmarks?.map(site => <SiteRow key={site.id} name={site.name} origin={site.origin}
-          disabled={opening} compact={!sidebarOpen} onOpen={() => onOpenBookmark(site)} onManage={() => onManageBookmarks(site.origin)} />)}
+        {directory(!sidebarOpen)}
       </nav>
-      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={() => setSettingsOpen(true)} />
+      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={onSettings} />
     </WorkspaceSidebar>
-    <div ref={main} className="lr-launcher-main" inert={narrow && drawerOpen || undefined}>
+    {/* The content's place is where a settings sheet docks: below the header, at the frame's end edge. */}
+    <div ref={main} className="lr-launcher-main" data-sheet-slot inert={narrow && drawerOpen || undefined}>
       <header className="lr-launcher-welcome">
         <div className="lr-launcher-welcome-mark"><BrandMark size={80} motion="once" /></div>
         <p className="lr-launcher-eyebrow">{t("client.launcher.eyebrow")}</p>
@@ -141,7 +126,6 @@ export function LauncherWorkspace({ header, bookmarks, bookmarksError, opening =
         {invitationForm}
       </section>
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}
-      {settingsOpen && <AppQuitSettings available={quitSettings} onClose={() => setSettingsOpen(false)} />}
     </div>
   </div>;
 }

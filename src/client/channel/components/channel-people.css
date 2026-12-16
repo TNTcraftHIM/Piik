@@ -1,0 +1,7 @@
+.c3-member-trigger { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--c3-inset-radius); }
+.c3-member-trigger:hover { background: var(--control-hover); }
+.c3-member-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.c3-member-trigger .c3-person-name { min-width: 0; }
+.c3-member-card { position: fixed; inset: auto; margin: 0; width: min(264px, calc(100vw - 16px)); padding: 8px; overflow: auto; }
+.c3-member-card > :is(button, span) { display: flex; width: 100%; align-items: center; gap: 8px; justify-content: start; padding-inline: 10px; }
+.c3-member-card > :is(button, span) > span { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }

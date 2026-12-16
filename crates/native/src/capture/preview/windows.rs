@@ -1,10 +1,10 @@
-use super::{dimensions, FRAME_TIMEOUT, MAX_PREVIEW_BYTES};
+use super::{encode_preview, FRAME_TIMEOUT, MAX_PREVIEW_BYTES};
 use crate::capture::{
     sdr::{DisplayColor, Sdr},
     Target,
 };
 use anyhow::{anyhow, ensure, Result};
-use tokio::sync::oneshot;
+use std::sync::mpsc::{self, SyncSender};
 use windows::{
     core::h,
     Foundation::{PropertyType, PropertyValue},
@@ -27,13 +27,13 @@ use windows_capture::{
 
 type Pixels = (Vec<u8>, u32, u32);
 struct Still {
-    sender: Option<oneshot::Sender<Result<Pixels>>>,
+    sender: Option<SyncSender<Result<Pixels>>>,
     display: DisplayColor,
     sdr: Sdr,
     device: ID3D11Device,
 }
 impl GraphicsCaptureApiHandler for Still {
-    type Flags = (oneshot::Sender<Result<Pixels>>, DisplayColor);
+    type Flags = (SyncSender<Result<Pixels>>, DisplayColor);
     type Error = anyhow::Error;
     fn new(context: Context<Self::Flags>) -> Result<Self> {
         Ok(Self {
@@ -103,22 +103,9 @@ fn read_pixels(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Result<Vec<u
     }
 }
 
-pub(super) fn capture(
-    target: Target,
-    completed: &mut oneshot::Sender<Result<Option<Vec<u8>>>>,
-    mut cancelled: oneshot::Receiver<()>,
-) -> Result<Option<Vec<u8>>> {
-    if completed.is_closed()
-        || !matches!(
-            cancelled.try_recv(),
-            Err(oneshot::error::TryRecvError::Empty)
-        )
-    {
-        return Ok(None);
-    }
-    let mut progress = crate::diagnostics::capture_preview(target.kind);
+pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'static str)) -> Result<Vec<u8>> {
     progress("starting");
-    let (first, image) = oneshot::channel();
+    let (first, image) = mpsc::sync_channel(1);
     let mut display = DisplayColor::new(&target).inspect_err(|_| progress("start_failed"))?;
     let color = display.resolve();
     let capture = Still::start_free_threaded(Settings::new(
@@ -138,13 +125,7 @@ pub(super) fn capture(
     ))
     .inspect_err(|_| progress("start_failed"))?;
     progress("waiting_for_frame");
-    let result: Result<Option<Pixels>> = tokio::runtime::Handle::current().block_on(async {
-        tokio::select! {
-            _ = completed.closed() => Ok(None),
-            _ = &mut cancelled => Ok(None),
-            image = tokio::time::timeout(FRAME_TIMEOUT, image) => Ok(Some(image???)),
-        }
-    });
+    let result = image.recv_timeout(FRAME_TIMEOUT);
     // Only the waiting owner requests shutdown. A second WM_QUIT from the
     // frame callback could interrupt windows-capture's dispatcher cleanup.
     progress("stopping");
@@ -152,59 +133,56 @@ pub(super) fn capture(
         .stop()
         .inspect_err(|_| progress("stop_failed"))
         .map_err(|error| anyhow!("stop preview: {error}"))?;
-    let Some((bytes, width, height)) = result.inspect_err(|error| {
-        progress(if error.is::<tokio::time::error::Elapsed>() {
+    let (bytes, width, height) = result.inspect_err(|error| {
+        progress(if matches!(error, mpsc::RecvTimeoutError::Timeout) {
             "frame_timeout"
         } else {
             "frame_failed"
         });
-    })?
-    else {
-        progress("cancelled");
-        return Ok(None);
-    };
+    })?.inspect_err(|_| progress("frame_failed"))?;
     progress("encoding");
-    let jpeg = encode(&bytes, width, height).inspect_err(|_| progress("encode_failed"))?;
-    progress("completed");
-    Ok(Some(jpeg))
+    encode(&bytes, width, height).inspect_err(|_| progress("encode_failed"))
 }
 
 fn encode(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
-    let stream = InMemoryRandomAccessStream::new()?;
-    let options = BitmapPropertySet::new()?;
-    options.Insert(
-        h!("ImageQuality"),
-        &BitmapTypedValue::Create(&PropertyValue::CreateSingle(0.7)?, PropertyType::Single)?,
-    )?;
-    let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(
-        BitmapEncoder::JpegEncoderId()?,
-        &stream,
-        &options,
-    )?
-    .join()?;
-    encoder.SetPixelData(
-        BitmapPixelFormat::Bgra8,
-        BitmapAlphaMode::Ignore,
-        width,
-        height,
-        96.0,
-        96.0,
-        bytes,
-    )?;
-    let (width, height) = dimensions(width, height);
-    let transform = encoder.BitmapTransform()?;
-    transform.SetScaledWidth(width)?;
-    transform.SetScaledHeight(height)?;
-    transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
-    encoder.FlushAsync()?.join()?;
-    let size = stream.Size()?;
-    ensure!(
-        size <= MAX_PREVIEW_BYTES as u64,
-        "preview exceeds image limit"
-    );
-    let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
-    reader.LoadAsync(size as u32)?.join()?;
-    let mut result = vec![0; size as usize];
-    reader.ReadBytes(&mut result)?;
-    Ok(result)
+    encode_preview(width, height, |w, h, quality| {
+        let stream = InMemoryRandomAccessStream::new()?;
+        let options = BitmapPropertySet::new()?;
+        options.Insert(
+            h!("ImageQuality"),
+            &BitmapTypedValue::Create(
+                &PropertyValue::CreateSingle(quality as f32)?,
+                PropertyType::Single,
+            )?,
+        )?;
+        let encoder = BitmapEncoder::CreateWithEncodingOptionsAsync(
+            BitmapEncoder::JpegEncoderId()?,
+            &stream,
+            &options,
+        )?
+        .join()?;
+        encoder.SetPixelData(
+            BitmapPixelFormat::Bgra8,
+            BitmapAlphaMode::Ignore,
+            width,
+            height,
+            96.0,
+            96.0,
+            bytes,
+        )?;
+        let transform = encoder.BitmapTransform()?;
+        transform.SetScaledWidth(w)?;
+        transform.SetScaledHeight(h)?;
+        transform.SetInterpolationMode(BitmapInterpolationMode::Fant)?;
+        encoder.FlushAsync()?.join()?;
+        let size = stream.Size()?;
+        if size > MAX_PREVIEW_BYTES as u64 {
+            return Ok(None);
+        }
+        let reader = DataReader::CreateDataReader(&stream.GetInputStreamAt(0)?)?;
+        reader.LoadAsync(size as u32)?.join()?;
+        let mut result = vec![0; size as usize];
+        reader.ReadBytes(&mut result)?;
+        Ok(Some(result))
+    })
 }

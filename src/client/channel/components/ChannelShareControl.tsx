@@ -11,7 +11,7 @@ import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTra
 import { defaultIndexedTracks, type WatchOffer } from "../watch-plan";
 import { indexedMediaSelection } from "../watch-indexed-source";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList } from "../../components/living/CaptureSourcePicker";
+import { CaptureSourcePicker, RenderEndpointSelect, type NativeSourceList, type SourceOptions } from "../../components/living/CaptureSourcePicker";
 import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { LiveAudioExclusion } from "../../components/living/AudioExclusionSelect";
@@ -19,11 +19,11 @@ import { useAnchoredPopover } from "../../components/living/use-anchored-popover
 import { joinCompleteSentences, useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { SharingSettings } from "../../components/living/SharingSettings";
-import { AudioBitrateControl, QualityPresets, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
+import { AudioBitrateControl, QualityPresets, QualitySummary, PicturePreferenceControl, PictureSettingsSummary, ResolutionControl, VideoRateControls, VideoCodecControl, EncodingExecutionControl } from "../../components/living/QualityPresets";
 import { ShareMicrophoneSettings } from "../../components/living/ShareMicrophoneSettings";
 import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS, matchingQualityProfileId, screenAudioBitrate, type QualityProfile } from "../../media/quality";
 import { activateNativePicker } from "../../native/activation";
-import { externalInputError, supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureRequest, type NativeCaptureSources } from "../app-link";
+import { supportsSoftwareCaptureEncoding, type AppPageMediaSelection, type NativeCaptureRequest, type NativeCaptureSources } from "../app-link";
 import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type SourceTarget } from "../types";
 import { directForwardMediaURL, type WatchMediaSources } from "../watch-page-media";
@@ -33,6 +33,8 @@ import { channelErrorCopy, channelErrorPresentation } from "../../ui/error-prese
 import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { ChannelAction } from "./ChannelAction";
+import { ObsConnection, ObsState, ObsSteps } from "./ChannelExternalInput";
+import { ObsFormat } from "../../components/living/ObsFormat";
 import { can, sharableWatchURL, type ChannelPublication } from "../protocol";
 import { DEFAULT_RELAY_CAPACITY, MAX_NAME_UNITS, MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
@@ -118,16 +120,17 @@ function ConfirmInApp({ request, compact, split }: CaptureConfirmation & { split
 
 /** A row and its tile use the same source controls, bound to that share's identity. */
 export function ChannelShareControl({ channel, roomId, target, title, displayTitle, row = false, failed = false,
-  compact = false, variant, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
-  pickerSource, onPickerRequestHandled, onWatch, startAction, onExternal, screenTitleFor }: {
+  compact = false, dock = false, secondaryStart = false, stopAction, publicationActions, compactCaption, disabled, openRequested,
+  pickerSource, onPickerRequestHandled, onWatch, startAction, screenTitleFor }: {
   channel: ChannelController; roomId: string; target?: SourceTarget; title?: string; displayTitle?: ShareDisplayTitle;
   row?: boolean; failed?: boolean;
-  compact?: boolean; variant?: "split" | "start"; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
+  compact?: boolean;
+  /** The voice dock's Start sharing: one button that opens the source picker, where the next share's settings are. */
+  dock?: boolean; publicationActions?: PublicationActions; compactCaption?: boolean; disabled: boolean;
   secondaryStart?: boolean;
   stopAction?: { run(): Promise<void>; busy: boolean };
   openRequested?: boolean; pickerSource?: React.RefObject<HTMLButtonElement | null>; onPickerRequestHandled?(): void;
   onWatch(target: SourceTarget, onOtherSources?: () => void, restoreFocus?: () => void): void;
-  onExternal?(target: SourceTarget): void;
   screenTitleFor?(id: string): string | undefined;
   startAction: ShareStartAction;
 }) {
@@ -137,7 +140,6 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const trigger = useRef<HTMLSpanElement>(null);
   const panel = useRef<HTMLDivElement>(null);
   const settingsTrigger = useRef<HTMLSpanElement>(null);
-  const pickerSettingsTrigger = useRef<HTMLSpanElement>(null);
   const settingsPanel = useRef<HTMLDivElement>(null);
   const chooser = useRef<SourceTarget | null>(null);
   const request = useRef<AbortController | null>(null);
@@ -152,8 +154,10 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const captureRequest = actionTarget ? channel.nativeCaptureRequest(roomId, actionTarget) : undefined;
   const selectedNative = actionTarget ? channel.nativeCaptureSelection(roomId, actionTarget) : undefined;
   const pickerOptions = selectedNative ?? channel.captureOptions;
-  const externalInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
-  const externalInputFailed = !!externalInput && !!externalInputError(externalInput);
+  // Before its share starts, OBS's input belongs to the source picker's OBS page alone; once started it is the share's.
+  const obsInput = actionTarget ? channel.externalInput(roomId, actionTarget) : undefined;
+  const externalInput = obsInput?.started ? obsInput : undefined;
+  const externalBusy = !!externalInput && (channel.pending.has(`stop:${externalInput.publicationId}`) || !!actionTarget && channel.sourceSelectionCommitting(roomId, actionTarget));
   const soundCarrier = (source: NativeCaptureSelection["target"], options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => {
     const carrierId = actionTarget && channel.soundCarrier(roomId, actionTarget, source, options);
     return carrierId ? screenTitleFor?.(carrierId) ?? t("screen.preparingShare") : undefined;
@@ -230,12 +234,12 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const sourceButton = useCallback(() => trigger.current?.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]'), []);
   const openedFrom = useRef<HTMLButtonElement | null>(null);
   const returnPickerFocus = useCallback(() => elementVisible(openedFrom.current) ? openedFrom.current : sourceButton(), [sourceButton]);
-  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, side: "viewport", maxHeight: 560, returnFocus: returnPickerFocus });
-  const dockStart = !!variant && !row && !target;
-  const split = dockStart && (variant === "split" || !!captureRequest);
-  // Both triggers open the same settings; the picker stays mounted underneath.
-  const settingsPanelRef = useAnchoredPopover(open ? pickerSettingsTrigger : settingsTrigger, settingsPanel, {
-    phoneSheet: true, side: open ? "viewport" : "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
+  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: "full", side: "viewport", maxHeight: 800, returnFocus: returnPickerFocus });
+  const dockStart = dock && !row && !target;
+  // A confirmation waiting in the App pairs with its Cancel.
+  const split = dockStart && !!captureRequest;
+  const settingsPanelRef = useAnchoredPopover(settingsTrigger, settingsPanel, {
+    phoneSheet: true, side: "below", maxHeight: 640, preferredHeight: 640, minVisibleHeight: 240,
   });
   const closePicker = useCallback(() => panel.current?.hidePopover(), []);
   const close = useCallback(() => { closePicker(); settingsPanel.current?.hidePopover(); }, [closePicker]);
@@ -257,7 +261,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
       if (request.current === current) request.current = null;
     });
   }, [nativeSources]);
-  const settingsNeedSources = !open && settingsOpen && !watching && externalInput?.state !== "live"
+  const settingsNeedSources = !open && settingsOpen && !watching && !externalInput
     && (!sharing || selectedNative?.current === true);
   useEffect(() => {
     return () => { request.current?.abort(); request.current = null; };
@@ -299,6 +303,18 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     chooser.current = null;
     startAction.run(actionTarget, operation, onSuccess, candidateTitle);
   };
+  // The OBS page holds the values OBS asks for while it is shown, and leaving it without starting releases them. Start
+  // begins the share before the picker closes, so that close keeps the same values.
+  const obsPage = useSettingsAction(open, actionTarget?.id);
+  const openObsPage = () => { if (actionTarget) void obsPage.run(() => channel.prepareExternalScreen(roomId, actionTarget)); };
+  const leaveObsPage = () => { if (actionTarget) void channel.releaseExternalScreen(roomId, actionTarget).catch(() => {}); };
+  const startExternal = () => {
+    if (!actionTarget) return;
+    chooser.current = null;
+    startAction.run(actionTarget, () => channel.startExternalScreen(roomId, actionTarget), undefined, "OBS");
+    close();
+  };
+  const cancelExternal = () => { if (actionTarget) void channel.cancelExternalScreen(roomId, actionTarget).catch(() => {}); };
   const inlineActions = useRef<HTMLSpanElement>(null), panelActions = useRef<HTMLDivElement>(null);
   const [actionsHost, setActionsHost] = useState<HTMLSpanElement | null>(null);
   const hasPublicationActions = !!publicationActions;
@@ -334,14 +350,18 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   if (failed && target) return <div className="c3-share-instance" role="group" aria-label={title}>
     <ShareRowTitle title={title} /><ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(target)} />
   </div>;
-  if (target && !row && !sharing && !watching) return null;
+  // A tile's controls belong to a live share, or to an OBS share before its first picture.
+  if (target && !row && !sharing && !watching && !externalInput) return null;
   const hasSettings = !watching || !!sharing || pageWatch;
-  const liveRow = row && switchSource;
+  // An OBS share waiting for its first picture is already a running share's row.
+  const liveRow = row && (switchSource || !!externalInput);
   const actionTone = switchSource || target || secondaryStart ? undefined : "primary";
   const tonal = dockStart && secondaryStart ? "is-tonal" : "";
   const commitLabel = actionTarget?.kind === "add" ? "screen.startingShare" : "screen.switchingSource";
   const sourceButtonTitle = disabledReason ? t(disabledReason, { action: sourceTitle }) : sourceTitle;
-  const sourcePickerButton = <Btn id={dockStart ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }} cap={compact || liveRow ? undefined : { text: label }}
+  // A picture's quick tools carry their words for its settings card; the row shows them as icons.
+  const sourcePickerButton = <Btn id={dockStart ? "c3-start-sharing" : undefined} icon={switchSource ? "switchSource" : "cast"} title={{ text: sourceButtonTitle }}
+      cap={(compact || liveRow) && !hasPublicationActions ? undefined : { text: label }}
       className={split ? `is-split-main ${tonal}`.trim() : tonal} size="compact" tone={actionTone} quiet={!dockStart && compact}
       textTooltip={Boolean(compact || liveRow || disabledReason)}
       disabled={!canOpenSourcePicker} busy={sourcePending} expanded={directWatch ? undefined : open}
@@ -376,7 +396,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
     primaryButton = <ConfirmInApp request={captureRequest} compact={compact} split={split} />;
   } else if (row && cancellable && (!preparation || switchingPreparation)) {
     primaryButton = cancelButton;
-  } else if (row && !switchSource && target) {
+  } else if (!switchSource && target && (row || externalInput)) {
     primaryButton = committing ? <Tooltip text={t(commitLabel) + " " + t("screen.commitSubmitted")}><span role="img" tabIndex={0} aria-label={t(commitLabel)}><BrandLoader /></span></Tooltip> : null;
   }
   const sourceControl = <span ref={trigger} className="c3-share-control"
@@ -387,63 +407,25 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
   const panelHasActions = compactCaption && hasPublicationActions && !captureRequest && !cancellable;
   const settingsUnavailable = !!(disabled || busy || qualityPending);
   const settingsButtonTitle = !panelHasActions && disabledReason ? t(disabledReason, { action: settingsTitle }) : settingsTitle;
-  const settingsControl = (inPicker: boolean) => {
-    if (!hasSettings || (row && !switchSource)) return null;
-    const dropdown = split && !inPicker;
-    const iconOnly = inPicker || compact || dockStart || liveRow;
-    return <span ref={inPicker ? pickerSettingsTrigger : settingsTrigger} className="c3-share-control">
-      <Btn icon={dropdown ? "chevron" : "sliders"} title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
-        className={dropdown ? `is-split-more ${tonal}`.trim() : undefined} tone={dropdown ? actionTone : undefined}
-        textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet={!dropdown}
-        disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
-        popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen && inPicker === open} />
-    </span>;
-  };
+  // A running share's button opens this card; inside the source picker the same settings are a row.
+  const iconOnly = compact || liveRow;
+  // Where OBS stands shows on the share's own picture, so an OBS share keeps every running share's settings control.
+  const settingsControl = hasSettings && (!row || liveRow) && <span ref={settingsTrigger} className="c3-share-control">
+    <Btn icon="sliders"
+      title={{ text: settingsButtonTitle }} cap={iconOnly ? undefined : { text: settingsLabel }}
+      textTooltip={Boolean(iconOnly || (!panelHasActions && disabledReason))} size="compact" quiet
+      disabled={!panelHasActions && settingsUnavailable} busy={!panelHasActions && qualityPending} hasPopup="dialog"
+      popoverTarget={`${id}-settings`} controls={`${id}-settings`} expanded={settingsOpen} />
+  </span>;
   const canAdjustComputerSound = selectedNative?.current && selectedNative.target.kind === "display" && sources.kind === "ready" && sources.systemAudio;
   const audioBitrate = sourceAudio?.bitrate ?? screenAudioBitrate(quality.maxAudioBitrate);
-  const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
-  return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions?.(resultHost ?? null)}</>, actionsHost)}
-    <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
-    {row && <ShareRowTitle title={title} displayTitle={displayTitle} />}
-    <span className="c3-share-actions" role="group" aria-label={title ?? t("screen.screenSharing")}>
-    <span className={split ? "lr-btn-split" : "c3-share-action-group"}>
-      {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
-      {(row || split) && captureRequest && cancelButton}
-      {(!dockStart || split && !captureRequest) && settingsControl(false)}
-      {!split && !cancellable && stopButton}
-    </span>
-    {externalInput && target && onExternal && <ChannelAction icon={externalInputFailed ? "alert" : "cast"}
-      label={externalInputFailed ? t("screen.obsFailed") : externalInput.state === "live" ? "OBS" : t("screen.obsWaiting")}
-      iconOnly={row && compact} textTooltip={row && compact} quiet hasPopup="dialog" onClick={() => onExternal(target)} />}
-    </span>
-    {committing ? <span className={dockStart ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
-      : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
-    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
-      onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
-      <header>
-        <div className="lr-anchored-dialog-heading">
-          <h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
-          <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")}
-            onClick={() => settingsPanel.current?.hidePopover()} />
-        </div>
-        <ChannelSettingsError error={shareSettings.error} />
-      </header>
-      <div className="lr-anchored-dialog-body">
-      {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
-      <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
-      {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
-      <div className="c3-quality-description">{sharing ? t("screen.shareSettingsHelp", { room: roomName ?? t("screen.currentRoom") })
-        : t("screen.shareSettingsNext")}</div>
-      {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
-      {externalInput?.state === "live" ? <div className="c3-settings-panels"><p>{t("screen.obsQualityHelp")}</p>
-        {target && onExternal && <ChannelAction icon="cast" label={t("screen.obsSettings")} onClick={() => { close(); onExternal(target); }} />}
-        {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
-      </div>
-        : <SharingSettings id={`${id}-quality`} open={settingsOpen} busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
-        presets={settingsOpen ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
+  // A running share's card and the next share's row in the source picker show the same settings.
+  const sharingSettings = (shown: boolean, settingsId: string, stacked?: boolean, source?: SourceOptions) => <SharingSettings id={settingsId} open={shown} stacked={stacked} source={source}
+        busy={qualityPending || microphonePending || encodingBusy} connection={directLimit}
+        presets={shown ? <QualityPresets selected={matchingQualityProfileId(quality)} disabled={disabled || busy} busy={qualityPending}
           onSelect={preset => setQuality({ ...QUALITY_PROFILES[preset], maxAudioBitrate: quality.maxAudioBitrate })} /> : null}
-        pictureSummary={settingsOpen ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
-        picture={settingsOpen ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
+        pictureSummary={shown ? <PictureSettingsSummary value={screenQuality?.applied ?? quality} /> : undefined}
+        picture={shown ? <>{canChoosePreference && <PicturePreferenceControl value={quality.degradationPreference} disabled={disabled || busy || qualityPending}
           onChange={degradationPreference => setQuality({ ...quality, degradationPreference })} />}
           <ResolutionControl value={quality.resolution} limits={VIDEO_CAPTURE_LIMITS} disabled={disabled || busy}
           onChange={resolution => setQuality({ ...quality, resolution })} />
@@ -460,7 +442,7 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             manualUnavailableReason={executionUnavailable} softwareAvailable={softwareAvailable}
             disabled={disabled || busy || !!captureRequest || encodingBusy}
             onChange={execution => sharing ? void shareSettings.run(() => channel.setScreenEncodingExecution(sharing.id, execution)) : channel.setEncodingExecution(execution)} />}</> : undefined}
-        audio={settingsOpen && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
+        audio={shown && sharing && (actionTarget && canAdjustComputerSound || microphone && microphoneSettings || microphoneAction.error) ? <>
           {actionTarget && selectedNative && canAdjustComputerSound && sources.kind === "ready" &&
             <div className="lr-door-group lr-source-audio-settings">
               {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
@@ -486,20 +468,61 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
             onVoiceProcessing={voiceProcessing => { void microphoneAction.run(() => channel.setSourceMicrophone(sharing.id, { voiceProcessing })); }} />}
           <ChannelSettingsError error={microphoneAction.error} />
         </> : undefined}
-        audioQualitySummary={settingsOpen ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
-        audioQuality={settingsOpen ? <AudioBitrateControl value={audioBitrate}
+        audioQualitySummary={shown ? <span className="lr-sharing-picture-summary">{audioBitrate / 1000} kbps</span> : undefined}
+        audioQuality={shown ? <AudioBitrateControl value={audioBitrate}
           disabled={disabled || busy || qualityPending}
           onChange={bitrate => {
             if (sharing) void shareSettings.run(() => channel.setSourceAudio(sharing.id, { bitrate }));
             else setQuality({ ...quality, maxAudioBitrate: bitrate });
-          }} /> : undefined} />}</>}
+          }} /> : undefined} />;
+  const resultHost = panelHasActions ? (settingsOpen ? panelActions.current : null) : inlineActions.current?.closest("footer");
+  return <>{actionsHost && createPortal(<>{sourceControl}{publicationActions?.(resultHost ?? null)}</>, actionsHost)}
+    <span className="c3-share-feedback" data-share-row={row || undefined} data-publication-actions={hasPublicationActions || undefined}>
+    {row && <ShareRowTitle title={title} displayTitle={displayTitle} />}
+    <span className="c3-share-actions" role="group" aria-label={title ?? t("screen.screenSharing")}>
+    <span className={split ? "lr-btn-split" : "c3-share-action-group"}>
+      {hasPublicationActions ? <span ref={inlineActions} className="c3-share-inline-actions" /> : sourceControl}
+      {(row || split) && captureRequest && cancelButton}
+      {!dockStart && settingsControl}
+      {!split && !cancellable && stopButton}
+    </span>
+    </span>
+    {committing ? <span className={dockStart ? "visually-hidden" : "c3-share-wait c3-share-phase"} role="status">{joinCompleteSentences(lang, [t(commitLabel), t("screen.commitSubmitted")])}</span>
+      : !preparation && actionTarget && <ShareFailure error={startAction.error} onDismiss={() => startAction.clearError(actionTarget)} />}</span>
+    <div ref={settingsPanelRef} id={`${id}-settings`} popover="auto" role="dialog" aria-label={settingsTitle} className="lr-anchored-card lr-anchored-dialog c3-quality-picker"
+      onToggle={event => { if (event.target === event.currentTarget) setSettingsOpen(event.newState === "open"); }}>
+      <header>
+        <div className="lr-anchored-dialog-heading">
+          <h3>{watching ? t("watch.forward.title") : settingsLabel}</h3>
+          <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")}
+            onClick={() => settingsPanel.current?.hidePopover()} />
+        </div>
+        <ChannelSettingsError error={shareSettings.error} />
+      </header>
+      <div className="lr-anchored-dialog-body">
+      {hasPublicationActions && <div ref={panelActions} className="c3-share-publication-actions" role="group" aria-label={t("host.shareControls")} />}
+      <div className="c3-share-settings-content" inert={!!hasPublicationActions && settingsUnavailable}>
+      {watching ? settingsOpen && <WatchForwardSettings channel={channel} activityId={watching.id} disabled={disabled} /> : <>
+      {settingsOpen && sharing?.kind === "screen" && <ShareTitleEditor key={sharing.id} sharing={sharing} channel={channel} disabled={disabled || busy} />}
+      {externalInput ? settingsOpen && <div className="c3-settings-panels">
+        {/* The picker has closed. Keep setup reachable, but wait for the room before reporting a live broadcast. */}
+        {!sharing && externalInput.state === "live" ? <ObsFormat />
+          : <ObsConnection input={externalInput} busy={externalBusy} onCancel={externalInput.replacing ? cancelExternal : undefined} />}
+        {directLimit && <details className="lr-sharing-connection"><DisclosureSummary>{t("host.settings.connection")}</DisclosureSummary>{directLimit}</details>}
+      </div>
+        : sharingSettings(settingsOpen, `${id}-quality`)}</>}
       </div>
       </div>
     </div>
     <div ref={panelRef} id={id} popover="auto" className="lr-anchored-card c3-share-picker"
-      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
-      {open && actionTarget && <CaptureSourcePicker roomName={roomName} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
-        settings={settingsControl(true)}
+      onBeforeToggle={event => {
+        // The browser can combine a close and reopen into a single open toggle.
+        if (event.target === event.currentTarget && event.newState === "closed") setOpen(false);
+      }}
+      onToggle={event => { if (event.target === event.currentTarget && event.newState === "open") setOpen(true); }}>
+      {open && actionTarget && <CaptureSourcePicker roomName={roomName} title={sourceTitle} switching={switchSource} nativeSources={pickerSources} systemPicker={channel.captureSystemPicker} browserSupported={browserSupported} cameraSupported={cameraSupported}
+        settings={switchSource ? undefined : source => sharingSettings(true, `${id}-next`, true, source)}
+        settingsSummary={<QualitySummary value={quality} />}
         loadCameras={channel.cameraPreviews} initialCamera={currentCamera}
         initialTab="window" selectionDisabled={disabled || busy || qualityPending || microphonePending}
         initialAudio={pickerOptions.audio} initialRenderEndpointId={selectedNative?.renderEndpointId} initialExcludeAudio={selectedNative?.excludeAudio}
@@ -509,10 +532,11 @@ export function ChannelShareControl({ channel, roomId, target, title, displayTit
         onBrowser={() => start(() => startScreen(roomId, actionTarget))}
         onWatch={openWatchSource}
         onCamera={deviceId => start(() => startScreen(roomId, actionTarget, "camera", deviceId), undefined, t("host.device.camera"))}
-        onExternalInput={channel.externalScreenInputAvailable && onExternal ? () => {
-          close();
-          if (externalInput) onExternal(actionTarget);
-          else start(() => channel.startExternalScreen(roomId, actionTarget), () => onExternal(actionTarget), "OBS");
+        external={channel.externalScreenInputAvailable ? {
+          steps: <ObsSteps input={obsInput} status={obsInput && <ObsState input={obsInput} />} />,
+          status: obsPage.error ? <ChannelSettingsError error={obsPage.error} fallback="channel.error.externalInputFailed" showHelp={false} />
+            : t("host.sourcePicker.externalHint"),
+          ready: !!obsInput, onOpen: openObsPage, onLeave: leaveObsPage, onStart: startExternal,
         } : undefined}
         onNative={selection => start(() => startNativeScreen(roomId, actionTarget, selection), undefined, selection.target.title)}
         onPreview={channel.nativePreview} onRefresh={refresh} onCancel={closePicker} />}
@@ -568,8 +592,9 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, confirmation, children }: {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, showLabel, confirmation, children }: {
   rowCount: number; publishedCount: number;
+  showLabel?: boolean;
   confirmation?: CaptureConfirmation;
   /** What went wrong among the rows, so a folded list says it on its button. Without a label a share could not start. */
   failures?: readonly { id: string; code?: string; label?: string }[];
@@ -615,7 +640,9 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
     </span>
     {disclosed && !open && confirmation && <ConfirmInApp {...confirmation} />}
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+      <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={showLabel
+        ? { text: publishedCount ? t("screen.shares", { count: String(publishedCount) }) : t("host.shareControls") }
+        : publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}

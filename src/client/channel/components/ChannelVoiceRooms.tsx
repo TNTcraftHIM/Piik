@@ -1,4 +1,4 @@
-import { useCallback, useId, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useId, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
 import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
@@ -32,7 +32,7 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
   browsingRoomId: string; onBrowse: (roomId: string) => void;
   renderingBySpeaker: ReadonlyMap<string, VoiceRendering>;
   shortcuts: Shortcuts; shortcutRoomId?: string; density?: VoiceRoomDensity; directRoomId?: string;
-  /** This endpoint's shared voice settings follow the heading in rows and the audio controls in the bar and rail. */
+  /** This endpoint's voice options follow the heading in rows, where they serve every joined room, and end the direct room's microphone and listening pair in the bar and rail. */
   toolsHome?: (element: HTMLElement | null) => void;
 }) {
   const { t } = useCopy();
@@ -41,6 +41,11 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
   const roomIds = [...new Set([...joined.map(activity => activity.roomId), ...pending])];
   const direct = density === "rows" ? undefined : roomIds.find(id => id === directRoomId) ?? roomIds[0];
   const listed = roomIds.filter(id => id !== direct);
+  // One sentence for several joined rooms. It counts microphones, which stays true for push-to-talk as well.
+  const open = joined.filter(activity => !activity.muted).length;
+  const summary = joined.length < 2 ? undefined : t(open === joined.length ? "channel.voiceDock.microphonesAllOn"
+    : open ? "channel.voiceDock.microphonesSomeOn" : "channel.voiceDock.microphonesAllOff",
+    { rooms: String(joined.length), open: String(open) });
   const row = (roomId: string, visible: boolean, direct = false, dismiss?: () => void, others?: ReactNode) => {
     const activity = joined.find(value => value.roomId === roomId);
     const name = state.channel.rooms.find(room => room.id === roomId)?.name ?? roomId;
@@ -68,19 +73,24 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
   const rows = (visible: boolean, dismiss?: () => void) => <div className="c3-voice-rooms">
     {listed.map(roomId => row(roomId, visible, false, dismiss))}
   </div>;
+  const summaryLine = summary && <p className="c3-voice-rooms-summary" role="status">{summary}</p>;
 
   const others = density !== "rows" && listed.length > 0 && <ChannelVoiceRoomDisclosure
-    count={listed.length} layoutAnchor={density === "rail" ? layout : undefined}>{rows}</ChannelVoiceRoomDisclosure>;
+    count={listed.length} worded={density === "bar"} layoutAnchor={density === "rail" ? layout : undefined}>
+    {(open, close) => <>{summaryLine}{rows(open, close)}</>}</ChannelVoiceRoomDisclosure>;
   return <div ref={layout} data-density={density} className="c3-voice-room-layout" data-tooltip-controls role="region" aria-label={label}>
     {density === "rows" && <div className="c3-voice-rooms-head"><h3 className="c3-voice-rooms-heading">{label}</h3><span ref={toolsHome} className="c3-voice-tools-home" /></div>}
+    {density === "rows" && summaryLine}
     {/* The other rooms follow the room's controls: in a bar they end its row, in the rail its column. */}
     {direct && row(direct, true, true, undefined, density === "bar" ? others : undefined)}
     {density === "rows" ? rows(true) : density === "rail" && others}
   </div>;
 }
 
-function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
+function ChannelVoiceRoomDisclosure({ count, worded, layoutAnchor, children }: {
   count: number; layoutAnchor?: RefObject<HTMLDivElement | null>; children: (open: boolean, close: () => void) => ReactNode;
+  /** A bar has room to say the count in words and to look like the control it is; the rail keeps the number. */
+  worded: boolean;
 }) {
   const { t } = useCopy();
   const id = useId();
@@ -89,8 +99,9 @@ function ChannelVoiceRoomDisclosure({ count, layoutAnchor, children }: {
   const panelRef = useAnchoredPopover(layoutAnchor ?? trigger, panel, { side: "above", align: "start", minVisibleHeight: 120 });
   const label = t("channel.voiceDock.otherVoiceRoomCount", { count: String(count) });
   return <div className="c3-voice-room-disclosure">
-    <span ref={trigger}>
-      <Btn icon="headphones" size="compact" quiet cap={{ text: "+" + count }}
+    <span ref={trigger} style={worded ? { "--c3-voice-others": `"+${count}"` } as CSSProperties : undefined}>
+      <Btn icon="headphones" size="compact" quiet={!worded} className={worded ? "is-tonal" : undefined}
+        cap={{ text: worded ? t("channel.voiceDock.otherVoiceRooms", { count: String(count) }) : "+" + count }}
         title={{ text: label }} textTooltip hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
     </span>
     <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={label} className="lr-anchored-card c3-voice-rooms-popover" data-tooltip-controls
@@ -123,7 +134,8 @@ function ChannelVoiceRoomRow({ channel, roomId, activity, name, current, visible
       {!direct && play}
     </div>}
     <div className="c3-voice-room-actions" data-tooltip-controls>
-      {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-embedded-actions">
+      {/* The pair and its options are one split shape: it presses as one, and the options are its chevron. */}
+      {(activity || toolsHome) && <div className="c3-voice-audio-controls lr-btn-split lr-embedded-actions">
         {activity && <VoiceRoomAudioControls run={run} channel={channel} activity={activity} visible={visible} labelled={labelled} shortcuts={shortcuts} />}
         {toolsHome && <span ref={toolsHome} className="c3-voice-tools-home" />}
       </div>}

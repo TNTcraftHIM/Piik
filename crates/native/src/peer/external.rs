@@ -1,6 +1,9 @@
 //! One external encoded stream uses the ordinary local-source and output owners.
 use super::*;
-use crate::media::{clock::SourceTime, incoming::Incoming};
+use crate::media::{
+    clock::{InputClock, SourceTime},
+    incoming::Incoming,
+};
 use futures_util::{future::BoxFuture, stream::FuturesUnordered, FutureExt};
 
 pub(super) struct Producer {
@@ -138,6 +141,7 @@ async fn run(
 ) -> Option<String> {
     let mut stopped = control.0.subscribe();
     let mut ready = Some(ready);
+    let clock = Arc::new(InputClock::default());
     let mut readers: FuturesUnordered<BoxFuture<'static, (MediaKind, Result<()>)>> =
         FuturesUnordered::new();
     let result: Result<()> = async {
@@ -165,8 +169,9 @@ async fn run(
                     let kind = track.kind;
                     let first_frame = if kind == MediaKind::Video { ready.take() } else { None };
                     let sources = sources.clone(); let relay = relay.clone(); let control = control.clone();
+                    let clock = clock.clone();
                     readers.push(async move {
-                        (kind, receive_track(track, publication, if kind == MediaKind::Video { video } else { audio }, sources, relay, first_frame, control).await)
+                        (kind, receive_track(track, publication, if kind == MediaKind::Video { video } else { audio }, sources, relay, first_frame, control, clock).await)
                     }.boxed());
                 },
             }
@@ -212,10 +217,12 @@ async fn report_audio_end(
 fn failure_reason(error: &anyhow::Error) -> &'static str {
     if error.is::<crate::media::UnsupportedH264Format>() {
         "external_video_format_unsupported"
-    } else if error.to_string() == "room_unavailable" {
-        "room_unavailable"
     } else {
-        "external_input_failed"
+        match error.to_string().as_str() {
+            "room_unavailable" => "room_unavailable",
+            "external_video_offer_unsupported" => "external_video_offer_unsupported",
+            _ => "external_input_failed",
+        }
     }
 }
 
@@ -244,16 +251,25 @@ async fn receive_track(
     relay: Relay,
     mut ready: Option<oneshot::Sender<Result<()>>>,
     control: ExternalControl,
+    clock: Arc<InputClock>,
 ) -> Result<()> {
     let result = async {
     let kind = track.kind;
     let ssrc = track.first_ssrc;
     let codec = track.first_codec.rtp_codec.clone();
-    anyhow::ensure!(supported(&codec, kind), "external_codec_unsupported");
+    let codec_error = if kind == MediaKind::Video {
+        "external_video_offer_unsupported"
+    } else {
+        "external_codec_unsupported"
+    };
+    anyhow::ensure!(supported(&codec, kind), "{codec_error}");
     let h264 = codec.mime_type.eq_ignore_ascii_case("video/H264");
     let mut video_admission = (kind == MediaKind::Video)
         .then(|| VideoInputAdmission { source: id, count: 0 });
-    let report = track.report(ssrc);
+    let mut timing = clock.track(kind, codec.clock_rate);
+    if let Some(initial) = track.report(ssrc).lock().unwrap().clone() {
+        timing.update(initial);
+    }
     let (keyframes, _) = watch::channel(0);
     let mut source = Source {
         id,
@@ -263,7 +279,7 @@ async fn receive_track(
         feed: SourceFeed::Rtp {
             codec: codec.clone(),
             keyframes,
-            report: report.clone(),
+            report: timing.report.clone(),
         },
         layers: None,
     };
@@ -285,7 +301,7 @@ async fn receive_track(
                 let mut matched = false;
                 for (received, at) in reports {
                     if received.ssrc == ssrc {
-                        *report.lock().unwrap() = Some((received, at));
+                        timing.update((received, at));
                         matched = true;
                     }
                 }
@@ -304,16 +320,18 @@ async fn receive_track(
                 }
                 anyhow::ensure!(
                     packet.payload.is_empty() || crate::media::compatible(&codec, &received_codec),
-                    "external_codec_changed"
+                    "{codec_error}"
                 );
+                let at = (!packet.payload.is_empty()).then(||
+                    timing.observe(packet.header.timestamp, Instant::now()));
                 if kind == MediaKind::Video {
                     if incoming.is_none() {
-                        let Some(at) = track.presentation(packet.header.timestamp, ssrc) else {
+                        let Some(at) = at else {
                             continue;
                         };
                         let input = Incoming::external(
                             &codec.mime_type,
-                            SourceTime::incoming(at, packet.header.timestamp, report.clone()),
+                            SourceTime::incoming(at, packet.header.timestamp, timing.report.clone()),
                             changed.clone(),
                         );
                         requests = Some(input.video().requests());
@@ -345,9 +363,7 @@ async fn receive_track(
                         }
                     }
                 } else {
-                    if track.presentation(packet.header.timestamp, ssrc).is_none()
-                        || packet.payload.is_empty() && (first || !packet.header.padding)
-                    {
+                    if at.is_none() && (first || !packet.header.padding) {
                         continue;
                     }
                     if first {
@@ -688,7 +704,9 @@ mod tests {
 
 
     #[test]
-    fn unsupported_obs_high10_retains_the_actionable_format_error() {
+    fn unsupported_obs_video_retains_the_actionable_error() {
+        assert_eq!(failure_reason(&anyhow!("external_video_offer_unsupported")), "external_video_offer_unsupported");
+        assert_eq!(failure_reason(&anyhow!("external_codec_unsupported")), "external_input_failed");
         let error = anyhow::Error::new(crate::media::UnsupportedH264Format([0x6e, 0, 0x34]))
             .context("external input first complete access unit");
         assert_eq!(failure_reason(&error), "external_video_format_unsupported");

@@ -84,7 +84,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
       window.__previewCodecs = { acknowledgements: [], restore: () => { app.prepareCapture = prepare; } };
       app.prepareCapture = async (...args) => {
         const prepared = await prepare.apply(app, args);
-        window.__previewCodecs.acknowledgements.push({ mode: args[5], codec: prepared.codec });
+        window.__previewCodecs.acknowledgements.push({ mode: args[2].codecMode, codec: prepared.codec });
         return prepared;
       };
       return true;
@@ -100,7 +100,10 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
     assert(first.data.length <= 87407);
     await writeFile(join(output, "native-preview.jpg"), Buffer.from(first.data.split(",")[1], "base64"));
 
-    await action(1, `startNativeScreen(${JSON.stringify(room)}, ${source}, false)`);
+    const share = (target, publicationId) => action(1, `startNativeScreen(${JSON.stringify(room)},
+      ${JSON.stringify(publicationId ? { kind: "screen", id: publicationId } : { kind: "add", id: randomUUID() })},
+      {target:${JSON.stringify(target)}, audio:false, showCaptureBorder:false})`);
+    await share(target);
     const shared = await until("Native source is published", () => view(0), value => value.state.publications.some(publication => publication.roomId === room));
     const publication = shared.state.publications.find(publication => publication.roomId === room).id;
     await action(0, `browse(${JSON.stringify(room)})`);
@@ -137,18 +140,18 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
     })()`);
     await browser(1, "click", '.c3-room-link[aria-label="Preview room"]');
     const pickerCancelled = await evaluate(1, `(async () => {
-      document.querySelector('.c3-share-control button').click();
+      document.getElementById('c3-start-sharing').click();
       const deadline = performance.now()+5000;
       while (!window.__previewPicker.requests.length && performance.now()<deadline)
         await new Promise(resolve=>requestAnimationFrame(resolve));
       const request = window.__previewPicker.requests[0];
       if (!request) throw new Error('Picker did not request its visible source');
-      document.querySelector('.c3-share-picker button[aria-label="Cancel"]').click();
+      document.querySelector('.c3-share-picker:popover-open .lr-source-picker-close').click();
       const image = await request.done;
       return request.signal.aborted && image===null;
     })()`);
     assert(pickerCancelled, "closing the normal picker cancels its in-flight thumbnail");
-    await browser(1, "click", ".c3-share-control button");
+    await browser(1, "click", "#c3-start-sharing");
     await until("normal picker displays its Native thumbnail", () => evaluate(1,
       "!!document.querySelector('.c3-share-picker [data-native-source] img')?.naturalWidth"), Boolean);
     await browser(1, "screenshot", join(output,"native-preview-picker.png"));
@@ -159,7 +162,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
     await until("explicit stop retires the Native publication", () => view(0), value => !value.state.publications.some(source => source.id === publication));
 
     await action(1, "setVideoCodecMode('vp8')");
-    await action(1, `startNativeScreen(${JSON.stringify(room)}, ${source}, false)`);
+    await share(target);
     const manual = await until("manual Native source is published", () => view(0), value => value.state.publications.some(source => source.roomId === room));
     const manualId = manual.state.publications.find(source => source.roomId === room).id;
     await action(0, `watch(${JSON.stringify(manualId)})`);
@@ -187,7 +190,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
       settings => settings?.degradationPreference === 'maintain-resolution' && settings.ceiling.maxFramerate === 15);
     const replacement = (await action(1, 'nativeSources()')).sources.find(source => source.title === `${title} replacement`);
     assert(replacement, 'the replacement is another window owned by this fixture');
-    await action(1, `startNativeScreen(${JSON.stringify(room)}, ${JSON.stringify(replacement)}, false)`);
+    await share(replacement, manualId);
     assert.equal(await action(1, `screenCodec(${JSON.stringify(manualId)}).mode`), 'vp8');
     const replacementRtp = await codecProgressing(manualId, 'vp8', {width:320,height:180});
     const acknowledgements = await evaluate(1, 'window.__previewCodecs.acknowledgements');

@@ -260,8 +260,13 @@ impl Identity {
     }
 
     pub fn endpoints(&self) -> BTreeMap<Uuid, Endpoint> {
+        self.endpoints_for(|_| true)
+    }
+
+    pub fn endpoints_for(&self, include: impl Fn(&Session) -> bool) -> BTreeMap<Uuid, Endpoint> {
         self.sessions
             .values()
+            .filter(|session| include(session))
             .map(|session| {
                 (
                     session.id,

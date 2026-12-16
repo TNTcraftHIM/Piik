@@ -310,8 +310,11 @@ terminal rejection end the source and its current registration.
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
 Explicitly closing the window or losing room access ends this local selection.
-Browsing another room preserves it. A confirmed successor reuses that window;
-an unrelated later share does not automatically acquire its audience.
+Browsing another room preserves it. If the same screen publication returns
+in that channel and room under the same sharer, the viewer requests it once.
+Only a new confirmed subscription allows another automatic return.
+A confirmed successor also reuses that window. An unrelated later share does
+not automatically acquire its audience.
 
 With standard video picture-in-picture, Stage retains the window while the old
 player releases its media. It follows an authorized successor after subscription

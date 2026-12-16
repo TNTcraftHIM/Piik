@@ -1059,7 +1059,9 @@ pub async fn run_host(
         room_discovery: None,
     };
     let mut stop = std::pin::pin!(stop);
-    let result = session.drive(&mut stop, routing).await;
+    // The process entry point polls this on the Windows main thread, whose
+    // stack must also accommodate the current room turn and its wire data.
+    let result = Box::pin(session.drive(&mut stop, routing)).await;
     session.fail_pending_requests("hosting_stopped");
     let closed = session.release().await;
     #[cfg(feature = "capture")]

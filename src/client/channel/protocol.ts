@@ -33,8 +33,8 @@ export const userSummarySchema = z.object({
 export const userSchema = userSummarySchema.extend({ avatar: identityImageSchema.nullable() });
 export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
-/** What an authority lets this viewer ask for: a room's writer for the first three, the site for the rest. */
-export type Permission = "read" | "manage" | "moderate" | "remove" | "create_room" | "manage_site";
+/** The room's writer decides reading, management, moderation and leaving. The site decides the rest. */
+export type Permission = "read" | "manage" | "moderate" | "leave" | "remove" | "create_room" | "manage_site";
 // The set is open: a name this page does not know matches no control.
 const permissionsSchema = z.array(shortWireKey).default([]);
 export function can(subject: { can: readonly string[] } | null | undefined, permission: Permission): boolean {
@@ -54,7 +54,7 @@ export const roomSchema = z.object({
   lastMessageSeq: z.number().int().nonnegative(),
   serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean(), required: z.array(shortWireKey) }).optional(),
   capabilities: z.object({
-    attachments: z.boolean(),
+    attachments: z.boolean(), inviteCode: z.boolean().optional(),
   }),
   fileAvailability: z.object({ observationId: z.uuid(), available: z.array(z.boolean()) }).optional(),
   delivery: z.object({ hostSessionId: id, bindingId: id }).optional(),
@@ -180,7 +180,7 @@ export const snapshotSchema = z.object({
   }).optional(),
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(), directoryVersion: z.number().int().nonnegative().optional(),
-    roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
+    roomInviteCodes: z.boolean().optional(), roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
     can: permissionsSchema,
     // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
     managedRoomIds: z.array(id).default([]),
@@ -267,6 +267,7 @@ const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("watch_ready"), serverTime: z.number().int().nonnegative() }),
   z.object({ type: z.literal("deleted"), dataRemoved: z.boolean() }),
   z.object({ type: z.literal("topology"), topology: channelTopologySchema }),
+  z.object({ type: z.literal("room_code"), code: z.string().regex(/^[0-9]{6}$/) }),
   z.object({ type: z.literal("invite"), key: id }),
   z.object({ type: z.literal("invite_state"), invitation: roomInvitationSchema }),
   z.object({ type: z.literal("unknown_outcome") }),
@@ -397,7 +398,7 @@ export function encodeChannelCommand(command: ChannelCommand & { requestId?: str
 }
 
 export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
-export type RoomInvitationState = { state: "available"; url: string } | { state: "missing" };
+export type RoomInvitationState = { state: "available"; url: string | null } | { state: "missing" };
 export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
 export type ConversationReply = ConversationAddress & { record:
@@ -486,6 +487,8 @@ export type ChannelCommand =
       | { kind: "watch"; activityId: string; source: WatchByteSource } }
   | { type: "forwarding_available"; roomId: string; kind?: "voice" | "file" | "screen" }
   | ({ type: "update_room"; roomId: string } & Partial<RoomSettings>)
+  | { type: "issue_room_code"; roomId: string; requirePassword: boolean }
+  | { type: "enter_room_code"; code: string; password?: string }
   | { type: "enter_room"; roomId: string; password?: string; inviteKey?: string }
   | { type: "room_invite"; roomId: string }
   | { type: "get_room_invite"; roomId: string }

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 import { z } from "zod";
 
 import { BrandMark, BrandLockup } from "../components/living/BrandMark";
@@ -22,7 +22,7 @@ import { clientLaunchURL, isStartupSite, type AppMode, type ClientLaunchPresenta
 import { useReleaseUpdate } from "../lib/use-release-update";
 import { AppQuitSettings, quitPreferenceSchema } from "./AppQuitSettings";
 import { AppSiteBookmarks } from "./AppSiteBookmarks";
-import { openLauncherSite, publicSiteOrigin } from "../lib/site-address";
+import { isQuickTunnelAddress, openLauncherSite, publicSiteOrigin, siteEntryURL } from "../lib/site-address";
 import { diagnosisGuide } from "../ui/diagnosis";
 import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
@@ -35,6 +35,7 @@ const knownPublicationModeSchema = z.enum(["local", "link", "external"]);
 const launcherStateSchema = z.object({
   sites: z.array(z.string()),
   startupSite: z.string(),
+  canStartOwned: z.boolean().optional(),
   ownedSites: z.array(z.string()).default([]),
   localSite: z.string().url().optional(),
   startupMode: z.string().transform(mode => knownStartupModeSchema.safeParse(mode).data).nullish(),
@@ -67,6 +68,10 @@ const launcherStateSchema = z.object({
 const launcherResultSchema = z.object({ target: z.string().url() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
+function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
+  return mode === "external" ? "link" : mode || undefined;
+}
+
 export function AppLauncherPage() {
   const { lang, t } = useCopy();
   // Rendered entry URLs follow theme changes before any browser link action.
@@ -77,7 +82,7 @@ export function AppLauncherPage() {
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
   const { sites = [], startupSite = "", ownedSites = [], localSite, target, localCertificate,
     controlPort, windowNavigation = false } = serverState ?? {};
-  const startupMode = serverState?.startupMode === "external" ? "link" : serverState?.startupMode || undefined;
+  const startupMode = startupModeFor(serverState?.startupMode);
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
   const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
@@ -104,12 +109,23 @@ export function AppLauncherPage() {
   const [siteBusy, setSiteBusy] = useState(false);
   const [profileBusy, setProfileBusy] = useState(false);
   const siteRequest = useRef<AbortController | null>(null);
-  const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean }>();
-  const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() =>
-    bookmarksOnly && new URLSearchParams(location.search).has("settings") ? "settings" : undefined);
+  const [siteError, setSiteError] = useState<{ site: string | null; key: CopyKey; startupEnabled?: boolean; startupTarget?: string; accessEnabled?: boolean }>();
+  const [panel, setPanel] = useState<"launch" | "settings" | undefined>(() => {
+    const params = new URLSearchParams(location.search);
+    return !externalInvitation && !params.has("site") && params.has("settings") ? "settings" : undefined;
+  });
+  useEffect(() => {
+    if (bookmarksOnly || panel !== "settings" || !serverState) return;
+    const url = new URL(location.href);
+    if (!url.searchParams.has("settings")) return;
+    url.searchParams.delete("settings");
+    history.replaceState(history.state, "", url);
+  }, [bookmarksOnly, panel, serverState]);
   const startTrigger = useRef<HTMLButtonElement | null>(null);
+  const launchFormId = useId();
   // Background reads cannot replace a newer command's result or optimistic state.
   const stateRead = useRef<AbortController | null>(null);
+  const refreshSiteSettings = useRef<(() => void) | null>(null);
   const pendingStateChanges = useRef(0);
   const collectLauncher = useEffectEvent(() => debugSample("launcher", "app-snapshot", () => ({
     hasAppState: serverState !== undefined,
@@ -156,16 +172,18 @@ export function AppLauncherPage() {
     let restoredSettings = false;
     const params = new URLSearchParams(window.location.search);
     const openOwned = params.has("enter");
-    let enterOnReady = openOwned || params.get("start") === "1";
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    const managingSite = !bookmarksOnly && (hash.has("site") || hash.has("recent"));
+    let enterOnReady = !managingSite && (openOwned || params.get("start") === "1");
     // Another launcher can acquire or replace a temporary address while this page stays open.
     const watchEvery = 5_000;
     let watched: string | undefined;
     let pollDelay: number | undefined;
-    const readState = (watching?: string) => {
+    const readState = (watching?: string, reconcileSite = false) => {
       if (stateRead.current && !stateRead.current.signal.aborted) return;
       clearTimeout(timer);
       if (pendingStateChanges.current) {
-        timer = setTimeout(readState, 750);
+        timer = setTimeout(() => readState(undefined, reconcileSite), 750);
         return;
       }
       watched = watching;
@@ -183,8 +201,21 @@ export function AppLauncherPage() {
           if (pollDelay !== undefined) timer = setTimeout(() => void readState(pollDelay === watchEvery ? address : undefined), pollDelay);
         };
         setServerState(state);
+        if (reconcileSite) setSiteError(failure => {
+          if (!failure) return failure;
+          if (failure.startupTarget !== undefined) {
+            return failure.startupTarget === (state.startupMode ? "owned" : state.startupSite) ? undefined : failure;
+          }
+          if (failure.startupEnabled !== undefined) {
+            const matches = failure.startupEnabled
+              ? failure.site && isStartupSite(failure.site, state.startupSite, startupModeFor(state.startupMode), state.ownedSites)
+              : !state.startupSite && !state.startupMode;
+            return matches ? undefined : failure;
+          }
+          return failure.site && state.sites.includes(failure.site) === failure.accessEnabled ? undefined : failure;
+        });
         // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
-        if (watched === address) return readAgain();
+        if (reconcileSite || watched === address) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
@@ -204,6 +235,7 @@ export function AppLauncherPage() {
       .catch(() => {
         if (read.signal.aborted) return;
         if (pollDelay !== undefined) timer = setTimeout(readState, pollDelay);
+        if (reconcileSite) return;
         setError({ kind: "load" });
         setLaunching(false);
         setLoading(false);
@@ -212,15 +244,17 @@ export function AppLauncherPage() {
         stateRead.current = null;
         if (read.signal.aborted) {
           clearTimeout(timer);
-          timer = setTimeout(readState, 750);
+          if (!reconcileSite || pollDelay !== undefined) timer = setTimeout(readState, 750);
         }
       });
     };
+    refreshSiteSettings.current = () => readState(undefined, true);
     void readState();
     // A read asked for is taken whole, also when a watching read is the one under way.
     const refresh = () => { watched = undefined; void readState(); };
     window.addEventListener("focus", refresh);
     return () => {
+      refreshSiteSettings.current = null;
       stateRead.current?.abort();
       stateRead.current = null;
       clearTimeout(timer);
@@ -356,6 +390,7 @@ export function AppLauncherPage() {
 
   async function changeSite(nextSite: string, setting: "site" | "startup-site" | "website-permissions" = "site", starAfterApproval = false, enabled = true): Promise<boolean> {
     if (siteRequest.current) return false;
+    const startupTarget = setting === "startup-site" && panel === "settings" ? nextSite : undefined;
     const errorSite = nextSite || null;
     const finish = beginStateChange();
     setSiteBusy(true);
@@ -363,18 +398,21 @@ export function AppLauncherPage() {
     const controller = siteRequest.current = new AbortController();
     const cancel = () => controller.abort();
     window.addEventListener("pagehide", cancel, { once: true });
+    let reconcileSite = false;
     let savingStartup = setting === "startup-site";
     async function save(setting: "site" | "startup-site" | "website-permissions"): Promise<boolean> {
       savingStartup = setting === "startup-site";
-      const response = await launcherPost(setting,
-        { site: setting === "startup-site" && !enabled ? "" : nextSite, ...(setting === "site" ? { allowed: enabled } : {}) }, controller.signal);
-      const result = launcherStateSchema.pick({ sites: true, startupSite: true, startupMode: true, ownedSites: true, localSite: true }).safeParse(await response.json());
+      const payload = startupTarget === "owned"
+        ? serverState?.canStartOwned ? { owned: true } : { site: localSite }
+        : { site: setting === "startup-site" && !enabled ? "" : nextSite, ...(setting === "site" ? { allowed: enabled } : {}) };
+      const response = await launcherPost(setting, payload, controller.signal);
+      const result = launcherStateSchema.pick({ sites: true, startupSite: true, startupMode: true, canStartOwned: true, ownedSites: true, localSite: true }).safeParse(await response.json());
       controller.signal.throwIfAborted();
       if (result.success) {
         setServerState(previous => previous && { ...previous, ...result.data, startupMode: result.data.startupMode, localSite: result.data.localSite });
       }
       if (response.status === 409 && result.success) {
-        setSiteError({ site: errorSite, key: "client.connect.changed" });
+        setSiteError({ site: errorSite, startupTarget, key: startupTarget === "owned" ? "client.startup.failed" : "client.connect.changed" });
         return false;
       }
       if (!response.ok || !result.success) throw new Error("Could not save App settings");
@@ -383,19 +421,23 @@ export function AppLauncherPage() {
     try {
       return await save(setting) && (!starAfterApproval || await save("startup-site"));
     } catch {
-      if (!controller.signal.aborted || savingStartup || starAfterApproval)
+      if (startupTarget !== undefined) setSiteError({ site: errorSite, key: "client.startup.failed", startupTarget });
+      else if (!controller.signal.aborted || savingStartup || starAfterApproval)
         setSiteError({ site: errorSite, key: savingStartup || controller.signal.aborted ? "client.connect.startupSaveFailed" : "client.connect.saveFailed",
-          ...(savingStartup || starAfterApproval ? { startupEnabled: enabled } : {}) });
+          ...(savingStartup || starAfterApproval ? { startupEnabled: enabled } : setting === "site" ? { accessEnabled: enabled } : {}) });
       if (requestedSite === nextSite && !bookmarksOnly) {
         // Losing the reply does not tell us whether the App saved the change.
         setLoading(true);
         setReload(value => value + 1);
+      } else if (!controller.signal.aborted && setting !== "website-permissions") {
+        reconcileSite = true;
       }
       return false;
     } finally {
       window.removeEventListener("pagehide", cancel);
       siteRequest.current = null;
       finish();
+      if (reconcileSite) refreshSiteSettings.current?.();
       setSiteBusy(false);
     }
   }
@@ -404,18 +446,17 @@ export function AppLauncherPage() {
     await changeSite(site, "site", openOnApproval);
   }
 
-  async function manageSite(site: string, setting: "site" | "startup-site" | "website-permissions", enabled = true): Promise<void> {
+  async function manageSite(site: string, setting: "site" | "website-permissions", enabled = true): Promise<void> {
     if (!await changeSite(site, setting, false, enabled)) throw new Error("Could not save App settings");
   }
   const temporaryAddress = serverState?.invitation && <LauncherTemporaryAddress address={serverState.invitation}
-    onCheck={() => askAddress("check")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
+    onRetry={() => askAddress("retry")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")} />;
   const siteManagement = {
     temporaryAddress,
     sites, startupSite, ownedStartup: startupMode, ownedSites, localSite, busy: siteBusy,
-    accessError: siteError && { site: siteError.site, message: t(siteError.key) },
+    accessError: siteError && siteError.startupTarget === undefined ? { site: siteError.site, message: t(siteError.key) } : undefined,
     onApprove: (site: string) => manageSite(site, "site"),
     onRevoke: (site: string) => manageSite(site, "site", false),
-    onStartup: (site: string, enabled: boolean) => manageSite(site, "startup-site", enabled),
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
 
@@ -478,7 +519,7 @@ export function AppLauncherPage() {
                 : "client.sites.appHint")}</p>
               {!validSite && <Pill icon="alert" tone="bad" label={t("client.connect.invalid")} comic="signal-failed" />}
               {approvalError && <p role="alert">{t(approvalCurrent ? "client.connect.startupSaveFailed" : approvalError.key)}</p>}
-              {validSite && <label className="lr-client-approval-startup">
+              {validSite && requestedSite !== localSite && !ownedSites.includes(requestedSite) && <label className="lr-client-approval-startup">
                 <input type="checkbox" disabled={siteBusy}
                   checked={approvalCurrent ? openSiteOnStart : openOnApproval}
                   onChange={event => approvalCurrent
@@ -501,12 +542,11 @@ export function AppLauncherPage() {
                 busy={siteBusy} disabled={!validSite || siteBusy} onClick={() => void approveSite(requestedSite)} />}
             </div>
           </section>
-        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header}
-          bookmarks={navigation.bookmarks} bookmarksError={navigation.loadError} opening={navigation.opening} onRetryBookmarks={navigation.retry}
-          onOpenBookmark={navigation.open} onManageBookmarks={navigation.manage} onAddBookmark={navigation.add}
+        ) : <AppSiteBookmarks windowNavigation={windowNavigation} entryURL={launchURL} {...siteManagement} render={navigation => <LauncherWorkspace header={header} directory={navigation.directory}
+          addDisabled={navigation.addDisabled} onAddBookmark={navigation.add}
           profile={profile}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
-          quitSettings={serverState?.quitPreference !== undefined}
+          onSettings={() => setPanel("settings")}
           localSiteAction={target ? <a className="lr-btn is-primary" href="/app?enter=1" onClick={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}>
             <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
           </a> : <span className="lr-launcher-host-actions">
@@ -533,7 +573,16 @@ export function AppLauncherPage() {
         </LauncherWorkspace>} />}
       </main>
       {systemApprovalWindow && <footer className="lr-client-footer"><DiagnosticsButton {...header.diagnosticControl} size="compact" quiet /></footer>}
-      {panel === "settings" && serverState && <AppQuitSettings available={serverState.quitPreference !== undefined} onClose={() => setPanel(undefined)} />}
+      {panel === "settings" && serverState && <AppQuitSettings available={serverState.quitPreference !== undefined}
+        startup={{
+          value: startupMode ? "owned" : startupSite,
+          canStartOwned: serverState.canStartOwned ?? !!localSite,
+          sites: sites.filter(site => site === startupSite && !startupMode ||
+            (site !== localSite && !ownedSites.includes(site) && !isQuickTunnelAddress(siteEntryURL(site)))),
+          busy: siteBusy,
+          error: siteError?.startupTarget !== undefined ? t(siteError.key) : undefined,
+          onChange: value => void changeSite(value, "startup-site"),
+        }} onClose={() => { setSiteError(undefined); setPanel(undefined); }} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
         onClose={() => {
           setPanel(undefined);
@@ -541,8 +590,8 @@ export function AppLauncherPage() {
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
         }}>
-        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          <SiteStartControls mode={mode} onModeChange={setMode} roomError={roomError}
+        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
+          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/app?enter=1"} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}

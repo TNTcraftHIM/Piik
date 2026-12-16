@@ -58,22 +58,29 @@ export function savePreferredQuality(profile: QualityProfile): void {
   }
 }
 
-/** Screen simulcast uses the same source ceiling and layer construction on every sender. */
-export function screenShareEncodings(profile: VideoCeiling, settings: MediaTrackSettings | undefined,
-  layerCount: number, activeCount: number): RTCRtpEncodingParameters[] {
-  const ceiling = profile.resolution;
-  const scale = Math.max(1, (settings?.width ?? ceiling.width) / ceiling.width,
-    (settings?.height ?? ceiling.height) / ceiling.height);
-  const high = {
-    rid: layerCount === 2 ? "h" : "q", active: activeCount >= layerCount,
-    scaleResolutionDownBy: scale, maxBitrate: profile.maxBitrate, maxFramerate: profile.maxFramerate,
-  };
-  // LiveKit 2.22.1 publishUtils: half size, same FPS and quarter bitrate with
-  // a 150 kbps floor, bounded by the source ceiling. WebRTC budgets the whole PC.
-  return layerCount === 2 ? [{ rid: "q", active: activeCount > 0,
-    scaleResolutionDownBy: 2 * scale,
-    maxBitrate: Math.min(profile.maxBitrate, Math.max(150_000, Math.floor(profile.maxBitrate / 4))),
-    maxFramerate: profile.maxFramerate }, high] : [high];
+function captureScale({ resolution }: VideoCeiling, source?: MediaTrackSettings): number {
+  return source?.width && source.height
+    ? Math.max(1, source.width / resolution.width, source.height / resolution.height)
+    : 1;
+}
+
+// WebRTC allocates the lower layer's target first. Fit LiveKit's half-size layer
+// to the capture before pricing its pixels against the requested ceiling.
+export function lowerLayerBitrate(profile: VideoCeiling, source?: MediaTrackSettings): number {
+  const { width, height } = profile.resolution;
+  const scale = captureScale(profile, source);
+  const area = source?.width && source.height
+    ? (source.width / scale / width) * (source.height / scale / height) : 1;
+  return Math.min(profile.maxBitrate, Math.max(150_000, Math.floor(profile.maxBitrate * area / 4)));
+}
+
+export function screenShareEncodings(profile: VideoCeiling, source: MediaTrackSettings | undefined,
+  layered: boolean, forwarded = false): RTCRtpEncodingParameters[] {
+  const scale = captureScale(profile, source);
+  const high = { rid: layered ? "h" : "q", active: true, scaleResolutionDownBy: scale,
+    maxBitrate: profile.maxBitrate, maxFramerate: profile.maxFramerate };
+  return layered ? [{ ...high, rid: "q", scaleResolutionDownBy: 2 * scale,
+    maxBitrate: lowerLayerBitrate(profile, forwarded ? undefined : source) }, high] : [high];
 }
 export const STARTUP_VIDEO_ENCODED_FRAMES = 5;
 export const MIN_VIDEO_FRAMERATE = 1;
@@ -335,28 +342,6 @@ export function setMediaPaused(stream: MediaStream, paused: boolean): void {
   }
 }
 
-function requestedScaleResolutionDownBy(
-  sender: RTCRtpSender,
-  profile: VideoCeiling,
-): number {
-  if (sender.track && !videoTrackOwnsCaptureConstraints(sender.track)) {
-    return 1;
-  }
-  const source =
-    sender.track && typeof sender.track.getSettings === "function"
-      ? senderCaptureTrack(sender.track).getSettings()
-      : undefined;
-  const ceiling = profile.resolution;
-  if (!source?.width || !source.height) {
-    return 1;
-  }
-  return Math.max(
-    1,
-    source.width / ceiling.width,
-    source.height / ceiling.height,
-  );
-}
-
 function readVideoSenderParameters(
   parameters: RTCRtpSendParameters,
   includeAppliedScalabilityMode: boolean,
@@ -409,16 +394,25 @@ function sameParameter(
   return requested === applied;
 }
 
+/** Scale the input of this sender, which can already be smaller than the selected source. */
+export function senderCaptureScale(profile: VideoCeiling, track: MediaStreamTrack | null): number {
+  return track && videoTrackOwnsCaptureConstraints(track)
+    ? captureScale(profile, senderCaptureTrack(track).getSettings?.()) : 1;
+}
+
 export async function configureVideoSender(
   sender: RTCRtpSender,
   profile: VideoSenderProfile,
   carrierScale?: number,
   startup = false,
+  capture: MediaStreamTrack | null = sender.track,
 ): Promise<VideoSenderParameterReadback> {
   // The carrier keeps its own transport hint. Otherwise the stored preference
   // owns the hint, so a live edit and its rollback both restore it.
   if (carrierScale === undefined && sender.track) {
-    sender.track.contentHint = screenContentHint(profile.degradationPreference, profile.displaySource);
+    const hint = screenContentHint(profile.degradationPreference, profile.displaySource);
+    sender.track.contentHint = hint;
+    senderCaptureTrack(sender.track).contentHint = hint;
   }
   const parameters = sender.getParameters();
   if (parameters.encodings.length === 0) {
@@ -429,7 +423,7 @@ export async function configureVideoSender(
   const encoding = parameters.encodings[encodingIndex]!;
   encoding.maxBitrate = profile.maxBitrate;
   if (parameters.encodings.length === 2) {
-    parameters.encodings[0]!.maxBitrate = screenShareEncodings(profile, undefined, 2, 2)[0]!.maxBitrate;
+    parameters.encodings[0]!.maxBitrate = lowerLayerBitrate(profile, capture?.getSettings?.());
   }
   // The producer owns picture cadence. A second limit on its synthetic clock
   // can discard ticks and strand already-encoded frames when delivery is uneven.
@@ -439,9 +433,9 @@ export async function configureVideoSender(
   }
   // Keep the existing spatial ratios when the source dimensions change.
   const previousScale = encoding.scaleResolutionDownBy ?? 1;
-  const scale = carrierScale ?? requestedScaleResolutionDownBy(sender, profile);
+  const scale = carrierScale ?? senderCaptureScale(profile, sender.track);
   for (const layer of parameters.encodings) {
-    layer.scaleResolutionDownBy = scale * (layer.scaleResolutionDownBy ?? previousScale) / previousScale;
+    layer.scaleResolutionDownBy = scale * ((layer.scaleResolutionDownBy ?? previousScale) / previousScale);
   }
   // The carrier transports already-adapted frames. Native FPS adaptation on
   // that clock would discard them a second time and repeatedly break the queue.

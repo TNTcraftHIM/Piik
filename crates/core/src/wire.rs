@@ -191,6 +191,14 @@ pub enum Command {
         password: Option<String>,
         invite_key: Option<String>,
     },
+    EnterRoomCode {
+        code: String,
+        password: Option<String>,
+    },
+    IssueRoomCode {
+        room_id: String,
+        require_password: bool,
+    },
     RelayCapacity {
         room_id: String,
         capacity: Option<u32>,
@@ -1157,7 +1165,7 @@ fn carrier_supply_family_round_trips_on_track_bindings() {
 }
 
 /// An operation a person may ask for, named by the authority that decides it:
-/// a room's writer for the first three, the site for the rest. A reader
+/// a room's writer for reading, managing, moderating and leaving, the site for the rest. A reader
 /// ignores a name it does not know, so a later rule changes no reader.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(try_from = "String", rename_all = "snake_case")]
@@ -1165,6 +1173,7 @@ pub enum Permission {
     Read,
     Manage,
     Moderate,
+    Leave,
     Remove,
     CreateRoom,
     ManageSite,
@@ -1190,6 +1199,7 @@ impl TryFrom<String> for Permission {
             "read" => Ok(Self::Read),
             "manage" => Ok(Self::Manage),
             "moderate" => Ok(Self::Moderate),
+            "leave" => Ok(Self::Leave),
             "remove" => Ok(Self::Remove),
             "create_room" => Ok(Self::CreateRoom),
             "manage_site" => Ok(Self::ManageSite),
@@ -1313,6 +1323,8 @@ pub struct RoomDelivery {
 #[serde(rename_all = "camelCase")]
 pub struct RoomCapabilities {
     pub attachments: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub invite_code: bool,
 }
 
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
@@ -1595,6 +1607,8 @@ pub struct UserSummary {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelInfo {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub room_invite_codes: bool,
     pub hosting_mode: HostingMode,
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,
@@ -1911,6 +1925,11 @@ pub enum ReplyResult {
     Deleted { data_removed: bool },
     Topology { topology: crate::topology::RoomTopology },
     Invite { key: String },
+    RoomCode {
+        code: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        valid_for_ms: Option<u64>,
+    },
     InviteState { invitation: RoomInvitation },
     Error { code: String },
     #[serde(other, rename = "unknown_outcome")]

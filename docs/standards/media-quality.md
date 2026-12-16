@@ -207,8 +207,11 @@ Relays use the publication's capture origin. Browser senders start with
 current source has five encoded frames; Chromium's startup drop otherwise keeps
 an early low resolution
 ([evidence](../research/realtime-quality-adaptation.md#startup-quality-restriction)).
-Startup protection changes only the sender preference, and a pooled carrier
-keeps its own transport hint.
+A pause stops startup sampling and preserves progress for the same source.
+A viewer joining during a pause and a source replaced during a pause both
+start with the same protection when sending resumes. Startup protection
+changes only the sender preference, and a pooled carrier keeps its own
+transport hint.
 
 Native H264 retains Constrained Baseline, which
 [RFC 7742](https://www.rfc-editor.org/rfc/rfc7742.html#section-6.2) requires of
@@ -313,9 +316,11 @@ return outputs to their negotiated compatible floor under the live-edit
 contract above; an output that refuses the edit retains its working encoding.
 Formats outside the encoding pool use the ordinary sender. The pool and RTP
 sender share the candidate's effective ceiling while it is on trial.
-That ceiling uses the current low-layer policy applied to the observed grant,
-or the configured ceiling when no positive grant is available; it does not
-prove spare capacity. Low-grant acceptance remains unfinished.
+The independent `trialProfile` budget takes a quarter of the positive grant
+capped at the configured bitrate, using the configured bitrate if no positive
+grant exists. The same 150 kbps floor applies within that budget's input cap,
+without capture-area scaling. A trial does not prove spare capacity.
+Low-grant acceptance remains unfinished.
 
 Codec selection preserves the negotiated repair stream associated with the
 selected primary codec. Codec restrictions must not strip recovery or disable
@@ -518,11 +523,22 @@ do not provide complete simultaneous isolation: framework source-wants aggregati
 may still partially reduce frames available to sibling clones. Sibling outputs may differ;
 Piik does not impose a room-wide minimum. A Browser screen sender toward a peer
 that accepts video layers uses the share-generation codec and selected
-ceilings. Its outputs follow pinned LiveKit screen-share construction: original
-and half size at the same frame rate, with a quarter-bitrate lower ceiling and
-its 150 kbps floor. There is no backup codec or third product preset. Browser
-WebRTC budgets the aggregate connection. Viewport size does not choose a layer,
-because a Viewer may relay its received media.
+ceilings. The high layer keeps the selected bitrate ceiling. Following
+[LiveKit](https://github.com/livekit/client-sdk-js/blob/15ca5f8180ab8939c3a5a4dfee1d5e44f62f71cf/src/room/participant/publishUtils.ts),
+the lower layer halves both dimensions at the same frame rate and defaults to
+a quarter of that ceiling. Only the original local capture adjusts this value.
+Fit it within the selected resolution without upscaling and multiply the
+quarter by the fraction of the selected pixel area it occupies. Apply LiveKit's
+150 kbps floor, capped at the selected bitrate. Unknown dimensions and relays
+use the default so an already reduced received picture cannot shrink the
+budget again.
+
+libwebrtc [derives layer targets from bitrate limits](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/video/config/encoder_stream_factory.cc)
+and [allocates the lower target first](https://webrtc.googlesource.com/src/+/6f37672d358475cd17544121a12494da454d85fb/modules/video_coding/utility/simulcast_rate_allocator.cc).
+An oversized lower target can leave a small window's high layer idle.
+Browser WebRTC budgets the aggregate connection. There is no backup codec or
+third product preset. Viewport size does not choose a layer because a Viewer
+may relay its received media.
 
 Tracks received from a PeerConnection do not own capture constraints, so Native
 capture keeps source resolution and frame-rate ownership while the sharing page
@@ -534,6 +550,16 @@ and its encoder budget follows the largest active remote allocation within the
 source ceiling. Local preview alone can use the ceiling, but cannot mask remote
 demand. One shared rendition cannot provide different encoded qualities to its
 children; each further encoded output has its own encoder and rate.
+
+For a linked page displaying an incoming share, Native can select the original
+compatible layer when the active UDP path sends from a host interface back to
+that same address. A relayed or server-reflexive address cannot establish
+this. While that display is active, the connection's video streams use the
+[SDK's unpaced mode](https://github.com/TNTcraftHIM/str0m/blob/18a3671eec07886f1fc415b09da80d77419fa969/src/streams/send.rs#L481)
+together because they share a pacer. Media clocks, output queues, transport
+feedback and encoder budgets remain in effect. Leaving the display or changing
+to a network path restores ordinary pacing.
+
 Recovery-probe traffic is exploration, not a reduction of committed media
 capacity. Allocation and encoder consumers retain the same budget through probe
 settling. A locally rate-controlled output has unmet demand within its current

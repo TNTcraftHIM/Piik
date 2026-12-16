@@ -1,12 +1,31 @@
-.lr-site-row { display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; }
-.lr-site-row-entry { flex: 1; min-width: 0; }
-.lr-site-row-open { display: flex; width: 100%; align-items: center; gap: 8px; min-width: 0; padding: 8px 4px; border: 0; border-radius: var(--c3-inset-radius); background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
-.lr-site-row-open:hover:not(:disabled) { background: var(--control-hover); }
-.lr-site-row-open:focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+.lr-site-row, .lr-site-empty { --site-symbol-size: 36px; }
+/* A channel's row is one object under the pointer, as a room's is: one highlight covers the row, quieter than a
+   control's, and the settings inside it answer for themselves. */
+.lr-site-row { --row-hover: color-mix(in srgb, var(--ink) 6%, transparent); --row-action-hover: color-mix(in srgb, var(--ink) 14%, transparent);
+  --site-row-padding: 8px;
+  position: relative; display: flex; align-items: center; gap: 4px; width: 100%; min-width: 0; border-radius: 12px;
+  transition: var(--control-motion), background-color var(--motion-feedback) ease; }
+.lr-site-row:not(:has(.lr-site-row-open:disabled)):is(:hover, :focus-within, [data-settings-open]) { background: var(--row-hover); }
+/* A press is answered by what is pressed: the row when it opens, the settings alone when they open. */
+.lr-site-row:has(.lr-site-row-open:active:not(:disabled)) { transform: var(--control-press-transform); transition-duration: var(--motion-press); }
+.lr-site-row .lr-btn { --control-hover: var(--row-action-hover); }
+.lr-site-row > .lr-site-row-entry { position: static; flex: 1; min-width: 0; }
+/* The open button is the row: it paints no box of its own and reaches over the whole row, so the row is one target
+   and one focus ring. */
+.lr-site-row-open { position: static; display: flex; width: 100%; align-items: center; gap: 8px; min-width: 0; padding: var(--site-row-padding) 4px; border: 0; background: transparent; color: var(--ink); text-align: start; cursor: pointer; }
+.lr-site-row-open::after { content: ""; position: absolute; inset: 0; border-radius: 12px; }
+.lr-site-row-open:focus-visible { outline: none; }
+.lr-site-row-open:focus-visible::after { outline: 3px solid var(--action); outline-offset: -3px; }
 .lr-site-row-open:disabled { cursor: default; opacity: .6; }
-.lr-site-row-symbol { display: grid; place-items: center; width: 36px; height: 36px; flex: none; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--paper); }
+.lr-site-row-symbol { display: grid; place-items: center; width: var(--site-symbol-size); height: var(--site-symbol-size); flex: none; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--paper); }
 .lr-site-row-identity { display: grid; gap: 4px; min-width: 0; overflow-wrap: anywhere; }
 .lr-site-row-identity > strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-site-row-address { overflow: hidden; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
-.lr-site-row-manage { flex: none; }
+/* The settings stand over the open button inside the highlight, at the room row's part size and inset from the
+   highlight's end by the row's own padding. */
+.lr-site-row > :is(.lr-comic-tip-wrap:has(> .lr-site-row-manage), .lr-site-row-manage) { position: relative; z-index: 1; flex: none; margin-inline-end: var(--site-row-padding); }
+.lr-site-row-manage.lr-btn { --button-size: 28px; --button-padding: 0; --button-icon-size: 16px; width: var(--button-size); min-width: var(--button-size); border: 0; border-radius: 8px; box-shadow: none; }
+@media (pointer: coarse) {
+  .lr-site-row-manage.lr-btn { --button-size: var(--control-compact-size); }
+}
 .lr-site-row[data-compact] .lr-site-row-open { justify-content: center; padding: 4px; }

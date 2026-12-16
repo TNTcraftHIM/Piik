@@ -134,6 +134,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   vi.stubGlobal("location", new URL("https://site.invalid/"));
+  vi.stubGlobal("history", { state: null });
   Object.assign(window, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
   Object.assign(document, { defaultView: window, querySelectorAll: () => [], getElementById: () => null, hasFocus: () => true, title: "" });
   const exportSpy = vi.spyOn(diagnosticExport, "exportDiagnostics").mockImplementation(async (_port, _launcher, _signal, onState) => {

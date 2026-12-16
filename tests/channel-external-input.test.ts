@@ -2,9 +2,12 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelApp } from "../src/client/channel/app-link";
 import { DEFAULT_QUALITY_SETTINGS } from "../src/shared/protocol";
-import { createElement, type ReactNode } from "react";
+import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChannelExternalInput } from "../src/client/channel/components/ChannelExternalInput";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { ObsConnection, ObsWaiting } from "../src/client/channel/components/ChannelExternalInput";
+import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
+import type { ChannelController } from "../src/client/channel/types";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { setCopy, t } from "../src/client/ui/copy";
 
@@ -29,6 +32,123 @@ class Socket {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
+
+test("OBS setup passes from the picker to the waiting tile and returns to settings while a picture is shared", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  const close = vi.fn();
+  vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { scrollTo() {}, hidePopover: close }));
+  const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, captureOptions: {}, externalScreenInputAvailable: true,
+    browserCapturePreparation: vi.fn(), nativeCaptureRequest: vi.fn(), nativeCaptureSelection: vi.fn(),
+    sourceSelectionCommitting: vi.fn(), externalInput: () => input,
+    prepareExternalScreen: vi.fn(async () => { input = { publicationId: "p", state: "waiting", endpoint: "https://inert.example/whip", token: "test", replacing: false, started: false }; }),
+    startExternalScreen: vi.fn(async () => {}), releaseExternalScreen: vi.fn(async () => {}),
+  } as unknown as ChannelController;
+  let input: object | undefined;
+  // As the page does, the start runs its operation at once.
+  const run = vi.fn((_target: unknown, operation: () => Promise<void>, _onSuccess?: () => void, _title?: string) => { void operation(); });
+  const button = (name: string, within: Element = container) => Array.from(within.getElementsByTagName("button"))
+    .find(node => node.getAttribute("aria-label") === name)!;
+  const click = (node: Element) => act(async () => dispatch("click", node));
+  const render = (target?: { kind: "screen"; id: string }) => act(async () => root.render(createElement(ChannelShareControl, {
+    channel, target, roomId: "room", disabled: false, onWatch() {}, startAction: { run, clearError() {} },
+  })));
+  const toggle = (panel: Element, name: string, newState: string) => act(async () => {
+    const listener = vi.mocked(panel.addEventListener).mock.calls.find(([event]) => event === name)![1];
+    (listener as (event: object) => void)({ type: name, target: panel, newState });
+  });
+  try {
+    await render();
+    const panel = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-share-picker"))!;
+    await click(button(t("en", "host.start")));
+    await toggle(panel, "toggle", "open");
+    await click(button("OBS"));
+    const prepare = vi.mocked(channel.prepareExternalScreen);
+    expect(prepare).toHaveBeenCalledOnce();
+    const [, target] = prepare.mock.calls[0]!;
+    expect(target).toMatchObject({ kind: "add" });
+    // Start waits for the values OBS asks for, then takes them as every source's start does.
+    expect(button(t("en", "host.start"), panel).hasAttribute("disabled")).toBe(true);
+    await render();
+    expect(button(t("en", "host.start"), panel).hasAttribute("disabled")).toBe(false);
+    // Where OBS stands closes its steps; before the share starts, its picture is only received.
+    expect(panel.textContent).toContain(t("en", "screen.obsWaitingToStart"));
+    input = { ...input, state: "prepared" };
+    await render();
+    expect(panel.textContent).toContain(t("en", "screen.obsReceiving"));
+    expect(panel.textContent).not.toContain(t("en", "screen.obsLive"));
+    const closed = close.mock.calls.length;
+    await click(button(t("en", "host.start"), panel));
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0]![3]).toBe("OBS");
+    expect(channel.startExternalScreen).toHaveBeenCalledWith("room", target);
+    // The share starts before the picker closes.
+    expect(close.mock.calls.length).toBeGreaterThan(closed);
+    expect(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]).toBeLessThan(close.mock.invocationCallOrder.at(-1)!);
+    await toggle(panel, "beforetoggle", "closed");
+    expect(channel.releaseExternalScreen).toHaveBeenCalledWith("room", target);
+    expect(vi.mocked(channel.releaseExternalScreen).mock.invocationCallOrder[0])
+      .toBeGreaterThan(vi.mocked(channel.startExternalScreen).mock.invocationCallOrder[0]!);
+    await toggle(panel, "toggle", "closed");
+
+    // The picker is gone. Its instructions are available in settings before the first picture.
+    const screen = { kind: "screen" as const, id: "p" };
+    input = { ...input, started: true, state: "waiting" };
+    await render(screen);
+    const settings = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("class")?.includes("c3-quality-picker"))!;
+    await toggle(settings, "toggle", "open");
+    expect(settings.textContent).toContain(t("en", "screen.obsWaitingToStart"));
+    expect(settings.textContent).toContain(t("en", "screen.obsStepFields"));
+    // The App can go live before the room lists the share.
+    input = { ...input, state: "live" };
+    await render(screen);
+    expect(settings.textContent).toContain("Opus");
+    expect(settings.textContent).not.toContain("Bearer Token");
+    expect(settings.textContent).not.toContain(t("en", "screen.obsLive"));
+    Object.assign(channel, {
+      state: { publications: [{ ...screen, roomId: "room", source: { name: "OBS" } }], channel: { rooms: [] }, voice: [] },
+      ownedScreens: new Set(["p"]), streams: new Map(), screenCodec: vi.fn(), screenEncodingExecution: vi.fn(),
+      screenQuality: vi.fn(), sourceAudio: vi.fn(), sourceMicrophone: vi.fn(),
+    });
+    await render(screen);
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "screen.obsLive"));
+    // Once the room lists the share, its settings hold the steps and where OBS stands; the tile keeps only the values.
+    input = { ...input, state: "waiting" };
+    await render(screen);
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "screen.obsWaitingToStart"));
+    input = { ...input, state: "error" };
+    await render(screen);
+    expect(settings.textContent).toContain("Opus");
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "channel.error.externalInputFailed"));
+    input = { ...input, replacing: true };
+    await render(screen);
+    expect(settings.textContent).toContain("Bearer Token");
+    expect(settings.textContent).toContain(t("en", "channel.error.externalInputFailed"));
+    expect(button(t("en", "screen.obsCancel"), settings)).toBeDefined();
+  } finally { await act(async () => root.unmount()); }
+});
+
+test("Your OBS share's tile renders one prioritized setup/values composition, and its thumbnail keeps only status", () => {
+  setCopy({ lang: "en" });
+  const input = { endpoint: "https://inert.example/whip", token: "test", state: "waiting" as const };
+  const html = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: false }));
+  expect(html).toContain(t("en", "screen.obsStepService"));
+  expect(html).toContain("Bearer Token");
+  expect(html.match(/<input\b/g)).toHaveLength(2);
+  expect(html.match(/type="password"/g)).toHaveLength(1);
+  expect(html).toContain(t("en", "screen.obsWaitingToStart"));
+  const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const }, thumbnail: false }));
+  expect(failed).toContain("data-has-error");
+  expect(failed).toContain(t("en", "channel.error.externalInputFailed"));
+  const thumbnail = renderToStaticMarkup(createElement(ObsWaiting, { input, thumbnail: true }));
+  expect(thumbnail).toContain(t("en", "screen.obsWaitingToStart"));
+  expect(thumbnail).not.toContain("Bearer Token");
+});
+
 async function setup() {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
@@ -163,7 +283,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
       const input = app.externalInput(publicationId)!;
       expect(input).toMatchObject({ endpoint: permit.endpoint, token: permit.token });
       expect(input.unsupportedVideoFormat).toEqual(unsupportedVideoFormat);
-      const html = renderToStaticMarkup(createElement(ChannelExternalInput, { input, busy: false, onStop() {}, onClose() {} }));
+      const html = renderToStaticMarkup(createElement(ObsConnection, { input, busy: false, onCancel() {} }));
       expect(html).toContain("High 10"); expect(html).toContain("6e0034"); expect(html).toContain("5.2");
       expect(html).toContain("NV12");
       expect(html).toContain(`href="/docs/${lang === "zh" ? "zh/" : ""}sharing.html#share-video-and-audio-from-obs"`);
@@ -178,7 +298,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(input?.unsupportedVideoFormat).toBeUndefined();
     expect(app.hasCapture(publicationId)).toBe(false);
     expect(app.captureId(independent)).toBe(captureId);
-    const html = renderToStaticMarkup(createElement(ChannelExternalInput, { input: input!, busy: false, onStop() {}, onClose() {} }));
+    const html = renderToStaticMarkup(createElement(ObsConnection, { input: input!, busy: false, onCancel() {} }));
     expect(html).toContain(t(lang, "channel.error.externalVideoFormatUnsupported"));
     const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
     socket.reply(result);
@@ -187,10 +307,17 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(app.externalInput(publicationId)?.state).toBe("prepared");
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(app.externalInput(publicationId)?.error).toBeUndefined();
-    const status = () => renderToStaticMarkup(createElement(ChannelExternalInput, {
-      input: app.externalInput(publicationId)!, busy: false, onStop() {}, onClose() {},
+    const status = () => renderToStaticMarkup(createElement(ObsConnection, {
+      input: app.externalInput(publicationId)!, busy: false, onCancel() {},
     }));
+    expect(status()).toContain('role="status" data-tone="live"');
+    expect(status()).toContain(t(lang, "screen.obsReceiving"));
+    expect(app.startExternalInput(publicationId)).toMatchObject({ state: "prepared", publicationId });
     expect(status()).toContain('role="status" data-tone="busy"');
+    // As OBS masks its Bearer Token, the token stays masked until shown, while the Server reads in full.
+    expect(status()).toMatch(new RegExp(`<input[^>]*type="password"[^>]*value="${permit.token}"`));
+    expect(status()).toMatch(new RegExp(`<input[^>]*type="text"[^>]*value="${permit.endpoint}"`));
+    expect(status()).toMatch(/aria-pressed="false"/);
     socket.receive({ type: "external_input_state", publicationId, state: "waiting" });
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(status()).toContain('role="status" data-tone="busy"');

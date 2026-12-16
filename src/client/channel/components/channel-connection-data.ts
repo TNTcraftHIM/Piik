@@ -9,6 +9,8 @@ import { EMPTY_METRICS } from "../../types";
 
 type Translate = (key: CopyKey, vars?: Record<string, string>) => string;
 
+const proven = (proof: string | null) => proof === "forwardable" || proof === "decoded";
+
 function hopRoute(topology: ChannelTopology, from: string, to: string): "p2p" | "sfu" {
   return from === topology.transitSession || to === topology.transitSession ? "sfu" : "p2p";
 }
@@ -46,13 +48,40 @@ export function linkedParticipant(state: ChannelSnapshot, topology: ChannelTopol
   return id => whole.get(id) ?? id;
 }
 
+/** Follow the selected flow back from this page. A local App display hop is not a relay. */
+export function screenRouteLabel(state: ChannelSnapshot, topology: ChannelTopology, sessionId: string,
+  publication: ChannelSnapshot["publications"][number], peerId: string, t: Translate): string | undefined {
+  const screen = topology.screen;
+  if (!screen || screen.publicationId !== publication.id || screen.sourceSessionId !== publication.sessionId
+    || topology.bindingId !== state.channel.rooms.find(room => room.id === publication.roomId)?.delivery?.bindingId) return;
+  const incoming = new Map<string, typeof screen.edges[number] | null>();
+  for (const edge of screen.edges) if (edge.selected) incoming.set(edge.receiver, incoming.has(edge.receiver) ? null : edge);
+  if (incoming.get(sessionId)?.sender !== peerId) return;
+  const whole = linkedParticipant(state, topology);
+  if (whole(sessionId) === whole(screen.sourceSessionId)) return;
+  let receiver = sessionId, relay: string | undefined, server = false;
+  while (receiver !== screen.sourceSessionId) {
+    const edge = incoming.get(receiver);
+    if (!edge || !proven(edge.proof)) return;
+    incoming.delete(receiver);
+    receiver = edge.sender;
+    if (receiver === topology.transitSession) server = true;
+    else if (whole(receiver) !== whole(sessionId) && whole(receiver) !== whole(screen.sourceSessionId)) relay ??= receiver;
+  }
+  if (server) return t("connection.pictureViaServer");
+  if (!relay) return t("connection.pictureDirect", { name: connectionSessionName(state, screen.sourceSessionId, t) });
+  const participant = whole(relay);
+  const user = state.sessions.find(session => whole(session.id) === participant);
+  if (user) return t("connection.pictureViaMember", { name: connectionSessionName(state, user.id, t) });
+}
+
 export function channelConnectionGraph(state: ChannelSnapshot, roomId: string, sessionId: string,
   topology: ChannelTopology, t: Translate, profiles?: ReadonlyMap<string, ChannelUser>) {
   const screen = topology.screen;
   const whole = linkedParticipant(state, topology);
   const edges = mergeRouteEdges(screen ? screen.edges.map(edge => ({
     from: edge.sender, to: edge.receiver, selected: edge.selected,
-    ready: edge.proof === "forwardable" || edge.proof === "decoded",
+    ready: proven(edge.proof),
     route: hopRoute(topology, edge.sender, edge.receiver),
   })) : topology.pairs.map(pair => ({ from: pair.first, to: pair.second, selected: true, ready: pair.confirmed })),
   !screen, whole);

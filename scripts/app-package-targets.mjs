@@ -30,9 +30,6 @@ export const APP_PACKAGE_TARGETS = [
     rustTarget: "x86_64-pc-windows-msvc",
     appName: "piik-app.exe",
     tunnelName: "cloudflared.exe",
-    tunnelAsset: "cloudflared-windows-amd64.exe",
-    tunnelSha256: "d0e5ea55d46d0d28e5b55029f5a960b08751594634eb75e43652aeeb0082bcba",
-    tunnelArchive: false,
   },
   {
     id: "linux-amd64",
@@ -43,9 +40,6 @@ export const APP_PACKAGE_TARGETS = [
     rustTarget: "x86_64-unknown-linux-gnu",
     appName: "piik-app",
     tunnelName: "cloudflared",
-    tunnelAsset: "cloudflared-linux-amd64",
-    tunnelSha256: "55a73f40dfac9bee4a3bde83d8e8ff9364ba35816c4921adca949dc4fb9ba3ef",
-    tunnelArchive: false,
   },
   {
     id: "linux-arm64",
@@ -56,9 +50,6 @@ export const APP_PACKAGE_TARGETS = [
     rustTarget: "aarch64-unknown-linux-gnu",
     appName: "piik-app",
     tunnelName: "cloudflared",
-    tunnelAsset: "cloudflared-linux-arm64",
-    tunnelSha256: "113022beb797eb4bb1fa4a32f451aac7ea013dbfad1a55ee22b59c424bf2d373",
-    tunnelArchive: false,
   },
   {
     id: "darwin-arm64",
@@ -69,9 +60,6 @@ export const APP_PACKAGE_TARGETS = [
     rustTarget: "aarch64-apple-darwin",
     appName: "piik-app",
     tunnelName: "cloudflared",
-    tunnelAsset: "cloudflared-darwin-arm64.tgz",
-    tunnelSha256: "898c3fbb9660b56c1badc03e9cb978e9c503c206dc9ce611126da681de726d60",
-    tunnelArchive: true,
   },
   {
     id: "darwin-amd64",
@@ -82,9 +70,6 @@ export const APP_PACKAGE_TARGETS = [
     rustTarget: "x86_64-apple-darwin",
     appName: "piik-app",
     tunnelName: "cloudflared",
-    tunnelAsset: "cloudflared-darwin-amd64.tgz",
-    tunnelSha256: "09d1bf18ac1659e14d008e4111be2e312b0227173ace39f96219c8e1fa3bf5a7",
-    tunnelArchive: true,
   },
 ];
 

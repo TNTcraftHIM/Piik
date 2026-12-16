@@ -1,17 +1,27 @@
 .c3-speaking-overlay { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px; flex: 1 0 auto; }
 .c3-speaking-overlay-chat { position: relative; min-height: 0; }
-.lr-anchored-card.c3-speaking-overlay-settings { inset: 8px; width: auto; max-height: calc(100dvh - 16px); }
-.c3-speaking-overlay-settings-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.lr-anchored-card.c3-speaking-overlay-settings { inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 16px); }
+.c3-speaking-overlay-settings > .lr-anchored-dialog-body { padding: var(--floating-inset); }
 .c3-speaking-overlay-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 6px; }
-.c3-speaking-overlay-people > div { display: flex; align-items: center; gap: 6px; min-width: 0; width: fit-content; max-width: 100%; font-weight: var(--type-weight-strong); }
-.c3-speaking-overlay-people span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-speaking-overlay-people:has(.lr-audio-volume-menu) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.c3-speaking-overlay-people:has(.lr-audio-volume-menu) .c3-speaking-overlay-mic:last-child { margin-inline-end: calc(var(--control-compact-size) + 6px); }
+.c3-speaking-overlay-people > div { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: var(--type-weight-strong); }
+.c3-speaking-overlay-mic { display: inline-flex; flex: none; }
+.c3-speaking-overlay-mic[data-muted] { color: var(--muted); }
+.c3-speaking-overlay-people [data-speaking] .c3-speaking-overlay-mic { color: var(--live-ink); }
+.c3-speaking-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-speaking-overlay-people > p { grid-column: 1 / -1; margin: 1em auto; color: var(--muted); font-size: var(--type-label-size); }
 .c3-speaking-overlay .lr-person { flex: none; width: 28px; height: 34px; }
+.c3-speaking-overlay-people [data-speaking] .lr-person { filter: drop-shadow(0 0 3px var(--live)); }
+.c3-speaking-overlay-people [data-speaking] .lr-person-status[data-microphone] .lr-person-mic-position { color: var(--live); }
 .c3-room-slot { display: contents; }
 .c3-room-tool-entry { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .c3-room-tool-entry > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
-.c3-room-tool-settings { display: inline-flex; }
-.c3-room-tool-settings > .lr-anchored-card { width: 254px; overflow-y: auto; }
+.c3-room-tool-settings { display: inline-flex; margin-inline-start: auto; }
+.c3-room-tool-settings > .lr-anchored-card { width: min(254px, calc(100vw - 16px)); overflow-y: auto; }
+.c3-room-tool-settings > .lr-anchored-card:popover-open { display: grid; gap: 12px; }
+.c3-room-tool-settings p { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-room-tool-pin { justify-self: end; }
 /* The row gap keeps the slider's focus ring clear of its label. */
 .c3-room-tool-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; color: var(--muted); font-size: var(--type-caption-size); }
 .c3-room-tool-opacity > input { grid-column: 1 / -1; min-width: 0; min-height: 28px; margin: 0; }
@@ -25,11 +35,17 @@
 .c3-room-tool .c3-voice-entry > div:has(small) { display: none; }
 .c3-room-tool .c3-voice-room-layout[data-density="bar"] { justify-content: center; }
 @media (pointer: fine) {
-  .c3-room-tool .c3-voice-room-actions .lr-btn { --button-size: var(--control-dense-size); }
+  .c3-room-tool .c3-voice-room-actions .lr-btn,
+  .c3-room-tool-settings > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-dense-size); }
 }
 .c3-room-tool .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
-.c3-room-tool-footer { display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; border-top: 1px solid var(--line); padding-top: 6px; }
-.c3-room-tool-window { display: flex; margin-inline-start: auto; border-inline-start: 1px solid var(--line); padding-inline-start: 6px; gap: 2px; }
+/* The voice controls are the window's foot bar. Like a floating panel's head bar it is a compact control's height with
+   6 px above and below, its controls stand in its middle, and the panel adds no inset below it. */
+.c3-room-tool-footer {
+  display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
+  min-height: calc(var(--control-compact-size) + 12px); padding-block: 6px; border-top: 1px solid var(--line);
+}
+.c3-room-tool:has(> .lr-floating-body > .c3-room-tool-footer:not([hidden])) { --sheet-padding-bottom: 0px; padding-block-end: env(safe-area-inset-bottom, 0px); }
 .c3-room-tool-footer .c3-voice-room-actions { flex-wrap: wrap; }
 
 .c3-room-tool-modes { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 4px; padding-block: 4px; }

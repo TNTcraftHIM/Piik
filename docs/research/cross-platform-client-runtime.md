@@ -92,11 +92,11 @@ The App starts cloudflared Quick Tunnel for a public invitation
 upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.
-Piik requests `--protocol auto` and `--max-edge-addr-retries 0`: try QUIC once,
-then let cloudflared fall back while the local site is available. The App waits for the
-first registration until the provider exits or the user stops waiting. On a
-network with UDP sunk, the previous arguments timed out at 30 seconds without
-trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
+Piik requests `--protocol auto` and `--max-edge-addr-retries 0` on all platforms:
+try QUIC once, then let cloudflared fall back while the local site is available.
+The App waits for the first registration until the provider exits or the user stops
+waiting. On a network with UDP sunk, the previous arguments timed out at 30 seconds
+without trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
 control only; media routes keep their owners. DNS failures, API rejection and
 networks blocking both transports can still fail. The preceding Quick Tunnel
 allocation is a single HTTPS request with a 15-second dependency timeout;
@@ -106,10 +106,19 @@ not identify that cause. Upstream
 and [protocol fallback](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/tunnel.go)
 own the dependency behavior.
 
+Forcing `--protocol http2` on Desktop would regress networks where TCP/7844 is
+blocked while UDP/7844 works, because upstream `HTTP2.fallback()` has no reverse
+fallback to QUIC. Desktop and Android keep `--protocol auto`. Their
+[shared source build](../../mobile/cloudflared/README.md) makes the supervisor
+fall back to HTTP/2 after edge retries run out, including when the QUIC
+handshake times out. This cannot resolve HTTP 429 during address allocation.
+
 App diagnostics record each acquisition's start, success, failure and cancellation,
-its attempt number, observed allocation or edge-registration stage, and a
-provider rejection's HTTP status and first structured numeric error code, when
-present. Missing code does not identify the rejecting limiter. Retry waits use
+its attempt number, observed allocation or edge-registration stage, bounded
+pre-registration edge connection issue classes (`quic-dial-failed`,
+`protocol-fallback`, `edge-connect-failed`, `edge-serve-error`), and a provider
+rejection's HTTP status and first structured numeric error code, when present.
+Missing code does not identify the rejecting limiter. Retry waits use
 the same attempt and recorder;
 first-attempt success is also recorded. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an
@@ -120,29 +129,27 @@ The recorder extracts these fixed facts without copying provider text or URLs.
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
 entry is available to copy as soon as cloudflared assigns a valid origin and
-registers a connection. A person can explicitly check the public origin for
-Piik's health marker. The launcher labels that result as the last check from
-this device; it does not automatically probe each new address. A result for a
-replaced address cannot change the current invitation.
+registers a connection. Registration alone cannot establish reachability
+from a friend's network.
 
-Before an address is published, the App retries a failed provider attempt with
-exponential backoff, until success or cancellation. Invitations and address
-management report that the App is retrying; address management shows the actual
-attempt and remaining wait. A missing or inaccessible helper requires local repair.
+Before publication the App retries Quick Tunnel until success or
+cancellation. Address management shows the attempt and
+remaining wait. A missing or inaccessible helper requires local repair.
 Every child restart starts a new allocation, including after an address was
-allocated but edge registration failed. All retryable acquisition failures use
+allocated but edge registration failed. Ordinary acquisition failures use
 the randomized exponential backoff from Cloudflare's own
-[Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2):
-5–10, 10–20, 20–40, then 30–60 seconds between ordinary failures.
-For repeated allocation HTTP 429s, Piik extends that same curve to 40–80
-seconds on the fourth failure and 60–120 seconds thereafter. This gives
-the allocator a full quiet minute while staggering retries across clients.
-Piik continues until success or cancellation. The provider's cooldown is
-unknown. The delay concerns new allocations and is separate from
-reconnecting a living child to an edge without allocating another tunnel. The
-[packaged helper](https://github.com/cloudflare/cloudflared/blob/2026.12.0/cmd/cloudflared/tunnel/quick_tunnel.go#L132-L153)
-does not surface response headers, including an optional
-[`Retry-After`](https://www.rfc-editor.org/rfc/rfc6585#section-4).
+[Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2).
+The intervals are 5–10, 10–20, 20–40, then 30–60 seconds.
+For HTTP 429 the packaged helper reports the provider's
+[Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
+The initial sequence covers four attempts, including the first request.
+After each of the first three 429s the App waits one second before starting
+the next attempt, even when the response includes `Retry-After`. Each child
+exits before its successor starts. From the fourth consecutive 429 onward,
+the longer of the provider delay and the App’s bounded exponential backoff
+determines the automatic retry time. The same profile retains the remaining
+extended wait across cancellation, reopening and restart. Success resets the
+sequence. Ordinary failures allow immediate manual retry.
 
 cloudflared owns reconnection: its
 [supervisor](https://github.com/cloudflare/cloudflared/blob/2026.8.3/supervisor/supervisor.go)
@@ -150,8 +157,7 @@ uses [indefinite retries with bounded exponential backoff](https://github.com/cl
 for recoverable edge disconnects. Its process exit withdraws the public address
 while the local App site and room authority continue. This HTTP failure precedes
 WebRTC candidate exchange and is distinct from media-route exhaustion on an
-already reachable site. The Host's reachability check reports a separate result
-from the tunnel process lifetime.
+already reachable site.
 
 ### Alternative Invitation Providers
 
@@ -163,7 +169,7 @@ Operator-managed tunnels belong with self-hosted Sites.
 
 | Candidate | Relevant capability | Cost to Piik's account-free invitation |
 | --- | --- | --- |
-| [localhost.run](https://localhost.run/docs/forever-free/) | Account-free HTTPS/SSH; the probe below passes Piik HTTP and signaling, including an in-process client. | Free domains rotate and are speed-limited. Anonymous reconnection changed the URL; the cold page load was slow. |
+| [localhost.run](https://localhost.run/docs/forever-free/) | An account-free HTTPS/SSH probe carried Piik HTTP and signaling. | Free domains rotate and share bandwidth. Later cold loads failed, including with OpenSSH. |
 | [Pinggy](https://pinggy.io/) | Account-free temporary tunnels and several global regions. | Free tunnels expire after 60 minutes and show a [browser screening page](https://pinggy.io/docs/http_tunnels/screening/). Paid service changes that boundary. |
 | [ngrok](https://ngrok.com/docs/pricing-limits/free-plan-limits) | Account-bound domains; free endpoints have no session timeout. | Account/token setup, usage quotas and a browser interstitial prevent a transparent free replacement. |
 | [cpolar](https://www.cpolar.com/docs) | HTTP(S), WebSocket and selectable mainland/Hong Kong regions. | Requires account/token setup; free addresses may change within 24 hours. Region choice is not proof of access from every ISP. |
@@ -180,16 +186,8 @@ and another retry cannot repair an unreachable edge. Cloudflare's
 [China Network](https://developers.cloudflare.com/china-network/) is a separate
 Enterprise subscription, not a Quick Tunnel region switch.
 
-An alternative must preserve HTTPS, the advertised origin and the signaling
-WebSocket. Its executable cannot stand in for cloudflared: the process boundary
-expects Cloudflare's readiness and origin events. A provider switch changes the
-invitation address; it cannot silently repair an active room's old link.
-A reachable Site already separates public web hosting from App capture and
-reuses the room authority and App authorization, so it is the existing
-alternative when Quick Tunnel is unavailable. The [owner hold](../todo.md#held-by-owner)
-excludes provider integration from the current phase. Changing the invitation
-provider does not repair blocked STUN or UDP; [NAT research](./nat-traversal.md)
-owns STUN redundancy.
+Changing the invitation provider cannot repair blocked
+STUN or UDP. See [NAT research](./nat-traversal.md) for STUN redundancy.
 
 #### localhost.run Probe
 
@@ -209,9 +207,27 @@ Ed25519 key was refused, so account-free address retention is not established.
 The [provider FAQ](https://localhost.run/docs/faq/) documents free-name rotation
 after a few hours. One cold Piik load took 18.4 seconds to DOMContentLoaded, its
 592 kB main script 17.1 seconds. Reachable TCP port 22 here does not establish
-mainland ISP coverage. Address turnover and page-load cost make it at most an
-initial invitation fallback, not a default replacement or a silent switch of an
-active room's address.
+mainland ISP coverage.
+
+In two later cold loads the main document returned HTTP 200, but some
+scripts and styles returned HTTP 502. The OpenSSH comparison also failed
+to finish loading the page.
+
+A loopback SSH replay isolated a defect in the experimental forwarder.
+When the peer finished writing its HTTP request, the forwarder closed both
+directions before the response arrived. Closing only the TCP write side
+and draining the reply recovered all 24 delayed responses, up from zero.
+All 24 ordinary requests succeeded in both runs. A separate Windows replay
+against Piik's channel HTTP listener received none of 80 precompressed script
+and stylesheet responses when the client closed its write side immediately
+after the request. Allowing HTTP/1 half-close on the channel recovered all
+80. The App control listener still cancels requests on disconnect. No trace
+shows whether the public service half-closed the original failed requests.
+
+On one network both the helper and OpenSSH took about 20 seconds for an
+80 kB file. The [free tier](https://localhost.run/docs/free-tier) shares
+bandwidth and rotates names. That measurement cannot predict another
+network's throughput. The App does not offer this service in this release.
 
 ## 3.0 App Update Delivery
 

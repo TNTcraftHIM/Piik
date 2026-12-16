@@ -42,6 +42,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Two irregular mappings.** Compare both endpoints' preparation results,
   received datagrams and selected media path on separate networks. Distinguish
   working local preview connections from a successful remote picture.
+  Match both reports by pair and grant before attributing an early stop
+  to the network. Check each local connection's stop reason against its task
+  outcome and the path that actually carried voice or video.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
   descriptions with the public introduction. Ending 2.x maintenance is not decided.
@@ -324,8 +327,14 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. For error 1033 after sharing starts, correlate
   the connector's last registration and exit with capture and room state.
-  Field-test the shared creation retry backoff and establish the cause of
-  frequent Quick Tunnel HTTP 429s on the reporting networks.
+  Field-test the four initial Quick Tunnel attempts on the reporting networks
+  with and without a provider delay. Check the extended wait after the fourth
+  HTTP 429, including cancellation, restart and reset after success.
+  Compare a stable static client and a temporary signaling entry with
+  [forwarding the entire page](./research/cross-platform-client-runtime.md#localhostrun-probe).
+  Measure first load, admission, refresh, late joins and recovery after the
+  entry expires on independent networks. Verify how clients without a direct
+  path reconnect and how a self-hosted channel stays independent.
   Prepare matching final 2.x packages for the next maintenance release, including
   the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
   verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
@@ -430,7 +439,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   report.
 - [ ] **Mobile reconnect report.** Identify the actual Browser RTC setup
   error or socket-close cause on the reporting phone, where the site reconnects
-  while waiting for a shared picture.
+  while waiting for a shared picture. On the phone that returned from the
+  background to a still-running share, verify that the original screen
+  resumes once, without a stale waiting card or a manual rejoin.
 - [ ] **3.0 viewing remains at 60 fps above the requested setting.** Collect the
   actual capture source, applied resolution/frame rate and receiver counters for
   the reported path. Compare capture, encoded, received and decoded cadence;
@@ -681,6 +692,13 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### Non-blocking interface refinement
 
+- [ ] **Transparent background for pinned room windows.** Verify per-pixel
+  composition with WebView2 on Windows. Keep names, avatars and microphone
+  indicators readable over light and dark content. Check click-through,
+  unlocking and opacity on the same window.
+- [ ] **Images in chat.** Review inline images and previews of attachments
+  and links in the message flow, including mobile layout, consent to load
+  external resources and what remains available after the sender leaves.
 - [ ] **Browser tab icon.** During the interface review after 3.0.2,
   compare the current icon with transparent versions of the mascot with
   and without feet. Review actual tab sizes in light and dark themes with
@@ -708,12 +726,14 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   quitting the App.
   Test with an active voice call and a room hosted by the App. Include an
   already open channel-details window and Windows text scaling.
-- [ ] **Navigation and panels.** Review the behavior of invitations, connection
-  details, member lists and the App menu together. Check how users find the
-  online list after closing it. Compare a right-edge member control paired
-  with visible online status to the current header trigger. Check where each
-  action opens, how to switch tasks and where focus returns. Compare keyboard
-  and touch with a narrow window.
+- [ ] **Room codes across devices.** Verify direct copying and same-channel
+  entry for public rooms and private rooms with and without a password.
+  Check offline rooms, reconnects, invitation resets and password changes.
+  Verify that a password-free link leaves the code's password check intact
+  and that full links work with ambiguous codes and older clients.
+- [ ] **Room navigation on devices.** Check sidebar discovery, tab changes,
+  keyboard focus and Back with screen readers and physical touch controls.
+  Include the unread indicator and returning from the room window.
 - [ ] **Demo lifetime.** Decide when a guest-created room should expire after
   its host leaves. Keep transient reconnects distinct from leaving, and check
   what guest profiles are visible outside shared rooms. Track the size of
@@ -749,13 +769,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **32-bit Windows/Linux Apps.** Deferred. There is no package or website
   option.
 - [ ] **Windows ARM64 App.** Deferred. Windows downloads are x64-only.
-- [ ] **Alternative public-invitation providers.** Deferred. Public
-  invitations use Cloudflare Quick Tunnel. The [provider assessment](./research/cross-platform-client-runtime.md#alternative-invitation-providers)
-  owns alternatives and tradeoffs.
 
 ## Parked Product Work
 
-A short room-code locator remains a separate product decision.
+- **4.x protocol review.** Revisit [room names, backups, room codes and source lifetimes](./research/v3-protocol-lessons.md)
+  with mixed-version clients and existing room data.
 
 - **First-Join pacing.** Reopen only on an observed admission burst that closes a room writer; review
   the directory visibility and synchronization contract before adding a queue.

@@ -22,8 +22,7 @@ export function MicrophoneSettings({ enabled, disabled, volume, onVolume, device
       </div>
         {voiceProcessing !== undefined && onVoiceProcessing ? <div className="lr-door-group lr-audio-settings">
           <SwitchItem checked={voiceProcessing} onChange={onVoiceProcessing} disabled={disabled}
-            label={t("host.microphone.voiceProcessing")} note={t("host.microphone.voiceProcessingHint")} />
-          <small>{t("host.microphone.voiceProcessingHint")}</small>
+            label={t("host.microphone.voiceProcessing")} description={t("host.microphone.voiceProcessingHint")} />
         </div> : null}
   </div>;
 }

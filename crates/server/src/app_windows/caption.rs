@@ -4,6 +4,7 @@ use super::{
     MODAL_BACKDROP, PALETTE, TYPOGRAPHY,
 };
 use anyhow::Result;
+use base64ct::{Base64, Encoding};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use tao::{
@@ -79,7 +80,6 @@ impl Caption {
             .with_new_window_req_handler(|_, _| NewWindowResponse::Deny)
             .with_ipc_handler(move |request| {
                 let event = match request.body().as_str() {
-                    "bookmarks" => ServiceEvent::OpenBookmarks { window: id, address: false },
                     "share" => ServiceEvent::ShareWatchPage(id),
                     "ready" => ServiceEvent::CaptionReady(id),
                     "minimize" => ServiceEvent::Caption(id, WindowAction::Minimize),
@@ -106,6 +106,7 @@ impl Caption {
         super::disable_drag_regions(&view);
         view.load_html(
             &CAPTION
+                .replace("__PIIK_PANEL_ICON__", &Base64::encode_string(include_bytes!("../../../../public/favicon.svg")))
                 .replace("__PIIK_CAPTION_TOUCH__", super::CAPTION_TOUCH)
                 .replace("__PIIK_PALETTE__", PALETTE)
                 .replace("__PIIK_TYPOGRAPHY__", TYPOGRAPHY)

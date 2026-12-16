@@ -119,12 +119,34 @@ normal room URL; a private room's host confirms and saves its invitation or
 password grant before entry succeeds. Other private or hidden rooms remain
 outside that grant. Access-mode changes retain an existing private invitation
 until its owner explicitly resets it; resetting retires old links without
-removing existing room grants. Public entry alone creates no grant for a later
+removing existing room grants. When a non-owner leaves a private room, the
+room's writer removes that user's grant across all sessions. Other grants and
+confirmed history remain intact. Public entry alone creates no grant for a later
 switch to private. A returning creator can reopen a saved room while its channel
 binding exists. The channel owner can remove that binding. Reading messages or files requires room admission.
 
 Copy and QR export use the same complete invitation URL, including its grant.
 The page generates the QR code locally.
+
+The Domain derives one six-digit code per room from existing room data.
+Public rooms use the room identity. Private rooms use the password digest
+when a password is set and the invitation digest otherwise. The same inputs
+yield the same code across reconnects and restarts, with no separate code
+record. The owner can copy it directly from the invitation.
+
+Entry requires a single matching room in the same channel and an online
+writer. If multiple rooms match, use the full invitation link. Hidden rooms
+stay unlisted. Resetting the invitation changes the code for a private room
+without a password. In a password-protected room, changing the password
+changes the code. A password-free link leaves the code's password check
+intact. Existing grants survive invitation resets and password changes.
+
+Browser room preferences keep one recent room ID per channel and member
+on this origin. A successful foreground browse updates it, including a
+return to an existing reader. Background subscriptions do not. Leaving or
+losing access clears the matching entry. The overview offers a manual
+return only while the room is available and readable. The preference
+contains no invitation key or code and grants no access.
 
 Scope local copies by domain, room and authenticated user, never nickname or
 room title. Source URLs locate the runtime; they are not the room's identity.

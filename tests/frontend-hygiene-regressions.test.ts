@@ -175,6 +175,7 @@ describe("Tier 1B frontend hygiene regressions", () => {
 
     try {
       await act(async () => { root.render(createElement(Harness)); });
+      await act(async () => { await vi.waitFor(() => expect(FakeSocket.current).toBeDefined()); });
       const firstSocket = FakeSocket.current;
       await act(async () => {
         await firstSocket.onopen?.();
@@ -221,9 +222,9 @@ describe("Tier 1B frontend hygiene regressions", () => {
       // Persisted pageshow restarts the same session; same-owner Welcome retains the paged-away history window.
       await act(async () => {
         view.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+        await vi.waitFor(() => expect(FakeSocket.current).not.toBe(firstSocket));
       });
       const resumedSocket = FakeSocket.current;
-      expect(resumedSocket).not.toBe(firstSocket);
       await act(async () => {
         await resumedSocket.onopen?.();
         resumedSocket.receive({

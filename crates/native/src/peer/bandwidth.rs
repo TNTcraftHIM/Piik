@@ -144,6 +144,15 @@ impl BandwidthPlan {
         }
     }
 
+    fn present_original(&mut self, flow: Uuid) {
+        // Only measured original feeds enter limited. Encoder budgets remain independent.
+        if self.limited.remove(&flow) != Some(true) { return; }
+        let Some(grant) = self.video.get_mut(&flow) else { return };
+        if matches!(grant.forwarding, EncodingDemand::Limited(bps) if bps > 0) {
+            grant.forwarding = EncodingDemand::Original;
+        }
+    }
+
     /// An optional flow that does not fit ends its trial or waits to start one.
     fn decline(&mut self, request: &Request) {
         if request.started {
@@ -361,7 +370,12 @@ impl Driver {
                 let unspecified = unspecified_conversions.into_iter().any(|flow| {
                     !plan.waiting.contains(&flow) && !plan.rejected.contains(&flow)
                 });
+                let presentation = pair.plan.outgoing.iter().any(|flow| {
+                    flow.selected && flow.presentation && flow.input_flow_id.is_some()
+                        && !self.publications[&flow.publication_id].paused
+                });
                 let requested = BandwidthDemand {
+                    presentation,
                     minimum_bps: minimum,
                     // A conversion without an output ceiling can explore the link.
                     // Its encoder grant still comes from allocate above.
@@ -387,6 +401,10 @@ impl Driver {
                 for flow in &pair.plan.outgoing {
                     if self.publications[&flow.publication_id].paused {
                         plan.video.insert(flow.id, PAUSED);
+                    } else if matches!(estimate, transport::Estimate::SameDevice(_))
+                        && flow.presentation && flow.selected && flow.input_flow_id.is_some()
+                    {
+                        plan.present_original(flow.id);
                     }
                 }
                 (*id, plan)
@@ -1265,6 +1283,10 @@ mod tests {
         layers.select(&input, startup_number.video[&key].forwarding, now)?;
         assert!(low.needed() && !high.needed());
 
+        let mut presentation = allocate(Some(100_000), &requests);
+        presentation.present_original(key);
+        assert_eq!(presentation.video[&key].forwarding, EncodingDemand::Original);
+        assert!(!presentation.limited.contains_key(&key));
         let startup = allocate(None, &requests);
         layers.select(&input, startup.video[&key].forwarding, now)?;
         high.write(frame(64, 2100));
@@ -1365,6 +1387,7 @@ mod tests {
             pairs: f.plans.clone(),
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
@@ -1510,6 +1533,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1536,6 +1560,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: original_bps,
                 desired: Bitrate::bps(original_bps),
             }
@@ -1565,6 +1590,7 @@ mod tests {
             pairs: vec![pair.plan.clone()],
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
@@ -1623,6 +1649,7 @@ mod tests {
         let mut observed = f.driver.pairs[&f.sink].demand.subscribe();
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            presentation: false,
             minimum_bps: original_bps,
             desired: Bitrate::bps(original_bps + cost),
         });
@@ -1631,6 +1658,7 @@ mod tests {
         drop(reply);
         f.driver.bandwidth_plans(measured);
         assert_eq!(*observed.borrow_and_update(), BandwidthDemand {
+            presentation: false,
             minimum_bps: original_bps,
             desired: Bitrate::bps(original_bps),
         });
@@ -1643,6 +1671,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1659,6 +1688,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1674,6 +1704,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             BandwidthDemand {
+                presentation: false,
                 minimum_bps: 0,
                 desired: Bitrate::ZERO,
             }
@@ -1922,6 +1953,7 @@ mod tests {
         assert_eq!(
             *f.driver.pairs[&f.sink].demand.borrow(),
             transport::BandwidthDemand {
+                presentation: false,
                 minimum_bps: high_bps,
                 desired: Bitrate::bps(5_000_000),
             }

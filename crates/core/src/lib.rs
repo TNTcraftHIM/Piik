@@ -690,6 +690,20 @@ impl Authority {
             }
             _ => {}
         }
+        if let Command::IssueRoomCode { room_id, .. } = request.command {
+            match self.channel.issue_room_code(session_id, &room_id) {
+                Ok(result) => effects.events.push((connection, Event::completion(request.request_id, Some(room_id), result))),
+                Err(code) => effects.room_error(connection, request.request_id, &room_id, code),
+            }
+            return effects;
+        }
+        if let Command::EnterRoomCode { code, password } = request.command {
+            match self.channel.enter_room_code(context, &code, password) {
+                Ok((session, event)) => self.deliver(session, event, &mut effects),
+                Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+            }
+            return effects;
+        }
         if let Some(room) = self.channel.command_room(session_id, &request.command) {
             match self.channel.forward_room(&room, context, request.command) {
                 Ok((session, event)) => self.deliver(session, event, &mut effects),

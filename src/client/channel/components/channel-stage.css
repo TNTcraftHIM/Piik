@@ -9,6 +9,7 @@
 .c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
+.c3-monitor-offer-identity > div > .lr-comic-tip-wrap { max-width: 100%; }
 .c3-monitor-offer-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .c3-monitor-offer strong, .c3-monitor-source strong { display: block; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; }
 .c3-monitor-offer strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: break-word; }
@@ -66,10 +67,27 @@
 .c3-share-publication-actions > .c3-settings-error { flex-basis: 100%; margin: 0; }
 .c3-monitor-tile > footer > .c3-settings-error { margin: 0; padding: 2px 8px; overflow-wrap: anywhere; }
 .c3-share-publication-actions:empty { display: none; }
-.c3-share-publication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 12px; }
+.c3-share-publication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 12px 12px 0; }
 .c3-monitor-grid [data-compact-caption] .c3-monitor-source-row { padding-inline: 4px; }
-.c3-monitor-grid [data-compact-caption] .c3-monitor-layout-action { position: absolute; top: 4px; right: 4px; z-index: 1; }
-.c3-monitor-grid [data-compact-caption] .c3-monitor-layout-action .lr-btn { background: var(--wall); }
+/* Each of several pictures carries its own layout switch in its top corner, so Focus and Grid are found in one place.
+   The switch belongs to its picture's overlay: it hides with the picture's playback controls and, with a pointer,
+   while the pointer is over another picture, so it never stays over a picture and no other picture lights up with it.
+   Keyboard focus shows it wherever it is. */
+.c3-monitor-grid .c3-monitor-layout-action {
+  position: absolute; top: 4px; right: 4px; z-index: 1;
+  background: var(--wall); border-radius: var(--c3-inset-radius);
+  transition: opacity var(--motion-feedback) ease;
+}
+/* On touch, the last tap can leave :hover set. A thumbnail itself already switches focus. */
+@media (hover: none) {
+  .c3-monitor-tile:is(.is-thumbnail, :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-layout-action:not(:has(:focus-visible)) {
+    opacity: 0; pointer-events: none;
+  }
+}
+@media (hover: hover) {
+  .c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible)),
+  .c3-monitor-tile:not(:hover) .c3-monitor-layout-action:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+}
 @container source-info (width < 128px) {
   .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
 }
@@ -89,7 +107,9 @@
 .c3-monitor-tile.is-thumbnail .c3-monitor-publishing > :not(.c3-monitor-close, .c3-source-audio, .lr-remote-trigger, [data-publication-actions]),
 .c3-monitor-tile.is-thumbnail [data-publication-actions] .c3-share-actions > :not(.c3-share-inline-actions),
 .c3-monitor-tile.is-thumbnail .c3-share-inline-actions .c3-share-live-actions > :not(.c3-source-audio) { display: none; }
-.c3-monitor-close, .c3-monitor-layout-action { display: inline-flex; }
+.c3-monitor-close, .c3-monitor-layout-action, .c3-monitor-pause { display: inline-flex; }
+/* Pause and Stop end a share's row together, 8 px from its tools with the row's 2 px gap: the scale's step between related actions. */
+.c3-monitor-publishing > :is(.c3-monitor-pause, :not(.c3-monitor-pause) + .c3-monitor-close) { margin-inline-start: 6px; }
 .c3-monitor-tile[data-focusable] .c3-video { cursor: pointer; }
 .c3-monitor-tile > footer { display: flex; flex: none; flex-direction: column; gap: 2px; padding: 0; }
 .c3-monitor-source-row { align-items: center; min-width: 0; }
@@ -105,6 +125,7 @@
 .c3-monitor-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-monitor-tile-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; margin-inline-start: auto; }
 .c3-monitor-publishing { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.c3-monitor-publishing .c3-monitor-close .lr-btn:focus-visible { outline-offset: -5px; }
 .c3-source-audio { display: inline-flex; flex: none; }
 .c3-monitor-tile-actions > .c3-message-reactions { min-width: 0; max-width: 100%; }
 .c3-screen-audience { display: inline-flex; flex: none; }
@@ -140,17 +161,25 @@
 @container source-info (width < 180px) {
   .c3-monitor-source-info > svg { display: none; }
 }
-@container (max-width: 360px) {
-  .c3-monitor-layout > .lr-toggle button > span { display: none; }
-}
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }
+.c3-monitor-source-row .lr-btn:has(> .lr-cap):not(:where([popover] *)) { --button-padding: 8px; gap: 6px; }
+/* ChannelStage measures when the row's last action gives up its words; they stay measurable, so its tooltip names it. */
+.c3-monitor-source-row[data-close-icon] .c3-monitor-close .lr-btn { --button-padding: 0; gap: 0; }
+.c3-monitor-source-row[data-close-icon] .c3-monitor-close .lr-cap { position: absolute; inline-size: 0; overflow: hidden; }
+/* A share's quick tools are icons on its row and keep their words in its settings card, at the head of that surface's
+   compact size. On the row the words stay measurable, so the tooltips still name the tools. */
+.c3-share-inline-actions .c3-share-live-actions .lr-btn { --button-padding: 0; gap: 0; }
+.c3-share-inline-actions .c3-share-live-actions .lr-cap { position: absolute; inline-size: 0; overflow: hidden; }
+.c3-share-publication-actions .lr-btn:is(.is-dense, .is-compact) { --button-size: var(--control-compact-size); --button-padding: 10px; --button-icon-size: var(--control-icon-size); }
 @media (pointer: coarse) {
   .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-compact-size); }
 }
+/* The television is dark in both themes. */
 :is(.c3-monitor-wait, .c3-mini-player[data-screen-wait] > .c3-mini-message) {
   --ink: var(--piik-dark-ink);
   --muted: var(--piik-dark-muted);
+  --danger-ink: var(--piik-dark-danger-ink);
   --action: var(--piik-dark-action);
   --control-hover: var(--piik-dark-hover);
 }
@@ -160,12 +189,12 @@
   aspect-ratio: 16 / 9; padding: 18px;
   background: var(--stage, var(--wall-2)); color: var(--muted); font-size: 12px;
 }
-.c3-monitor-tile.is-thumbnail[data-compact-caption]:has(.c3-monitor-layout-action) > .c3-monitor-wait {
-  aspect-ratio: auto;
-}
 .c3-monitor-wait > [role="status"] { max-width: 100%; overflow-wrap: anywhere; }
 .c3-monitor-wait[data-failed] > svg { color: var(--danger); }
 .c3-monitor-wait-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
+/* The help keeps its place through a wait that may still turn slow and shows with the slow line, so nothing moves. */
+.c3-wait-help { display: contents; }
+.c3-wait-help[data-later] { visibility: hidden; }
 .c3-monitor-wait > .c3-picture-failure { justify-content: center; text-align: center; }
 /* The operation failure replaces the wait status and leaves Retry picture reachable. */
 .c3-monitor-wait:has(> .c3-picture-failure) > [role="status"] { display: none; }

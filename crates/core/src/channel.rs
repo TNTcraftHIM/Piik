@@ -880,6 +880,75 @@ impl Channel {
         self.transports.peer(endpoint, pair_id)
     }
 
+    // The channel resolves the number. The room writer still checks the current
+    // invitation or password when it processes the request.
+    fn room_code(&self, room: &RemoteRoom) -> Option<(u32, Option<[u8; 32]>)> {
+        use sha2::{Digest, Sha256};
+
+        let projection = room.projection()?;
+        if !projection.capabilities.invite_code || !Self::host_online(&self.identity, room) {
+            return None;
+        }
+        let summary = &projection.summary;
+        let digest = match summary.access {
+            RoomAccess::Public => None,
+            RoomAccess::Private if summary.has_password => Some(projection.password_code_digest?),
+            RoomAccess::Private => Some(projection.invitation_digest?),
+        };
+        let mut hash = Sha256::new();
+        hash.update(b"piik-room-code-v1");
+        hash.update(self.id.as_bytes());
+        hash.update(summary.id.as_bytes());
+        if let Some(value) = digest { hash.update(value); }
+        let bytes = hash.finalize();
+        Some((u32::from_be_bytes(bytes[..4].try_into().unwrap()) % 1_000_000, digest))
+    }
+
+    fn resolve_room_code(&self, code: u32) -> Result<(&str, Option<[u8; 32]>), &'static str> {
+        let mut matches = self.remote.iter().filter_map(|(id, room)| {
+            let (number, digest) = self.room_code(room)?;
+            (number == code).then_some((id.as_str(), digest))
+        });
+        let found = matches.next().ok_or("room_access_required")?;
+        // Never select a room by directory order if two short codes coincide.
+        if matches.next().is_some() { return Err("room_code_ambiguous"); }
+        Ok(found)
+    }
+
+    pub(crate) fn issue_room_code(&self, session: Uuid, id: &str) -> Result<ReplyResult, &'static str> {
+        let room = self.remote.get(id).ok_or("room_unavailable")?;
+        if room.summary().creator_id != self.identity.sessions[&session].user_id {
+            return Err("forbidden");
+        }
+        if room.projection().is_none() || !Self::host_online(&self.identity, room) {
+            return Err("room_unavailable");
+        }
+        let (code, _) = self.room_code(room).ok_or("room_access_required")?;
+        self.resolve_room_code(code)?;
+        Ok(ReplyResult::RoomCode { code: format!("{code:06}"), valid_for_ms: None })
+    }
+
+    pub(crate) fn enter_room_code(&mut self, context: RequestContext, code: &str, password: Option<String>)
+        -> Result<(Uuid, Event), &'static str>
+    {
+        if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
+            return Err("room_access_required");
+        }
+        let (id, digest) = self.resolve_room_code(code.parse().map_err(|_| "room_access_required")?)?;
+        let id = id.to_owned();
+        let Some(digest) = digest else {
+            return self.forward_room(&id, context, Command::EnterRoom {
+                room_id: id.clone(), password: None, invite_key: None,
+            });
+        };
+        let protected = self.remote[&id].summary().has_password;
+        if protected && password.is_none() { return Err("room_password_required"); }
+        let now = context.now;
+        self.host_input(&id, HostAction::RedeemRoomCode {
+            context, digest, password: password.filter(|_| protected),
+        }, now)
+    }
+
     pub(crate) fn command_room(&self, session: Uuid, command: &Command) -> Option<String> {
         match command {
             Command::StartWatch { room_id, .. }
@@ -1025,10 +1094,12 @@ impl Channel {
     /// What a room's writer may say of one recipient. A name this build knows
     /// must hold by the facts the site has, and the site's own names are never
     /// a writer's to give. A name it does not know is not passed on.
-    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, creator: Uuid) -> bool {
+    fn writer_may_say(&self, view: &crate::RoomRecipient, user: Uuid, room: &RoomSummary) -> bool {
+        let creator = room.creator_id;
         view.can.iter().all(|permission| match permission {
             Permission::Read | Permission::Other(_) => true,
             Permission::Manage => view.reads() && user == creator,
+            Permission::Leave => view.reads() && user != creator && room.access == RoomAccess::Private,
             Permission::Moderate => view.reads() && (user == creator || self.manages_site(user)),
             Permission::Remove | Permission::CreateRoom | Permission::ManageSite => false,
         })
@@ -1331,14 +1402,18 @@ impl Channel {
         if !Self::host_online(&self.identity, remote) {
             return Err("room_host_offline");
         }
-        let mut endpoints = self.identity.endpoints();
+        let private_scope = scoped && remote.hidden_private();
+        let actor = action.request_context().map(|context| context.session_id);
+        let mut endpoints = self.identity.endpoints_for(|session| {
+            !private_scope || actor == Some(session.id)
+                || remote.writer_tracks(session.id, session.user_id, self.service_transit)
+        });
         for (id, limit) in shared_forwarding::Groups::endpoint_limits(&self.identity) {
-            endpoints.get_mut(&id).expect("admitted endpoint").linked_forwarding_limit = Some(limit);
+            if let Some(endpoint) = endpoints.get_mut(&id) {
+                endpoint.linked_forwarding_limit = Some(limit);
+            }
         }
-        if scoped && remote.hidden_private() {
-            let actor = action.request_context().map(|context| context.session_id);
-            endpoints.retain(|&id, endpoint| actor == Some(id)
-                || remote.writer_tracks(id, endpoint.member.user_id, self.service_transit));
+        if private_scope {
             let sessions: BTreeSet<_> = endpoints.keys().copied().collect();
             for (&id, endpoint) in &mut endpoints {
                 endpoint.helper_session_id = endpoint.helper_session_id.filter(|id| sessions.contains(id));
@@ -1763,7 +1838,7 @@ impl Channel {
                                 flow.sender == *recipient || flow.receiver == *recipient
                             })
                             || view.transits_bytes()))
-                || !self.writer_may_say(view, endpoints[recipient].member.user_id, projection.summary.creator_id)
+                || !self.writer_may_say(view, endpoints[recipient].member.user_id, &projection.summary)
                 || view.members.is_some() && !view.manages()
                 || view.handoffs.iter().any(|p| !ordinary || match p.target {
                     crate::wire::ViewSource::Screen(id) => !projection.publications.iter().any(|publication| publication.kind == Kind::Screen && publication.id == id),
@@ -2494,6 +2569,7 @@ impl Channel {
             watch_subscriptions: watch_subscriptions.into_iter().collect(),
             files,
             channel: ChannelInfo {
+                room_invite_codes: true,
                 hosting_mode: self.hosting_mode,
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,

@@ -1,0 +1,28 @@
+diff --git a/cmd/cloudflared/tunnel/quick_tunnel.go b/cmd/cloudflared/tunnel/quick_tunnel.go
+--- a/cmd/cloudflared/tunnel/quick_tunnel.go
++++ b/cmd/cloudflared/tunnel/quick_tunnel.go
+@@ -8,0 +9,1 @@
++	"strconv"
+@@ -156,0 +158,1 @@
++	sc.logQuickTunnelThrottle(resp, time.Now())
+@@ -232,1 +234,20 @@
++func (sc *subcommandContext) logQuickTunnelThrottle(resp *http.Response, now time.Time) {
++	if resp.StatusCode != http.StatusTooManyRequests {
++		return
++	}
++	event := sc.log.Info()
++	if values := resp.Header.Values("Retry-After"); len(values) == 1 {
++		value := strings.Trim(values[0], " \t")
++		if seconds, err := strconv.ParseUint(value, 10, 63); err == nil {
++			if seconds > 0 {
++				event.Uint64("retryAfterSeconds", seconds)
++			}
++		} else if date, err := http.ParseTime(value); err == nil && date.After(now) {
++			// HTTP dates have second precision. Dropping now's fraction rounds the wait up.
++			event.Int64("retryAfterSeconds", date.Unix()-now.Unix())
++		}
++	}
++	event.Msg("Quick Tunnel allocation throttled")
++}
++
+ func readQuickTunnelProvisioningResponse(body io.Reader) ([]byte, error) {

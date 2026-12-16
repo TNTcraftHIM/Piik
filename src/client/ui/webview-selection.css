@@ -1,0 +1,19 @@
+/* Suppress accidental selection on App controls. Ordinary content keeps native
+   selection and long press, including chat, documentation and diagnostics. */
+html:is([data-piik-native-window], [data-piik-android-window]) :where(
+  nav, summary, label, legend, button, .lr-btn, .lr-cap, .lr-top, .c3-site-bar,
+  .c3-room-navigation, .lr-embedded-actions, .lr-toggle, .lr-floating-header,
+  [role="navigation"], [role="tablist"], [role="toolbar"], [role="button"],
+  [role="menuitem"], [role="switch"], [role="slider"], [aria-hidden="true"]
+):not(:where(.lr-remote-input-surface *, .lr-remote-keyboard *, .lr-remote-panel *)) {
+  user-select: none;
+}
+
+/* A field or value can be nested in a label, toolbar or site row. */
+html:is([data-piik-native-window], [data-piik-android-window]) :where(
+  input, textarea, [contenteditable]:not([contenteditable="false"]), code, pre,
+  [role="alert"], .lr-site-row-address, .lr-launcher-public-address,
+  .lr-client-lan-value, .c3-site-entry-address, .c3-message-body
+):not(:where(.lr-remote-input-surface *, .lr-remote-keyboard *, .lr-remote-panel *)) {
+  user-select: text;
+}

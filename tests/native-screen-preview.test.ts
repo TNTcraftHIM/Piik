@@ -3,6 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
 import type { ChannelController } from "../src/client/channel/types";
+import * as stage from "../src/client/channel/components/ChannelStage";
+import * as sharing from "../src/client/channel/components/ChannelShareControl";
+import * as actions from "../src/client/ui/use-settings-action";
 
 let sequence: (channel: ChannelController) => ChannelController[];
 vi.mock("../src/client/channel/bootstrap", () => ({}));
@@ -21,6 +24,28 @@ vi.mock("../src/client/pages/ChannelPage", async importOriginal => {
     if (index + 1 < frames.length) advance(index + 1);
     return real.ChannelRoomPage({ ...props, channel: frames[index] });
   } };
+});
+
+test("both OBS stop controls end the share before the room lists its first picture", async () => {
+  vi.stubGlobal("location", new URL("https://room.test/?obs=waiting&layout=full"));
+  const stopScreen = vi.fn(async () => {}), cancelExternalScreen = vi.fn(async () => {});
+  sequence = channel => [{ ...channel, stopScreen, cancelExternalScreen }];
+  // Static rendering has no mounted action lifetime. Exercise the callbacks given to both controls.
+  vi.spyOn(actions, "useKeyedSettingsAction").mockReturnValue({
+    errors: new Map(), clearError: vi.fn(), run: async (_key, work) => { await work(); },
+  });
+  const picture = vi.spyOn(stage, "ChannelStage");
+  const controls = vi.spyOn(sharing, "ChannelShareControl");
+  try {
+    renderToStaticMarkup(createElement(ChannelRoomPreview));
+    const { sources, onStop } = picture.mock.calls.at(-1)![0];
+    const input = sources.find(s => s.kind === "screen" && s.unpublished)!;
+    const dock = controls.mock.calls.find(([c]) => c.dock && c.target?.id === input.id)![0];
+    onStop(input.id);
+    await dock.stopAction!.run();
+    expect(stopScreen.mock.calls).toEqual([[input.id], [input.id]]);
+    expect(cancelExternalScreen).not.toHaveBeenCalled();
+  } finally { vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test.each(["capture first", "room first"] as const)("the Host keeps one rebound tile and retires only its preview (%s)", order => {

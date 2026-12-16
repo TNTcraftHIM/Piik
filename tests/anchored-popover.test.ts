@@ -41,6 +41,7 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
   const hidePopover = vi.fn(() => { open = false; });
   const menu = Object.assign(new EventTarget(), {
     ownerDocument: owner, style, classList: { toggle: vi.fn() }, scrollHeight: 700, offsetWidth: 300,
+    closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 49 }) }) }),
     contains: (element: unknown) => element === field,
     matches: () => open, hidePopover,
   });
@@ -70,18 +71,18 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
 }
 
 describe("Anchored popover input ownership", () => {
-  it("keeps a phone sheet across the bottom of the visible viewport when the keyboard opens", () => {
+  it("keeps the room header visible above a phone sheet when the keyboard opens", () => {
     const current = surface({ centered: true, phoneSheet: true });
     expect(current.style).toMatchObject({ width: "390px", left: "0px", top: "284px" });
     current.resize(400);
-    expect(current.style).toMatchObject({ maxHeight: "400px", top: "0px" });
+    expect(current.style).toMatchObject({ maxHeight: "351px", top: "49px" });
   });
 
   it("centers a selection surface in the available viewport below the native caption", () => {
     const current = surface({ native: true, anchorTop: 5, centered: true });
-    expect(current.style).toMatchObject({ left: "45px", top: "171px", maxHeight: "560px" });
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "8px", marginBlock: "auto", maxHeight: "560px" });
     current.resize(400);
-    expect(current.style).toMatchObject({ left: "45px", top: "66px", maxHeight: "326px" });
+    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "452px", marginBlock: "auto", maxHeight: "326px" });
   });
 
   it("tracks viewport movement only while open and cancels pending placement on close", () => {

@@ -130,6 +130,8 @@ export interface ChannelView {
   profiles: ReadonlyMap<string, ChannelUser>;
   connection: "connecting" | "connected" | "reconnecting" | "closed";
   messagesByRoom: Record<string, ChannelMessage[]>;
+  /** This page's chat send in each room that its room writer has not answered yet. */
+  sendingByRoom: Readonly<Record<string, SendingMessage>>;
   historyChangesByRoom: Record<string, RoomHistoryChanges>;
   forwardingLimit: number;
   appForwarding: NativeRelayCapacity | null;
@@ -138,6 +140,7 @@ export interface ChannelView {
   streams: ReadonlyMap<string, MediaStream>;
   screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>;
   receiveStage(publicationId: string): ReceiveStage | undefined;
+  waitingForScreen?(publicationId: string): boolean;
   screenUnwatchPending?(publicationId: string): boolean;
   inputChannels: ReadonlyMap<string, InputTransport>;
   remoteControls: ReadonlyMap<string, ChannelRemoteControlState>;
@@ -160,6 +163,14 @@ export interface RoomHistoryChanges {
 
 export function messageRemoved(changes: RoomHistoryChanges | undefined, seq: number): boolean {
   return !!changes && (seq <= changes.clearedThrough || changes.deleted.has(seq));
+}
+
+/** A message this page submitted, as its sender's row draws it until the room writer confirms the message. */
+export interface SendingMessage extends ChatOptions {
+  text: string;
+  attachments: readonly { id: string; name: string; size: number }[];
+  /** When this page accepted the send, in epoch milliseconds. */
+  submittedAt: number;
 }
 
 export interface ChatAttachmentPreparation {
@@ -280,14 +291,20 @@ export interface ChannelActions {
   inspectRoomCopy(archive: Blob): Promise<{ settings: Partial<RoomCopyInfo>; retainedFileCount: number }>;
   importRoomCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }>;
   restoreRoomBackup(archive: Blob, roomId?: string): Promise<{ roomId: string; cached: boolean }>;
+  /** The room's one code; asking again returns the same code. */
+  issueRoomCode(roomId: string, requirePassword: boolean): Promise<string>;
+  enterRoomCode(code: string, password?: string): Promise<string>;
   enterRoom(roomId: string, password: string): Promise<void>;
-  createRoomInvite(roomId: string): Promise<string>;
+  createRoomInvite(roomId: string): Promise<string | null>;
   getRoomInvite(roomId: string): Promise<RoomInvitationState>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;
   startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
   cameraPreviews: typeof loadCameraPreviews;
   nativeSources(signal?: AbortSignal): Promise<NativeCaptureSources>;
-  externalInput(roomId: string, target: SourceTarget): (NativeExternalInput & { publicationId: string }) | undefined;
+  /** A share's OBS input. It is `replacing` while the share still sends the picture the input is to replace. */
+  externalInput(roomId: string, target: SourceTarget): (NativeExternalInput & { publicationId: string; replacing: boolean; started: boolean }) | undefined;
+  prepareExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
+  releaseExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   startExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   cancelExternalScreen(roomId: string, target: SourceTarget): Promise<void>;
   nativePreview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null>;
@@ -337,6 +354,7 @@ export interface ChannelActions {
   setVoiceMuted(userId: string, muted: boolean): void;
   clearError(): void;
   reconnect(): void;
+  retryTemporaryAddress?(): Promise<void>;
   replaceTemporaryAddress?(): Promise<void>;
   cancelTemporaryAddress?(): Promise<void>;
 }

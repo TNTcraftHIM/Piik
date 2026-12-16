@@ -2,7 +2,7 @@ import { Fragment, useEffect, useId, useRef, useState } from "react";
 import { MAX_AUDIO_SEND_BITRATE, MIN_AUDIO_BITRATE } from "../../../shared/core-limits";
 import {
   QUALITY_PROFILES, QUALITY_PROFILE_KEYS, QUALITY_RESOLUTIONS, DEGRADATION_PREFERENCE_KEYS, qualityResolutionEqual,
-  captureFramerateCeiling, supportsCaptureProfile, MIN_VIDEO_FRAMERATE, MIN_VIDEO_BITRATE,
+  captureFramerateCeiling, matchingQualityProfileId, supportsCaptureProfile, MIN_VIDEO_FRAMERATE, MIN_VIDEO_BITRATE,
   VIDEO_CAPTURE_LIMITS, type VideoCaptureLimits, type QualityProfile, type QualityProfileId, type QualityResolution,
   SCREEN_AUDIO_BITRATES, type ScreenAudioPreset, type DegradationPreference,
 } from "../../media/quality";
@@ -108,6 +108,15 @@ export function QualityPresets({ selected, limits = VIDEO_CAPTURE_LIMITS, disabl
       </Tooltip>;
     })}
   </div>;
+}
+
+/** A closed row's current value: the matching preset by its name, otherwise the limits themselves. */
+export function QualitySummary({ value }: { value: QualityProfile }) {
+  const { t } = useCopy();
+  const preset = matchingQualityProfileId(value);
+  return preset ? <span className="lr-sharing-picture-summary is-named">
+    <span>{t(PRESET_LABELS[preset])}</span><span>{t(QUALITY_PROFILE_KEYS[preset])}</span>
+  </span> : <PictureSettingsSummary value={value} />;
 }
 
 export function PictureSettingsSummary({ value }: { value: QualityProfile }) {

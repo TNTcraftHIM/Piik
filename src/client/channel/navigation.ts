@@ -1,3 +1,6 @@
+import type { RoomLayout } from "../lib/room-preferences";
+import { siteEntryURL } from "../lib/site-address";
+
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function compact(value: string): string {
@@ -16,6 +19,7 @@ function expand(value: string | null): string | null {
 function writeRoom(params: URLSearchParams, room: string, invite?: string) {
   params.delete("invite");
   params.delete("i");
+  params.delete("l");
   if (!room) {
     params.delete("room");
     params.delete("r");
@@ -27,21 +31,51 @@ function writeRoom(params: URLSearchParams, room: string, invite?: string) {
   if (invite !== undefined) params.set(short ? "i" : "invite", short ? compact(invite) : invite);
 }
 
-export function roomHash(room: string, invite?: string): string {
+/** Only the room link carries this hint. Full is already the default. */
+export function withRoomLayout(link: string, layout?: RoomLayout): string {
+  return link && layout === "minimal" ? link + "&l=m" : link;
+}
+
+export function roomHash(room: string, invite?: string, layout?: RoomLayout): string {
   const params = new URLSearchParams();
   writeRoom(params, room, invite);
-  return params.toString();
+  return withRoomLayout(params.toString(), layout);
 }
 
 export function roomAddress(hash: string) {
   const params = new URLSearchParams(hash.slice(1));
+  const layout: RoomLayout | undefined = params.get("l") === "m" ? "minimal" : undefined;
   // Legacy IDs are opaque. Never assemble an invitation across the two formats.
   if (params.has("room") || params.has("invite")) {
     params.delete("r");
     params.delete("i");
-    return { params, room: params.get("room"), invite: params.get("invite") };
+    return { params, layout, room: params.get("room"), invite: params.get("invite") };
   }
-  return { params, room: expand(params.get("r")), invite: expand(params.get("i")) };
+  return { params, layout, room: expand(params.get("r")), invite: expand(params.get("i")) };
+}
+
+/** A bare channel address opens its home. A malformed invitation must never fall back to it. */
+export function parseRoomLink(value: string, current: Pick<Location, "origin" | "pathname">) {
+  const address = value.trim();
+  if (/^[/\\]/.test(address)) return "invalid";
+  const url = siteEntryURL(address);
+  if (!url) return "invalid";
+  const { room, invite, layout, params } = roomAddress(url.hash);
+  if (!room) {
+    // URL also interprets short integers as IPv4 addresses. Require a recognisable host.
+    const host = address.replace(/^https?:\/\//i, "").replace(/\/$/, "").replace(/:\d+$/, "");
+    if (/[#?@\\\s]/.test(address) || host.includes("/") ||
+      !(host.includes(".") || host.startsWith("[") || url.hostname === "localhost")) return "invalid";
+  } else if (!invite && (params.has("invite") || params.has("i"))) return "invalid";
+  const hash = room ? roomHash(room, invite ?? undefined, layout) : "";
+  // Resolve an omitted scheme against this HTTP channel before defaulting to HTTPS elsewhere.
+  if (url.pathname === current.pathname && (url.origin === current.origin ||
+    (current.origin.startsWith("http://") && !address.includes("://") && siteEntryURL("http://" + address)?.origin === current.origin))) {
+    return { hash };
+  }
+  url.search = "";
+  url.hash = hash;
+  return { hash, destination: url };
 }
 
 export function selectedRoom(): string {

@@ -14,6 +14,7 @@ mod window_loop;
 mod audio;
 
 pub use console::attach as attach_console;
+pub(crate) use startup_error::copy_text;
 
 use crate::app::{self, Config};
 use anyhow::{Context, Result};
@@ -40,6 +41,8 @@ use tao::{
 use tokio::sync::oneshot;
 use webview2_com::{
     Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_NAVIGATION_KIND, COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD,
+        ICoreWebView2NavigationStartingEventArgs3,
         COREWEBVIEW2_PROCESS_FAILED_KIND, COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
         COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
     },
@@ -158,6 +161,7 @@ enum ContentMessage {
     Maximize,
     SystemMenu,
     Present,
+    Launcher { #[serde(default)] settings: bool },
     Sharing { active: bool },
 }
 
@@ -249,6 +253,7 @@ enum ServiceEvent {
     AskQuit(QuitIntent),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
+    ReturnLauncher { source: String, generation: u64, settings: bool },
     WindowLoopProbe(Instant, Arc<AtomicBool>),
     ResetWebsitePermissions(
         std::sync::Arc<
@@ -287,7 +292,7 @@ enum ServiceEvent {
     CaptionScale(WindowId),
     Tray(tray::Event),
     ShareWatchPage(WindowId),
-    OpenBookmarks { window: WindowId, address: bool },
+    OpenBookmarksAddress(WindowId),
     PopupTitle(WindowId, String),
     Content(ContentMessage),
 }
@@ -564,6 +569,25 @@ struct WorkspaceOrigins {
     local_room: Option<url::Origin>,
 }
 impl WorkspaceOrigins {
+    fn launcher_from_site(&self, source: &str, current: &str, settings: bool) -> Option<String> {
+        let launcher = self.launcher.as_ref()?;
+        let site = self.site.as_ref()?;
+        let page = url::Url::parse(current).ok()?;
+        let sender = url::Url::parse(source).ok()?;
+        if self.opening.is_some() || &page.origin() != site || &sender.origin() != site
+            || (site == launcher && !self.local_channel_document(current))
+            || !matches!(page.scheme(), "http" | "https") || !matches!(sender.scheme(), "http" | "https")
+        {
+            return None;
+        }
+        let mut target = format!("{}/app{}", launcher.ascii_serialization(), if settings { "?settings=1" } else { "" });
+        if site != launcher {
+            target.push_str("#recent=");
+            target.extend(url::form_urlencoded::byte_serialize(site.ascii_serialization().as_bytes()));
+        }
+        Some(target)
+    }
+
     // The launcher adds presentation and App affinity for a fresh document. Only
     // a room destination in the current verified workspace can keep that document.
     fn room_navigation(&self, current: &str, target: &str) -> Option<url::Url> {
@@ -588,6 +612,7 @@ impl WorkspaceOrigins {
                     fragment.append_pair(&key, &value);
                 }
                 "invite" | "i" => { fragment.append_pair(&key, &value); }
+                "l" if value == "m" => { fragment.append_pair(&key, &value); }
                 "piik-app" | "piik-lang" | "piik-theme" | "piik-layout" => {}
                 _ => return None,
             }
@@ -696,7 +721,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
         origins.room_navigation(current, target).unwrap().as_str(),
         "https://site.example/view?layout=screen&label=two+words#room=two&invite=key"
     );
-    let compact = "r=MDEyMzQ1Njc4OWFiY2RlZg&i=ZmVkY2JhOTg3NjU0MzIxMA";
+    let compact = "r=MDEyMzQ1Njc4OWFiY2RlZg&i=ZmVkY2JhOTg3NjU0MzIxMA&l=m";
     let incoming = target.replace("room=two&invite=key", compact);
     assert_eq!(origins.room_navigation(current, &incoming).unwrap().fragment(), Some(compact));
     for target in [
@@ -711,6 +736,36 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
     }
     origins.opening = origins.site.take().map(|origin| (origin, false));
     assert!(origins.room_navigation(current, target).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters() {
+    let launcher = url::Url::parse("http://127.0.0.1:19883/app").unwrap();
+    let site = url::Url::parse("https://user:pass@SITE.example:443/path?start=1#recent=other").unwrap();
+    let mut origins = WorkspaceOrigins {
+        launcher: Some(launcher.origin()),
+        site: Some(site.origin()),
+        ..Default::default()
+    };
+    let target = origins.launcher_from_site(site.as_str(), site.as_str(), false);
+    assert_eq!(target.as_deref(), Some("http://127.0.0.1:19883/app#recent=https%3A%2F%2Fsite.example"));
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(),
+        Some("http://127.0.0.1:19883/app?settings=1#recent=https%3A%2F%2Fsite.example"));
+    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), true).is_none());
+    assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), false).is_none());
+    assert!(origins.launcher_from_site(site.as_str(), launcher.as_str(), false).is_none());
+    origins.opening = Some((launcher.origin(), false));
+    assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
+    assert!(origins.commit_opening(Some(&launcher.origin())));
+    assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str(), false).is_none());
+    let local = "http://127.0.0.1:19883/?start=1";
+    assert_eq!(origins.launcher_from_site(local, local, false).as_deref(), Some(launcher.as_str()));
+
+    let ipv6 = "http://[2001:db8::1]:8080/";
+    origins.site = Some(url::Url::parse(ipv6).unwrap().origin());
+    assert_eq!(origins.launcher_from_site(ipv6, ipv6, false).as_deref(),
+        Some("http://127.0.0.1:19883/app#recent=http%3A%2F%2F%5B2001%3Adb8%3A%3A1%5D%3A8080"));
 }
 
 #[cfg(test)]
@@ -850,6 +905,64 @@ fn browser_handoff_opens_only_the_plain_local_launcher() {
     }
 }
 
+// Block cross-document history before routing a URL, including the initial
+// about:blank. Same-document room history and editing stay with the page.
+fn workspace_history(kind: Option<COREWEBVIEW2_NAVIGATION_KIND>) -> bool {
+    kind == Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD)
+}
+
+#[cfg(test)]
+#[test]
+fn workspace_keeps_reload_and_explicit_navigation() {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT, COREWEBVIEW2_NAVIGATION_KIND_RELOAD,
+    };
+    assert!(workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_BACK_OR_FORWARD)));
+    assert!(!workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_NEW_DOCUMENT)));
+    assert!(!workspace_history(Some(COREWEBVIEW2_NAVIGATION_KIND_RELOAD)));
+    assert!(!workspace_history(None));
+}
+
+fn workspace_menu_command(name: &str) -> bool {
+    matches!(name,
+        "cut" | "copy" | "paste" | "pasteAndMatchStyle" | "undo" | "redo" | "selectAll"
+        | "emoji" | "spellcheck" | "spellCheckSuggestion" | "addToDictionary"
+        | "copyLinkLocation" | "copyLinkText" | "copyImage" | "copyImageLocation"
+    )
+}
+
+// Keep WebView2's localized commands and their native enabled states. Older
+// runtimes without ContextMenuRequested keep their default menu.
+fn workspace_menu(view: &WebView) {
+    use webview2_com::{ContextMenuRequestedEventHandler, Microsoft::Web::WebView2::Win32::ICoreWebView2_11};
+    use windows_core::Interface;
+    unsafe {
+        let Ok(browser) = view.webview().cast::<ICoreWebView2_11>() else { return };
+        let _ = browser.add_ContextMenuRequested(
+            &ContextMenuRequestedEventHandler::create(Box::new(|_, args| {
+                let Some(args) = args else { return Ok(()) };
+                let items = args.MenuItems()?;
+                let mut count = 0;
+                items.Count(&mut count)?;
+                let mut retained = false;
+                for index in (0..count).rev() {
+                    let item = items.GetValueAtIndex(index)?;
+                    let mut name = windows_core::PWSTR::null();
+                    item.Name(&mut name)?;
+                    if workspace_menu_command(&webview2_com::take_pwstr(name)) {
+                        retained = true;
+                    } else {
+                        items.RemoveValueAtIndex(index)?;
+                    }
+                }
+                if !retained { args.SetHandled(true)?; }
+                Ok(())
+            })),
+            &mut Default::default(),
+        );
+    }
+}
+
 fn workspace_navigation(
     view: &WebView,
     origins: Rc<RefCell<WorkspaceOrigins>>,
@@ -859,6 +972,15 @@ fn workspace_navigation(
         view.webview().add_NavigationStarting(
             &webview2_com::NavigationStartingEventHandler::create(Box::new(move |sender, args| {
                 let Some(args) = args else { return Ok(()) };
+                use windows_core::Interface;
+                let kind = args.cast::<ICoreWebView2NavigationStartingEventArgs3>().and_then(|event| {
+                    let mut kind = COREWEBVIEW2_NAVIGATION_KIND::default();
+                    event.NavigationKind(&mut kind)?;
+                    Ok(kind)
+                });
+                if workspace_history(kind.ok()) {
+                    return args.SetCancel(true);
+                }
                 let mut uri = windows_core::PWSTR::null();
                 args.Uri(&mut uri)?;
                 let mut redirected = Default::default();
@@ -953,6 +1075,7 @@ impl PopupWindow {
         })?;
         disable_drag_regions(&webview);
         let download_events = events.clone();
+        workspace_menu(&webview);
         workspace_navigation(&webview, origins, None)?;
         download::install(&webview, Some(Rc::new(move |url, status| {
             let _ = download_events.send_event(ServiceEvent::Download(id, url, status));
@@ -1139,6 +1262,13 @@ struct MainWindow {
     window: Rc<Window>,
 }
 impl MainWindow {
+    fn open_workspace(&self, url: &str, local: bool) -> wry::Result<()> {
+        self.origins.borrow_mut().opening = url::Url::parse(url).ok().map(|page| (page.origin(), local));
+        let result = self.content.load_url(url);
+        if result.is_err() { self.origins.borrow_mut().opening.take(); }
+        result
+    }
+
     fn background(&self, tray: Option<&tray::Tray>) {
         if tray.is_some_and(tray::Tray::can_hide) { self.window.set_visible(false); }
         else { self.window.set_visible(true); self.window.set_minimized(true); }
@@ -1181,6 +1311,7 @@ impl MainWindow {
         let popup_trust = trust.clone();
         let content = WebViewBuilder::new_with_web_context(context).with_url("about:blank")
             .with_initialization_script(CAPABILITY)
+            .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikReturnToLauncher', { value: true });", true)
             .with_initialization_script(reveal::SCRIPT)
             .with_initialization_script_for_main_only(watch_mount::SCRIPT, true)
             .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
@@ -1214,6 +1345,10 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
+                        ContentMessage::Launcher { settings } => ServiceEvent::ReturnLauncher {
+                            settings,
+                            source: request.uri().to_string(), generation: ipc_document.get(),
+                        },
                         other => ServiceEvent::Content(other),
                     };
                     let _ = content_events.send_event(event);
@@ -1223,7 +1358,7 @@ impl MainWindow {
                 match popup_origins.borrow().main_new_window(&url) {
                     MainNewWindow::Deny => return NewWindowResponse::Deny,
                     MainNewWindow::OpenBookmarksAddress => {
-                        let _ = popup_events.send_event(ServiceEvent::OpenBookmarks { window: id, address: true });
+                        let _ = popup_events.send_event(ServiceEvent::OpenBookmarksAddress(id));
                         return NewWindowResponse::Deny;
                     }
                     MainNewWindow::CreatePopup => {}
@@ -1265,6 +1400,7 @@ impl MainWindow {
                 Some((url, local, reply)),
             )))).is_ok()
         });
+        workspace_menu(&content);
         workspace_navigation(&content, origins.clone(), Some(navigation.clone()))?;
         install_site_trust(&content, trust).context("Register WebView2 certificate events")?;
         download::install(&content, Some(Rc::new(move |url, status| {
@@ -1449,11 +1585,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
         },
         Err(error) => {
             log::warn!(target: "piik.app", "main window creation failed: {error:#}");
-            let mut notice = format!("Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / 已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({error:#})");
+            let mut detail = format!("{error:#}");
             if let Err(error) = attach_console(true) {
-                notice.push_str(&format!(". Could not open the fallback App terminal: {error}"));
+                detail.push_str(&format!(". Could not open the fallback App terminal: {error}"));
             }
-            config.terminal_notice = Some(notice);
+            config.terminal_notice = Some(app::TerminalNotice::WebViewUnavailable(detail));
             config.open_browser = true;
             None
         }
@@ -1838,7 +1974,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::OpenBookmarks { window: id, address }) => {
+            Event::UserEvent(ServiceEvent::OpenBookmarksAddress(id)) => {
                 if let (Some(main), Some(launcher)) = (window.as_ref().filter(|main| main.window.id() == id), launcher_url.as_ref()) {
                     let result = (|| -> Result<()> {
                         let mut launcher = launcher.clone();
@@ -1848,7 +1984,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         if let Some(site) = main.content.url().ok().and_then(|url| url::Url::parse(&url).ok())
                             .filter(|url| matches!(url.scheme(), "http" | "https") && url.origin() != launcher.origin())
                         {
-                            fragment.append_pair(if address { "address" } else { "site" }, &site.origin().ascii_serialization());
+                            fragment.append_pair("address", &site.origin().ascii_serialization());
                         }
                         launcher.set_fragment(Some(&fragment.finish()));
                         if let Some(open) = popups.borrow().iter().find(|popup| Some(popup.window.id()) == bookmarks_window) {
@@ -1869,8 +2005,18 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                         Ok(())
                     })();
                     if let Err(error) = result {
-                        log::warn!(target: "piik.app", "Open My channels: {error:#}");
+                        log::warn!(target: "piik.app", "Open channel permissions: {error:#}");
                     }
+                }
+            }
+            Event::UserEvent(ServiceEvent::ReturnLauncher { source, generation, settings }) => {
+                let Some(main) = &window else { return };
+                if generation != main.document.get() || !main.navigation.available() { return; }
+                let Ok(current) = main.content.url() else { return };
+                let target = main.origins.borrow().launcher_from_site(&source, &current, settings);
+                let Some(target) = target else { return };
+                if let Err(error) = main.open_workspace(&target, false) {
+                    log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }
             Event::UserEvent(ServiceEvent::Navigate(command)) => {
@@ -1885,12 +2031,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     if current.as_deref() == Some(room.as_str()) { Ok(()) }
                     else { main.content.load_url(room.as_str()) }
                 } else {
-                    let origin = url::Url::parse(&url).ok().map(|u| u.origin());
-                    main.origins.borrow_mut().opening = origin.map(|origin| (origin, local));
-                    main.content.load_url(&url)
+                    main.open_workspace(&url, local)
                 };
                 let accepted = result.map_err(|error| {
-                    if room.is_none() { main.origins.borrow_mut().opening.take(); }
                     log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
                 });
                 if accepted.is_ok() {

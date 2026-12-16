@@ -30,7 +30,7 @@ description: 了解如何加入房间、分享屏幕，以及解决 Piik 的常�
 - [用 Piik App 分享](./getting-started.zh-CN.md#用-piik-app-分享)<br>
   打开 Piik App，和朋友分享窗口或屏幕。
 - [邀请朋友](./getting-started.zh-CN.md#邀请朋友)<br>
-  复制房间链接，或让身边的朋友扫描二维码。
+  复制邀请链接或房间码，或让身边的朋友扫描二维码。
 
 </section>
 

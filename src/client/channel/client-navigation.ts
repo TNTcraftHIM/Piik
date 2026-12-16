@@ -18,17 +18,20 @@ export function useClientNavigationTarget(roomId: string) {
       return url.href;
     });
   }, []);
-  return { targetURL: clientNavigationTarget(enteredURL, roomId), retireInvitation };
+  const { href: targetURL, suggestedLayout } = incomingClientURL(enteredURL, roomId);
+  return { targetURL, suggestedLayout, retireInvitation };
 }
 
 export function clientNavigationTarget(enteredURL: string, roomId: string): string {
   return incomingClientURL(enteredURL, roomId).href;
 }
 
-function incomingClientURL(value: string, selected?: string): URL {
+function incomingClientURL(value: string, selected?: string) {
   const url = new URL(value);
-  const { room, invite } = roomAddress(url.hash);
+  const { room, invite, layout } = roomAddress(url.hash);
   const target = selected ?? room;
-  url.hash = target ? roomHash(target, target === room && invite ? invite : undefined) : "";
-  return url;
+  const sameRoom = !!target && target === room;
+  const suggestedLayout = sameRoom ? layout : undefined;
+  url.hash = roomHash(target ?? "", sameRoom ? invite ?? undefined : undefined, suggestedLayout);
+  return { href: url.href, suggestedLayout };
 }

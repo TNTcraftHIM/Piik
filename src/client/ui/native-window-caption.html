@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
 <title>Piik</title>
 <style>
 __PIIK_PALETTE__
@@ -12,12 +12,17 @@ html, body { margin: 0; height: 100%; overflow: hidden; }
 body { color: var(--ink); font: var(--type-caption-size)/var(--type-caption-line) var(--font); display: flex; align-items: center; user-select: none; }
 body[data-standalone] { touch-action: none; background: var(--wall); }
 body[data-panel] { background: var(--paper); }
+.panel-icon { display: none; }
+body[data-panel] .panel-icon { display: block; margin-inline-start: 16px; }
+body[data-panel] .title { padding-inline-start: 8px; }
 .title { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 16px 8px; font-weight: var(--type-weight-strong); }
 body[data-standalone] .title { display: block; flex: 1; }
 html[data-modal-material] body[data-standalone]::before { content: ""; position: fixed; inset: 0; pointer-events: none; }
 .controls { position: relative; display: flex; flex: none; gap: 3px; padding: 0 7px; }
 html[data-modal-material="image"] .controls { color: var(--primary-ink); }
 button { width: 38px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: inherit; display: grid; place-items: center; cursor: pointer; }
+/* Keep the width reserved by deployed channel pages. */
+body:not([data-standalone]) button { width: 52px; }
 button[data-action="share"] { width: auto; padding-inline: 12px; font: inherit; }
 button[hidden] { display: none; }
 button:hover { background: var(--control-hover); }
@@ -26,6 +31,7 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 button:last-child:hover { background: var(--danger); color: var(--primary-ink); }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
+<img class="panel-icon" width="20" height="20" alt="" src="data:image/svg+xml;base64,__PIIK_PANEL_ICON__">
 <span class="title"></span><div class="controls"></div>
 <script type="module">
 const controls = __PIIK_WINDOW_CONTROLS__;
@@ -56,7 +62,6 @@ function reportScale() {
 addEventListener('resize', reportScale);
 reportScale();
 const actions = ['minimize', 'maximize', 'close'];
-if (!window.piikCaptionStandalone) actions.unshift('bookmarks');
 for (const action of actions) {
   const button = document.createElement('button');
   button.dataset.action = action;
@@ -75,7 +80,7 @@ function render(buttons = document.querySelectorAll('button')) {
     button.title = controls.labels[language][name === 'close' && window.piikCaptionStandalone ? 'closeWindow' : name];
     button.setAttribute('aria-label', button.title);
     if (name === 'share') { button.textContent = button.title; continue; }
-    const icon = name === 'bookmarks' ? 'tv' : name;
+    const icon = name;
     if (button.firstElementChild?.dataset.icon === icon) continue;
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.dataset.icon = icon;

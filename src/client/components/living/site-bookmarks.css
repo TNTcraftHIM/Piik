@@ -18,7 +18,6 @@ html[data-piik-native-window="system"] .lr-site-bookmark-body {
   display: block;
   overflow-y: auto;
   overscroll-behavior: contain;
-  scrollbar-width: thin;
 }
 html[data-piik-native-window="system"] .lr-site-bookmark-body > .c3-settings-panels { overflow: visible; }
 .lr-site-bookmark-entry { padding-top: 20px; border-top: 1px solid var(--line); }

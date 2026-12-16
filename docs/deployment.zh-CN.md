@@ -84,16 +84,16 @@ Server 与 App 共用构建身份和前端构建器。
 
 要在匹配目标之间复用同一份前端构建，请在干净源码和目标 `PIIK_BUILD_VERSION` 下运行一次 `npm run build:web`。构建器会在 Web 目录旁生成 `build/channel-web.build.json` 回执，记录版本、源码提交以及每个文件的路径、大小和 SHA-256。请将前端目录与相邻回执一并复制。App 组装、App 候选打包、Server 打包与 `build-android.mjs` 均支持 `--web /path/to/channel-web`，并使用同一套完整目录树与引用资源校验。每个打包入口在开始原生编译前都会对照回执校验自己的副本并直接使用；若输入不匹配或不完整则直接失败，不会悄悄重建。与该入口待清理构建目录重叠的输入路径（含经由符号链接到达的路径）也会在清理前被拒绝。不传 `--web` 时各入口沿用常规构建路径。脏工作区的开发构建仍可在本地使用，但不会生成可复用回执。复用 Web 字节不能替代各自的 Native 或程序包运行时检查。
 
-App 组装需在对应目标平台上运行，并开启采集特性编译 Rust 运行时：
+App 组装需在对应目标平台上运行，并开启采集特性编译 Rust 运行时。使用 `--with-tunnel` 或制作桌面发布包时，请安装 [`.go-version`](../.go-version) 指定的 Go 版本。两种方式都使用[共用的 cloudflared 构建脚本](../mobile/cloudflared/README.md)。
 
 ```sh
 node scripts/assemble-app.mjs \
   /outside/repository/piik-app \
   --target windows-amd64 \
-  --tunnel /path/to/cloudflared
+  --with-tunnel
 ```
 
-组装脚本会拒绝脏工作区或提交不一致的状态，输出包含 App 可执行文件、同级 `web/`、公网链接辅助程序、许可声明及匹配 `REVISION` 的单一目录。必填 `--target` 必须是 `windows-amd64`、`linux-amd64`、`linux-arm64`、`darwin-arm64` 或 `darwin-amd64` 之一；所有传入的二进制输入都必须与该目标匹配。组装不生成安装器、发布标签或兼容包。
+组装脚本会拒绝脏工作区或提交不一致的状态，输出包含 App 可执行文件、同级 `web/`、公网链接辅助程序、许可声明及匹配 `REVISION` 的单一目录。必填 `--target` 必须是 `windows-amd64`、`linux-amd64`、`linux-arm64`、`darwin-arm64` 或 `darwin-amd64` 之一。组装不生成安装器、发布标签或兼容包。
 
 macOS App 组装需要对应原生 SDK；Linux App 组装需要发行版的 GStreamer 开发库和运行时插件。仅作转发的 Server 无需采集或转码依赖。
 

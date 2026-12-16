@@ -8,7 +8,7 @@ In a Piik room, you can send messages and files, talk with friends and keep the 
 
 In a room's conversation, do one of the following:
 
-- **Send a message:** Enter your message, then select **Send**. Select the attachment button to add an image or file.
+- **Send a message:** Enter your message, then select **Send**. Select the attachment button to add an image or file. A clock beside your message means the room is still confirming it.
 - **Reply to someone:** Move the pointer over a message, or tap it on a touchscreen, then select **Reply to this message**. The message appears above your draft. Turn off **Notify reply recipient** to quote it without notifying its author.
 - **Mention someone:** Enter `@`, then choose a person. You can also select **@** on a message to add its author to your draft.
 - **Add a reaction:** Select a reaction below a message, or open its reaction menu to choose another. Each selection adds one to the count.
@@ -72,8 +72,8 @@ Use the controls for the room you joined to do one of the following:
 - **Leave the conversation:** Select **Leave voice**. You can still read chat and watch shares.
 - **Adjust voice volume:** Hover over the microphone or headphones, or press and hold on a touchscreen, to adjust input or listening volume. A click still toggles the control. To switch microphones, open **Voice settings** or **Personal settings → Audio & voice**.
 - **Reduce background noise:** In **Voice settings**, turn on **Noise & echo reduction**. If you need stronger suppression, turn on **Enhanced microphone noise reduction** where it is available.
-- **Adjust one person's volume:** Open **Users**, then hover over their speaker button, or press and hold it on a touchscreen. Select that button to mute them for yourself.
-- **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice** (or **Voice settings** in the voice controls), then choose a **Playback device**. If the page says it uses the system playback device, choose the output in your device's sound settings.
+- **Adjust one person's volume.** In the room list on the left, expand the room where you’re listening. Hover over the person's speaker button or press and hold it on a touchscreen. Select it to mute them for yourself.
+- **Choose where sound plays:** Open **Personal settings** beside your name → **Audio & voice**, then choose a **Playback device** at the top of the page. You can also open **Voice settings** from the voice controls and scroll up to the playback device. If the page says it uses the system playback device, choose the output in your device's sound settings.
 
 Switching rooms, stopping a share or closing the room's small window keeps voice connected. You can join voice in several rooms; each has its own microphone, listening and **Leave voice** controls. On a narrow screen, the headphones button with a count opens the other joined rooms.
 
@@ -120,13 +120,13 @@ Muting room voice doesn't mute a picture. Stopping a share ends its source sound
 
 ## Keep the room beside a picture or game
 
-To keep chat and voice within reach, select **Pop out room** in the room toolbar. The room moves into a small window that stays on top. Closing that window returns its controls and your draft to the page.
+To keep chat and voice within reach, select **Pop out room** beside the room name. The room moves into a small window that stays on top. Closing that window returns its controls and your draft to the page.
 
 **Note:** Keep the original page open. In a browser that doesn't offer a separate window, **Room panel** opens a movable panel inside the page instead.
 
-Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** shows who's speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
+Once you join voice, switch between **Chat** and **Voice** at the top of the window. **Voice** lists everyone in that voice room, including you, and highlights whoever is speaking. Both views share the microphone, listening and leave controls at the bottom. Leaving your last voice room returns you to chat. Closing the window keeps you in voice.
 
-In supported Windows App windows, use **Window settings** beside the pin at the bottom right to adjust **Opacity when pinned**. Pinning hides the controls and lets clicks pass through. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
+In the Windows App, select **Pin window** at the bottom right, adjust **Opacity when pinned** and select **Pin**. The controls disappear and clicks pass through the window. Your voice controls return to the main window. Select **Unlock room window** there to make the overlay interactive again. Exclusive fullscreen games may cover the window.
 
 ## Let a friend control your shared screen
 
@@ -138,24 +138,34 @@ To finish, your friend selects **End control**. You can also withdraw permission
 
 Beside your name, select **Edit profile** to change your nickname or picture. Select **Remove** to return to the plain coloured person. A blank nickname gives you a guest name; if the channel asks for a nickname, you can select **Skip** and change it later.
 
-Choose where to look for people:
+Open **Room sidebar** at the top right, select **People**, then select an avatar to view a profile card. Channel owners can hide offline members from the list.
+
+While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, these tabs appear below the picture. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
-- **Across the channel:** Select **Users**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
+- **Across the channel:** Select **People**. The list groups people into **This room**, **Online** and **Offline**. Select **More people** to show more offline members.
 
 ## Choose your interface
 
-Expand the room list, then open **Interface** and choose one of the following:
+You can switch layouts at any time. Open the channel menu at the top left and choose a layout under **Interface**.
 
-- **Full:** Keep rooms, chat and sharing visible together. This is the default.
+- **Full:** Keep rooms, chat and sharing visible together.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the interface keeps your shares, viewing, voice and draft. Both interfaces offer the room window and voice controls. Piik remembers your choice in this browser.
+Changing the interface keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
+
+## Leave a private room
+
+If you have access to a private room and aren't its owner, select the settings button on the room's row in the room list, then **Leave room**. This option is hidden when the room's host is offline or the channel runs an older version that doesn't support it.
+
+You lose access on every page using the same identity. If the room is hidden, it disappears from your room list. To return, use a valid invitation or the room password.
+
+The room, its history and everyone else's access stay intact. The channel owner can remove the room from the channel, and the room owner can delete it.
 
 ## Manage a room
 
-Room owners can change the room's information, access and records. Open the room list and select the settings button beside your room, or open **Access settings** from its invitation.
+Room owners can change room information, access and records. In the room list, select the settings button on the room's row. The current room always shows it; on other rooms, hover over the row or focus it with the keyboard. Scroll down for **Network** and **Records**. You can also open **Access settings** from the room's invitation.
 
 Do one of the following:
 
@@ -177,9 +187,9 @@ Their access and activities in this room end. For invitation options, see [Invit
 <details>
 <summary>Replace a room invitation</summary>
 
-In the room's invitation, expand **Reset room invitation**, then select **Confirm invitation reset**. Old invitation links stop working; people already admitted keep their access.
+In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the invitation link.
 
-For a password-protected room, choose **Password-free invitation** or **Password-required link**. A new visitor using the latter enters the room password.
+For a room with a password, **Password-free invitation** is the default. Choose **Require password** in **Invite options** to ask new visitors for the password when they use the link. The room code always asks for it.
 
 Making a room public keeps its private invitation. People who enter while it is public don't automatically gain access if it becomes private again.
 
@@ -204,7 +214,7 @@ Open **Personal settings** (the sliders icon beside your name at the bottom-left
 <details>
 <summary>Change channel settings</summary>
 
-If you own the channel, select its name above the room list to open **Channel settings**. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
+If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
 
 Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.
 

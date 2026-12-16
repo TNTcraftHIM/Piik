@@ -213,6 +213,7 @@ impl Fixture {
         let fixed = server_udp::ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
         let runtime = transport::Runtime::new(Some(fixed));
         let (_, demand) = watch::channel(BandwidthDemand {
+            presentation: false,
             minimum_bps: 0,
             desired: Bitrate::bps(1_000_000),
         });
@@ -650,6 +651,7 @@ pub(in crate::peer) async fn endpoint(
 ) -> Result<(Transport, mpsc::Receiver<Event>)> {
     let (events, rx) = mpsc::channel(256);
     let (_, demand) = watch::channel(BandwidthDemand {
+        presentation: false,
         minimum_bps: 0,
         desired: Bitrate::bps(4_000_000),
     });

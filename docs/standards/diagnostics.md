@@ -104,6 +104,14 @@ exports: useful technical facts remain in both, intended addresses differ, and
 seeded credentials/content appear in neither. Reuse focused owner tests and
 actual exports; test counts and file inventories alone do not establish coverage.
 
+## Reading Exported Reports
+
+- **Scope.** Browser JSON covers one page. Check `app.status` and `partial` before interpreting missing evidence. App ZIP contents depend on the export entry and available collectors. A linked page has less checkpoint history than the local launcher.
+- **Connection preparation.** Match the same attempt across both endpoints using shared identifiers and overlapping timestamps. Nonzero `checks_sent` with zero `datagrams_received` describes one endpoint during the observation period. A timeout alone does not establish packet loss. Native `peer_refused` means the peer signaled that preparation was unavailable. None of these outcomes identifies a NAT type or proves a person declined.
+- **Encoding.** Browser senders may report `qualityLimitationReason`. For Native output, check `outputs[].encoderLimitations` when present. A missing sample does not establish that the encoder was unrestricted.
+- **Playback.** A path marked `presentation: true` describes local presentation. Compare it with the incoming network path separately.
+- **Signaling.** Check address acquisition, page requests and WebSocket connection events separately before attributing a media failure to a network path.
+
 ## References
 
 [Chromium WebRTC Internals](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/content/browser/webrtc/resources/webrtc_internals.html)

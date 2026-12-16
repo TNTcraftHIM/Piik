@@ -13,8 +13,10 @@
   --control-label-line: var(--type-label-line);
   --control-label-size: var(--type-label-size);
   --control-border-width: 2px;
-  --control-hover-transform: translateY(-2px);
-  --control-press-transform: translateY(2px);
+  /* A key's corners: the radius of the fields and row highlights it sits among. */
+  --control-radius: 12px;
+  --control-hover-transform: translateY(-1px);
+  --control-press-transform: translateY(1px);
   --control-motion: transform var(--motion-control) var(--spring);
 }
 button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -28,7 +30,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   min-width: var(--button-size, var(--control-size)); height: var(--button-size, var(--control-size));
   padding: 0 var(--button-padding, 14px);
   border: var(--control-border-width) solid var(--control-edge);
-  border-radius: 999px;
+  border-radius: var(--button-radius, var(--control-radius));
   background: var(--paper);
   color: var(--ink);
   font-size: var(--control-label-size);
@@ -39,7 +41,9 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   box-shadow: var(--control-shadow);
   transition: var(--control-motion), background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
 }
-.lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { transform: var(--control-hover-transform); }
+/* The pointer lifts a control; keyboard focus shows the ring and the hover fill and moves nothing, so stepping
+   through controls with Tab never sets them bobbing. */
+.lr-btn:hover:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-hover-transform); }
 .lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: var(--control-hover); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: color-mix(in srgb, var(--control-hover) 88%, var(--ink)); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-press-transform); box-shadow: none; transition-duration: var(--motion-press); }
@@ -48,17 +52,28 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn.is-primary:active:not(:disabled):not([aria-disabled="true"]) { --primary-fill: color-mix(in srgb, var(--primary) 76%, #000); }
 .lr-btn.is-danger { border-color: var(--danger); color: var(--danger-ink); }
 .lr-btn.is-danger:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger) 10%, var(--paper)); }
-.lr-btn.is-on { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 1px var(--action), var(--control-shadow); }
-.lr-btn.is-on:active:not(:disabled):not([aria-disabled="true"]) { box-shadow: inset 0 0 0 1px var(--action); }
+.lr-btn.is-on { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); }
 /* A flat control stays flat when it is on. */
 .lr-btn:is(.is-quiet, .is-tonal).is-on { box-shadow: none; }
-.lr-btn .lr-cap { margin-left: 2px; font: inherit; }
+.lr-btn .lr-cap { font: inherit; }
 .lr-btn > .lr-glyph { width: var(--button-icon-size, var(--control-icon-size)); height: var(--button-icon-size, var(--control-icon-size)); pointer-events: none; }
 .lr-btn.is-compact { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .lr-btn.is-dense { --button-size: var(--control-dense-size); --button-padding: 8px; --button-icon-size: 16px; }
-.lr-btn.is-quiet { border-radius: 12px; }
+/* A control's shape says what it is. Dismiss, return, reload and help are round; so are the call controls, the player's
+   controls and the lead action of a page, whose containers set the radius. A surface opened from them starts
+   again from the key. */
+.lr-btn.is-round { --button-radius: 999px; }
+:is([popover], dialog, .lr-floating-surface, .lr-anchored-card) { --button-radius: initial; }
+/* How far inside its box a control's glyph stands: centred in the square, or after the border and padding
+   beside a caption. A quiet control that starts or ends a row lets its box reach this far past the content
+   line, so the glyph stands on the line and only the hover fill and the target reach into the margin. */
+.lr-btn { --button-edge: calc((var(--button-size, var(--control-size)) - var(--button-icon-size, var(--control-icon-size))) / 2); }
+.lr-btn:where(:has(> .lr-cap)) { --button-edge: calc(var(--control-border-width) + var(--button-padding, 14px)); }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger) { background: transparent; border-color: transparent; color: var(--muted); box-shadow: none; }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger):is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { background: var(--control-hover); border-color: transparent; color: var(--ink); }
+/* A quiet control has no edge at rest: its shape is the fill that hover and focus show, and its ring traces that
+   fill from inside, as list rows do. A quiet control that reaches into the margin keeps its whole ring. */
+.lr-btn.is-quiet:where(:not(.is-on, .is-primary)):focus-visible { outline-offset: -3px; }
 .lr-btn.is-quiet:not(.is-on):not(.is-primary):not(.is-danger):active:not(:disabled):not([aria-disabled="true"]) {
   background: color-mix(in srgb, var(--control-hover) 88%, var(--ink));
 }
@@ -67,9 +82,9 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn.is-quiet.is-danger:active:not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger) 20%, transparent); }
 /* Standalone tonal controls use the shared hover and press. */
 .lr-btn.is-tonal {
-  border-radius: 12px;
+  --control-hover-transform: none;
   border-color: transparent;
-  background: color-mix(in srgb, var(--ink) 10%, transparent);
+  background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
   box-shadow: none;
 }
@@ -84,11 +99,12 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 
 /* The targets retain independent focus while the whole shape moves. */
 .lr-btn-split {
+  --control-hover-transform: none;
   display: inline-flex;
   align-items: center;
   transition: var(--control-motion);
 }
-.lr-btn-split:has(.lr-btn:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"])) {
+.lr-btn-split:has(.lr-btn:hover:not(:disabled, [aria-disabled="true"])) {
   transform: var(--control-hover-transform);
 }
 .lr-btn-split:has(.lr-btn:active:not(:disabled, [aria-disabled="true"])) {
@@ -98,7 +114,6 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn-split .lr-btn {
   --control-hover-transform: none;
   --control-press-transform: none;
-  border-radius: 12px;
   box-shadow: none;
 }
 .lr-btn-split .lr-btn:focus-visible { outline-color: currentColor; outline-offset: -5px; }
@@ -107,7 +122,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   padding: 0;
   border-start-start-radius: 0;
   border-end-start-radius: 0;
-  border-inline-start-color: color-mix(in srgb, currentColor 44%, transparent);
+  border-inline-start: 1px solid color-mix(in srgb, currentColor 42%, transparent);
 }
 
 /* Embedded actions stay in place on hover and focus and inherit the shared press. */

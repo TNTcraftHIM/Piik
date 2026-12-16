@@ -146,7 +146,15 @@ fn catalog_window_title(window: &Window, pid: u32) -> Option<String> {
 mod catalog_tests;
 
 pub fn targets() -> Result<Vec<Target>> {
-    combine_catalogs(window_targets(), display_targets())
+    catalog_targets(&mut |_| {})
+}
+
+pub(super) fn catalog_targets(progress: &mut impl FnMut(&'static str)) -> Result<Vec<Target>> {
+    progress("windows");
+    let windows = window_targets().inspect_err(|_| progress("window_enumeration_failed"));
+    progress("displays");
+    let displays = display_targets().inspect_err(|_| progress("display_enumeration_failed"));
+    combine_catalogs(windows, displays)
 }
 
 fn combine_catalogs(

@@ -195,8 +195,12 @@
   pointer-events: none;
 }
 .c3-mini-message .lr-btn { pointer-events: auto; }
+/* A status breaks between its phrases, never inside a word, and the dot between two phrases ends a line (W3C clreq 6.1.1: an interpunct does not start one). */
 .c3-screen-stage-caption { overflow-wrap: anywhere; }
+.c3-screen-stage-caption:not(:lang(ja)) { word-break: keep-all; }
+.c3-screen-stage-caption:lang(ja) { word-break: auto-phrase; }
 .c3-screen-stage-caption > small { vertical-align: top; }
+.c3-screen-stage-caption > small[data-later] { visibility: hidden; }
 .c3-monitor-wait .c3-screen-stage-caption { display: block; text-align: center; }
 /* A wait whose figure is the game's shows that figure over its words, and the words stand on the stage without their chip. */
 .c3-mini-message:has(> .c3-waiting-game) { align-content: safe center; gap: 12px; }
@@ -226,8 +230,16 @@
   .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-waiting-game { grid-column: 1 / -1; }
   /* Leave room for the status and playback controls in a 16:9 picture. */
   .c3-mini-player[data-screen-wait] .c3-waiting-game .c3-picture-comic > svg { max-width: 36cqi; }
-  /* The words' column is sized by the words, so a share of it as their limit would wrap them. */
-  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; }
+  /* The words' column is sized by the words, so a share of it as their limit would wrap them.
+     Beside the actions, the words' first line stands level with them and the lines under it follow, as a list puts a trailing action beside the first of several lines, so a line that arrives later moves nothing. */
+  .c3-mini-player[data-screen-wait] > .c3-mini-message { align-items: start; }
+  .c3-mini-player[data-screen-wait] > .c3-mini-message > .c3-frame-wait { max-width: none; padding-block-start: calc((var(--control-compact-size) - 1lh) / 2); }
+}
+/* Stacked under the words, the retry keeps the centre line and the help takes the place beside it. */
+@container media-stage (width >= 544px) {
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions:has(> .c3-wait-help:not(:first-child)) { display: grid; grid-template-columns: 1fr auto 1fr; }
+  .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions:has(> .c3-wait-help:not(:first-child)) > :first-child { grid-column: 2; }
+  .c3-mini-player[data-screen-wait] .c3-wait-help > .lr-btn { justify-self: start; }
 }
 @container (max-width: 399px) {
   .c3-mini-player[data-screen-wait] .c3-monitor-wait-actions .lr-cap { display: none; }

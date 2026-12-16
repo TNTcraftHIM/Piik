@@ -7,7 +7,7 @@ import { ChannelSession } from "../src/client/channel/session";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 import { LauncherWorkspace } from "../src/client/components/living/LauncherWorkspace";
-import { setCopy } from "../src/client/ui/copy";
+import { setCopy, t } from "../src/client/ui/copy";
 vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
 vi.stubGlobal("window", { document });
 const { mountReactDOM } = await import("./fixtures/react-dom");
@@ -80,7 +80,7 @@ describe("App-default visible profile", () => {
     });
     const session = new ChannelSession();
     try {
-      session.start();
+      await session.start();
       await FakeSocket.current.onopen?.();
       expect(discover).toHaveBeenCalledWith(expect.objectContaining({ port: 8793, waitForPermission: false }));
       expect(readDefault).toHaveBeenCalledTimes(1);
@@ -103,7 +103,7 @@ describe("App-default visible profile", () => {
       const discover = vi.spyOn(appLink, "discoverChannelAppHealth");
       const session = new ChannelSession();
       try {
-        session.start();
+        await session.start();
         await FakeSocket.current.onopen?.();
         expect(discover).not.toHaveBeenCalled();
         expect(FakeSocket.current.sent[0]).toMatchObject({
@@ -145,7 +145,7 @@ describe("App-default visible profile", () => {
     });
 
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       expect(readDefault).not.toHaveBeenCalled();
@@ -189,7 +189,7 @@ describe("App-default visible profile", () => {
 
       const session = new ChannelSession();
       try {
-        session.start();
+        await session.start();
         const opening = FakeSocket.current.onopen?.();
         await vi.advanceTimersByTimeAsync(600);
         expect(capturedSignal?.aborted).toBe(false);
@@ -207,7 +207,7 @@ describe("App-default visible profile", () => {
         return new Promise(() => {});
       });
       const cancelled = new ChannelSession();
-      cancelled.start();
+      await cancelled.start();
       const pendingOpen = FakeSocket.current.onopen?.();
       await vi.waitFor(() => expect(secondSignal).toBeDefined());
       cancelled.close();
@@ -251,7 +251,7 @@ describe("App-default visible profile", () => {
     };
 
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       siteSocket.receive({
@@ -306,7 +306,7 @@ describe("App-default visible profile", () => {
       invitationOrigin: "https://friends.example",
     };
     try {
-      session.start();
+      await session.start();
       const siteSocket = FakeSocket.current;
       await siteSocket.onopen?.();
       expect(siteSocket.sent[0]).toMatchObject({ type: "join", ownerKey: "owner-bootstrap-key" });
@@ -353,11 +353,8 @@ describe("App-default visible profile", () => {
     try {
       await act(() => root.render(createElement(LauncherWorkspace, {
         header: { appVersion: "3.0", appControl: null, diagnosticControl: null },
-        bookmarks: [],
-        onRetryBookmarks: () => {},
-        onOpenBookmark: () => {},
-        onAddBookmark: () => {},
-        onManageBookmarks: () => {},
+        directory: () => null,
+        onAddBookmark: () => {}, onSettings: () => {},
         ready: false,
         invitationForm: createElement("div"),
         localSiteAction: createElement("button", { type: "button" }, "Start"),
@@ -370,7 +367,7 @@ describe("App-default visible profile", () => {
       await act(() => dispatch("click", trigger!));
       const dialog = container.getElementsByTagName("dialog")[0];
       expect(dialog).toBeDefined();
-      expect(dialog.textContent).toContain("Used when you join a new channel. Your profiles in existing channels stay unchanged.");
+      expect(dialog.textContent).toContain(t("en", "client.launcher.defaultProfileHint"));
       const input = dialog.getElementsByTagName("input")[0];
       expect(input).toBeDefined();
       expect(input.value).toBe("");

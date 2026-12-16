@@ -26,10 +26,13 @@ const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 // https://github.com/cloudflare/cloudflared/commit/11136385a2
 const CREATION_RETRY_FIRST: Duration = Duration::from_secs(10);
 const CREATION_RETRY_MAX: Duration = Duration::from_secs(60);
-// After repeated allocation throttling, give the provider a full quiet
-// minute plus jitter. This is a client policy, not a server Retry-After.
+// Like the 2.9 launcher, give an initial allocation four serial attempts.
+// The same counter survives a cancelled wait and a launcher restart.
+const STARTUP_ATTEMPTS: u64 = 4;
+const STARTUP_PAUSE: Duration = Duration::from_secs(1);
 const RATE_LIMIT_RETRY_MAX: Duration = CREATION_RETRY_MAX.saturating_mul(2);
 const MAX_LOG_LINE: usize = 64 * 1024;
+const MAX_EDGE_ISSUE_FACTS: u8 = 16;
 
 #[derive(Debug)]
 pub struct Failure {
@@ -82,7 +85,7 @@ enum Progress {
     RequestingAddress,
     AddressRequestFailed,
     AddressResponseInvalid,
-    AllocationHttpStatus { status: u16, error_code: Option<i32> },
+    AllocationHttpStatus { status: u16, error_code: Option<i32>, retry_after: Option<u64> },
     AddressRejected,
     AwaitingEdgeRegistration,
     EdgeRegistered,
@@ -95,10 +98,13 @@ impl Progress {
             Self::RequestingAddress => "requesting-address",
             Self::AddressRequestFailed => "address-request-failed",
             Self::AddressResponseInvalid => "address-response-invalid",
-            Self::AllocationHttpStatus { status, error_code } => {
+            Self::AllocationHttpStatus { status, error_code, retry_after } => {
                 let mut provider = json!({"stage": "allocation-http-status", "httpStatus": status});
                 if let Some(code) = error_code {
                     provider["errorCode"] = json!(code);
+                }
+                if let Some(seconds) = retry_after {
+                    provider["retryAfterSeconds"] = json!(seconds);
                 }
                 return Some(provider);
             }
@@ -107,6 +113,31 @@ impl Progress {
             Self::EdgeRegistered => "edge-registered",
         };
         Some(json!({"stage": stage}))
+    }
+
+    // The header event and final CLI error can arrive on different pipes in either order.
+    // Keep a 429 even if the provider's response body cannot be read.
+    fn observe(self, message: &str, entry: Option<&serde_json::Value>) -> Self {
+        if let Some(entry) = entry.filter(|_| message == "Quick Tunnel allocation throttled") {
+            // retryAfterMs crosses the WebView as an exact JavaScript integer.
+            let seconds = entry["retryAfterSeconds"].as_u64().filter(|value| {
+                *value > 0 && *value <= ((1_u64 << 53) - 1) / 1000
+                    && Instant::now().checked_add(Duration::from_secs(*value)).is_some()
+            });
+            let error_code = match self {
+                Self::AllocationHttpStatus { status: 429, error_code, .. } => error_code,
+                _ => None,
+            };
+            return Self::AllocationHttpStatus { status: 429, error_code, retry_after: seconds };
+        }
+        let Some(observed) = Self::allocation(message) else { return self };
+        match (self, observed) {
+            (Self::AllocationHttpStatus { status: 429, retry_after, .. },
+             Self::AllocationHttpStatus { status: 429, error_code, .. }) =>
+                Self::AllocationHttpStatus { status: 429, error_code, retry_after },
+            (Self::AllocationHttpStatus { .. }, _) => self,
+            _ => observed,
+        }
     }
 
     fn allocation(message: &str) -> Option<Self> {
@@ -123,7 +154,7 @@ impl Progress {
             let error_code = details.trim_start().strip_prefix('[')
                 .and_then(|entry| entry.split_once(']'))
                 .and_then(|(code, _)| code.parse().ok());
-            Some(status.map_or(Self::AddressRejected, |status| Self::AllocationHttpStatus { status, error_code }))
+            Some(status.map_or(Self::AddressRejected, |status| Self::AllocationHttpStatus { status, error_code, retry_after: None }))
         } else if message == "quick tunnel provisioning failed" || message.starts_with("quick tunnel provisioning failed:") {
             Some(Self::AddressRejected)
         } else if message.starts_with("failed to request quick Tunnel:") {
@@ -133,6 +164,23 @@ impl Progress {
         } else {
             None
         }
+    }
+}
+
+fn edge_issue(message: &str) -> Option<&'static str> {
+    let message = message.trim_end();
+    if message.starts_with("Unable to establish connection with Cloudflare edge") {
+        Some("edge-connect-failed")
+    } else if message.starts_with("Failed to dial a quic connection")
+        || message.starts_with("Failed to serve quic connection")
+    {
+        Some("quic-dial-failed")
+    } else if message.starts_with("Switching to fallback protocol") {
+        Some("protocol-fallback")
+    } else if message.starts_with("Serve tunnel error") {
+        Some("edge-serve-error")
+    } else {
+        None
     }
 }
 
@@ -185,7 +233,7 @@ impl Tunnel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Address {
     Acquiring { attempt: u64 },
-    Waiting { attempt: u64, failure: Ended, retry_at: Instant },
+    Waiting { attempt: u64, failure: Ended, retry_at: Instant, manual_at: Option<Instant> },
     /// `reachable` is what asking the public name from this computer last found, if known.
     /// It is a report: this computer's own name service or proxy can fail a name that works.
     Published { origin: String, reachable: Option<bool> },
@@ -211,32 +259,48 @@ enum Carrier {
     Unavailable(Ended),
 }
 
+/// A provider cooldown survives cancellation of the carrier that incurred it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Cooldown {
+    pub attempt: u64,
+    pub retry_at: Instant,
+    pub manual_at: Instant,
+}
+
 /// The temporary public address of one local site, which outlives every carrier of it. A carrier is
 /// acquired at startup and when its person asks. Failed attempts back off until the link is given out.
 pub struct Link {
     executable: PathBuf,
     local_origin: String,
     retry: Duration,
+    cooldown: Option<Cooldown>,
     carrier: Carrier,
 }
 
-fn retry_delay(window: &mut Duration, progress: Progress) -> Duration {
-    let limit = match progress {
-        Progress::AllocationHttpStatus { status: 429, .. } => RATE_LIMIT_RETRY_MAX,
-        _ => CREATION_RETRY_MAX,
-    };
-    let current = (*window).min(limit);
-    *window = current.saturating_mul(2).min(limit);
+fn retry_delay(window: &mut Duration, attempt: u64, progress: Progress) -> Duration {
     let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
-    current.mul_f64(0.5 + random * 0.5)
+    let jitter = 0.5 + random * 0.5;
+    if let Progress::AllocationHttpStatus { status: 429, retry_after, .. } = progress {
+        if attempt < STARTUP_ATTEMPTS {
+            return STARTUP_PAUSE;
+        }
+        let stage = (attempt - STARTUP_ATTEMPTS).min(4);
+        let backoff = (CREATION_RETRY_FIRST * (1 << stage)).min(RATE_LIMIT_RETRY_MAX);
+        let minimum = Duration::from_secs(retry_after.unwrap_or_default());
+        return backoff.mul_f64(jitter).max(minimum);
+    }
+    let current = *window;
+    *window = current.saturating_mul(2).min(CREATION_RETRY_MAX);
+    current.mul_f64(jitter)
 }
 
 impl Link {
-    pub fn acquiring(executable: PathBuf, local_origin: String) -> Self {
+    pub fn acquiring(executable: PathBuf, local_origin: String, cooldown: Option<Cooldown>) -> Self {
         let mut link = Self {
             executable,
             local_origin,
             retry: CREATION_RETRY_FIRST,
+            cooldown,
             carrier: Carrier::Unavailable(Ended::of("tunnel-stopped")),
         };
         link.acquire(1);
@@ -250,6 +314,7 @@ impl Link {
                 attempt: *attempt,
                 failure: *failure,
                 retry_at: *retry_at,
+                manual_at: self.cooldown.map(|limit| limit.manual_at),
             },
             Carrier::Published { tunnel, reachable } => Address::Published {
                 origin: tunnel.origin().to_owned(),
@@ -275,7 +340,7 @@ impl Link {
             }
             Carrier::Waiting { attempt, retry_at, .. } => {
                 tokio::time::sleep_until(*retry_at).await;
-                let attempt = *attempt + 1;
+                let attempt = attempt.saturating_add(1);
                 self.acquire(attempt);
                 return self.address();
             }
@@ -291,12 +356,12 @@ impl Link {
                     };
                     record_attempt_result(*attempt, "failed", Some(ended));
                     if ended.reason != "tunnel-unavailable" {
-                        let backoff = retry_delay(&mut self.retry, ended.progress);
-                        let retry_at = Instant::now() + backoff;
+                        let attempt = *attempt;
+                        let (backoff, retry_at) = self.backoff(attempt, ended);
                         public_address_fact(log::Level::Info, json!({
-                            "event": "public_address_retry", "attempt": *attempt, "delayMs": backoff.as_millis(),
+                            "event": "public_address_retry", "attempt": attempt, "delayMs": backoff.as_millis(),
                         }));
-                        Carrier::Waiting { attempt: *attempt, failure: ended, retry_at }
+                        Carrier::Waiting { attempt, failure: ended, retry_at }
                     } else {
                         Carrier::Unavailable(ended)
                     }
@@ -312,6 +377,16 @@ impl Link {
             self.retire().await;
             self.retry = CREATION_RETRY_FIRST;
             self.acquire(1);
+        }
+        self.address()
+    }
+
+    /// Only wake a pending retry. The timer or an earlier click may already have won.
+    pub fn retry_now(&mut self) -> Address {
+        if let Carrier::Waiting { attempt, .. } = &self.carrier {
+            if self.cooldown.is_none_or(|limit| Instant::now() >= limit.manual_at) {
+                self.start_attempt(attempt.saturating_add(1));
+            }
         }
         self.address()
     }
@@ -334,11 +409,38 @@ impl Link {
         self.address()
     }
 
-    pub async fn close(mut self) {
+    pub async fn close(mut self) -> Option<Cooldown> {
         self.retire().await;
+        self.cooldown()
+    }
+
+    pub fn cooldown(&self) -> Option<Cooldown> {
+        self.cooldown.filter(|value| value.retry_at > Instant::now())
+    }
+
+    fn backoff(&mut self, attempt: u64, failure: Ended) -> (Duration, Instant) {
+        let delay = retry_delay(&mut self.retry, attempt, failure.progress);
+        let now = Instant::now();
+        let retry_at = now + delay;
+        if let Progress::AllocationHttpStatus { status: 429, retry_after, .. } = failure.progress {
+            let manual_at = retry_at.min(now + retry_after.map(Duration::from_secs).unwrap_or(CREATION_RETRY_MAX));
+            self.cooldown = Some(Cooldown { attempt, retry_at, manual_at });
+        }
+        (delay, retry_at)
     }
 
     fn acquire(&mut self, attempt: u64) {
+        if let Some(Cooldown { attempt, retry_at, .. }) = self.cooldown() {
+            let progress = Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: None };
+            let failure = Ended { progress, ..Ended::of("tunnel-exited") };
+            self.carrier = Carrier::Waiting { attempt, failure, retry_at };
+            return;
+        }
+        self.start_attempt(attempt);
+    }
+
+    fn start_attempt(&mut self, attempt: u64) {
+        self.cooldown = None;
         let (cancel, mut cancelled) = watch::channel(false);
         let (executable, local_origin) = (self.executable.clone(), self.local_origin.clone());
         // The App owns one Link at a time. Attempt one starts a new acquisition in the session.
@@ -369,6 +471,10 @@ impl Link {
                     Ok(Err(ended)) => ended,
                     Err(_) => Ended::of("tunnel-stopped"),
                 };
+                // Cancellation can race with a completed, throttled request.
+                if matches!(ended.progress, Progress::AllocationHttpStatus { status: 429, .. }) {
+                    self.backoff(attempt, ended);
+                }
                 record_attempt_result(attempt, "cancelled", Some(ended));
             }
             Carrier::Waiting { attempt, .. } => {
@@ -514,7 +620,9 @@ async fn supervise(
     let mut origin = None;
     let mut registered = false;
     let mut progress = Progress::NotObserved;
+    let mut edge_issues = 0u8;
     let mut exited = None;
+    let mut stopping = false;
     let drain = tokio::time::sleep(EXIT_OUTPUT_GRACE);
     tokio::pin!(drain);
     loop {
@@ -523,7 +631,15 @@ async fn supervise(
             break;
         }
         let line = tokio::select! {
-            _ = &mut stopped => break,
+            _ = &mut stopped, if !stopping => {
+                if ready.is_none() { break; }
+                // Stop the allocation first, then drain any throttle event already in its pipes.
+                stopping = true;
+                if exited.is_none() && child.try_wait()?.is_none() {
+                    child.start_kill()?;
+                }
+                None
+            }
             _ = &mut drain, if exited.is_some() => break,
             status = child.wait(), if exited.is_none() => {
                 exited = Some(status?);
@@ -578,18 +694,26 @@ async fn supervise(
                 progress = Progress::EdgeRegistered;
             } else if origin.is_some() {
                 progress = Progress::AwaitingEdgeRegistration;
-            } else if let Some(observed) = Progress::allocation(message) {
-                progress = observed;
+            } else {
+                progress = progress.observe(message, entry.as_ref());
             }
             if progress != previous {
                 public_address_fact(log::Level::Info, json!({
                     "event": "tunnel_progress", "attempt": attempt, "provider": progress.provider(),
                 }));
             }
+            if !registered && edge_issues < MAX_EDGE_ISSUE_FACTS {
+                if let Some(kind) = edge_issue(message) {
+                    edge_issues += 1;
+                    public_address_fact(log::Level::Warn, json!({
+                        "event": "tunnel_edge_issue", "attempt": attempt, "kind": kind,
+                    }));
+                }
+            }
             // Dependency output is consumed, not forwarded: it may include
             // credentials and private path identifiers as structured fields.
         }
-        if exited.is_none() && registered && origin.is_some() && ready.is_some() {
+        if !stopping && exited.is_none() && registered && origin.is_some() && ready.is_some() {
             if child.try_wait()?.is_some() {
                 // Let the wait arm record the exit and start its bounded output drain.
                 continue;
@@ -840,14 +964,82 @@ mod tests {
     }
 
     #[test]
-    fn sustained_allocation_throttling_backs_off_beyond_ordinary_retries() {
+    fn throttled_startup_has_three_short_pauses_before_sustained_backoff() {
         let mut window = CREATION_RETRY_FIRST;
-        let limited = Progress::AllocationHttpStatus { status: 429, error_code: None };
-        for _ in 0..12 { retry_delay(&mut window, limited); }
-        let delay = retry_delay(&mut window, limited);
-        assert!((Duration::from_secs(60)..=Duration::from_secs(120)).contains(&delay));
-        let delay = retry_delay(&mut window, Progress::AwaitingEdgeRegistration);
-        assert!(delay <= CREATION_RETRY_MAX);
+        let limited = Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: None };
+        for (attempt, floor) in [(4, 5), (5, 10), (6, 20), (7, 40), (8, 60), (u64::MAX, 60)] {
+            let delay = retry_delay(&mut window, attempt, limited);
+            assert!((Duration::from_secs(floor)..=Duration::from_secs(floor * 2)).contains(&delay));
+        }
+        let marker = "Quick Tunnel allocation throttled";
+        let entry = json!({"retryAfterSeconds": 600});
+        let message = "quick tunnel provisioning failed with status 429: [10000] refused";
+        let header = Progress::NotObserved.observe(marker, Some(&entry));
+        let full = header.observe(message, None);
+        assert_eq!(full, Progress::NotObserved.observe(message, None).observe(marker, Some(&entry)));
+        assert_eq!(full.provider(), Some(json!({"stage":"allocation-http-status","httpStatus":429,
+            "errorCode":10000,"retryAfterSeconds":600})));
+        assert_eq!(full.observe("failed to read quick-tunnel response: EOF", None), full);
+        for attempt in 1..=3 {
+            for response in [limited, full] {
+                assert_eq!(retry_delay(&mut window, attempt, response), Duration::from_secs(1));
+            }
+        }
+        assert_eq!(retry_delay(&mut window, 4, full), Duration::from_secs(600));
+        let delay = retry_delay(&mut window, 5, Progress::AwaitingEdgeRegistration);
+        assert!(delay <= CREATION_RETRY_FIRST);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn manual_retry_only_wakes_one_eligible_wait() {
+        for (progress, minimum) in [
+            (Progress::AddressRequestFailed, 0),
+            (Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: None }, 60),
+            (Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: Some(21) }, 21),
+            (Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: Some(600) }, 600),
+        ] {
+            let now = Instant::now();
+            let failure = Ended { progress, ..Ended::of("tunnel-exited") };
+            let mut link = Link {
+                executable: "missing".into(), local_origin: LOCAL.into(), retry: CREATION_RETRY_FIRST,
+                cooldown: None, carrier: Carrier::Unavailable(failure),
+            };
+            // Keep these attempts distinct from the concurrent diagnostics fixture.
+            let (_, retry_at) = link.backoff(9, failure);
+            link.carrier = Carrier::Waiting { attempt: 9, failure, retry_at };
+            if minimum > 0 {
+                assert!(retry_at >= now + CREATION_RETRY_MAX);
+                let saved = link.cooldown().unwrap();
+                link.cancel().await;
+                assert!(matches!(link.retry_now(), Address::Unavailable(_)));
+                link.replace().await;
+                assert_eq!(link.cooldown(), Some(saved));
+                tokio::time::advance(Duration::from_secs(minimum) - Duration::from_millis(1)).await;
+                assert!(matches!(link.retry_now(), Address::Waiting { .. }));
+                tokio::time::advance(Duration::from_millis(1)).await;
+            }
+            assert_eq!(link.retry_now(), Address::Acquiring { attempt: 10 });
+            assert_eq!(link.retry_now(), Address::Acquiring { attempt: 10 });
+            link.close().await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn cancelled_or_reopened_links_keep_the_same_provider_deadline() {
+        let retry_at = Instant::now() + Duration::from_secs(600);
+        let saved = Cooldown { attempt: 7, retry_at, manual_at: retry_at };
+        let mut link = Link::acquiring("missing".into(), LOCAL.into(), Some(saved));
+        let waiting = link.address();
+        assert!(matches!(waiting, Address::Waiting { attempt: 7, retry_at, .. } if retry_at == saved.retry_at));
+        link.cancel().await;
+        tokio::time::advance(Duration::from_secs(300)).await;
+        assert_eq!(link.replace().await, waiting);
+        assert_eq!(link.retry_now(), waiting);
+        assert_eq!(link.close().await, Some(saved));
+        let mut link = Link::acquiring("missing".into(), LOCAL.into(), Some(saved));
+        assert_eq!(link.changed().await, Address::Acquiring { attempt: 8 });
+        assert!(Instant::now() >= saved.retry_at);
+        assert_eq!(link.close().await, None);
     }
 
     #[tokio::test]
@@ -866,12 +1058,13 @@ mod tests {
         let without_code = json!({"stage":"allocation-http-status","httpStatus":429});
         piik_native::diagnostics::install().unwrap();
         let baseline = piik_native::diagnostics::current_sequence();
-        let mut link = Link::acquiring(program.clone(), LOCAL.into());
+        let mut link = Link::acquiring(program.clone(), LOCAL.into(), None);
         let before = Instant::now();
         let waiting = next(&mut link).await;
-        let Address::Waiting { attempt: 1, failure: ended, retry_at } = waiting else { panic!("expected the provider failure") };
-        assert!(retry_at >= before + Duration::from_secs(5));
-        assert!(retry_at <= Instant::now() + Duration::from_secs(10));
+        let Address::Waiting { attempt: 1, failure: ended, retry_at, manual_at: Some(manual_at) } = waiting else { panic!("expected the provider failure") };
+        assert!(retry_at >= before + STARTUP_PAUSE);
+        assert!(retry_at <= Instant::now() + STARTUP_PAUSE);
+        assert_eq!(link.cooldown(), Some(Cooldown { attempt: 1, retry_at, manual_at }));
         assert_eq!(ended.status, Some(1));
         assert_eq!(ended.provider().as_ref(), Some(&with_code));
         assert_eq!(link.replace().await, waiting, "another request shares the scheduled retry");
@@ -879,14 +1072,14 @@ mod tests {
         let script = script.replace("[10000] Tunnelstore request failed", "[invalid-mock-code] opaque-mock-content [99999]");
         std::fs::write(&program, &script).unwrap();
         tokio::time::pause();
-        assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
+        assert_eq!(tokio::time::timeout_at(retry_at + Duration::from_secs(1), link.changed()).await.unwrap(), Address::Acquiring { attempt: 2 });
         tokio::time::resume();
         assert!(Instant::now() >= retry_at);
         let before = Instant::now();
-        let Address::Waiting { attempt: 2, failure: ended, retry_at } = next(&mut link).await else { panic!("expected a second provider failure") };
+        let Address::Waiting { attempt: 2, failure: ended, retry_at, .. } = next(&mut link).await else { panic!("expected a second provider failure") };
         assert_eq!(ended.provider().as_ref(), Some(&without_code));
-        assert!(retry_at >= before + Duration::from_secs(10));
-        assert!(retry_at <= Instant::now() + Duration::from_secs(20));
+        assert!(retry_at >= before + STARTUP_PAUSE);
+        assert!(retry_at <= Instant::now() + STARTUP_PAUSE);
 
         stand_in::create(directory.path(), "recovered-address");
         let lifetime = directory.path().join("lifetime.txt");
@@ -905,6 +1098,7 @@ mod tests {
         assert_eq!(tokio::time::timeout_at(retry_at + Duration::from_secs(1), link.changed()).await.unwrap(), Address::Acquiring { attempt: 3 });
         tokio::time::resume();
         assert_eq!(next(&mut link).await, published("recovered-address", None));
+        assert_eq!(link.retry_now(), published("recovered-address", None));
         assert!(timeout(Duration::from_millis(300), link.changed()).await.is_err());
         assert_eq!(link.address(), published("recovered-address", None));
 
@@ -914,9 +1108,11 @@ mod tests {
         std::fs::write(&program, script).unwrap();
         assert_eq!(link.replace().await, Address::Acquiring { attempt: 1 });
         let Address::Waiting { attempt: 1, retry_at, .. } = next(&mut link).await else { panic!("expected a failed replacement") };
+        let before_cancel = piik_native::diagnostics::current_sequence();
         assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
         assert_eq!(link.cancel().await, Address::Unavailable(Ended::of("tunnel-stopped")));
         tokio::time::pause();
+        let after_cancel = piik_native::diagnostics::current_sequence();
         let after_retry = retry_at + Duration::from_secs(1);
         assert!(tokio::time::timeout_at(after_retry, link.changed()).await.is_err(), "cancelled backoff never starts another child");
         tokio::time::resume();
@@ -932,7 +1128,7 @@ mod tests {
 
         stand_in::create(directory.path(), "first-attempt-address");
         std::fs::remove_file(hold).unwrap();
-        let mut link = Link::acquiring(program, LOCAL.into());
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
         assert_eq!(next(&mut link).await, published("first-attempt-address", None));
         link.close().await;
 
@@ -941,11 +1137,11 @@ mod tests {
         let mut zip = zip::ZipArchive::new(output).unwrap();
         let mut events = String::new();
         zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
-        let facts: Vec<serde_json::Value> = events.lines()
+        let facts_since = |start: u64, end: u64| events.lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .filter(|record| record["sequence"].as_u64().unwrap() > baseline)
-            .filter_map(|record| serde_json::from_str(record["message"].as_str()?).ok())
-            .collect();
+            .filter(move |record| (start..=end).contains(&record["sequence"].as_u64().unwrap()))
+            .filter_map(|record| serde_json::from_str::<serde_json::Value>(record["message"].as_str()?).ok());
+        let facts: Vec<_> = facts_since(baseline + 1, u64::MAX).collect();
         let relevant = facts.iter().filter_map(|fact| {
             let event = fact["event"].as_str()?;
             event.starts_with("public_address_").then_some((event, fact))
@@ -984,10 +1180,13 @@ mod tests {
                 assert_eq!(fact["provider"]["stage"], "edge-registered");
             } else if event == "public_address_retry" {
                 let delay = fact["delayMs"].as_u64().unwrap();
-                assert!(if attempt == 1 { (5000..=10000).contains(&delay) } else { (10000..=20000).contains(&delay) });
+                assert_eq!(delay, 1_000);
             }
         }
-        assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_retry_cancelled" && fact["attempt"] == 1).count(), 1);
+        // The process recorder also includes other sites cancelling their first retry.
+        let cancellations = facts_since(before_cancel + 1, after_cancel)
+            .filter(|fact| fact["event"] == "public_address_retry_cancelled" && fact["attempt"] == 1);
+        assert_eq!(cancellations.count(), 1);
         assert_eq!(relevant.iter().filter(|(kind, fact)| *kind == "public_address_attempt_finished" && fact["provider"]["httpStatus"] == 429).count(), 3);
         assert!(facts.iter().any(|fact| {
             fact["event"] == "tunnel_progress" && fact["attempt"] == 1 && fact["provider"] == with_code
@@ -1013,7 +1212,7 @@ mod tests {
         let mut diagnostic = vec![b'x'; MAX_LOG_LINE + 1];
         diagnostic.push(b'\n');
         std::fs::write(directory.path().join("diagnostic.txt"), diagnostic).unwrap();
-        let mut link = Link::acquiring(program, LOCAL.into());
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
         assert_eq!(link.address(), Address::Acquiring { attempt: 1 });
         assert_eq!(next(&mut link).await, published("first-address", None));
 
@@ -1042,7 +1241,7 @@ mod tests {
         let hold = directory.path().join("hold.txt");
         std::fs::write(&hold, "").unwrap();
         let program = stand_in::create(directory.path(), "late-address");
-        let mut link = Link::acquiring(program, LOCAL.into());
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
         stand_in::wait_for_start(directory.path()).await;
         tokio::time::pause();
         tokio::time::advance(Duration::from_secs(31)).await;
@@ -1063,9 +1262,9 @@ mod tests {
         #[cfg(unix)]
         let script = "#!/bin/sh\ncat \"$(dirname \"$0\")/origin.txt\"\nexit 1\n";
         std::fs::write(&program, script).unwrap();
-        let mut link = Link::acquiring(program, LOCAL.into());
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
         let before = Instant::now();
-        let Address::Waiting { attempt: 1, failure, retry_at } = next(&mut link).await else {
+        let Address::Waiting { attempt: 1, failure, retry_at, manual_at: None } = next(&mut link).await else {
             panic!("expected the acquisition to wait after edge registration failed");
         };
         assert_eq!(failure.status, Some(1));
@@ -1077,8 +1276,75 @@ mod tests {
     #[tokio::test]
     async fn a_program_that_cannot_start_leaves_no_address_and_its_class() {
         let directory = tempfile::tempdir().unwrap();
-        let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into());
+        let mut link = Link::acquiring(directory.path().join("missing"), LOCAL.into(), None);
         assert_eq!(next(&mut link).await, Address::Unavailable(Ended::of("tunnel-unavailable")));
         link.close().await;
+    }
+
+    #[tokio::test]
+    async fn edge_issues_before_registration_are_recorded_without_provider_text_or_addresses() {
+        use std::io::Read;
+        piik_native::diagnostics::install().unwrap();
+        let baseline = piik_native::diagnostics::current_sequence();
+
+        let directory = tempfile::tempdir().unwrap();
+        let program = stand_in::path(directory.path());
+        #[cfg(windows)]
+        let script = "@echo off\r\n\
+            echo %*>\"%~dp0args.txt\"\r\n\
+            echo {\"message\":\"https://edge-issue-sample.trycloudflare.com\"}\r\n\
+            echo {\"message\":\"Failed to dial a quic connection: timeout 198.41.192.7:7844\"}\r\n\
+            echo {\"message\":\"Switching to fallback protocol http2\"}\r\n\
+            echo {\"message\":\"Unable to establish connection with Cloudflare edge: dial tcp 198.41.192.7:7844: i/o timeout\"}\r\n\
+            echo {\"message\":\"Serve tunnel error: private-edge-detail\"}\r\n\
+            echo {\"message\":\"Registered tunnel connection\"}\r\n\
+            :wait\r\n\
+            if exist \"%~dp0end.txt\" exit /b 0\r\n\
+            waitfor /t 1 piik-tunnel-edge-test >nul 2>nul\r\n\
+            goto wait\r\n";
+        #[cfg(not(windows))]
+        let script = "#!/bin/sh\n\
+            dir=$(dirname \"$0\")\n\
+            printf '%s\\n' \"$*\" > \"$dir/args.txt\"\n\
+            printf '{\"message\":\"https://edge-issue-sample.trycloudflare.com\"}\\n'\n\
+            printf '{\"message\":\"Failed to dial a quic connection: timeout 198.41.192.7:7844\"}\\n'\n\
+            printf '{\"message\":\"Switching to fallback protocol http2\"}\\n'\n\
+            printf '{\"message\":\"Unable to establish connection with Cloudflare edge: dial tcp 198.41.192.7:7844: i/o timeout\"}\\n'\n\
+            printf '{\"message\":\"Serve tunnel error: private-edge-detail\"}\\n'\n\
+            printf '{\"message\":\"Registered tunnel connection\"}\\n'\n\
+            while [ ! -e \"$dir/end.txt\" ]; do sleep 0.05; done\n";
+        std::fs::write(&program, script).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
+        assert_eq!(next(&mut link).await, published("edge-issue-sample", None));
+        let args = std::fs::read_to_string(directory.path().join("args.txt")).unwrap();
+        assert!(args.contains("--protocol auto"), "unexpected args: {args}");
+        assert!(args.contains("--max-edge-addr-retries 0"), "unexpected args: {args}");
+        stand_in::end(directory.path());
+        link.close().await;
+
+        let mut output = std::io::Cursor::new(Vec::new());
+        piik_native::diagnostics::snapshot().write_archive(&mut output, "test", "test", "test", Default::default()).unwrap();
+        let mut zip = zip::ZipArchive::new(output).unwrap();
+        let mut events = String::new();
+        zip.by_name("events.ndjson").unwrap().read_to_string(&mut events).unwrap();
+        let facts: Vec<serde_json::Value> = events.lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .filter(|record| record["sequence"].as_u64().unwrap() > baseline)
+            .filter_map(|record| serde_json::from_str(record["message"].as_str()?).ok())
+            .collect();
+        let edge_kinds: Vec<_> = facts.iter()
+            .filter(|fact| fact["event"] == "tunnel_edge_issue")
+            .filter_map(|fact| fact["kind"].as_str())
+            .collect();
+        assert_eq!(edge_kinds, ["quic-dial-failed", "protocol-fallback", "edge-connect-failed", "edge-serve-error"]);
+        assert!(!events.contains("198.41.192.7"));
+        assert!(!events.contains("private-edge-detail"));
+        assert!(!events.contains("edge-issue-sample"));
     }
 }

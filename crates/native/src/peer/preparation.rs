@@ -1,7 +1,7 @@
 //! Pair-scoped preparation only. ICE/DTLS/media remain owned by the existing PC.
 use super::NativeEvent;
 use crate::deadline::Deadline;
-use crate::diagnostics::{rtc_pair, MappingKind, PreparationChecks, PreparationOutcome, PreparationStep, RtcPairEvent};
+use crate::diagnostics::{rtc_pair, MappingKind, PreparationChecks, PreparationOutcome, PreparationStep, PreparationStop, RtcPairEvent};
 use anyhow::{bail, ensure, Result};
 use futures_util::{
     stream::{self, FuturesUnordered},
@@ -179,6 +179,12 @@ impl Exchange {
         });
     }
 
+    pub(super) fn stopped(self, reason: PreparationStop) {
+        rtc_pair(self.pair, RtcPairEvent::PreparationStopped {
+            connection_id: self.connection_id, grant_id: self.grant, reason,
+        });
+    }
+
     pub(super) fn command(self, udp: UdpSignal) -> Command {
         Command::Signal {
             pair_id: self.pair,
@@ -257,7 +263,11 @@ impl Pending {
     }
 
     pub fn signal(&mut self, message: UdpSignal) -> Result<()> {
+        if matches!(self.outcome, PreparationOutcome::PeerRefused) {
+            return Ok(());
+        }
         if matches!(message, UdpSignal::Unavailable {}) {
+            self.exchange.stopped(PreparationStop::PeerUnavailable);
             self.outcome = PreparationOutcome::PeerRefused;
             self.task.abort();
             self.candidate_source.take();
@@ -267,13 +277,44 @@ impl Pending {
         Ok(())
     }
 
-    pub async fn close(mut self, outcome: PreparationOutcome) -> PreparationOutcome {
+    /// Classify the join before any wait for the signaling queue. An abort can
+    /// race a completed task, whose original failure still belongs in the report.
+    pub(super) fn joined(&mut self, result: Result<Result<Prepared>, tokio::task::JoinError>) -> Option<Prepared> {
+        let exchange = self.exchange;
+        self.outcome = match result {
+            Ok(Ok(prepared)) => return Some(prepared),
+            Err(error) if error.is_cancelled() => return None,
+            Err(error) => {
+                log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
+                    "pairId":exchange.pair,"connectionId":exchange.connection_id,"grantId":exchange.grant,"phase":"task","error":error.to_string()}));
+                PreparationOutcome::TaskFailed
+            }
+            Ok(Err(error)) if error.is::<tokio::time::error::Elapsed>() || error.is::<CheckExpired>() => PreparationOutcome::TimedOut,
+            Ok(Err(error)) => {
+                log::warn!(target: "piik.rtc", "{}", serde_json::json!({"event":"preparation_failed",
+                    "pairId":exchange.pair,"connectionId":exchange.connection_id,"grantId":exchange.grant,"phase":"preparation","error":format!("{error:#}")}));
+                PreparationOutcome::Failed
+            }
+        };
+        None
+    }
+
+    pub async fn close(mut self, reason: PreparationStop) -> PreparationOutcome {
         if !matches!(self.outcome, PreparationOutcome::PeerRefused) {
-            self.outcome = outcome;
+            self.exchange.stopped(reason);
+            self.outcome = match reason {
+                PreparationStop::SourceUnavailable | PreparationStop::UnsupportedSignal
+                    | PreparationStop::SignalQueueFull => PreparationOutcome::Failed,
+                _ => PreparationOutcome::Superseded,
+            };
         }
+        // Pair state follows the driver's decision even if the report also
+        // records a local failure that raced it.
+        let outcome = self.outcome;
         self.task.abort();
-        let _ = (&mut self.task).await;
-        self.outcome
+        let result = (&mut self.task).await;
+        drop(self.joined(result));
+        outcome
     }
 }
 
@@ -2019,7 +2060,7 @@ pub(super) mod tests {
         driver.preparings.insert(pair, Pending { candidate_source: None, bound_source: Default::default(), exchange: Exchange { connection_id: instance, ..Exchange::fixture(pair) }, input, outcome: PreparationOutcome::Superseded, task });
         let held = fill(&driver);
         {
-            let stop = driver.stop_preparation(pair, PreparationOutcome::Failed);
+            let stop = driver.stop_preparation(pair, PreparationStop::SourceUnavailable);
             tokio::pin!(stop);
             tokio::time::timeout(Duration::from_secs(3), async {
                 while POOL_SOCKETS.available_permits() < 2 * RANDOM_PORTS {
@@ -2074,6 +2115,7 @@ pub(super) mod tests {
         }
         for _ in 0..held { commands.try_recv()?; }
         assert!(commands.try_recv().is_err(), "a stopped Driver still sent its notice");
+        assert_eq!(exported_stage(pair, "preparation_finished")?["outcome"], "failed");
         close_driver(driver, pair).await;
         Ok(())
     }
@@ -2121,6 +2163,7 @@ pub(super) mod tests {
         driver.retire_unavailable_preparations().await;
         tokio::time::timeout(Duration::from_secs(3), drained_to_notice(&mut commands, 0, pair)).await??;
         assert!(driver.preparings.is_empty());
+        assert_eq!(exported_stage(pair, "preparation_stopped")?["reason"], "source_unavailable");
         assert_eq!(POOL_SOCKETS.available_permits(), 2 * RANDOM_PORTS, "a retired pool kept its sockets");
         assert_eq!(Arc::strong_count(&provider), references - 1, "a retired pool held its candidate provider");
         assert!(matches!(driver.preparation_state(&driver.pairs[&pair]),
@@ -2244,6 +2287,51 @@ pub(super) mod tests {
                 }
             }
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn completed_timeout_survives_a_stop_and_a_late_signal() -> Result<()> {
+        let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
+        let (input, _) = mpsc::channel(1);
+        let pc = &driver.pairs[&pair].pc;
+        let pending = Pending::for_transport(pc, Exchange::fixture(pair), input,
+            tokio::spawn(async { Err(anyhow::anyhow!(CheckExpired)) }), Default::default());
+        while !pending.task.is_finished() { tokio::task::yield_now().await; }
+        driver.preparings.insert(pair, pending);
+        driver.stop_preparation(pair, PreparationStop::DirectSelected).await;
+        drained_to_notice(&mut commands, 0, pair).await?;
+        let NativeEvent::Command(Command::Signal { payload, .. }) = signal(pair, UdpSignal::Begin {})
+            else { unreachable!() };
+        driver.signal(pair, payload).await?;
+        drained_to_notice(&mut commands, 0, pair).await?;
+        let outcome = exported_stage(pair, "preparation_finished")?;
+        assert_eq!(outcome["outcome"], "timed_out");
+        let stop = exported_stage(pair, "preparation_stopped")?;
+        assert_eq!(stop["reason"], "direct_selected");
+        assert_eq!(stop["grant_id"], outcome["grant_id"]);
+        assert_eq!(stop["connection_id"], driver.pairs[&pair].pc.instance.to_string());
+        assert!(driver.preparation_state(&driver.pairs[&pair]).is_none());
+        close_driver(driver, pair).await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn peer_stop_racing_a_completed_failure_gets_no_echo() -> Result<()> {
+        let (mut driver, mut commands, _stop, pair) = driver_with_pair().await?;
+        let (input, _) = mpsc::channel(1);
+        let pending = Pending::for_transport(&driver.pairs[&pair].pc, Exchange::fixture(pair), input,
+            tokio::spawn(async { bail!("fixture") }), Default::default());
+        while !pending.task.is_finished() { tokio::task::yield_now().await; }
+        driver.preparings.insert(pair, pending);
+        let NativeEvent::Command(Command::Signal { payload, .. }) = signal(pair, UdpSignal::Unavailable {})
+            else { unreachable!() };
+        driver.signal(pair, payload).await?;
+        driver.stop_preparation(pair, PreparationStop::DirectSelected).await;
+        assert!(!std::iter::from_fn(|| commands.try_recv().ok()).any(|event| udp(Some(event)).is_some()));
+        assert_eq!(exported_stage(pair, "preparation_finished")?["outcome"], "failed");
+        assert_eq!(exported_stage(pair, "preparation_stopped")?["reason"], "peer_unavailable");
+        close_driver(driver, pair).await;
         Ok(())
     }
 
@@ -2384,7 +2472,7 @@ pub(super) mod tests {
             initiator: true, connection_id: replacement.connection_id, grant_id: replacement.grant,
             session_id: Uuid::new_v4(), peer_id: Uuid::new_v4(),
         });
-        pending.close(PreparationOutcome::Superseded).await;
+        pending.close(PreparationStop::GrantChanged).await;
 
         // Shutdown can discard a completed driver turn before adoption.
         let (input, _) = mpsc::channel(1);
@@ -3006,6 +3094,7 @@ pub(super) mod tests {
             else { unreachable!() };
         driver.signal(id, payload).await?;
         assert!(!driver.preparings.contains_key(&id));
+        assert_eq!(exported_stage(id, "preparation_stopped")?["reason"], "signal_queue_full");
         assert_eq!(driver.pairs[&id].pc.instance, instance);
         driver.pairs[&id].pc.connection_metrics().await?;
         driver.update(vec![], vec![], vec![], vec![]).await;
@@ -3875,6 +3964,10 @@ pub(super) mod tests {
     }
 
     fn exported_initial_survey(pair: Uuid) -> Result<serde_json::Value> {
+        exported_stage(pair, "preparation_initial_survey_finished")
+    }
+
+    pub(in crate::peer) fn exported_stage(pair: Uuid, stage: &str) -> Result<serde_json::Value> {
         let mut bytes = Vec::new();
         crate::diagnostics::snapshot().write_archive(
             &mut bytes, "test", "revision", "fixture", crate::diagnostics::ExportOptions::default(),
@@ -3886,10 +3979,10 @@ pub(super) mod tests {
             .find(|entry| entry["pairId"] == pair)
             .and_then(|entry| {
                 entry["facts"].as_array()?.iter()
-                    .find(|fact| fact["stage"] == "preparation_initial_survey_finished")
+                    .find(|fact| fact["stage"] == stage)
                     .cloned()
             })
-            .context("missing initial survey summary")
+            .with_context(|| format!("missing {stage} in connections.json"))
     }
 
     #[tokio::test]
@@ -4500,7 +4593,7 @@ pub(super) mod tests {
         let (n, _) = tokio::time::timeout(Duration::from_secs(1), target.recv_from(&mut bytes)).await??;
         ensure!(&bytes[..n] == b"ordinary", "waiting pool sent instead of ordinary UDP");
         pool.signal(UdpSignal::Unavailable {})?;
-        ensure!(matches!(pool.close(PreparationOutcome::Superseded).await, PreparationOutcome::PeerRefused));
+        ensure!(matches!(pool.close(PreparationStop::GrantChanged).await, PreparationOutcome::PeerRefused));
         ensure!(said.recv().await.is_none() && silent(&target), "refused pool primed or sent Ready");
         ensure!(POOL_SOCKETS.available_permits() == 0, "fixture capacity changed");
 

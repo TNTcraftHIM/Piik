@@ -438,6 +438,26 @@ impl RoomHost {
                 } => {
                     self.room.room_data_state(context.session_id, *peer, *ready);
                 }
+                HostAction::RedeemRoomCode { digest, password, .. } => {
+                    // A rotation can commit between channel lookup and this writer turn.
+                    let invite = if password.is_some() {
+                        if self.policy().password_code_digest().as_ref() != Some(digest) {
+                            return Err("room_access_required");
+                        }
+                        None
+                    } else {
+                        if self.policy().has_password() || self.policy().invitation_digest().as_ref() != Some(digest) {
+                            return Err("room_access_required");
+                        }
+                        let crate::wire::RoomInvitation::Available { key } = self.policy().invitation() else {
+                            return Err("room_access_required");
+                        };
+                        Some(key)
+                    };
+                    if self.room.enter(member.unwrap(), password.as_deref(), invite.as_deref(), input.now, &mut self.password_retry_at)? {
+                        work.policy = Some(self.policy().clone());
+                    }
+                }
                 HostAction::Command { command: Command::EnterRoom { password, invite_key, .. }, .. } => {
                     if self.room.enter(
                         member.unwrap(), password.as_deref(), invite_key.as_deref(),

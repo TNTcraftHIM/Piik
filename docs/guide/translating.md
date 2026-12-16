@@ -159,8 +159,9 @@ These checks cover missing keys, empty text, placeholders, language selection
 and handoff. Proofread the translation in the running UI too.
 
 Run the local UI and server as described in the source guide. Choose the language
-from **Personal settings → Appearance** at the bottom-left (or **Personal settings**
-at the bottom-left of the App launcher), open the affected screen and inspect long names or counts
+from **Personal settings → Appearance** at the bottom-left (or **App settings**
+in the App launcher). On a narrow launcher, expand **Channels** to find **App settings**.
+Open the affected screen and inspect long names or counts
 in context, including narrow windows, tooltips and accessible labels.
 For new languages, also check a reload, App launch, switching back to English,
 and the additional-language menu. Keep meaningful phrases together instead of adding

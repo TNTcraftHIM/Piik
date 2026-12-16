@@ -103,7 +103,9 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
     if (invalid && !selectable.length) ctx.addIssue({ code: "custom", message: "invalid capture sources" });
     return selectable;
   }),
+  windowIcons: z.record(z.string(), z.unknown()).optional().catch(undefined),
   codecs: advertisedCodecs,
+  previewConcurrency: z.number().int().positive().optional(),
   softwareEncodingCodecs: advertisedCodecs,
   liveEncoding: z.boolean().optional(),
   videoAdaptation: z.boolean(),
@@ -487,9 +489,11 @@ export class ChannelApp {
   private endpoint: string | null = null;
   private readonly lifetime = new AbortController();
   private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
-  private externalInputs = new Map<string, NativeExternalInput>();
+  private externalInputs = new Map<string, NativeExternalInput & { started: boolean }>();
   private audioStates = new Map<string, z.infer<typeof audioStateSchema>>();
-  private prepared = new Map<string, { kind: "capture"; requestId: string } | { kind: "external"; requestId?: string }>();
+  private prepared = new Map<string, { kind: "capture"; requestId: string } | {
+    kind: "external"; requestId?: string; event?: Extract<NativeExternalInputState, { state: "prepared" | "live" }>;
+  }>();
   private cancelling = new Map<string, Promise<void>>();
   private activationURL?: string;
   private renderEndpoints?: { id: string }[];
@@ -497,7 +501,10 @@ export class ChannelApp {
   private captureCursorControl = false;
   private captureCodecs: NativeCaptureSources["codecs"] = [];
   private liveEncoding = false;
-  private previewTail: Promise<void> = Promise.resolve();
+  private previewLimit = 1;
+  private previewsInFlight = 0;
+  private readonly previewQueue = new Set<() => void>();
+  private previewBatch = { stopped: false };
   private pendingSources?: { reading: AbortController; result: Promise<NativeCaptureSources>; readers: number };
   private readonly roomHosting: NativeRoomHosting;
   private pages = new Map<string, AppPage>();
@@ -511,10 +518,14 @@ export class ChannelApp {
 
   get connected(): boolean { return this.authenticated && this.socket.readyState === WebSocket.OPEN; }
   get admittedEndpoint(): string | null { return this.connected ? this.endpoint : null; }
-  get screens(): ReadonlySet<string> { return new Set([...this.captures.keys(), ...this.externalInputs.keys()]); }
+  get screens(): ReadonlySet<string> {
+    const ids = new Set(this.captures.keys());
+    for (const [id, input] of this.externalInputs) if (input.started) ids.add(id);
+    return ids;
+  }
   hasCapture(publicationId: string): boolean { return this.captures.has(publicationId); }
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
-  externalInput(publicationId: string): NativeExternalInput | undefined { return this.externalInputs.get(publicationId); }
+  externalInput(publicationId: string) { return this.externalInputs.get(publicationId); }
   supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
   get captureFormats(): readonly SenderVideoCodec[] { return this.captureCodecs; }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
@@ -723,7 +734,7 @@ export class ChannelApp {
               captureId: "captureId" in event ? event.captureId : undefined, error: "error" in event ? event.error : undefined,
               unsupportedVideoFormat: event.error === "external_video_format_unsupported" ? event.unsupportedVideoFormat : undefined });
             if (event.state === "live") this.captures.set(event.publicationId, { id: event.captureId, kind: "external" });
-            else if (event.state === "prepared") this.prepared.set(event.publicationId, { kind: "external" });
+            else if (event.state === "prepared") this.prepared.set(event.publicationId, { kind: "external", event });
             else if (this.captures.get(event.publicationId)?.id === input.captureId) this.captures.delete(event.publicationId);
           }
           handlers.onExternalInput?.(event);
@@ -897,7 +908,18 @@ export class ChannelApp {
     try {
       const result = await this.request({ type: "targets" }, undefined, signal);
       signal.throwIfAborted();
-      const sources = captureSourcesSchema.parse(result);
+      const { windowIcons, ...sources } = captureSourcesSchema.parse(result);
+      if (windowIcons) for (const target of sources.sources) {
+        if (target.kind !== "window") continue;
+        const icon = windowIcons[target.sourceId];
+        // Keep picker artwork out of serialized preview and capture requests.
+        if (typeof icon === "string" && icon.startsWith("data:image/png;base64,")) {
+          Object.defineProperty(target, "appIcon", { value: icon });
+        }
+      }
+      this.previewLimit = Math.min(2, sources.previewConcurrency ?? 1);
+      this.previewBatch.stopped = true;
+      this.previewBatch = { stopped: false };
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;
@@ -915,22 +937,46 @@ export class ChannelApp {
     }
   }
 
-  preview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> {
-    const preview = this.previewTail.then(async () => {
-      if (!this.connected || signal?.aborted || target.kind === "picker") return null;
+  async preview(target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> {
+    const batch = this.previewBatch;
+    if (target.kind === "picker" || signal?.aborted || batch.stopped) return null;
+    if (this.previewsInFlight >= this.previewLimit) {
+      const acquired = await new Promise<boolean>(resolve => {
+        const cancel = () => {
+          this.previewQueue.delete(resume);
+          resolve(false);
+        };
+        const resume = () => {
+          this.previewQueue.delete(resume);
+          signal?.removeEventListener("abort", cancel);
+          resolve(true);
+        };
+        this.previewQueue.add(resume);
+        signal?.addEventListener("abort", cancel, { once: true });
+      });
+      if (!acquired) return null;
+    } else this.previewsInFlight++;
+    try {
+      if (!this.connected || signal?.aborted || batch.stopped) return null;
       const id = crypto.randomUUID();
       const pending = this.request({ type: "preview", target }, id);
       const cancel = () => { void this.request({ type: "cancel_preview", requestId: id }).catch(() => {}); };
       signal?.addEventListener("abort", cancel, { once: true });
       try {
         const result = previewSchema.parse(await pending);
-        return signal?.aborted ? null : result;
-      } catch { return null; }
-      finally { signal?.removeEventListener("abort", cancel); }
-    });
-    // Wait for the App's stop/join acknowledgement even after local cancellation.
-    this.previewTail = preview.then(() => {});
-    return preview;
+        return signal?.aborted || batch.stopped ? null : result;
+      } catch (error) {
+        // A driver crash can repeat for every visible source. A new catalog
+        // starts a fresh batch. A single closed window only loses its own image.
+        if (error instanceof Error && error.message === "capture_picker_unavailable") batch.stopped = true;
+        return null;
+      } finally { signal?.removeEventListener("abort", cancel); }
+    } finally {
+      // Hand the slot on only once the App has acknowledged stop/join.
+      const next = this.previewQueue.values().next().value;
+      if (next && this.previewsInFlight <= this.previewLimit) next();
+      else this.previewsInFlight--;
+    }
   }
 
   private cancelPreparationOnAbort(publicationId: string, requestId: string, signal?: AbortSignal): () => void {
@@ -987,7 +1033,26 @@ export class ChannelApp {
       throw input.error;
     }
     this.prepared.delete(publicationId);
-    this.externalInputs.set(publicationId, { ...input.data, state: "waiting" });
+    this.externalInputs.set(publicationId, { ...input.data, state: "waiting", started: false });
+  }
+
+  startExternalInput(publicationId: string) {
+    const input = this.externalInputs.get(publicationId);
+    if (!input) throw new DOMException("Input cancelled", "AbortError");
+    if (input.started) return;
+    input.started = true;
+    const prepared = this.prepared.get(publicationId);
+    return prepared?.kind === "external" ? prepared.event : undefined;
+  }
+
+  async releaseExternalInput(publicationId: string): Promise<void> {
+    const input = this.externalInputs.get(publicationId);
+    if (!input) return this.cancelling.get(publicationId);
+    if (input.started) return;
+    // Detach before another picker can reuse this ID. The App orders cancellation before its next prepare.
+    this.externalInputs.delete(publicationId);
+    if (this.prepared.get(publicationId)?.kind === "external") this.prepared.delete(publicationId);
+    if (this.connected) await this.request({ type: "cancel_external_input", publicationId });
   }
 
   async setSourceAudio(publicationId: string, bitrate: number, gain: number): Promise<void> {

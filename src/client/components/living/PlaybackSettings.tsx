@@ -22,6 +22,7 @@ export interface PlaybackSettingsProps {
     onChange(target: number | null): void;
   };
   preview?: {
+    playback?: { enabled: boolean; disabled: boolean; toggle(): void };
     autoPause: boolean;
     onChange: (enabled: boolean) => void;
   };
@@ -74,47 +75,53 @@ export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
 }
 
 // Local display and connection intent; media and routing keep their owners.
-export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
+export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect, onOpenConnections }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
+  onOpenConnections?(): void;
   picture?: PlaybackSettingsProps;
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
-  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect].filter(Boolean).length;
+  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect || onOpenConnections].filter(Boolean).length;
   return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
     {picture && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
       </div>
-      <div className="lr-playback-picture-options"><PlaybackPictureControls settings={picture} /></div>
+      <div className="lr-playback-actions"><PlaybackPictureControls settings={picture} /></div>
     </section>}
     {preview && <section aria-label={t("host.preview")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="tv" size={17} /><span>{t("host.preview")}</span></h3>
       </div>
-      <RowGroup><SwitchItem checked={preview.autoPause} onChange={preview.onChange}
-        label={t("host.previewAutoPause")} note={t("host.previewAutoPauseHint")} /></RowGroup>
-      <p>{t("host.previewAutoPauseHint")}</p>
+      <RowGroup>
+        {preview.playback && <SwitchItem label={t("host.showPreview")} checked={preview.playback.enabled}
+          disabled={preview.playback.disabled} onChange={preview.playback.toggle} />}
+        <SwitchItem checked={preview.autoPause} onChange={preview.onChange}
+          label={t("host.previewAutoPause")} description={t("host.previewAutoPauseHint")} />
+      </RowGroup>
     </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
       <div className="lr-viewer-settings-heading"><h3><Glyph name="clock" size={17} /><Cap k="playback.buffering" /></h3></div>
       <RowGroup><SwitchItem checked={buffering.target !== null} onChange={enabled => buffering.onChange(enabled ? INITIAL_PLAYBACK_BUFFER_TARGET_MS : null)}
         disabled={buffering.status === "unsupported" && buffering.target === null}
-         label={t("playback.increaseBuffer")} /></RowGroup>
+         label={t("playback.increaseBuffer")} description={t("playback.bufferHint")} /></RowGroup>
       {buffering.target !== null && <NumberControl value={buffering.target} min={0} max={SCREEN_BUFFER_TARGET_MAX_MS} step={1} unit="ms"
         name="screen-buffer-target" label={t("playback.bufferTarget")} disabled={buffering.status === "unsupported"}
         onChange={buffering.onChange} className="lr-door-group">{input => <div className="lr-quality-heading">
           <FieldCap k="playback.bufferTarget" />
           {input}
         </div>}</NumberControl>}
-      <p>{t("playback.bufferHint")}</p>
       {buffering.status === "unsupported" && <Pill icon="alert" label={t("playback.bufferUnsupported")} comic="warning" />}
       {buffering.status === "failed" && <Pill icon="alert" tone="bad" label={t("playback.bufferFailed")} comic="settings-failed" />}
     </section>}
     {remoteTouch && <RemoteTouchSettings {...remoteTouch} />}
-    {reconnect && <section aria-label={t("playback.connection")}>
+    {(reconnect || onOpenConnections) && <section aria-label={t("playback.connection")}>
       <div className="lr-viewer-settings-heading">
         <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
+      </div>
+      <div className="lr-playback-actions">
         {reconnect}
+        {onOpenConnections && <Btn icon="gauge" title="host.details" cap="host.details" onClick={onOpenConnections} />}
       </div>
     </section>}
     {overlaySettings && <section aria-label={t("playback.overlay")}>

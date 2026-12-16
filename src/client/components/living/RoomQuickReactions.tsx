@@ -9,11 +9,13 @@ const QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "tomat
 const SELF_QUICK_REACTIONS: readonly ReactionId[] = ["thumbsup", "thumbsdown", "laugh", "heart"];
 
 /** Participant reactions stay open for repeated sends. */
-export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, reactionIds, canSend, onSend, onClose }: {
+export function RoomQuickReactions({ id, trigger, person, identity, detail, selfPeerId, reactionIds, canSend, onSend, onClose }: {
   id: string; trigger: HTMLElement; person: InteractionParticipant; selfPeerId: string | null;
   reactionIds: readonly ReactionId[]; canSend: boolean;
   onSend: (reaction: ReactionId, targetPeerId?: string) => void; onClose: () => void;
   identity: ReactNode;
+  /** What belongs to the person beyond reactions, under their name. */
+  detail?: ReactNode;
 }) {
   const { t } = useCopy();
   const [expanded, setExpanded] = useState(false);
@@ -39,6 +41,7 @@ export function RoomQuickReactions({ id, trigger, person, identity, selfPeerId, 
           onClick={() => setExpanded(true)} />}
       {identity}
     </div>
+    {detail}
     <RoomReactionGrid reactionIds={personReactionIds(choices, person, selfPeerId)} canSend={canSend}
       onSend={reaction => onSend(reaction, person.peerId === selfPeerId ? undefined : person.peerId)} compact={!expanded} />
   </div>;

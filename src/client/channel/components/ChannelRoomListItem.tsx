@@ -9,7 +9,7 @@ import type { ChannelController } from "../types";
 import type { ChannelRoom } from "../protocol";
 import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
-import { roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
+import { listeningUserIds, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
 import { can } from "../protocol";
 
 const MAX_FACES = 3;
@@ -25,12 +25,14 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
-  const canListPeople = !ordering && can(room, "read") && room.available;
+  const canListPeople = can(room, "read") && room.available;
   const present = state && canListPeople
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
   const duplicates = peopleOpen && !overview ? duplicateMemberNames(present) : undefined;
   const shownFaces = Math.min(present.length, MAX_FACES);
-  const showPeople = !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
+  // While the list is being ordered the handle takes the disclosure's place; the faces stay, so no row changes height.
+  const showPeople = !ordering && !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
+  const listening = showPeople && peopleOpen && voices.length ? listeningUserIds(state, channel.sessionId, channel.streams, room.id) : undefined;
   const screens = state?.publications.filter(source => source.roomId === room.id && source.kind === "screen") ?? [];
   const watches = state?.watchActivities.filter(source => source.roomId === room.id) ?? [];
   const [over, setOver] = useState(false);
@@ -56,14 +58,22 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
     ordering.onMove(direction);
   };
   return <div className="c3-room-list-item" data-ordering={!!ordering || undefined} data-drop={over && ordering?.active || undefined}
+    draggable={ordering ? true : undefined}
+    onDragStart={ordering && (event => {
+      event.dataTransfer.setData("application/x-piik-room-order", String(ordering.index));
+      event.dataTransfer.effectAllowed = "move";
+      event.currentTarget.dataset.dragging = "true";
+      handle.current?.focus({ preventScroll: true });
+      moveFocus.current = handle.current;
+      ordering.onDrag();
+    })}
+    onDragEnd={event => { delete event.currentTarget.dataset.dragging; ordering?.onEnd(); }}
     onDragOver={event => { if (ordering?.active) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setOver(true); } }}
     onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false); }}
     onDrop={event => { if (ordering?.active) { event.preventDefault(); ordering.onDrop(); setOver(false); } }}>
       <ChannelRoomItem room={room} overview={overview} selected={selected} settingsOpen={settingsOpen}
-        orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" draggable aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
+        orderHandle={ordering && <Tooltip text={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}><button ref={handle} type="button" className="lr-btn is-dense is-quiet c3-room-order-handle" aria-keyshortcuts="ArrowUp ArrowDown" aria-describedby="c3-room-order-help"
           aria-label={t("room.order.move", { name: room.name, position: String(ordering.index + 1), total: String(ordering.total) })}
-          onDragStart={event => { event.dataTransfer.setData("text/plain", room.id); event.dataTransfer.effectAllowed = "move"; ordering.onDrag(); }}
-          onDragEnd={() => { setOver(false); ordering.onEnd(); }}
           onKeyDown={event => { if (event.key === "ArrowUp" || event.key === "ArrowDown") { event.preventDefault(); step(event.key === "ArrowUp" ? -1 : 1, event.currentTarget); } }}><Glyph name="grip" size={16} /></button></Tooltip>}
         orderSteps={ordering && <><Tooltip text={t("room.order.up", { name: room.name })}><button type="button" className="lr-btn is-dense is-quiet" disabled={ordering.index === 0} aria-label={t("room.order.up", { name: room.name })}
           onClick={event => step(-1, event.currentTarget)}><Glyph name="arrowUp" size={16} /></button></Tooltip>
@@ -82,9 +92,9 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
         viewing={state && can(room, "read") && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
         onSelect={onSelect} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
-      {!present.length && <span>{t("room.item.presentCount", { count: "0" })}</span>}
       {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
-        self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person} />)}
+        self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person}
+        voicePlayback={person.voice && listening?.has(person.userId) ? channel : undefined} />)}
     </div>}
   </div>;
 }

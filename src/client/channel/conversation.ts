@@ -28,20 +28,21 @@ export class ChannelConversation {
     return value;
   }
 
-  async initialize(): Promise<void> {
+  initialize(): Promise<void> | void {
+    if (this.runtime) return;
     if (!this.initialization) {
       // A failed load is not an initialized runtime; the next attempt loads again.
-      const initialization: Promise<Runtime> = (async () => {
-        const runtime = await loadRoomHosting();
+      const initialization: Promise<Runtime> = loadRoomHosting().then(async runtime => {
         await runtime.initializeRuntime();
+        if (this.initialization === initialization) this.runtime = runtime;
         return runtime;
-      })().catch((error) => {
+      }).catch((error) => {
         if (this.initialization === initialization) this.initialization = undefined;
         throw error;
       });
       this.initialization = initialization;
     }
-    this.runtime = await this.ready();
+    return this.ready().then(() => {});
   }
 
 

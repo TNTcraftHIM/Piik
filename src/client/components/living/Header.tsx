@@ -130,12 +130,11 @@ function WebVersion({ onClick }: { onClick(): void }) {
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls, people }: {
+export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls }: {
   helpIdentity?: ReactNode;
   diagnosticControl?: DiagnosticTarget | null;
   appControl?: ReactNode;
   previewControls?: ReactNode;
-  people?: { open: boolean; disabled: boolean; toggle(): void };
 } = {}) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -145,7 +144,7 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
   const returnFocus = useCallback(() => trigger.current?.querySelector("button"), []);
   const attach = useAnchoredPopover(trigger, panel, { returnFocus });
   const focusMenu = (last = false) => {
-    const items = panel.current?.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]:not(:disabled), [role="menuitem"]');
+    const items = panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]');
     (last ? items?.item(items.length - 1) : items?.item(0))?.focus();
   };
   const dismiss = () => { panel.current?.hidePopover(); returnFocus()?.focus({ preventScroll: true }); };
@@ -170,9 +169,6 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
-        {people && <button type="button" role="menuitemcheckbox" tabIndex={-1} className="lr-choice-menu-item"
-          aria-checked={people.open} disabled={people.disabled} aria-controls="c3-people"
-          onClick={() => { dismiss(); people.toggle(); }}><Glyph name="users" size={16} />{t("channel.people.users")}</button>}
         <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
           target="_blank" rel="noopener noreferrer" onClick={dismiss}
           onKeyDown={event => {

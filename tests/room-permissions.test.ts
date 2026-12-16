@@ -70,6 +70,26 @@ test("a listed room one may remove and not read keeps its settings entry", () =>
   expect(row({ ...listed, can: [] })).not.toContain(t("en", "room.item.settings", { name: "Den" }));
 });
 
+test("leaving a private room belongs to the current reader and stays separate from removing the room", () => {
+  setCopy({ lang: "en" });
+  const settings = (can: string[], available = true) => {
+    const room = { ...listed, can, available };
+    return renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {
+      channel: controller(room, "hosted"), room, onClose() {}, onDelete: async () => {}, onLeave: async () => {},
+    }));
+  };
+  const leave = t("en", "room.action.leave");
+  const remove = t("en", "room.action.delete");
+  expect(settings(["read"])).not.toContain(leave);
+  expect(settings(["read", "leave"], false)).not.toContain(leave);
+  const reader = settings(["read", "leave"]);
+  expect(reader).toContain(leave);
+  expect(reader).not.toContain(remove);
+  const operator = settings(["read", "leave", "moderate", "remove"]);
+  expect(operator).toContain(leave);
+  expect(operator.indexOf(remove)).toBeGreaterThan(operator.indexOf(leave));
+});
+
 test("the room's own settings hold the removal for whoever may ask for it, with the outcome the site will give", () => {
   setCopy({ lang: "en" });
   const settings = (room: ChannelRoom, hostingMode: "lightweight" | "hosted") => renderToStaticMarkup(createElement(ChannelRoomSettingsDialog, {

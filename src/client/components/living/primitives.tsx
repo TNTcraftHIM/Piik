@@ -131,13 +131,15 @@ export function Btn({
   const softDisabled = Boolean(wrapped && disabled);
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
   const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
+  // Dismiss, return, reload and help are round; other controls take the shape their container gives them.
+  const round = icon === "arrowLeft" || !cap && (icon === "x" || icon === "refresh" || icon === "help");
   const button = (
     <button
       id={id}
       autoFocus={autoFocus}
       type={type}
       form={form}
-      className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
+      className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${round ? " is-round" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
       aria-label={label}
       disabled={disabled && !softDisabled}
       aria-disabled={softDisabled || undefined}
@@ -271,11 +273,13 @@ export function RowGroup({ children }: { children: ReactNode }) {
   return <div className="lr-row-group">{children}</div>;
 }
 
-export function Notice({ tone, bar, icon, role = "status", onDismiss, children }: {
+/** A notice's actions and its dismissal form one group, so a wrapping bar moves them below its message together. */
+export function Notice({ tone, bar, icon, role = "status", action, onDismiss, children }: {
   tone: ComicTone;
   bar?: boolean;
   icon?: GlyphName;
   role?: "alert" | "status" | "group";
+  action?: ReactNode;
   onDismiss?: () => void;
   children: ReactNode;
 }) {
@@ -283,8 +287,11 @@ export function Notice({ tone, bar, icon, role = "status", onDismiss, children }
   return <Container className={`lr-notice is-${tone}${bar ? " is-bar" : ""}${onDismiss ? " is-dismissible" : ""}`} role={role}>
     {icon && <Glyph name={icon} size={16} />}
     {children}
-    {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
-      title="notice.dismiss" textTooltip onClick={onDismiss} /></span>}
+    {(action || onDismiss) && <span className="lr-notice-actions">
+      {action}
+      {onDismiss && <span className="lr-notice-dismiss"><Btn icon="x" size="dense" quiet
+        title="notice.dismiss" textTooltip onClick={onDismiss} /></span>}
+    </span>}
   </Container>;
 }
 
@@ -352,7 +359,7 @@ export function RangeSlider({ min, max, step, value, className, style, ...props 
 export function HelpButton({ label, text }: { label: string; text: string }) {
   const { t } = useCopy();
   return <Tooltip toggleOnClick text={text} place="below">
-    <button type="button" className="lr-btn is-dense is-quiet" aria-label={label + " / " + t("help.title")}>
+    <button type="button" className="lr-btn is-dense is-quiet is-round" aria-label={label + " / " + t("help.title")}>
       <Glyph name="help" size={16} />
     </button>
   </Tooltip>;
@@ -364,9 +371,12 @@ export function SwitchItem({
   locked,
   onChange,
   label,
+  description,
+  truncateDescription,
   note,
   hint,
   hintPlace,
+  help,
 }: {
   checked: boolean;
   disabled?: boolean;
@@ -374,24 +384,36 @@ export function SwitchItem({
   locked?: boolean;
   onChange: (checked: boolean) => void;
   label: string;
+  /** Supporting copy shown under the name and announced as the switch's description. */
+  description?: string;
+  /** Show a long value on one line and offer its full text on demand. */
+  truncateDescription?: boolean;
   /** Reason why this switch is disabled or locked, or extra accessible detail. */
   note?: string;
   /** Optional shared comic shown only when disabled or locked with a distinct reason. */
   hint?: ComicKind | HintKind;
   hintPlace?: ComponentProps<typeof Tooltip>["place"];
+  /** Help about the setting, placed after its name. */
+  help?: ReactNode;
 }) {
   const id = useId();
   const disabledReason = (disabled || locked) && note && note !== label ? note : undefined;
   const wrapped = Boolean(disabledReason);
-  const softDisabled = Boolean(wrapped && disabled);
-  const description = note ? `${label}\n${note}` : label;
+  // A disabled switch that explains itself stays in the Tab order, so the explanation is reached by keyboard.
+  const softDisabled = Boolean(disabled && (wrapped || description));
+  const descriptionId = `${id}-description`;
+  const name = <label className="lr-cap" htmlFor={id}>{label}</label>;
+  const caption = help ? <span className="lr-switch-name">{name}{help}</span> : name;
+  const detail = <small id={descriptionId}>{description}</small>;
+  const accessibleName = note ? `${label}\n${note}` : label;
   const control = (
       <button id={id}
         type="button"
         className="lr-switch"
         role="switch"
         aria-checked={checked}
-        aria-label={description}
+        aria-label={accessibleName}
+        aria-describedby={description ? descriptionId : undefined}
         disabled={disabled && !softDisabled}
         aria-disabled={softDisabled || undefined}
         style={softDisabled ? SOFT_DISABLED_STYLE : undefined}
@@ -406,12 +428,15 @@ export function SwitchItem({
       />
   );
   return <span className="lr-switch-item">
+    {description ? <span className="lr-switch-copy">
+      {caption}
+      {truncateDescription ? <Tooltip overflow={{ text: description, selector: "small" }}>{detail}</Tooltip> : detail}
+    </span> : caption}
+    {locked ? <Glyph name="lock" size={12} /> : null}
     {disabledReason ? (
       hint ? <Tooltip kind={hint} place={hintPlace} text={disabledReason}>{control}</Tooltip>
         : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
     ) : control}
-    {locked ? <Glyph name="lock" size={12} /> : null}
-    <label className="lr-cap" htmlFor={id}>{label}</label>
   </span>;
 }
 

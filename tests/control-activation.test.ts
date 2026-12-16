@@ -43,9 +43,9 @@ describe("Hinted control activation", () => {
     expect(blur).not.toHaveBeenCalled();
   });
 
-  it("soft-disables a disabled SwitchItem with a distinct reason so its tooltip remains reachable", () => {
+  it.each([{ note: "Unavailable" }, { description: "Unavailable" }])("soft-disables a disabled SwitchItem that explains itself (%o) so the explanation remains reachable", explanation => {
     const activate = vi.fn();
-    const control = button(SwitchItem({ checked: false, label: "Setting", disabled: true, note: "Unavailable", onChange: activate }))!;
+    const control = button(SwitchItem({ checked: false, label: "Setting", disabled: true, ...explanation, onChange: activate }))!;
     expect(control["aria-disabled"]).toBe(true);
     expect(control.disabled).toBe(false);
     control.onClick!({ detail: 1, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as MouseEvent<HTMLButtonElement>);

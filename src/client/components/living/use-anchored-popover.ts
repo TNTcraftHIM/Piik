@@ -14,7 +14,8 @@ export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
     phoneSheet = false, closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
-    phoneSheet?: boolean;
+    /** On a phone the panel becomes a bottom sheet as tall as its content; `"full"` is a task that takes the whole surface. */
+    phoneSheet?: boolean | "full";
     side?: "above" | "below" | "viewport"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
@@ -57,15 +58,22 @@ export function useAnchoredPopover(
       }
       if (phoneSheet) {
         menu.classList.toggle("lr-phone-sheet", sheet);
-        if (sheet) { placePhoneSheet(menu, maxHeight); return; }
+        if (sheet) {
+          menu.style.bottom = menu.style.marginBlock = "";
+          placePhoneSheet(menu, maxHeight, phoneSheet === "full");
+          return;
+        }
         menu.style.width = "";
         menu.style.height = "";
       }
       menu.style.maxWidth = `${right - left}px`;
       if (side === "viewport") {
+        // Auto margins centre the surface between these edges at whatever height its page has, also while that height animates.
         menu.style.maxHeight = `${Math.min(maxHeight, bottom - top)}px`;
         menu.style.left = `${(left + right - menu.offsetWidth) / 2}px`;
-        menu.style.top = `${(top + bottom - menu.offsetHeight) / 2}px`;
+        menu.style.top = `${top}px`;
+        menu.style.bottom = `${view.innerHeight - bottom}px`;
+        menu.style.marginBlock = "auto";
         return;
       }
       const above = Math.max(0, rect.top - top - 8), below = Math.max(0, bottom - rect.bottom - 8);

@@ -39,15 +39,17 @@ use uuid::Uuid;
 pub(crate) enum Estimate {
     Startup(f64),
     Feedback(f64),
+    // Keep the actual TWCC reading for diagnostics and encoder budgets.
+    SameDevice(f64),
 }
 impl Estimate {
     pub fn value(self) -> f64 {
         match self {
-            Self::Startup(value) | Self::Feedback(value) => value,
+            Self::Startup(value) | Self::Feedback(value) | Self::SameDevice(value) => value,
         }
     }
     pub fn feedback(self) -> Option<f64> {
-        if let Self::Feedback(v) = self {
+        if let Self::Feedback(v) | Self::SameDevice(v) = self {
             Some(v)
         } else {
             None
@@ -55,8 +57,19 @@ impl Estimate {
     }
 }
 
+// Compare against the local host socket, never a shared public mapping. A browser
+// can announce a peer-reflexive candidate for an otherwise local mDNS address.
+fn same_device(path: str0m::ConsentedSendPath) -> bool {
+    use str0m::CandidateKind::{Host, PeerReflexive};
+    let source = path.source.ip();
+    path.protocol == Protocol::Udp && path.local_kind == Host
+        && matches!(path.remote_kind, Host | PeerReflexive)
+        && !source.is_unspecified() && path.destination.ip() == source
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct BandwidthDemand {
+    pub presentation: bool,
     pub minimum_bps: u64,
     pub desired: Bitrate,
 }
@@ -258,6 +271,10 @@ pub(crate) struct Runtime {
     test_codecs: Option<str0m::format::CodecConfig>,
     #[cfg(test)]
     test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
+    #[cfg(test)]
+    test_raw_packets: Option<mpsc::Sender<str0m::rtp::RawPacket>>,
+    #[cfg(test)]
+    test_received_rtp: Option<mpsc::Sender<(u32, u32)>>,
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
@@ -668,6 +685,10 @@ pub(crate) struct Engine {
     test_ice_states: Option<Arc<Mutex<Vec<str0m::IceConnectionState>>>>,
     #[cfg(test)]
     test_received_pli: Option<mpsc::Sender<str0m::rtp::rtcp::Pli>>,
+    #[cfg(test)]
+    test_raw_packets: Option<mpsc::Sender<str0m::rtp::RawPacket>>,
+    #[cfg(test)]
+    test_received_rtp: Option<mpsc::Sender<(u32, u32)>>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
     source_error: Option<SocketAddr>,
     stats_origin: Instant,
@@ -706,6 +727,7 @@ pub(crate) struct Engine {
     remote: bool,
     remote_media: HashMap<Mid, RemoteMedia>,
     linear_enabled: bool,
+    unpaced_display: bool,
     bandwidth: watch::Sender<Estimate>,
     demand: watch::Receiver<BandwidthDemand>,
     bandwidth_changed: Arc<Notify>,
@@ -1130,6 +1152,10 @@ impl Runtime {
             test_codecs: None,
             #[cfg(test)]
             test_received_pli: None,
+            #[cfg(test)]
+            test_raw_packets: None,
+            #[cfg(test)]
+            test_received_rtp: None,
         }
     }
     #[cfg(test)]
@@ -1180,6 +1206,7 @@ impl Runtime {
         let (tracks, received) = mpsc::channel(2);
         let (ended, end) = watch::channel(None);
         let (_, demand) = watch::channel(BandwidthDemand {
+            presentation: false,
             minimum_bps: 0,
             desired: Bitrate::ZERO,
         });
@@ -1354,7 +1381,9 @@ impl Runtime {
             .set_sctp_max_buffered_amount(2 * 1024 * 1024);
         #[cfg(test)]
         {
-            config = config.enable_raw_packets(self.test_received_pli.is_some());
+            config = config.enable_raw_packets(
+                self.test_received_pli.is_some() || self.test_raw_packets.is_some(),
+            );
         }
         // Encoded frames do not carry RTP orientation metadata across peers.
         let mut extensions = str0m::rtp::ExtensionMap::empty();
@@ -1459,6 +1488,10 @@ impl Runtime {
             test_ice_states: None,
             #[cfg(test)]
             test_received_pli: self.test_received_pli.clone(),
+            #[cfg(test)]
+            test_raw_packets: self.test_raw_packets.clone(),
+            #[cfg(test)]
+            test_received_rtp: self.test_received_rtp.clone(),
             shared_hosts,
             udp_send_failures: udp_diagnostics::UdpSendFailures::default(),
             source_error: None,
@@ -1497,6 +1530,7 @@ impl Runtime {
             remote: false,
             remote_media: HashMap::new(),
             linear_enabled: linear,
+            unpaced_display: false,
             bandwidth,
             demand,
             bandwidth_changed: changed,
@@ -1812,6 +1846,7 @@ impl Transport {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
             let mut remote_media = HashMap::new();
+            let mut media_mids = Vec::new();
             let mut directions = HashMap::new();
             let mut publisher_directions = Vec::new();
             for line in &parsed.media_lines {
@@ -1820,6 +1855,7 @@ impl Transport {
                 if !line.typ.is_media() {
                     continue;
                 }
+                media_mids.push(mid);
                 if e.events.local() {
                     if direction.is_sending() {
                         remote_media.insert(mid, RemoteMedia {
@@ -1991,6 +2027,11 @@ impl Transport {
                 .collect::<Vec<_>>();
             for mid in replaced {
                 e.end_receive_track(mid);
+            }
+            for mid in media_mids {
+                if e.receive_stopped(mid) {
+                    e.retire_receive_streams(mid, &[]);
+                }
             }
             e.clocks.retain(|stream, _| {
                 remote_media
@@ -2470,6 +2511,10 @@ impl Transport {
             let stream = direct
                 .stream_tx_by_mid(mid, (!rid.is_empty()).then(|| Rid::from(rid.as_str())))
                 .context("missing RTP writer")?;
+            // A negotiated or reused MID may have appeared after the path changed.
+            if out.kind == MediaKind::Video {
+                stream.set_unpaced(e.unpaced_display);
+            }
             // Padding has no media enqueue time and must yield to fresh video.
             // Keep backpressure for unsent media and actual retransmissions.
             use crate::diagnostics::{
@@ -2842,6 +2887,18 @@ impl Engine {
         if let Err(error) = self.rtc.handle_input(input) {
             log::warn!("Native str0m input: {error}");
         }
+        #[cfg(test)]
+        if let Some(observer) = &self.test_received_rtp {
+            // RFC 5761 RTP/RTCP demux: RTP v2 has version bits == 2 and PT outside 64..=95.
+            if bytes.len() >= 12
+                && (bytes[0] >> 6) == 2
+                && !(64..=95).contains(&(bytes[1] & 0x7f))
+            {
+                let ts = u32::from_be_bytes(bytes[4..8].try_into().unwrap());
+                let ssrc = u32::from_be_bytes(bytes[8..12].try_into().unwrap());
+                let _ = observer.try_send((ssrc, ts));
+            }
+        }
         true
     }
     fn send_failed(&mut self, source: SocketAddr, destination: SocketAddr, error: &std::io::Error) {
@@ -2893,6 +2950,9 @@ impl Engine {
         if state != PeerState::Connected {
             self.send_since = Instant::now();
             self.send_window = None;
+        }
+        if self.reported {
+            self.publish_estimate();
         }
         if !self.emit(Event::State(self.handle.pair, state)) {
             self.fail(TransportFailure::ConnectionEventUnavailable);
@@ -2975,6 +3035,23 @@ impl Engine {
         }
         self.events.emit(event, &self.overflow)
     }
+    // The pacer shares one debt across streams. Switch every video writer on this
+    // connection together so a local display cannot starve its sibling preview.
+    fn sync_display_pacing(&mut self, unpaced: bool) {
+        if self.unpaced_display == unpaced { return; }
+        self.unpaced_display = unpaced;
+        let mut direct = self.rtc.direct_api();
+        for out in self.outputs.values().filter(|out| !out.retired && out.kind == MediaKind::Video) {
+            let Some(mid) = out.mid else { continue };
+            for rid in &out.rids {
+                let rid = (!rid.is_empty()).then(|| Rid::from(rid.as_str()));
+                if let Some(stream) = direct.stream_tx_by_mid(mid, rid) {
+                    stream.set_unpaced(unpaced);
+                }
+            }
+        }
+    }
+
     fn drain(&mut self) {
         self.drain_turn();
         if self.demand.has_changed().unwrap_or(false) {
@@ -2983,6 +3060,10 @@ impl Engine {
                 Bitrate::bps(demand.minimum_bps),
                 demand.desired,
             );
+            self.publish_estimate();
+        }
+        if self.unpaced_display && !self.rtc.consented_send_path().is_some_and(same_device) {
+            self.publish_estimate();
         }
         loop {
             match self.rtc.poll_output() {
@@ -3090,8 +3171,14 @@ impl Engine {
             #[cfg(test)]
             RtcEvent::RawPacket(packet) => {
                 use str0m::rtp::{rtcp::Rtcp, RawPacket};
-                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) = (&self.test_received_pli, *packet) {
-                    let _ = observer.try_send(pli);
+                let packet = *packet;
+                if let (Some(observer), RawPacket::RtcpRx(Rtcp::Pli(pli))) =
+                    (&self.test_received_pli, &packet)
+                {
+                    let _ = observer.try_send(pli.clone());
+                }
+                if let Some(observer) = &self.test_raw_packets {
+                    let _ = observer.try_send(packet);
                 }
             }
             RtcEvent::IceConnectionStateChange(state) => {
@@ -3254,8 +3341,9 @@ impl Engine {
                 self.check_source();
                 // PeerStats.rtt is str0m's matched TWCC feedback, separate from ICE RTT.
                 // The egress loss sample excludes packets sent more than one second ago.
-                if !self.reported && stats.rtt.is_some() {
-                    self.reported = true;
+                let first_feedback = !self.reported && stats.rtt.is_some();
+                self.reported |= first_feedback;
+                if previous_path != selected || first_feedback {
                     self.publish_estimate();
                 }
             }
@@ -3367,6 +3455,10 @@ impl Engine {
                 else {
                     return;
                 };
+                if self.receive_stopped(mid) {
+                    self.rtc.direct_api().remove_stream_rx(ssrc);
+                    return;
+                }
                 let Some(media) = self.rtc.media(mid) else {
                     return;
                 };
@@ -3484,11 +3576,49 @@ impl Engine {
         })
     }
 
+    fn receive_stopped(&self, mid: Mid) -> bool {
+        self.rtc
+            .media(mid)
+            .is_none_or(|media| media.stopped() || media.disabled())
+    }
+
     fn end_receive_track(&mut self, mid: Mid) {
+        let mut known = Vec::new();
         if let Some(track) = self.tracks.remove(&mid) {
+            known.push(track.track.first_ssrc);
+            known.extend(track.track.encodings.lock().unwrap().keys().copied());
             let _ = track.tx.try_send(TrackEvent::End);
         }
+        if self.receive_stopped(mid) {
+            self.retire_receive_streams(mid, &known);
+        }
         self.sender_reports.retain(|_, (report_mid, _, _)| *report_mid != mid);
+    }
+
+    fn retire_receive_streams(&mut self, mid: Mid, known: &[u32]) {
+        // str0m picks TWCC's media_ssrc from its first remote receive stream.
+        // Leaving stopped sections registered lets TWCC reference an SSRC the
+        // remote peer already unregistered.
+        let rids = self
+            .rtc
+            .media(mid)
+            .map(|media| match media.rids_rx() {
+                Rids::Specific(rids) => rids.iter().copied().map(Some).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            })
+            .unwrap_or_default();
+        let mut direct = self.rtc.direct_api();
+        for &ssrc in known {
+            let ssrc = ssrc.into();
+            if direct.stream_rx(&ssrc).is_some_and(|stream| stream.mid() == mid) {
+                direct.remove_stream_rx(ssrc);
+            }
+        }
+        for rid in std::iter::once(None).chain(rids) {
+            while let Some(ssrc) = direct.stream_rx_by_mid(mid, rid).map(|stream| stream.ssrc()) {
+                direct.remove_stream_rx(ssrc);
+            }
+        }
     }
 
     fn active_ingress(&self, stats: &MediaIngressStats) -> bool {
@@ -3677,11 +3807,17 @@ impl Engine {
         }
     }
     fn publish_estimate(&mut self) {
-        let estimate = if self.reported {
-            Estimate::Feedback(self.estimate)
-        } else {
+        let local = self.demand.borrow().presentation
+            && self.state.load(Ordering::Acquire) == PeerState::Connected as u8
+            && self.rtc.consented_send_path().is_some_and(same_device);
+        let estimate = if !self.reported {
             Estimate::Startup(self.estimate)
+        } else if local {
+            Estimate::SameDevice(self.estimate)
+        } else {
+            Estimate::Feedback(self.estimate)
         };
+        self.sync_display_pacing(local);
         if self.bandwidth.send_if_modified(|v| {
             if *v == estimate {
                 false

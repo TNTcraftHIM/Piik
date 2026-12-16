@@ -43,6 +43,8 @@ Trusted application and native-window surfaces share the system/CJK and monospac
 | heading | 20 / 28 px | Room and panel headings |
 | title | 24 / 32 px | Page titles |
 
+Balance multiline headings and keep short words from dangling at the end of paragraphs. In centered status messages, prefer breaks at word or phrase boundaries. Allow long names and addresses to wrap within the panel.
+
 Allow user-adjusted text spacing without losing content or controls. [Fluent typography](https://fluent2.microsoft.design/typography) and [W3C text spacing](https://www.w3.org/WAI/WCAG22/Understanding/text-spacing.html)
 
 ## Layout And Input
@@ -103,6 +105,18 @@ pixel geometry, room model or exact control placement.
 
 ### Alignment And Input
 
+Use a 4 px spacing scale. Start with 8 px between related actions, 12 px
+between a control and its text, 16 px inside a panel and 24, 32 or 48 px
+between larger groups. These are Piik's defaults. Let gaps yield before
+touch targets or legible text on narrow screens.
+
+Align the visible edges of text, icons and framed controls. Titles start on
+the content line. Actions and values end on the opposite line. A quiet button
+can reach into the margin if its full target and focus ring stay inside the
+surface. In a panel heading, keep the hover backgrounds of Back and Close
+at least 8 px from the panel's inner side edges. A desktop sidebar centres icons on its collapsed rail and starts
+names under the heading. The launcher and room use the same two lines.
+
 Use spacing, alignment and type hierarchy to group UI facts. Write explanations
 as normal localized sentences; keep names, device labels, status and actions in
 their existing visual groups rather than joining them into dotted strings.
@@ -139,11 +153,13 @@ do not move unrelated controls into that space to fill an empty state.
 
 ### Space Priority
 
-Allocate space by task rather than shrinking every child equally. Preserve
-content, target identity, necessary state and required actions. First remove
-repeated explanations and secondary metadata; then condense familiar auxiliary
-captions while retaining their icons and accessible names; then reflow complete
-groups. Detailed adjustments can use their existing named settings surface.
+Allocate space by task. Preserve content, target identity, necessary state and
+required actions. Remove repeated explanations and secondary metadata first.
+Condense familiar controls to icons with accessible names and tooltips. Keep
+toolbars on one line by moving lower-priority actions into the existing menu.
+Use labels in that menu. Other surfaces can reflow whole groups when this
+keeps the next action in reach. Avoid unnecessary wrapping and scrolling on
+either axis. [Fluent toolbar guidance](https://fluent2.microsoft.design/components/web/react/core/toolbar/usage)
 A name gets space before its supporting edit action. Preserve essential values,
 units and usable input widths. Primary, destructive and unfamiliar actions need
 enough visible identity to distinguish their effect; keep wording where an icon
@@ -190,13 +206,11 @@ the current conversation or activities. Room, site maintenance and creation
 tasks share the native settings-dialog shell, with their own forms and
 permissions.
 
-Workspace corners have three roles: the shell owns the large outer radius,
-attached navigation and companion regions meet it with straight shared edges,
-and inset cards use the smaller surface radius with a further inset radius for
-compact notices and fields. Shared `styles.css` root tokens own these roles,
-including previews and detached panels; adjacent regions are not rounded
-independently and a panel is not a pill. Media clipping subtracts the tile's
-border from its surface radius; an attached pane keeps the shell edge.
+The shell, floating surfaces, dialogs, panels and toolbars share the surface
+radius. Controls and cards inside use the inset radius. For a nested preview
+or selection, subtract the enclosing padding and border so the corners are
+concentric. Attached panes share straight edges. The root tokens in
+`styles.css` apply to previews and detached panels too.
 
 The native window owns the outer application frame. Internal pages fill that
 frame and share header alignment; standalone Browser pages retain their page
@@ -204,11 +218,13 @@ frame. This does not remove meaningful content cards or create separate page
 implementations. One application identity is visible. Shared modal materials
 stay consistent across the content and any separately trusted window controls,
 whose commands stay with the native host.
-The main Windows caption and linked Browser use the TV outline with a localized
-**My channels** accessible name and tooltip. The Windows button sits alongside
-minimize, maximize/restore and close. It opens channel management and preserves
-the current page until an explicit switch. The interface lists saved channels,
-channels with App access and the App's own channel. **Save a channel** opens
+The main Windows caption contains only window controls. **My channels** opens
+from the channel menu or the Windows tray menu. A linked browser offers it
+in the App status card. Opening channel management preserves the current
+page until an explicit switch. The interface lists saved channels,
+channels with App access and the App's own channel. On return from a channel,
+the launcher can show its origin for this visit. Merge it with any existing
+row. A star saves an eligible address without granting App access. **Save a channel** opens
 the address form and **Manage** opens an existing channel's details. The
 launcher's channel list opens saved addresses. The ellipsis opens More options
 in both workspaces. The settings icon opens a settings surface; a chevron opens
@@ -217,25 +233,38 @@ The launcher's integrated header and navigation use the same frame surface in
 both themes; the room canvas keeps its own surface.
 
 The upper room title uses the room's name without a repeated room icon in either
-layout. The room invitation sits beside that title, and Share with its
-parameters on the opposite side. Personal voice and identity stay lower left.
-The left list contains the site's rooms. The Piik mark returns to the site
-overview, with the site name visible beside it and maintenance actions attached
-to that name rather than the personal controls. The site identity and room
+layout. The room's own actions sit beside that title: the invitation opens a
+card and the room tool opens a window. Share with its parameters sits on the
+opposite side. Personal voice and identity stay lower left.
+The left list contains the site's rooms. The Piik mark and site name open
+the channel menu with the room overview and site settings. The site identity and room
 heading occupy the same header row when the room list is shown. Connection
-dots sit beside the site identity. The room toolbar ends with the companion
-controls at the panel edge where space permits. A divider separates the room
-controls from App and More options, followed by the native caption controls
-when present. Opening a companion pane changes the width of the body and keeps
-the header controls in place. The header shortens names and uses shared compact
-actions before wrapping controls as complete groups. Site maintenance is
-separate from a room's access settings.
+dots sit beside the site identity. Place Invite before the room name and the
+room window control after it. The room sidebar toggle sits just before the divider. App, More options and
+any native window controls follow it. Keep these controls in place when opening
+the sidebar. On desktop, align the divider with the sidebar while the title
+fits. Keep one row. Release that alignment first, then use an icon for App
+and finally for Invite before shortening the room name. Reveal a truncated name on
+hover or focus.
+
+The right sidebar has one tab list for Chat, People and Connections. Show
+only available tabs. Omit Chat when it already occupies the main area or
+the room window. Put the member count on People. Mark unread chat on its
+tab and the sidebar toggle. Reopen the last available tab chosen for the
+room, initially Chat when available. Switching tabs preserves drafts and
+playback. On phones, place the tabs below a picture or over the room
+content when there is no picture. Back closes the panel in one step.
+
+When two or more pictures are open, each picture offers Focus. The
+focused picture offers Grid view in the same place. In theater mode,
+keep the source selector and layout controls in the theater header.
 
 The room list shows who is present in each available room the viewer can enter,
 with a person's Browser and App sessions combined into one identity. The arrow
 beside the room name reveals names, including people browsing chat; folding it
 changes only the local presentation. A folded navigation entry retains the
-unread indication of the rooms it contains.
+unread indication of the rooms it contains. Listening controls sit beside each
+person whose voice is audible in that room. They affect only local playback.
 The couch seats people present through chat or media. Selecting a seated person
 opens their reaction palette. The headset shows voice state. The figure wears
 one activity mark: sharing, files, then viewing, with remote control taking
@@ -246,6 +275,9 @@ and accessible description name the failed share and retain all activities.
 The player owns the recovery action.
 The people panel on the right covers the whole site. It uses the same presence
 for its current-room group, then lists other online people and offline people.
+An avatar or name opens an identity card, with destinations limited to rooms
+already visible and readable in this snapshot. Directory entries keep member
+management here and reactions on the couch.
 Background forwarding and cached copies belong to connection and file details.
 The couch anchors the bottom of the central body and reserves the full height
 of its people, owner crowns, self markers and names outside the picture.
@@ -265,28 +297,33 @@ colours and contents. Touch uses the same explicit toggle. Transient navigation
 does not change the saved preference or reflow the media.
 Concealed navigation still reserves its entry row above the stage, so the
 sidebar control never overlaps a television frame or playback controls.
-Personal voice and sharing controls stay available. Identity uses the same name
-and pencil editing entry in both layouts. Minimal's personal controls stay on
-the canvas colour and size to their contents. With no room or voice activity,
-identity does not create an empty full-width control strip. When the room dock
-is present, its upper divider spans to the window's left edge. On the overview,
-Start sharing and Join a room form one action group; the latter opens the
-existing room list. Only an ongoing voice activity places voice controls on the
-overview, and those controls name their actual room. The room sidebar's expanded heading offers the Full
-and Minimal choice; its folded rail
-does not. The launcher contains saved-site navigation and no room-view choice.
-Narrow layouts put the shared navigation toggle in the header and use temporary
-drawers without replacing desktop preferences or reserving an empty rail.
+Personal voice and sharing controls stay available. The avatar, name and pencil
+form one profile button in the launcher and both room layouts. The folded
+rail keeps just the avatar. Settings has its own button.
+In a Minimal room, personal controls use the canvas colour and size to
+their contents. The dock's upper divider spans to the window's left edge.
+The overview shows voice controls only during a call and names the room
+where the call is active. Choose Full or Minimal from the overview or
+the channel menu. The launcher owns saved channels.
+Keep a room's activity line even when empty. When ordering rooms, replace the list
+heading with the scope and Done in place so the rows stay under the pointer.
+Desktop drawers share the sidebar's 320 px width. Settings dock inside the
+workspace, below the header and clear of the voice controls. Narrow layouts put the shared
+navigation toggle in the header and use full-screen drawers without replacing
+desktop preferences or reserving an empty rail.
 In a narrow room, Back dismisses the uppermost share picker or settings dialog,
 then the drawer that opened it. Once the room is visible, Back resumes normal
 page navigation. Closing a drawer preserves the chat draft and returns keyboard
 focus to its trigger.
 
-On a phone, a task card or tool window uses the visible width as a bottom sheet
-with its own scrolling. Its close control, a downward swipe and Back dismiss
-the surface through the same owner. Only sheets that close on an outside tap
-dim the content behind them. Menus, reactions and volume remain at their
-triggers unless they form part of the sheet's task.
+Fit the task to its surface before adding scroll. For longer content, use
+the shared thin scrollbar with the control edge colour on a transparent track.
+On phones, source selection and settings tasks fill the available screen.
+Keep the action row in reach while the content scrolls. Short actions use
+a bottom sheet sized to its content, leaving the room header visible. Keep
+secondary actions folded until needed. Confirmations stay centred. A backdrop
+dims the room without blurring it. Menus, reactions and volume stay near
+their triggers unless they belong to the sheet's task.
 
 The media stage uses the available workspace. Grid gives watched pictures
 equal weight; focus gives one picture the main area and keeps the others in a
@@ -299,6 +336,14 @@ player. An original webpage that is mounted only in the main picture uses a
 quiet globe and source label in its thumbnail, so a black rectangle does not
 suggest a live video preview. Explicitly focusing a picture reveals its main
 area and preserves keyboard access after the focus trigger moves.
+
+In a picture's caption, group source, audio, microphone, sharing settings and
+remote access before Pause and Stop. Pause is a toggle with a stable name.
+Keep it beside Stop when shown. Keep remote access after settings so its
+request count stays visible. Stop ends the row. Drop its label first when
+the title would get less than its first four em. A compact picture moves
+source and sound adjustments into sharing settings. Label those actions
+in a single column up to 360 px wide. Keep the row on one line.
 
 In full-size synchronized playback, the timeline takes the width of the playback
 bar and the time readout sits beside the transport controls. The sharer can
@@ -313,10 +358,10 @@ players retain their own transport controls.
 
 The source-information bar keeps publication, audience and leave actions
 available while playback controls hide when idle. Source selection and sharing
-settings remain directly available on the active share. Before sharing, the
-start button's arrow opens the same settings as the source picker. Once
-sharing, the start button becomes secondary and drops its arrow;
-the rail and bottom bar group running shares behind one count, even for one share.
+settings remain directly available on the active share. **Start sharing** opens the source picker. Settings for the next share appear
+beside the sources or under **More options** on a narrow screen. Once the
+person has a share in this room, their start button becomes secondary.
+The rail and bottom bar group running shares behind one count, even for one share.
 Control groups size
 from their actual contents before the remaining width goes to source names and
 counts. A viewport breakpoint does not force an action group onto another row
@@ -332,8 +377,9 @@ outside the workspace. Its action opens the compact external window directly
 when supported, with the existing in-page panel as the named alternative. Its
 selected trigger returns an interactive panel's content to the page on a second
 activation, as does closing the window.
-Chat and Voice share one window and one footer. Voice shows the active speakers
-in the selected voice room and its optional chat overlay. Leaving the last voice
+Chat and Voice share one window and one footer. Voice shows everyone in the selected
+voice room, including the local participant. The speaking indicator follows
+voice activity without reordering the list. The chat overlay is optional. Leaving the last voice
 room returns the window to Chat. Closing the window preserves voice participation.
 Supported Native windows keep pinning and opacity controls together.
 Pinning either view hides the window chrome and controls, passes clicks through
@@ -346,34 +392,68 @@ last row. This follows the [same alignment used by Jitsi's tile view](https://gi
 
 ### 3.0 Room Layout Choice
 
-An empty site with no saved interface choice offers a small inline suggestion
-below its primary room-creation action. Creation remains immediately usable.
-Each option previews the room navigation or picture focus. Confirming saves the
-selected view. Skipping keeps Full. The suggestion stays dismissed after reload.
-Existing rooms and room invitations continue directly. The expanded room-list
-heading offers a compact view menu; the room overview uses the same selection control.
-Each site owns its layout choice and saves it on its own origin. The launcher
-handles site entry and hosting.
-Changing or dismissing the suggestion returns focus to the next primary action.
+Apply the chosen layout immediately to the overview and the room. The room
+list and personal controls follow the same layout in both places. Keep the
+entry above the two previews and preserve their position as space permits.
+Hover and focus animate the picture inside each target.
+Reserve one space for either description. In short windows the entry and
+previews share the available height. Keep the two labelled previews together
+and in proportion. In short windows, omit the decorative channel mark,
+overview greeting and menu reminder as needed. If the previews no longer fit,
+keep both layouts available from the channel menu. Allow vertical scrolling
+if the actions still need space. Inside a room the room list can slide along its edge.
+Full shows the last room under **Last visited** while the member can still read it. An offline
+room keeps its card and shows the same status as in the room list.
+A first visit offers room
+creation when the member can create a room and has none of their own. Minimal
+puts **Start sharing** in the television when sharing is available.
+**Join a room** sits beside the first room creation action or Minimal's
+**Start sharing**. The join form replaces the entry actions and any recent
+room card. Back restores the entry and returns focus to **Join a room**.
+On a phone, wait for a tap on the field before opening the keyboard. Accept a
+channel address, an invitation link or a six-digit code for this channel.
+Name the destination before switching to another channel. Offer a shortcut beside the join heading
+when the room list contains rooms and is collapsed. Inside a room the header offers **Invite
+friends**. The launcher sidebar owns saved addresses and App permissions.
+App settings open in the main window.
+The recipient's saved choice takes precedence. Otherwise an invitation can
+suggest Minimal for this visit. Only an explicit choice saves a layout.
+The mascot, channel name and chevron open one menu at the top left. It
+contains the room overview, layout choices, and any available channel settings
+and return to the launcher. With the menu open, pressing the mascot again
+opens the room overview. Pressing the chevron again dismisses the menu.
+Each site saves the choice on its own origin.
+Keep focus on the selected preview as the layout changes.
 
 Full is the default room layout. It keeps the room list and conversation in reach.
 Minimal puts sharing and playback first, retaining the shared navigation entry
 and revealing the room list and chat on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.
 The room tool opens in a separate window when available and in the page on other browsers.
-Room access settings remain reachable from the invitation panel.
+The invitation keeps the link and its primary copy action first. Place Reset
+beside the value it replaces and confirm the effects in place. Label a room
+code that needs a password directly. Keep QR and access options compact until
+opened.
 Changing the view never creates a room or starts, stops or reassigns an activity.
 Activities already in progress retain a visible status and an explicit exit.
 
-The empty Minimal television offers Start sharing before and after room creation.
-Before creation, that action creates a room named for the person's displayed
-name and screen sharing; afterward, it uses the selected room. Both reach the
-same sharing operation and source picker. Source selection uses the shared
+Minimal offers Start sharing on the overview and on the room owner’s empty stage. Guests see a waiting message and can start
+their own share from the room controls.
+From the overview, Start sharing returns to the last room and opens the
+source picker. An offline room or a room where the person is already sharing
+offers Open room instead. With no previous room, the action creates one
+with the same default name as Full. Sharing starts only after source
+selection. The picker uses the shared
 surface bounds, independent of the sidebar's reveal state.
 The sharing entry keeps its label, cast icon and shared control styling when
-other shares are already active. Their state belongs in the existing share list.
+other people are already sharing. The first Watch action in a room has the
+primary fill. While watching a picture, the other Watch actions are secondary.
 
 ### Content Rows And Embedded Actions
+
+At the end of a conversation, show the outgoing message with a clock while
+it waits for confirmation. Replace it in place on success. On failure, remove
+the pending row and offer the existing retry action.
 
 Content rows and controls have different emphasis. Apply the same distinction
 in conversation, room lists and compact tool panels:
@@ -427,28 +507,41 @@ verified in the actual platform, not imitated.
 | Pick a device or an item from a variable list | Existing named selector/menu; use source thumbnails when appearance helps identify the item |
 | Expand related content in place | Native `details` with shared `DisclosureSummary`; a leading chevron turns with the open state, and an optional current value sits at the row end |
 | Adjust a numeric value | Range slider for quick adjustment, with a visible value; reuse `NumberControl` when exact entry or a wider accepted range is useful |
-| Return within a room tool | Shared `BackButton`: left arrow and **Back**, with the same quiet dense treatment in settings and expanded reactions |
+| Return within a room tool | Use a quiet Back action with a left arrow. Match the other tools in its row, compact in a panel header and dense inside a list |
 | Apply several settings together | A named preset tile/chip; allow no preset to be selected when the current values are custom |
 
 Selection, expansion and pending operations describe different facts. Use the
 appropriate native/ARIA semantics even when controls share their styling.
-Shared control geometry and motion live in `button.css`; `Btn` selects their
-variants: regular for standalone actions, compact for page/room toolbars, and
-dense for secondary panel/list actions. These are defaults, not identical
-silhouettes: round icon actions keep equal width and height, captions may form
-pills, and embedded tools may use quiet rounded rectangles. Preserve proportions
-when space is tight; a circular control stays square rather than compressed on
-one axis. Header utilities share compact alignment and icon scale with the
-language track. Low-frequency help stays unframed and quiet, without the outline
-or shadow of direct settings. Narrow layouts shorten captions or spacing before
-changing that hierarchy.
+Shared control geometry and motion live in `button.css`, and `Btn` selects
+their variants. Each property of a control answers one question, so two
+controls look different only where their roles differ:
+
+| Property | Answers | Assignment |
+| --- | --- | --- |
+| Shape | What it is | Toolbar tools, navigation rows, fields and dialog actions share the 12 px inset radius. A control inside a field follows its corners minus the inset. Call and playback controls, the leading actions of an empty page and icon buttons for close, back, refresh and help are round or capsule shaped. Joined controls have straight joints. A panel opened from a round control uses the panel's own shapes. |
+| Size | Where it stands | Compact (44 px) on a bar of its own and at the head and foot of a surface: sharing, commit and Cancel, Send, Close, Refresh and player controls. Dense (36 px) beside the title, heading or row it serves, and a tool beside a field takes the field's height. Parts of 28 px and 24 px sit inside a row or a field for fine pointers. Regular (52 px) is the only action of an empty page or stage. Tools that stand together share one size. |
+| Emphasis | How much it weighs | Filled for the one action a surface asks for. Tonal for a state that stays in view and for an entry that must not compete with that action. Raised on paper for a standalone secondary action that changes something, with the outlined danger treatment for removal. Quiet for tools, navigation and Cancel. An icon-only control is never raised. |
+| Edge | Pressed or filled in | Raised buttons, tracks, chips, tiles and source cards are pressed: they carry the 2 px control edge and the lower shadow. Fields and selectors are filled in or opened: they carry a 1 px edge and no shadow. |
+
+Icons follow the size: 18 px in regular and compact controls, 16 px in dense
+and 28 px ones, and 14 px in 24 px ones. Buttons, fields, tracks and chips of
+one form share the compact 44 px row. Preserve proportions when space is
+tight; a circular control stays square rather than compressed on one axis.
+Header utilities share compact alignment and icon scale with the language
+track. Low-frequency help stays unframed and quiet, without the outline or
+shadow of direct settings. Narrow layouts shorten captions or spacing before
+changing that hierarchy. The [references](#interaction-references) give the
+basis of each assignment.
 Dialog text, number and select fields share the compact 44 px height, body-role
 text, inset corners and control edge. Disclosures use the same target height
 with a label-role title; they keep native keyboard and expansion behavior.
 Settings use heading-role group titles, label-role option names and caption-role
-supporting copy. A switch sits at the row end; wide controls such as device
-selectors and sliders sit below their label. Compact selectors keep their
-content width, stacking below the label on narrow surfaces. Tabs remain
+supporting copy. A switch follows its label at the end of the row. Place help
+next to the label and a policy lock just before the switch. Wide controls
+such as device selectors and sliders sit below their label. A compact selector
+keeps its natural width if at least half the row remains for the label. When
+space runs out, or on a phone, move it below the label and align their
+leading edges. Measure the space in the panel itself. Tabs remain
 distinct from the options inside their panels. A settings dialog with one
 draft saves its edited tabs together through one Save action.
 
@@ -476,10 +569,16 @@ Each reusable component loads the styles required for its own appearance and
 state layers, so a meter or badge does not change a control's grid because a
 sibling panel was not loaded.
 Narrow headers keep one row with the brand or Back, signaling dots, App and More.
-Personal settings open beside the user's profile at the lower left of both
-workspaces. Appearance preferences live there in both workspaces. Closing
-behavior is edited by the App launcher. The room's Storage tab exposes hosted
-media cleanup only for targets this session can manage. More puts troubleshooting,
+The settings button beside the lower-left profile opens a sheet at the
+opposite edge on desktop. Both workspaces offer appearance preferences. App
+settings in the launcher also hold the startup destination and close behavior.
+In a room, Personal settings opens a list
+of pages. Shortcuts open the relevant page directly. Back returns to the list.
+Storage offers hosted media cleanup only for targets this session can manage.
+Room and channel settings each group related controls under headings on one page.
+Room settings open only from the room's row. The current room keeps its
+settings button in view; other rows reveal theirs on hover or focus. More
+options lists troubleshooting,
 diagnostic export and (on a phone) People in the action list. Website, GitHub
 and version information form a quieter footer reached by Tab.
 The same diagnostic dialog handles report options and export in both workspaces.
@@ -513,9 +612,9 @@ that every popup should acquire.
 | Work through related settings | Inline disclosure or tabs, as in `SharingSettings`; expand into page flow rather than cover the picture |
 | Complete a task that blocks the page | Existing native modal dialog, such as share-failure help; contain focus and return it on close |
 | Confirm an action with an important consequence | Named native alert dialog with a description of its target and consequence; a cancellable confirmation offers Cancel and Escape, without a second close control |
-| Choose a source inside the television | TV-local nonmodal dialog; keep its own Tab loop, inner guidance before Escape cancellation, and return focus to the current share action on close. Surrounding room controls remain available to the pointer |
+| Choose what to share | Use a centred task panel. On wide panels, scroll sources and options independently. Group picture options before sound options. Lead each section with the selected source’s controls and place device choices after the switch they depend on. On narrow panels, keep sound below the list and open More options on a second page. Back restores the selection, scroll position and focus. Select a listed window, screen or camera before confirming. Keep the confirmation action visible on both pages. Closing returns focus to the share action. |
 | Keep a room tool available while watching or working | `FloatingPanel`, as used for interactions and Host remote permissions; retain its position without reflowing the room |
-| Configure or monitor an OBS input while continuing room activity | The same modeless `FloatingPanel`; closing hides its details, and the share's original entry reopens them. Cancel input and Stop sharing remain explicit actions |
+| Connect OBS and follow its status | The OBS tab shows the local connection fields and input status. Start sharing closes the picker and places the share on the stage and in the dock. Until the first picture arrives, only the sharer sees the waiting tile. On the waiting tile, prioritize content by the tile’s available width and height: show the setup steps, Server and Bearer Token fields and status when space allows, drop the step text on smaller tiles to keep both copyable fields (and any input error) unobstructed, and show only status on thumbnails. Keep the full setup steps, status and guide available in the share’s settings. Use the ordinary settings and stop controls. Show pause only with a live picture. When replacing a live source, keep it visible and offer cancellation of the pending replacement in settings. |
 | Use an ongoing activity outside the page | Optional `usePanelWindow` on capable browsers; reuse the same content/session, as with interactions, remote permissions and the docked remote keyboard |
 
 Independent windows serve an ongoing task alongside other applications.
@@ -524,7 +623,8 @@ window. Their shared panel's ability to detach is not a reason to expose it.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. Titled contextual cards share a body-role title and a 44 px close
-control on one line, inset 16 px from the card edges, without a header rule.
+control on one line without a header rule. The title and close icon sit
+16 px inside the card edges.
 A room caption may sit above that line. Brief status popovers, such as the App
 connection card, use outside-click and Escape dismissal without a duplicate
 close control. A draft editor has a title and explicit Save and Cancel actions and
@@ -735,12 +835,14 @@ captions remain readable throughout.
 
 ### Shared Control Feedback
 
-Shared buttons and chips use pill shapes and a quiet lower edge; inputs and
-option tiles share softer corners. Standalone buttons, chips and option tiles
+Raised buttons, chips and option tiles share a quiet lower edge; their shape
+follows [what each is](#control-selection). Standalone buttons, chips and option tiles
 use the shared hover/press transforms and [motion roles](#motion-grammar) in
 `button.css`; press feedback releases the lower shadow. Selected and unselected
 states use the same motion; selection changes only their colour and outline.
-Flat tonal buttons keep their position on hover and use the shared press.
+Keyboard focus shows the ring and fill without moving the control. Menu items
+keep their position on both hover and focus. Flat tonal buttons keep their
+position on hover and use the shared press.
 Embedded row actions follow [the content-row rule](#content-rows-and-embedded-actions)
 so their movement does not cross neighbouring content or clipping boundaries.
 Captions inside sliding tracks stay centred on their selection surface during
@@ -846,15 +948,21 @@ make these two selection tasks visually interchangeable.
 The brand mascot is named **Piika**. It keeps its own identity, separate from ordinary participants.
 Participant characters leave room for that distinctive presence.
 
-The App badge and favicons derive from [one SVG](../../public/favicon.svg):
-a snow-white porcelain squircle tile with a subtle cool contact rim, a cobalt
-television outline over a softly lit white-to-ice screen, and a bright gold
-four-point sparkle. The television, antenna, feet and wink keep the proportions
-of `BrandMark`. This palette stays fixed across system themes. The television
-fills the tile with optical padding so the surrounding tile does not make the
-mascot look undersized.
-At 16–24 px, the outline, open eye and contact rim are strengthened, and the
-decorative sparkle is omitted. The antenna, feet and wink stay at every size.
+The browser favicons derive from [public/favicon.svg](../../public/favicon.svg),
+and the opaque App badge and touch icon derive from
+[cmd/piik-app/piik-icon.svg](../../cmd/piik-app/piik-icon.svg).
+Both share Piika's cobalt television outline, bright gold four-point sparkle,
+antenna, feet and wink in the proportions of `BrandMark`.
+The browser favicon leaves both its outer canvas and screen interior transparent
+so Piika fills the tab viewport and keeps its face legible at 16 px; in dark
+browser schemes (`prefers-color-scheme: dark`), `favicon.svg` lifts its cobalt
+stroke to luminous sky-cobalt so the unboxed linework stays crisp on dark tabs.
+The App badge keeps the fixed snow-white porcelain squircle tile, cool contact
+rim and softly lit white-to-ice screen required by desktop packages and
+`apple-touch-icon.png`, with optical padding around the television.
+At 16–24 px, the outline and open eye (and the App badge's contact rim) are
+strengthened, and the decorative sparkle is omitted. The antenna, feet and wink
+stay at every size.
 Each export is rendered at its target viewport and judged at actual 16/24/32/48 px
 on light and dark backgrounds rather than as an enlarged master. This follows
 [Microsoft's small-size silhouette guidance](https://learn.microsoft.com/en-us/windows/apps/design/iconography/app-icon-design)
@@ -939,8 +1047,9 @@ controls instead of shrinking their targets or covering names. In short
 workspaces, scenery yields before conversation and pictures. Room connections
 put people around the perimeter with their names outside the links. Media
 paths follow the source through each actual parent, using a vertical outline
-when depth exceeds the available width. Draw direct links where clear and
-keep each participant's separate connections in the details. See
+when depth exceeds the available width. Draw direct links where clear. Show each person's
+connections when their node is highlighted and keep the full list available
+to screen readers. See
 [circular layouts](https://graphviz.org/docs/layouts/circo/) and
 [layered directed graphs](https://graphviz.org/docs/layouts/dot/).
 
@@ -973,6 +1082,7 @@ warning triangle.
 | Meaning / 含义 | Symbols | Use and boundary |
 | --- | --- | --- |
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
+| Leave a private room / 退出房间 | `signOut` | An outward arrow with the full action label. Leaving ends the person's room access across sessions. The door alone ends a voice call. |
 | Create / 创建 | `plus` | Create the named object. |
 | Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
 | Close and cancel / 关闭与取消 | `x` | Close, cancel or dismiss a surface, a pending request or a notice. Stopping one's own viewing uses the crossed eye; ending a share for others uses Stop. |
@@ -1140,13 +1250,13 @@ App, website and documentation use the shared surface palette in
 `src/client/ui/palette.css`: a fresh pale canvas, warm white paper, blue-grey dark
 surfaces and clear text contrast. Source selection follows the same theme.
 Green is reserved for cast identity and semantic state, not the general canvas
-or hover fill. Both themes use a quiet ink-tinted selection fill with their own
-text colour and an accent outline; dark mode retains navy surfaces.
-Primary actions such as starting a share, joining and confirming retain their
+or hover fill. Both themes use a quiet blue selection fill, readable text
+and a blue outline. Dark mode retains navy surfaces.
+Primary actions such as starting a share, entering a room and confirming retain their
 blue fill and white foreground in both themes, so theme selection does not erase
 their identity. The active remote-input outline uses that same fixed blue;
 suspended input uses the muted state. Use the shared foreground/background pairs
-for both themes.
+for both themes. Joining voice stays secondary to a first share.
 Selected choices and open controls, including sliding segments and language shortcuts, use the
 shared `--control-selected` / `--control-selected-ink` pair and accent outline.
 An open menu highlights its actual opener while preserving the selected value.
@@ -1334,6 +1444,18 @@ and a useful static pose for reduced motion.
 
 ## Interaction References
 
+Start with what the person does. Check that the control suggests that
+action and that its shape fits its container. For a new shared convention,
+record the evidence here and check the rendered result at desktop and
+phone widths, including focus and touch.
+
+[Fluent layout](https://fluent2.microsoft.design/layout) gives the spacing
+scale a four-pixel base. [Apple's design system](https://developer.apple.com/videos/play/wwdc2025/356/)
+explains how nested corners share a centre. [Windows geometry](https://learn.microsoft.com/en-us/windows/apps/design/signature-experiences/geometry)
+distinguishes the shapes of windows and flyouts from controls inside them.
+[AppKit help buttons](https://developer.apple.com/documentation/appkit/nsbutton/bezelstyle-swift.enum/helpbutton)
+provide an example of a round, recognisable help control.
+
 Error-presentation references reviewed on 2026-12-11:
 [Microsoft error-message guidance](https://learn.microsoft.com/en-us/windows/win32/debug/error-message-guidelines)
 separates the problem, its impact and an actionable explanation, with details
@@ -1345,6 +1467,19 @@ keep nonmodal feedback readable without taking keyboard focus.
 [Firefox profile protection](https://support.mozilla.org/en-US/kb/dedicated-profiles-firefox-installation)
 is a product example of explaining a refused startup and retained data; it does
 not determine Piik's [compatibility policy](./versioning.md).
+
+Control shape, size and emphasis references reviewed on 2026-12-14:
+the [similarity principle](https://www.nngroup.com/articles/gestalt-similarity/)
+supports one shape for each kind of control, because items that share a visual
+characteristic are read as related and items of similar size as equally
+important. [Fitts's law](https://www.nngroup.com/articles/fitts-law/) supports
+the larger size for the actions a surface exists for and the smaller one for
+tools beside what they serve. [WCAG target size (enhanced)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-enhanced.html)
+gives 44 px as the comfortable target and [WCAG target size (minimum)](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
+gives 24 px as the floor for parts inside a row. The [Von Restorff effect](https://lawsofux.com/von-restorff-effect/)
+and [Fluent buttons](https://fluent2.microsoft.design/components/web/react/core/button/usage)
+support one filled action on a surface: the item that differs from its
+neighbours is the one noticed, and competing highlights dilute each other.
 
 [Radix colour roles](https://www.radix-ui.com/colors/docs/palette-composition/understanding-the-scale)
 separate surfaces, interaction states, borders and text instead of tinting every

@@ -37,9 +37,14 @@ vi.mock("node:child_process", () => ({
   spawnSync: (command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
     source.commands.push(command);
     const output = (file: string, bytes = "fixture") => { mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, bytes); };
-    if (command === "tar") output(join(source.root, "build/android-cloudflared/cloudflared-" + "b".repeat(40), "supervisor/tunnel.go"));
-    else if (command === "go") output(args[args.indexOf("-o") + 1]!);
-    else if (command === "cargo") {
+    if (command === "tar") {
+      const upstream = join(source.root, "build/android-cloudflared/cloudflared-" + "b".repeat(40));
+      output(join(upstream, "supervisor/tunnel.go"));
+      output(join(upstream, "cmd/cloudflared/tunnel/quick_tunnel.go"));
+    } else if (command === "go") {
+      if (args[0] === "test") expect(args).toEqual(expect.arrayContaining(["./supervisor", "./cmd/cloudflared/tunnel"]));
+      else output(args[args.indexOf("-o") + 1]!);
+    } else if (command === "cargo") {
       source.cargoEnvs.push(options.env);
       output(join(options.env.CARGO_TARGET_DIR!, args[args.indexOf("--target") + 1]!, "debug/libpiik_android.so"));
       if (source.replaceFrontend && source.cargoEnvs.length === 1) {
@@ -50,7 +55,7 @@ vi.mock("node:child_process", () => ({
       source.frontend = args[args.indexOf("-C") + 1]!;
       output(args[args.indexOf("--file") + 1]!, readFileSync(join(source.frontend, "assets/index-fixture.js"), "utf8"));
     } else if (command === "java") output(join(source.root, "mobile/android/app/build/outputs/apk/debug/app-debug.apk"));
-    else if (command !== "git" && !command.includes("llvm-strip") && !command.includes("fallback.test")) throw new Error("Unexpected command: " + command);
+    else if (command !== "git" && !command.includes("llvm-strip")) throw new Error("Unexpected command: " + command);
     return { status: 0 };
   },
 }));
@@ -65,6 +70,8 @@ it.each(["default", "shared", "shared-lib", "shared-replaced", "mismatched", "ov
   };
   write("licenses/upstream.json", JSON.stringify({ [`cloudflared@${CLOUDFLARED_VERSION}`]: { source: "https://example.invalid/upstream/" + commit } }));
   const archive = "build/android-cloudflared/" + commit + ".tar.gz";
+  // This fixture owns both the cached source and its hash, even on offline build machines.
+  vi.stubEnv("PIIK_CLOUDFLARED_SOURCE", undefined);
   write(archive, scenario === "default" ? "corrupt cache" : "fixture upstream");
   write("gradle/lib/gradle-launcher-fixture.jar", "fixture");
   const webPath = scenario === "overlap" ? "mobile/android/app/src/main/assets/web" : "web";

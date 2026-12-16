@@ -44,8 +44,10 @@
   gap: 5px;
   /* No wider than its words, so a column that stretches its rows leaves it on their edge. */
   width: fit-content;
+  min-height: 24px;
   color: var(--action);
-  font-size: 13px;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
 }
 
 .c3-diagnosis-actions,

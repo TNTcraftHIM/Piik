@@ -160,6 +160,11 @@ pub enum HostAction {
     RemoveHostedRoom {
         context: RequestContext,
     },
+    RedeemRoomCode {
+        context: RequestContext,
+        digest: [u8; 32],
+        password: Option<String>,
+    },
     Command {
         context: RequestContext,
         command: Command,
@@ -188,6 +193,7 @@ impl HostAction {
     pub(crate) fn request_context(&self) -> Option<&RequestContext> {
         match self {
             Self::Command { context, .. }
+            | Self::RedeemRoomCode { context, .. }
             | Self::RemoveHostedRoom { context }
             | Self::Revoke { context, .. }
             | Self::FlowState { context, .. }
@@ -413,6 +419,10 @@ impl RoomRecipient {
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomProjection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub invitation_digest: Option<[u8; 32]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password_code_digest: Option<[u8; 32]>,
     /// Search results for currently undelivered activities. Each prefix edge appears once per tree.
     #[serde(with = "frontier_wire", default, skip_serializing_if = "Vec::is_empty")]
     pub delivery_frontiers: Vec<DeliveryFrontier>,

@@ -1,5 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { RoomLayout } from "../lib/room-preferences";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { DEFAULT_ROOM_LAYOUT, type RoomLayout } from "../lib/room-preferences";
 import { ChannelRoomPage } from "./ChannelPage";
 import { appSessionId, queryPreviewProfiles, sampleRoomTopology, useChannelGuideSample } from "./ChannelGuidePreview";
 import { Btn, Chip } from "../components/living/primitives";
@@ -24,7 +24,10 @@ const pictureSamples = [
   ["playing", "播放中", "Playing"], ["requesting", "请求画面", "Requesting"],
   ["no-route", "等待线路", "Waiting for a route"], ["connecting", "连接中", "Connecting"],
   ["connected", "已连通", "Connected"], ["slow", "耗时较长", "Taking longer"], ["failed", "传输重试", "Delivery retry"],
+  ["ended", "分享已结束", "Share ended"],
 ] as const;
+/** A watched-picture sample shows that picture; a share that ended leaves its tile above a friend's share still offered. */
+const offeredPictureSamples = (picture: string) => new Set(picture === "ended" ? ["sample-screen-1"] : []);
 const sampleProgramStart = 1_700_000_000;
 const mpdTracks: WatchMpdChoice[] = [{ candidate: {"id":"10000000-0000-4000-8000-000000000001","order":0,"name":"Whole film","hostname":"media.example"}, catalog: {
   sourceId: "37d9d97c-6b56-46d1-b337-f6c2aaa5f24f", tracks: [
@@ -81,7 +84,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const sample = useChannelGuideSample({ multiRoom: true, multiVoice: query.get("voice-rooms") === "2",
     showSampleAttachment: query.has("image"), unnamedGuest });
   const rosterSample = firstUse ? null : query.get("room-people");
-  const guestPreview = unnamedGuest || query.has("guest");
+  const codes = query.get("codes");
+  const previewCode = useRef(codes === "password" ? "654321" : "012345");
+  const privateMember = query.has("private-member");
+  const guestPreview = unnamedGuest || query.has("guest") || privateMember;
   const [roomCreationPolicy, setRoomCreationPolicy] = useState<RoomCreationPolicy>(() => {
     const requested = roomCreationPolicySchema.safeParse(query.get("creation-policy"));
     return requested.success ? requested.data : "ordinary";
@@ -89,10 +95,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const invitedRoom = query.get("invite-preview") === "studio" ? "studio" : null;
   const [layout, setLayout] = useState<RoomLayout>(() => {
     const requested = query.get("layout");
-    return requested === "minimal" ? "minimal" : "full";
+    return requested === "minimal" || requested === "full" ? requested : DEFAULT_ROOM_LAYOUT;
   });
-  const [offerLayout, setOfferLayout] = useState(firstUse);
-  const changeLayout = (value: RoomLayout) => { setLayout(value); setOfferLayout(false); };
   const [longNames, setLongNames] = useState(() => query.has("long-names"));
   const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
   const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
@@ -103,11 +107,16 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [createdRooms, setCreatedRooms] = useState<ChannelRoom[]>([]);
   const [removedRooms, setRemovedRooms] = useState(new Set<string>());
   const extraRoomId = query.has("managed-rooms") ? "a20d8954-55fd-4ef9-bc98-f9d50f955ef7" : null;
-  const obsState = (["waiting", "live", "error"] as const).find(state => state === query.get("obs"));
+  // `obs` offers the App's OBS input in the source picker; `obs=waiting|live|error` also starts one in that state,
+  // `obs=stopped` is a live OBS share whose OBS stopped streaming, and `obs=replace` a running share whose OBS waits to
+  // replace its picture.
+  const obsState = (["waiting", "live", "stopped", "error", "replace"] as const).find(state => state === query.get("obs"));
+  const obsPublished = obsState === "live" || obsState === "stopped" || obsState === "replace";
   const obsId = "sample-obs";
   const longShareTitle = zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name";
   const [startedScreens, setStartedScreens] = useState<{ id: string; roomId: string; source: { kind: string; name: string | null } }[]>(() =>
-    obsState === "live" ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: "OBS" } }] : query.has("multi-share") ? [
+    obsPublished ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: obsState === "replace" ? "A little place to stay" : "OBS" } }]
+      : query.has("multi-share") ? [
       { id: "sample-share-1", roomId: "friday", source: { kind: "screen", name: longShareTitle } },
       { id: "sample-share-2", roomId: "friday", source: { kind: "window", name: longShareTitle } },
     ] : nativePauseRejected ? [{ id: "sample-screen-2", roomId: "friday", source: { kind: "screen", name: "A little place to stay" } }] : []);
@@ -120,12 +129,16 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const systemPickerSample = query.has("system-picker");
   // An App answers after the picker has opened.
   const sourceDelayMs = query.has("slow-sources") ? Number(query.get("slow-sources")) || 600 : 0;
+  // A desk with many open windows: the list outgrows the picker.
+  const manyWindows = Number(query.get("windows")) || 0;
   const sampleSources = sample.channel.nativeSources;
   const lateSources = useMemo<typeof sampleSources>(() => async signal => {
     await new Promise(resolve => setTimeout(resolve, sourceDelayMs));
     const sources = await sampleSources(signal);
-    return systemPickerSample ? { ...sources, sources: [{ kind: "picker", sourceId: "0", title: "Screen or window" }], processAudio: false, captureBorderControl: false } : sources;
-  }, [sampleSources, sourceDelayMs, systemPickerSample]);
+    if (systemPickerSample) return { ...sources, sources: [{ kind: "picker", sourceId: "0", title: "Screen or window" }], processAudio: false, captureBorderControl: false };
+    return { ...sources, sources: [...sources.sources, ...Array.from({ length: manyWindows }, (_, index) => ({
+      kind: "window" as const, sourceId: String(1000 + index), pid: 1000 + index, creationTime: String(1000 + index), title: `Window ${index + 1}` }))] };
+  }, [sampleSources, sourceDelayMs, systemPickerSample, manyWindows]);
   const [screenExecutions, setScreenExecutions] = useState<Record<string, typeof sample.channel.encodingExecution>>({});
   const [screenCodecs, setScreenCodecs] = useState<Record<string, typeof sample.channel.videoCodecMode>>({});
   const [watchMode, setWatchMode] = useState(query.get("watch") ?? "off");
@@ -183,8 +196,16 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   };
   const actionFails = (name: string) => { if (query.get("fails") === name) throw new Error("request_timeout"); };
   const [streams, setStreams] = useState(new Map<string, MediaStream>());
-  const [unwatched, setUnwatched] = useState(new Set<string>());
+  const [voicePlayback, setVoicePlayback] = useState(new Map<string, { volume: number; muted: boolean }>());
+  const [unwatched, setUnwatched] = useState(() => offeredPictureSamples(picture));
   const [stopped, setStopped] = useState(new Set<string>());
+  // picture=ended: the sharer stops after the stage has shown the watched share, as a share that ends does.
+  useLayoutEffect(() => {
+    if (picture === "ended" && !stopped.has(samplePictureId)) setStopped(previous => new Set(previous).add(samplePictureId));
+  }, [picture, stopped]);
+  // An OBS input connected from the picker waits until OBS sends a picture, which a preview never does.
+  // OBS chosen in the source picker: prepared while its page is shown, started by Start sharing.
+  const [pickedObs, setPickedObs] = useState<{ id: string; started: boolean } | null>(null);
   const [mixed, setMixed] = useState(false);
   const [directLimits, setDirectLimits] = useState<Record<string, number | null>>({});
   const [titles, setTitles] = useState<Record<string, string | null>>({});
@@ -233,7 +254,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         : [...previous, screen];
     });
   }
-  // voice-step=routing|connecting puts a friend's voice on its way; voice-peer=friend sends it through another person.
+  // voice-step=routing|connecting puts a friend's voice on its way, voice-step=live lets it be heard; voice-peer=friend sends it through another person.
   const voiceStep = query.get("voice-step"), sampleVoiceId = "sample-voice-bo";
   const sampleVoice = voiceStep && roomIds.has("friday") ? [{ audience: [], id: sampleVoiceId, kind: "voice" as const, roomId: "friday",
     sessionId: "sample-bo-session", userId: "sample-bo", paused: false }] : [];
@@ -259,7 +280,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       stream.addTrack(silentTrack);
       return { stream, timer: setInterval(paint, 250) };
     });
-    setStreams(new Map(captures.map((capture, index) => [`sample-screen-${index}`, capture.stream])));
+    setStreams(new Map([...captures.map((capture, index) => [`sample-screen-${index}`, capture.stream] as const),
+      ...voiceStep === "live" ? [[sampleVoiceId, new MediaStream([silentTrack])] as const] : []]));
     return () => {
       for (const capture of captures) { clearInterval(capture.timer); capture.stream.getTracks().forEach(track => track.stop()); }
       void audio.close();
@@ -374,9 +396,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     const retryAt = performance.now() + 32_000;
     switch (addressSample) {
       case "acquiring": return { state: "acquiring", attempt: 1 };
-      case "retrying": return { state: "acquiring", attempt: 4, retryAt,
+      case "retrying": return { state: "acquiring", attempt: 4, retryAt, manualRetryAt: retryAt - 22_000,
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "allocation-http-status", httpStatus: 429 } } };
-      case "registration": return { state: "acquiring", attempt: 2, retryAt,
+      case "registration": return { state: "acquiring", attempt: 2, retryAt, manualRetryAt: performance.now(),
         lastFailure: { reason: "tunnel-exited", status: 1, provider: { stage: "awaiting-edge-registration" } } };
       case "published": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: true };
       case "silent": return { state: "published", origin: "https://weekend-couch-sample.trycloudflare.com", reachable: false };
@@ -403,6 +425,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
         available: query.get("required-forwarding") !== "offline",
       } } : siteForwarding && room.id === "friday" && !hostOffline ? { serviceRelay: { enabled: true, available: true, required: [] } } : {}),
+      ...(privateMember && room.id === "friday" ? { creatorId: "sample-bo", access: "private" as const,
+        hidden: true, can: hostOffline ? ["read"] : ["read", "leave"] } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
       name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
@@ -496,29 +520,60 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     nativeSources: nativeEncodingSample ? async signal => {
       const sources = await sample.channel.nativeSources(signal);
       return { ...sources, codecs: [...nativeEncodingFormats], softwareEncodingCodecs: nativeEncodingLimited ? ["av1"] : sources.softwareEncodingCodecs };
-    } : systemPickerSample || sourceDelayMs ? lateSources : sampleSources,
-    captureSystemPicker: systemPickerSample,
+    } : systemPickerSample || sourceDelayMs || manyWindows ? lateSources : sampleSources,
+    captureSystemPicker: systemPickerSample, externalScreenInputAvailable: query.has("obs"),
     ...(addressSample && addressSample !== "none" ? {
       canManageSiteAddress: true, appPort: 8787,
+      getRoomInvite: async (roomId: string) => ({ state: "available" as const,
+        url: effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample` }),
+      cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
       ...(previewAddress ? {
         temporaryAddress: previewAddress,
-        ...(previewAddress.state === "published" ? {
-          getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: `${previewAddress.origin}/#room=${encodeURIComponent(roomId)}&invite=sample` }),
-        } : {}),
-        cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
+        retryTemporaryAddress: async () => setPreviewAddress(current => current?.state === "acquiring" ? { state: "acquiring", attempt: current.attempt + 1 } : current),
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
       } : {}),
     } : {}),
+    ...(codes !== null && {
+      issueRoomCode: async () => {
+        if (codes === "ambiguous") throw new Error("room_code_ambiguous");
+        return previewCode.current;
+      },
+      enterRoomCode: async (code: string, password?: string) => {
+        if (codes === "ambiguous") throw new Error("room_code_ambiguous");
+        if (code !== previewCode.current || !roomCount || hostOffline) throw new Error("room_access_required");
+        if (codes === "password" && !password) throw new Error("room_password_required");
+        if (codes === "password" && password !== "sample") throw new Error("room_access_required");
+        return "friday";
+      },
+      createRoomInvite: async (roomId: string) => {
+        const url = await sample.channel.createRoomInvite(roomId);
+        if (roomId === "friday" && codes !== "password") previewCode.current = String(Number(previewCode.current) + 1).padStart(6, "0");
+        return effectiveSiteURL ? url : null;
+      },
+    }),
     pending,
-    externalInput: (roomId, target) => obsState && roomId === "friday" && target.id === obsId && !stopped.has(obsId)
-      ? { publicationId: obsId, state: obsState, endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit" }
+    externalInput: (roomId, target) => roomId !== "friday" ? undefined
+      : target.id === pickedObs?.id ? { publicationId: target.id, state: "waiting", endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit",
+        replacing: publications.some(publication => publication.id === target.id), started: pickedObs.started }
+      : obsState && target.id === obsId && !stopped.has(obsId) ? { publicationId: target.id, state: obsState === "stopped" || obsState === "replace" ? "waiting" : obsState,
+        endpoint: "https://inert.example/whip/owned-input", token: "EXAMPLE_ONLY.whip.input_permit", replacing: obsState === "replace", started: true }
       : undefined,
-    cancelExternalScreen: async () => setStopped(previous => new Set(previous).add(obsId)),
+    prepareExternalScreen: async (roomId, target) => {
+      if (roomId === "friday") setPickedObs(previous => previous?.id === target.id ? previous : { id: target.id, started: false });
+    },
+    releaseExternalScreen: async (_roomId, target) => { setPickedObs(previous => previous?.id === target.id && !previous.started ? null : previous); },
+    startExternalScreen: async (roomId, target) => { if (roomId === "friday") setPickedObs({ id: target.id, started: true }); },
+    cancelExternalScreen: async (_roomId, target) => {
+      if (target.id === pickedObs?.id) setPickedObs(null);
+      else setStopped(previous => new Set(previous).add(obsId));
+    },
     shareTargets: roomId => [
       ...publications.filter(screen => screen.roomId === roomId && ownedScreens.has(screen.id)).map(screen => ({ kind: "screen" as const, id: screen.id })),
       ...(watchActivity?.roomId === roomId && watchActivity.sessionId === sample.channel.sessionId ? [{ kind: "watch" as const, id: watchActivity.id }] : []),
       ...(pendingSource?.roomId === roomId && pendingSource.target.kind === "add" ? [pendingSource.target] : []),
-      ...(obsState && obsState !== "live" && roomId === "friday" && !stopped.has(obsId) ? [{ kind: "add" as const, id: obsId }] : []),
+      // Before its first picture an OBS share is already its own screen target, as the session keeps it.
+      ...(obsState && !obsPublished && roomId === "friday" && !stopped.has(obsId) ? [{ kind: "screen" as const, id: obsId }] : []),
+      ...(pickedObs?.started && roomId === "friday" && !publications.some(publication => publication.id === pickedObs.id) ? [{ kind: "screen" as const, id: pickedObs.id }] : []),
     ],
     soundCarrier: (roomId, target, source) => query.has("computer-sound") && source?.kind !== "window" &&
       publications.some(screen => screen.roomId === roomId && screen.id === "sample-share-1") && target.id !== "sample-share-1"
@@ -673,11 +728,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : [...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,
-    ownedScreens, localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,
+    // As in the App, your screens include an OBS input before its first picture.
+    ownedScreens: new Set([...ownedScreens, ...(obsState && !obsPublished && !stopped.has(obsId) ? [obsId] : []), ...(pickedObs?.started ? [pickedObs.id] : [])]),
+    localScreens: nativePauseRejected ? new Set<string>() : ownedScreens,
     hostMediaTargets: query.has("host-media") ? previewHostMediaTargets : sample.channel.hostMediaTargets,
-    screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: new Map(),
+    screenInputs: new Map(sampleInputs ? [[samplePictureId, sampleInputs]] : []), inputChannels: new Map(), remoteControls: new Map(), voicePlaybackByUser: voicePlayback,
     receiveStage: id => id === samplePictureId && omitSamplePicture && !unwatched.has(id) ? sampleStage
-      : id === sampleVoiceId ? { step: voiceStep === "routing" ? "routing" : "connecting",
+      : id === sampleVoiceId && voiceStep !== "live" ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
     browse: () => {}, reopenRoom: async () => {}, sendMessage: sample.onSend,
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
@@ -715,7 +772,13 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setScreenQuality: async (_id, profile) => sample.channel.setQuality(profile),
     retryPicture: async () => { sample.received(); actionFails("picture"); },
     watch: async id => { actionFails("picture"); setUnwatched(previous => { const next = new Set(previous); next.delete(id); return next; }); },
-    unwatch: async id => setUnwatched(previous => new Set(previous).add(id)), stopScreen: async id => { setStopped(previous => new Set(previous).add(id)); setTitles(previous => { const next = { ...previous }; delete next[id]; return next; }); sample.received(); },
+    unwatch: async id => setUnwatched(previous => new Set(previous).add(id)),
+    stopScreen: async id => {
+      setPickedObs(previous => previous?.id === id ? null : previous);
+      setStopped(previous => new Set(previous).add(id));
+      setTitles(previous => { const next = { ...previous }; delete next[id]; return next; });
+      sample.received();
+    },
     startScreen: async (roomId, target, source) => startPreviewScreen(roomId, target, source ?? "screen", longNames ? longShareTitle : "A little place to stay"),
     startNativeScreen: async (roomId, target, selection) => startPreviewScreen(roomId, target, selection.target.kind, selection.target.title),
     setScreenPaused: async () => {
@@ -733,7 +796,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     ...(query.get("connection") === "reconnecting" ? { connection: "reconnecting" as const } : {}),
     setMuted: async (roomId, muted) => { actionFails("voice"); await sample.channel.setMuted(roomId, muted); },
     setDeafened: async (roomId, deafened) => { actionFails("voice"); await sample.channel.setDeafened(roomId, deafened); },
-    setVoiceMuted: () => sample.received(), setVoiceVolume: () => sample.received(),
+    setVoiceMuted: (id, muted) => setVoicePlayback(previous => new Map(previous).set(id, { volume: previous.get(id)?.volume ?? 1, muted })),
+    setVoiceVolume: (id, volume) => setVoicePlayback(previous => new Map(previous).set(id, { muted: previous.get(id)?.muted ?? false, volume })),
     updateProfile: sample.channel.updateProfile, updateDomain: sample.channel.updateDomain,
     setRoomCreationPolicy: async policy => setRoomCreationPolicy(policy),
     deleteRoom: async (roomId, deleteData) => {
@@ -761,7 +825,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         id, name: settings.name, picture: settings.picture ?? undefined, participantSessionIds: [sample.channel.sessionId!],
         delivery: { hostSessionId: sample.channel.sessionId!, bindingId: `sample-binding-${id}` } }]);
       return id;
-    }, enterRoom: async () => sample.received(), revokeRoomAccess: async () => sample.received(),
+    }, enterRoom: async () => sample.received(), revokeRoomAccess: async (roomId, userId) => {
+      if (!privateMember || userId !== users[0].id) return sample.received();
+      actionFails("leave");
+      setRemovedRooms(previous => new Set(previous).add(roomId));
+    },
     restoreDomainBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
     restoreRoomBackup: async () => { sample.received(); throw new Error("preview_storage_unavailable"); },
     browserCapturePreparation: (roomId, target) => capturePendingSample && roomId === "friday" && target.id === sampleCaptureTarget.id ? "preparing" : undefined,
@@ -779,7 +847,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           <p>{zh ? "画面为本地合成样本，没有实际网络连接。" : "Pictures are local synthetic samples, without network connections."}</p>
           <fieldset><legend>{zh ? "界面入口" : "Interface entry"}</legend><div className="c3-room-preview-tools">
             <Btn icon="sidebar" quiet size="compact" cap={{ text: zh ? "首次使用提示" : "First-use suggestion" }}
-              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setStartedScreens([]); setSelected(""); setLayout("full"); setOfferLayout(true); }} />
+              title={{ text: zh ? "首次使用提示" : "First-use suggestion" }} onClick={() => { optionsPanel.current?.hidePopover(); setRoomCount(0); setCreatedRooms([]); setCount(0); setStartedScreens([]); setSelected(""); setLayout(DEFAULT_ROOM_LAYOUT); }} />
             {rooms.some(room => room.id === "studio") && <Btn icon="link" quiet size="compact" cap={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }}
               title={{ text: zh ? "模拟邀请到创作小屋" : "Preview studio invitation" }} onClick={() => { optionsPanel.current?.hidePopover(); setSelected("studio"); }} />}
           </div></fieldset>
@@ -792,7 +860,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
               onClick={() => {
                 setPicture(mode); setSelected("friday"); setRoomCount(Math.max(1, roomCount)); setHostOffline(false);
                 setRemovedRooms(previous => { const next = new Set(previous); next.delete("friday"); return next; });
-                setCount(1); setStartedScreens([]); setStopped(new Set()); setUnwatched(new Set());
+                const offered = offeredPictureSamples(mode);
+                setCount(1 + offered.size); setStartedScreens([]); setStopped(new Set()); setUnwatched(offered);
               }}>{zh ? chinese : english}</Chip>)}
             {hasSamplePeer && <label>{zh ? "直接相连的端点" : "Immediate peer"} <select className="lr-select" value={picturePeer} onChange={event => setPicturePeer(event.target.value)}>
               <option value="sharer">{zh ? "分享者" : "Sharer"}</option>
@@ -833,7 +902,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     </div>
   </>;
   return <div className="c3-room-preview">
-    <ChannelRoomPage channel={channel} layout={layout} offerLayout={offerLayout} onLayoutChange={changeLayout} selected={selected} onSelect={setSelected}
+    <ChannelRoomPage channel={channel} layout={layout} onLayoutChange={setLayout} selected={selected} onSelect={setSelected}
       appControl={<AppConnectionButton discovery={appHandshakeFailed ? previewAppHandshake : appApproval ? previewAppApproval : previewAppDiscovery}
         connected={channel.appConnected} onConnected={appHandshakeFailed ? rejectPreviewAppConnection : undefined} wakeURL={null} />} previewOptions={previewOptions} />
     <span className="visually-hidden" role="status">{sample.notice}</span>

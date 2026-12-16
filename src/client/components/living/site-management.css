@@ -8,21 +8,26 @@
 .lr-site-list { list-style: none; margin: 8px 0 0; padding: 0; }
 .lr-site-list > li { padding: 4px 0; }
 .lr-site-list > li + li { border-top: 1px solid var(--line); }
-.lr-site-detail-heading span { color: var(--muted); font-size: 12px; line-height: 1.5; }
+.lr-site-detail-heading span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-statuses { flex-wrap: wrap; gap: 6px 14px; }
-.lr-site-status { gap: 5px; color: var(--muted); font-size: 11px; }
+.lr-site-status { gap: 5px; color: var(--muted); font-size: var(--type-badge-size); line-height: var(--type-badge-line); }
 .lr-site-status > svg { flex: none; }
 .lr-site-permissions-result { color: var(--live-ink); }
 .lr-site-back { border: 0; margin-block-end: 6px; min-width: 0; }
 .lr-site-detail-heading { display: flex; align-items: center; gap: 12px; outline: none; overflow-wrap: anywhere; }
 .lr-site-detail-heading > svg { flex: none; }
 .lr-site-detail-heading > div { min-width: 0; display: grid; gap: 5px; }
-.lr-site-detail-heading h3 { line-height: 1.5; }
+.lr-site-detail-heading h3 { line-height: var(--type-heading-line); }
+/* Under a sheet's title, the address the channel's name hides keeps its glyph in the sections' glyph column. */
+.lr-site-detail-address { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; }
+.lr-site-detail-address > svg { flex: none; }
 .lr-site-section { display: grid; gap: 8px; padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--line); }
-.lr-site-section h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; }
-.lr-site-section p, .lr-site-empty { font-size: 12px; line-height: 1.65; }
+/* A section that opens the page follows the title directly: a rule there would only part it from the heading. */
+.lr-site-management > .lr-site-section:first-child { padding-top: 0; margin-top: 0; border-top: 0; }
+.lr-site-section h4 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-site-section p, .lr-site-empty { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-form { display: grid; gap: 12px; padding-top: 12px; }
-.lr-site-form > label { display: grid; gap: 8px; font-size: 13px; }
+.lr-site-form > label { display: grid; gap: 8px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-site-form .lr-input { width: 100%; box-sizing: border-box; }
 .lr-site-form input { width: 100%; min-width: 0; }
 .lr-site-form-actions { justify-content: space-between; flex-wrap: wrap; }
@@ -30,6 +35,13 @@
 .lr-site-consent { justify-content: space-between; flex-wrap: wrap; }
 .lr-site-consent > .c3-inline-confirm:has(.c3-inline-confirm-panel) { flex-basis: 100%; }
 .lr-site-empty { padding: 20px 0; }
+.lr-site-empty.is-slot { display: flex; align-items: start; padding-block: 8px; }
+.lr-site-empty.is-slot > .lr-site-row-symbol { border-style: dashed; background: transparent; color: var(--muted); }
+.lr-site-empty.is-slot > div { display: grid; justify-items: start; gap: 4px; min-width: 0; padding-block-start: calc((var(--site-symbol-size) - var(--type-label-line)) / 2); }
+.lr-site-empty.is-slot strong { color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-site-empty.is-slot p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+/* The action starts a line, so its glyph stands on the text's line and its fill reaches past it. */
+.lr-site-empty.is-slot .lr-btn { margin-block-start: 4px; margin-inline-start: calc(-1 * var(--button-edge)); }
 @media (max-width: 480px) {
   .lr-site-list-header { align-items: flex-start; gap: 12px; }
 }

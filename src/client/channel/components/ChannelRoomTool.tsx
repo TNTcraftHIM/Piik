@@ -21,21 +21,24 @@ function move(node: HTMLElement, parent: HTMLElement | null) {
   } else parent.append(node);
 }
 
-function WindowSettings({ opacity, onOpacity }: { opacity: number; onOpacity(value: number): void }) {
+function WindowSettings({ opacity, onOpacity, onPin }: { opacity: number; onOpacity(value: number): void; onPin(): void }) {
   const { t } = useCopy();
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const panelRef = useAnchoredPopover(anchor, panel, { side: "above" });
   return <span ref={anchor} className="c3-room-tool-settings">
-    <Btn icon="opacity" size="dense" quiet textTooltip title="channel.roomTool.settings"
+    <Btn icon="pin" size="compact" quiet textTooltip title="channel.roomTool.settings"
       hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
     <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={t("channel.roomTool.settings")} className="lr-anchored-card"
       onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+      <p>{t("channel.roomTool.pinHelp")}</p>
       <label className="c3-room-tool-opacity">
         <span>{t("channel.roomTool.opacity")}</span><span aria-hidden="true">{opacity}%</span>
         <RangeSlider min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`} onChange={event => onOpacity(event.currentTarget.valueAsNumber)} />
       </label>
+      <Btn icon="pin" className="c3-room-tool-pin" size="compact" tone="primary" title="channel.roomTool.pin" cap="channel.roomTool.pin"
+        onClick={() => { panel.current?.hidePopover(); onPin(); }} />
     </div>
   </span>;
 }
@@ -130,11 +133,8 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, caption, home
       <div ref={setOverlayTarget} className="c3-room-slot" />
       <div className="c3-room-tool-footer" hidden={!voiceInTool}>
         <div ref={voiceSlot} className="c3-room-slot" />
-        {canPin && voiceInTool && <div className="c3-room-tool-window">
-          <WindowSettings opacity={opacity} onOpacity={setOpacity} />
-          <Btn icon="pin" className="c3-room-tool-pin" size="dense" quiet title="channel.roomTool.pinHelp" textTooltip
-            onClick={() => presentation(overlay ? "pinned" : "panel-pinned")} />
-        </div>}
+        {canPin && voiceInTool && <WindowSettings opacity={opacity} onOpacity={setOpacity}
+          onPin={() => presentation(overlay ? "pinned" : "panel-pinned")} />}
       </div>
     </FloatingPanel>
     <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>

@@ -1,17 +1,19 @@
 :root {
+  /* The room's companion column, and the settings sheet that opens beside either workspace's content. */
+  --room-companion: 320px;
   --workspace-rail: 72px;
   --workspace-rail-heading-height: 46px;
   --workspace-rail-inset: calc((var(--workspace-rail) - var(--control-dense-size)) / 2);
   --workspace-heading-gap: 6px;
   --workspace-heading-label-start: calc(var(--workspace-rail-inset) + var(--control-dense-size) + var(--workspace-heading-gap));
+  --workspace-pane-motion: var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
 }
 @property --workspace-sidebar-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .lr-workspace-shell {
-  --workspace-pane-motion: var(--motion-surface) cubic-bezier(.2, 0, 0, 1);
   transition: --workspace-sidebar-edge var(--workspace-pane-motion);
   display: grid;
   border: 1px solid var(--line);
-  border-radius: var(--c3-shell-radius);
+  border-radius: var(--c3-surface-radius);
   box-shadow: var(--panel-shadow);
   overflow: clip;
 }
@@ -26,7 +28,7 @@
 .lr-sidebar-heading.is-rail-heading {
   min-height: var(--workspace-rail-heading-height);
   gap: var(--workspace-heading-gap);
-  padding-inline: var(--workspace-rail-inset) 8px;
+  padding-inline: var(--workspace-rail-inset) var(--room-inset, 16px);
 }
 .lr-sidebar-heading {
   display: flex;

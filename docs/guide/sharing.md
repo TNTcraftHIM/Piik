@@ -12,10 +12,9 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
    - **A whole screen:** In Piik App, choose **Screens**, then select the screen.
    - **A browser tab or a browser-selected window:** Choose **Browser → Share a screen**, then use the browser's chooser.
    - **A camera:** Choose **Camera**, allow camera access, then select its preview.
-   - **OBS output:** Choose **OBS → Connect OBS**, then follow [Share from OBS](#share-from-obs).
-3. Check your local preview.
-
-To include the source's sound, turn on its sound switch before selecting the source. In the browser chooser, use the audio option if one is offered.
+   - **OBS output:** Choose **OBS**, then follow [Share from OBS](#share-from-obs).
+3. If you picked a window, screen or camera from Piik’s list, check the sound options, then select **Start sharing**. In a browser or system chooser, choose whether to include audio if offered and confirm there.
+4. Check your local preview.
 
 Friends select **Watch** on your share to see it. To invite them, see [Invite friends](./getting-started.md#invite-friends).
 
@@ -24,7 +23,7 @@ Friends select **Watch** on your share to see it. To invite them, see [Invite fr
 
 ## Replace what you're sharing
 
-On your own picture, select **Switch source**, then choose the new window, screen or camera. For a synchronized video, the same action opens **Switch video**; follow the video selection steps below.
+On your own picture, select **Switch source**, then choose the new window, screen or camera. In the Piik App list, click the new source once, then select **Switch**. For a synchronized video, the same action opens **Switch video**; follow the video selection steps below.
 
 Check that the new picture appears before closing its source. If the replacement reports an error, follow that message and check the current share before trying again.
 
@@ -32,7 +31,7 @@ Check that the new picture appears before closing its source. If the replacement
 
 1. On a friend's share, select **Watch**.
 2. To watch more than one, select **Watch** on each picture you want.
-3. Select **Focus** to enlarge one picture, or **Grid view** to arrange them together.
+3. Select **Focus** on the picture you want to enlarge. Select **Grid view** on that picture to see them all together again.
 
 The eye beside a share shows how many people are watching. Select it to see their names.
 
@@ -57,19 +56,23 @@ To choose headphones or speakers, open **Personal settings** (the sliders icon b
 
 To close a picture you are watching, select **Stop watching**. Other pictures and the person's share keep going.
 
+Select **Pause sharing** beside **Stop sharing** to pause that picture and its audio. Select it again to resume. Room voice is separate.
+
 To end your own share, select **Stop sharing**. Its source sound, commentary and remote control also end; chat and joined room voice continue. To leave voice, select **Leave voice**.
 
 Closing or refreshing the Piik page ends the activities started by that page. To share again after reopening it, select **Start sharing**.
 
 ## Change share settings
 
-1. Before your first share, use the arrow beside **Start sharing** to adjust the defaults. You can also open **Share settings** at the top of the source picker. To adjust an active share, use **Share settings** on that picture.
+1. Select **Start sharing**. The right column shows the source options, picture and sound settings. On phones and narrow screens, look below the source list for the sound switch and select **More options** for the other settings. To adjust an active share, use **Share settings** on that picture.
 2. Under **Picture**, choose a quality preset.
 
 Piik adjusts picture quality within your chosen settings as the content and network change.
 
 
-To set your own values, expand **Fine-tune picture**. **Resolution limit** keeps the picture's proportions; **FPS limit** and **Bitrate limit** set the other ceilings. Choose the video codec here. You can change it during sharing when the current source supports it; otherwise it keeps its current codec, and you can choose another before starting the next share.
+Expand **Fine-tune picture** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
+
+For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware** or **Software** where available. If hardware encoding is unavailable, Piik may use software. If the setting is locked, choose it before starting your next share.
 
 ### Name your share
 
@@ -133,15 +136,15 @@ If the video doesn't start, play it on the original website and check your acces
 ## Share from OBS
 
 1. On the computer running OBS, open Piik App and enter the room.
-2. Select **Start sharing → OBS → Connect OBS**.
-3. In OBS, open **Settings → Stream**, set **Service** to **WHIP**, then copy Piik's **Server** and **Bearer Token** into the matching fields.
-4. Choose H.264 video and Opus audio in OBS, then select **Start Streaming**.
+2. Select **Start sharing → OBS**. Copy **Server** and **Bearer Token** into OBS under **Settings → Stream** with **Service** set to **WHIP**. Use the copy button beside the token to copy it without revealing it.
+3. In OBS, choose H.264 video and Opus audio, then select **Start Streaming**. You can check the input status in Piik before anyone sees the picture.
+4. Select **Start sharing** in Piik. Friends can now select **Watch** once the picture arrives.
 
-Once Piik shows the OBS picture, friends select **Watch** in the room. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where these connection fields are.
+You can also start sharing in Piik first. Your tile shows the connection details until OBS sends the picture. Switching sources or closing the picker before you start sharing discards these connection details. The [OBS WHIP guide](https://obsproject.com/kb/whip-streaming-guide) shows where to enter them.
 
-You can move or close Piik's OBS panel while streaming. To reopen it, select **OBS** on your share; before OBS starts, it reads **Waiting for OBS**. Keep the Piik page that started it open.
+If you stop streaming in OBS, restart with the same settings. Friends who keep the waiting picture open will rejoin automatically. While Piik is waiting for a picture, the connection details appear on your tile. During a live stream, open the share’s settings and expand **OBS stream settings** to see them. To end the share, select **Stop sharing** in Piik or close the Piik page that started it.
 
-**Note:** If Piik reports an unsupported format, stop streaming, open **Video format requirements** in the OBS panel, apply those settings in OBS, then start again. If your OBS build can't use WHIP, use its virtual camera as described below.
+If Piik reports an unsupported format, stop streaming and check **OBS stream settings** in Piik. Adjust the format in OBS, then restart the stream. If your OBS build can't use WHIP, use its virtual camera as described below.
 
 OBS controls the original encoder, resolution and frame rate. Piik can forward
 that picture or convert it for a viewer's connection and supported format when

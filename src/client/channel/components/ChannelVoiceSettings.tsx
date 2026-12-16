@@ -23,7 +23,13 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active
   const id = useId();
   const busy = channel.voiceBusy();
   const enabled = channel.state?.publications.some(publication => publication.kind === "voice" && publication.sessionId === channel.sessionId) ?? false;
+  const enhanced = Boolean(channel.voiceInput.strongerSuppression);
   const supportsEnhanced = supportsStrongerSuppression();
+  const enhancedHint = !supportsEnhanced
+    ? t(enhanced ? "voice.noise.unsupported" : "voice.noise.unavailable")
+    : !channel.voiceInput.voiceProcessing
+      ? t("voice.noise.needsProcessing", { name: t("host.microphone.voiceProcessing") })
+      : t("voice.noise.enhancedHint");
   const { error, run } = useSettingsAction(true, channel.configureVoiceInput);
   const configure = (settings: Parameters<ChannelController["configureVoiceInput"]>[0]) => {
     void run(() => channel.configureVoiceInput(settings, false));
@@ -39,13 +45,11 @@ export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active
         volume={channel.voiceInput.volume} onVolume={channel.setInputVolume}
         voiceProcessing={channel.voiceInput.voiceProcessing} onVoiceProcessing={voiceProcessing => configure({ voiceProcessing })} />
       <div className="lr-door-group lr-audio-settings">
-        <SwitchItem checked={Boolean(channel.voiceInput.strongerSuppression)}
+        <SwitchItem checked={enhanced}
           onChange={strongerSuppression => configure({ strongerSuppression })}
-          disabled={!available || busy || !channel.voiceInput.strongerSuppression && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
-          label={t("voice.noise.enhanced")} note={t("voice.noise.enhancedHint")} />
-        <small>{t("voice.noise.enhancedHint")}</small>
+          disabled={!available || busy || !enhanced && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
+          label={t("voice.noise.enhanced")} description={enhancedHint} />
       </div>
-      {!supportsEnhanced && <p role="status">{t("voice.noise.unsupported")}</p>}
       <ChannelSettingsError error={error} />
     </section>
     <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
@@ -64,7 +68,7 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
     : talk ? t("voice.mode.pushHint", { shortcut: voiceShortcutLabel(talk, mac) }) : t("voice.mode.pushUnbound");
   return <section className="c3-voice-mode" aria-labelledby={`${id}-title`}>
     <div className="c3-setting-row">
-    <div><span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span><p id={`${id}-hint`}>{hint}</p></div>
+    <span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span>
     <WrappingSegmentedControl role="radiogroup" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
       {microphoneModes.map(value => <label key={value} className={value === mode ? "is-selected" : undefined}>
         <input type="radio" name={id} value={value} checked={value === mode} disabled={disabled}
@@ -73,6 +77,8 @@ function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChan
       </label>)}
     </WrappingSegmentedControl>
     </div>
+    {/* The explanation follows the mode it explains, so a mode with a longer one never moves the modes from under the pointer. */}
+    <p id={`${id}-hint`}>{hint}</p>
     {mode === "activity" && <ActivationThreshold channel={channel} disabled={disabled} captured={captured} />}
   </section>;
 }

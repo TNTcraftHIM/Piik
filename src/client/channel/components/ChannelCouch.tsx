@@ -4,7 +4,6 @@ import { createPortal } from "react-dom";
 import { CouchBench } from "../../components/living/CouchBench";
 import { PawnSvg, type PawnState } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
-import { RoomQuickReactions } from "../../components/living/RoomQuickReactions";
 import { RoomReactionEffects } from "../../components/living/RoomReaction";
 import { Tooltip } from "../../components/living/Tooltip";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
@@ -12,7 +11,7 @@ import { useElementWidth } from "../../lib/use-element-width";
 import { joinSentences, useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { ChannelAction } from "./ChannelAction";
-import { ActivityTooltipContent, ChannelUser, personActivityBadges } from "./ChannelUser";
+import { ActivityTooltipContent, RoomMemberCard, personActivityBadges, type VoicePlaybackControls } from "./ChannelUser";
 import type { ParticipantActivity } from "../presentation";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import "./channel-couch.css";
@@ -32,9 +31,11 @@ const noSubscription = () => () => {};
 const noSnapshot = () => null;
 
 /** Presence supplies people; the existing interaction session owns every effect and send. */
-export function ChannelCouch({ people, selfUserId, session, className = "", floating = false, compact = false }: {
+export function ChannelCouch({ people, selfUserId, session, listening, className = "", floating = false, compact = false }: {
   people: readonly ChannelCouchPerson[]; selfUserId: string | null;
   session: RoomInteractionSession | null; className?: string; floating?: boolean; compact?: boolean;
+  /** The people whose voice this session hears, with the controls of that local playback. */
+  listening?: { users: ReadonlySet<string>; controls: VoicePlaybackControls };
 }) {
   const copy = useCopy();
   const { t } = copy;
@@ -110,7 +111,8 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
               dismissedByPointer.current = null;
               return;
             }
-            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger: event.currentTarget });
+            const trigger = event.currentTarget;
+            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger });
           }}>{inner}</button>
           : details ? <button type="button" className={pawnClass} aria-label={name} aria-description={details}>{inner}</button>
             : <span className={pawnClass}>{inner}</span>}
@@ -150,16 +152,10 @@ export function ChannelCouch({ people, selfUserId, session, className = "", floa
       <RoomReactionEffects reactions={state.reactions} participants={visiblePeople} area={area} now={session.now} />,
       area.current.closest(".lr-floating-panel") ?? surfaceDocument?.body ?? area.current.ownerDocument.body,
     )}
-    {target && selected && state && session && <RoomQuickReactions key={selected.userId} id={pickerId} trigger={target.trigger}
-      identity={<div className="lr-person-menu-target">
-        <ChannelUser id={selected.userId} name={memberName(selected.userId, selected.name, true)} avatar={selected.avatar} self={selected.userId === selfUserId}
-          owner={!!selected.owner} online roomActivity={selected}
-          onPreviewAvatar={() => setAvatarPreview({ userId: selected.userId, trigger: target.trigger })} />
-      </div>}
-      person={{ peerId: selected.userId, displayName: memberName(selected.userId, selected.name) }} selfPeerId={selfUserId}
-      reactionIds={state.reactionIds}
-      canSend={state.canSend}
-      onSend={(reaction, targetUserId) => session.send({ kind: "reaction", reaction, ...(targetUserId ? { targetPeerId: targetUserId } : {}) })}
+    {target && selected && session && <RoomMemberCard key={selected.userId} id={pickerId} trigger={target.trigger}
+      person={selected} selfUserId={selfUserId} session={session}
+      voicePlayback={listening?.users.has(selected.userId) ? listening.controls : undefined}
+      onPreviewAvatar={() => setAvatarPreview({ userId: selected.userId, trigger: target.trigger })}
       onClose={() => setTarget(null)} />}
     {avatarPreview && previewPerson?.avatar && <ChannelImageDialog src={previewPerson.avatar}
       name={t("channel.user.avatar", { name: memberName(previewPerson.userId, previewPerson.name) })} onClose={() => setAvatarPreview(null)} />}

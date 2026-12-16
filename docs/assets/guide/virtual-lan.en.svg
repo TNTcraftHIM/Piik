@@ -2,25 +2,25 @@
    have separate roles; illustrations keep their own colours. */
 :root {
   --person-ink: #263b43;
-  --wall: #f3f5f8;
-  --wall-2: #e5eaf2;
-  --paper-rgb: 255 254 251;
+  --wall: #eff3fa;
+  --wall-2: #e2e9f4;
+  --paper-rgb: 255 255 253;
   --paper: rgb(var(--paper-rgb));
   --surface-frame: var(--wall);
   --surface-room: var(--paper);
   --surface-room-aside: color-mix(in srgb, var(--surface-room) 55%, var(--surface-frame));
   --paper-translucent: rgb(var(--paper-rgb) / .84);
-  --ink: #29374a;
+  --ink: #202e46;
   /* Opaque sRGB roles also work in WebViews without color-mix. */
-  --muted: rgb(94.5 104.75 118.25);
-  --line: rgb(212.2 214.2 215.6);
+  --muted: #536580;
+  --line: #d3ddeb;
   /* Primary actions keep their identity; selection/focus follows the theme. */
-  --primary: #2765ce;
+  --primary: #245ed6;
   --primary-ink: #fff;
-  --action: #3478e5;
+  --action: #3268da;
   --action-deep: var(--primary);
   --action-ink: var(--primary-ink);
-  --action-text: #2055b2;
+  --action-text: #1d54bb;
   --brand-accent: #e77d38;
   --idle: #8ea3b8;
   --busy: #3478e5;
@@ -30,41 +30,43 @@
   --warn: #d98e04;
   --danger: #d64541;
   --danger-ink: #a52c28;
-  --control-hover: #eef3ff;
+  --control-hover: #e3edff;
   /* Selected, on and open share one quiet fill; the accent outline marks it. */
-  --control-selected: color-mix(in srgb, var(--ink) 10%, transparent);
-  --control-selected-ink: var(--ink);
-  --control-edge: rgb(133.02 140.57 150.11);
+  --control-selected: color-mix(in srgb, var(--action) 13%, transparent);
+  --control-selected-ink: var(--action-text);
+  --control-edge: #7d8ca5;
   --surface-rim: rgb(255 255 255 / .95);
   --surface-shade-rgb: 36 53 78;
   --surface-shade-alpha: .18;
   --surface-shade: rgb(var(--surface-shade-rgb) / var(--surface-shade-alpha));
   --surface-glaze: linear-gradient(165deg, rgb(255 255 255 / .6), transparent 65%, rgb(51 89 147 / .025));
-  --control-shadow: 0 3px 0 var(--surface-shade), 0 5px 10px rgb(var(--surface-shade-rgb) / calc(var(--surface-shade-alpha) * .45));
-  --panel-shadow: inset 0 1px 0 var(--surface-rim), 0 3px 0 var(--surface-shade), 0 16px 36px rgb(var(--surface-shade-rgb) / calc(var(--surface-shade-alpha) * .55));
-  --piik-dark-wall: #242a34;
-  --piik-dark-wall-2: #2c3543;
-  --piik-dark-paper-rgb: 53 65 83;
+  --control-shadow: 0 1px 2px rgb(var(--surface-shade-rgb) / .12), 0 3px 8px rgb(var(--surface-shade-rgb) / .06);
+  /* A panel's cast, and its rim: the light on a floating panel's top edge. A panel docked under a header has no such edge. */
+  --panel-cast: 0 2px 6px rgb(var(--surface-shade-rgb) / .08), 0 16px 40px rgb(var(--surface-shade-rgb) / .12);
+  --panel-shadow: inset 0 1px 0 var(--surface-rim), var(--panel-cast);
+  --piik-dark-wall: #171e2b;
+  --piik-dark-wall-2: #2a3548;
+  --piik-dark-paper-rgb: 35 46 65;
   --piik-dark-paper: rgb(var(--piik-dark-paper-rgb));
-  --piik-dark-ink: #f6f3eb;
-  --piik-dark-muted: rgb(197.75 198.5 197);
+  --piik-dark-ink: #f0f4fc;
+  --piik-dark-muted: #b4c2d8;
   --piik-dark-danger-ink: #ffaaa2;
-  --piik-dark-line: rgb(91.6 100.6 113.4);
-  --piik-dark-control-edge: rgb(145.64 150.44 155.96);
+  --piik-dark-line: #3c4b61;
+  --piik-dark-control-edge: #8293ac;
   --piik-dark-surface-rim: rgb(222 234 255 / .12);
   --piik-dark-surface-shade-rgb: 6 12 22;
   --piik-dark-surface-shade-alpha: .38;
   --piik-dark-surface-glaze: linear-gradient(165deg, rgb(224 237 255 / .06), transparent 65%, rgb(0 0 0 / .035));
-  --piik-dark-action: #f6f3eb;
-  --piik-dark-action-ink: #29374a;
-  --piik-dark-action-text: #8ab6ff;
+  --piik-dark-action: #90b6ff;
+  --piik-dark-action-ink: #102448;
+  --piik-dark-action-text: #a7c6ff;
   --piik-dark-brand-accent: #f29b5e;
-  --piik-dark-hover: #414f67;
+  --piik-dark-hover: #344660;
 }
 @media (prefers-color-scheme: dark) { :root {
   color-scheme: dark;
   --wall: var(--piik-dark-wall);
-  --surface-frame: #1b2029;
+  --surface-frame: #151e2d;
   --wall-2: var(--piik-dark-wall-2);
   --paper-rgb: var(--piik-dark-paper-rgb);
   --paper: var(--piik-dark-paper);

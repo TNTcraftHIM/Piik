@@ -1,7 +1,7 @@
 import * as browserDiagnostics from "../src/client/lib/debug";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ChannelSignal, PictureSignal } from "../src/client/channel/protocol";
-import { ChannelTransport } from "../src/client/channel/transport";
+import { ChannelTransport, configuredScreenCopyCost } from "../src/client/channel/transport";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
@@ -13,7 +13,7 @@ import { SCREEN_PREPARE_MS } from "../src/shared/core-limits";
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 function track(kind: "audio" | "video"): MediaStreamTrack {
-  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn(), getSettings: () => ({}) } as unknown as MediaStreamTrack;
+  return { kind, readyState: "live", clone: () => track(kind), stop: vi.fn(), getSettings: () => ({}), applyConstraints: vi.fn(async () => undefined) } as unknown as MediaStreamTrack;
 }
 
 /** A connection that negotiates what it is asked: a sender reads back its encodings and every codec the page knows. */
@@ -23,6 +23,7 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
     constructor(private tracks: MediaStreamTrack[] = []) {}
     getTracks() { return [...this.tracks]; }
     getVideoTracks() { return this.tracks.filter(track => track.kind === "video"); }
+    getAudioTracks() { return this.tracks.filter(track => track.kind === "audio"); }
     addTrack(track: MediaStreamTrack) { this.tracks.push(track); }
     removeTrack(track: MediaStreamTrack) { this.tracks = this.tracks.filter(current => current !== track); }
   });
@@ -67,6 +68,25 @@ function setup(offers = false, viewer: Partial<ConstructorParameters<typeof Chan
   const transport = new ChannelTransport({ polite: true, iceServers: [], send, receive() {}, connected() {}, roomData() {}, failed, outgoingFailed, ...viewer });
   return { add, send, failed, outgoingFailed, warning, transport };
 }
+
+test("an App audio offer leaves unused stream IDs free for a later bundled screen", async () => {
+  const { transport, send } = setup();
+  const apply = vi.spyOn(transport.pc, "setRemoteDescription");
+  const audio = "m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=inactive\r\na=extmap:4 urn:ietf:params:rtp-hdrext:sdes:mid\r\n";
+  const ids = "a=extmap:10 urn:ietf:params:rtp-hdrext:sdes:rtp-stream-id\r\n" +
+    "a=extmap:11 urn:ietf:params:rtp-hdrext:sdes:repaired-rtp-stream-id\r\n";
+  const layered = "m=video 9 UDP/TLS/RTP/SAVPF 102\r\n" + ids + "a=rid:q send\r\n";
+  const offer = { type: "offer", sdp: audio + ids + layered } as const;
+  try {
+    transport.signal({ exchangeId: "bootstrap", description: offer });
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    expect(apply).toHaveBeenCalledWith({ type: "offer", sdp: audio + layered });
+    expect(offer.sdp).toBe(audio + ids + layered);
+    const named = { type: "offer", sdp: audio + ids + "a=rid:s recv\r\n" } as const;
+    transport.signal({ exchangeId: "named", description: named });
+    await vi.waitFor(() => expect(apply).toHaveBeenLastCalledWith(named));
+  } finally { transport.close(); }
+});
 
 test("ICE diagnostics retain signaling and browser outcomes when terminal stats fail", async () => {
   const { transport, send } = setup(false, {
@@ -1003,6 +1023,70 @@ test.each([
   } finally { transport.close(); }
 });
 
+test.each([false, true])("a capture returning below its ceiling retires the old scale (layers: %s)", async layered => {
+  const { add, transport } = setup(true, { canReceiveVideoLayers: layered });
+  let size = { width: 2560, height: 1440 };
+  const source = track("video");
+  source.getSettings = () => size;
+  source.clone = () => Object.assign(track("video"), { getSettings: source.getSettings });
+  const profile = { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000 };
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([source]), profile }]]));
+    const sender = add.mock.results[0].value.sender;
+    Object.assign(sender, { getStats: async () => new Map() });
+    await transport.configureVideo("screen", profile);
+    const scales = () => sender.getParameters().encodings.map((e: RTCRtpEncodingParameters) => e.scaleResolutionDownBy);
+    expect(scales()).toEqual(layered ? [8 / 3, 4 / 3] : [4 / 3]);
+    const write = vi.spyOn(sender, "setParameters");
+    // The half-size layer keeps its full budget at either size.
+    size = profile.resolution;
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(scales()).toEqual(layered ? [2, 1] : [1]));
+    await transport.screenLimited("screen");
+    expect(write).toHaveBeenCalledOnce();
+    size = { width: 2560, height: 1440 };
+    expect(transport.refreshScreenSize("screen")).toBe(true);
+    await vi.waitFor(() => expect(scales()).toEqual(layered ? [8 / 3, 4 / 3] : [4 / 3]));
+    expect(add).toHaveBeenCalledOnce();
+  } finally { transport.close(); }
+});
+
+test("a small capture leaves room for the high layer, including after resize and live edits", async () => {
+  const { add, transport } = setup(true, { canReceiveVideoLayers: true });
+  let size = { width: 640, height: 360 };
+  const source = track("video");
+  source.getSettings = () => size;
+  source.clone = () => Object.assign(track("video"), { getSettings: source.getSettings });
+  const stream = new MediaStream([source]);
+  const profile = { resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000 };
+  try {
+    transport.setOutgoing(new Map([["screen", { kind: "screen", stream, profile }]]));
+    const sender = add.mock.results[0].value.sender;
+    const rates = () => sender.getParameters().encodings.map((e: RTCRtpEncodingParameters) => e.maxBitrate);
+    expect(add.mock.calls[0][1].sendEncodings?.map(e => e.maxBitrate)).toEqual([150_000, 5_000_000]);
+    expect(configuredScreenCopyCost(stream, profile, undefined, true)).toBe(5_150_000);
+    expect(configuredScreenCopyCost(stream, profile, undefined, true, true)).toBe(6_250_000);
+    Object.assign(sender, { getStats: async () => new Map() });
+    await transport.configureVideo("screen", profile);
+    expect(rates()).toEqual([150_000, 5_000_000]);
+    const write = vi.spyOn(sender, "setParameters").mockRejectedValueOnce(new Error("refused"));
+    size = { width: 1280, height: 720 };
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(write).toHaveBeenCalledOnce());
+    await transport.screenLimited("screen");
+    size = { width: 1920, height: 1080 };
+    expect(transport.refreshScreenSize("screen")).toBe(true);
+    await vi.waitFor(() => expect(rates()).toEqual([1_250_000, 5_000_000]));
+    expect(write).toHaveBeenCalledTimes(2);
+    size = { width: 360, height: 640 };
+    await transport.screenLimited("screen");
+    await vi.waitFor(() => expect(rates()).toEqual([150_000, 5_000_000]));
+    await transport.configureVideo("screen", { ...profile, maxBitrate: 90_000 });
+    expect(rates()).toEqual([90_000, 90_000]);
+    expect(add).toHaveBeenCalledOnce();
+  } finally { transport.close(); }
+});
+
 test("a screen's sender vouches for a window that bandwidth reduced throughout under its ceiling", async () => {
   const { add, transport } = setup();
   const report = (timestamp: number, reason: string, targetBitrate: number, seconds: Record<string, number>) => new Map([["video", {
@@ -1506,11 +1590,11 @@ function livePoolTransportHarness(codecs: RTCRtpCodec[] = [vp8]) {
     resolution: { width: 1920, height: 1080 }, maxFramerate: 30, maxBitrate: 5_000_000,
     degradationPreference: "balanced",
   };
-  const createPeer = (video: MediaStreamTrack, audio: MediaStreamTrack) => {
+  const createPeer = (video: MediaStreamTrack, audio: MediaStreamTrack, { paused = false, pooled = true } = {}) => {
     const outgoingFailed = vi.fn(), failed = vi.fn();
     let transport!: ChannelTransport;
     transport = new ChannelTransport({
-      polite: true, iceServers: [], videoPool: pool,
+      polite: true, iceServers: [], videoPool: pooled ? pool : undefined,
       send(signal) {
         if (signal.description?.type === "offer") {
           queueMicrotask(() => transport.signal({
@@ -1523,7 +1607,7 @@ function livePoolTransportHarness(codecs: RTCRtpCodec[] = [vp8]) {
       failed, outgoingFailed,
     });
     transport.setOutgoing(new Map([
-      ["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile }],
+      ["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused }],
     ]));
     transport.pc.onnegotiationneeded?.(new Event("negotiationneeded"));
     const videoSender = transport.pc.getSenders()[0] as unknown as WireSender;
@@ -1680,6 +1764,60 @@ test("1->2->1 flow keeps warm-singleton producer clocking queued pictures across
     pool.dispose();
   }
 });
+
+test.each(["initially paused", "four frames", "finished", "replacement"] as const)(
+  "ordinary video resumes only the current source's unfinished startup (%s)", async scenario => {
+    const { pool, profile, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
+    const first = makeVideoTrack("first"), audio = makeAudioTrack();
+    // Isolate startup sampling from the pool's independent budget polling.
+    const { transport, videoSender, outgoingFailed } = createPeer(first, audio, {
+      paused: scenario === "initially paused", pooled: false,
+    });
+    const update = async (video: MediaStreamTrack, paused: boolean) => {
+      transport.setOutgoing(new Map([["screen", { kind: "screen", stream: new MediaStream([video, audio]), profile, paused }]]));
+      await vi.advanceTimersByTimeAsync(0);
+    };
+    const preference = () => videoSender.getParameters().degradationPreference;
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      let late: ((report: RTCStatsReport) => void) | undefined;
+      if (scenario !== "initially paused") {
+        videoSender.framesEncoded = scenario === "four frames" ? 4 : 100;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe(scenario === "four frames" ? "maintain-resolution" : "balanced");
+        if (scenario === "four frames") {
+          videoSender.getStats.mockImplementationOnce(() => new Promise(resolve => { late = resolve; }));
+          await vi.advanceTimersByTimeAsync(500);
+          expect(late).toBeDefined();
+        }
+        await update(first, true);
+      }
+      const current = scenario === "replacement" ? makeVideoTrack("second") : first;
+      if (current !== first) await update(current, true);
+      videoSender.getStats.mockClear();
+      await vi.advanceTimersByTimeAsync(1500);
+      expect(videoSender.getStats).not.toHaveBeenCalled();
+      await update(current, false);
+      // A report still in flight when paused cannot finish the resumed observation.
+      late?.(new Map([["video", { type: "outbound-rtp", kind: "video", framesEncoded: 5 }]]) as unknown as RTCStatsReport);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(preference()).toBe(scenario === "finished" ? "balanced" : "maintain-resolution");
+      if (scenario !== "finished") {
+        const baseline = scenario === "replacement" ? 100 : 0;
+        videoSender.framesEncoded = baseline + 4;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe("maintain-resolution");
+        videoSender.framesEncoded++;
+        await vi.advanceTimersByTimeAsync(500);
+        expect(preference()).toBe("balanced");
+      }
+      expect(outgoingFailed).not.toHaveBeenCalled();
+    } finally {
+      transport.close();
+      pool.dispose();
+    }
+  },
+);
 
 test("raw-starting pooled senders preserve five-frame startup protection on initial send, ordinary-to-ordinary and carrier-to-ordinary replacement, and keep startup across audio-only updates", async () => {
   const { pool, profile, producers, makeFrame, makeVideoTrack, makeAudioTrack, createPeer } = livePoolTransportHarness();
@@ -1981,3 +2119,181 @@ test.each(["replace-refused", "mismatch", "restore-failed"] as const)(
     }
   },
 );
+
+test("live quality edits update isolated cloned display tracks before sender parameters and roll back on failure", async () => {
+  const { add, transport } = setup(true);
+  const cancel = vi.fn();
+  vi.stubGlobal("MediaStreamTrackProcessor", vi.fn(function () {
+    return { readable: new ReadableStream<VideoFrame>({ start() {}, cancel }) };
+  }));
+  class Generator extends EventTarget {
+    readonly kind = "video";
+    enabled = true;
+    contentHint = "motion";
+    readyState = "live";
+    writable = new WritableStream<VideoFrame>({ write(frame) { frame.close(); } });
+    stop = vi.fn(() => { this.readyState = "ended"; });
+    applyConstraints = vi.fn(async () => undefined);
+    getSettings() { return { width: 1920, height: 1080 }; }
+    getCapabilities() { return {}; }
+  }
+  vi.stubGlobal("MediaStreamTrackGenerator", Generator);
+
+  const clones: Array<{
+    settings: MediaTrackSettings;
+    constraints: MediaTrackConstraints;
+    contentHint: string;
+    applyConstraints: ReturnType<typeof vi.fn>;
+  }> = [];
+  const makeDisplayTrack = (initial: MediaTrackSettings, constraints: MediaTrackConstraints) => {
+    const state = {
+      kind: "video" as const,
+      enabled: true,
+      contentHint: "motion",
+      readyState: "live",
+      settings: { ...initial },
+      constraints: { ...constraints },
+      stop: vi.fn(() => { state.readyState = "ended"; }),
+      getSettings() { return state.settings; },
+      getConstraints() { return state.constraints; },
+      getCapabilities() { return { width: { min: 1, max: 1920 }, height: { min: 1, max: 1080 }, frameRate: { min: 1, max: 60 } }; },
+      applyConstraints: vi.fn(async (next: MediaTrackConstraints) => {
+        state.constraints = next;
+        const width = typeof next.width === "object" ? next.width.max : undefined;
+        const height = typeof next.height === "object" ? next.height.max : undefined;
+        if (width && height) state.settings = { ...state.settings, width, height };
+      }),
+      clone() {
+        const copy = makeDisplayTrack(state.settings, state.constraints);
+        clones.push(copy);
+        return copy;
+      },
+    };
+    return state;
+  };
+  const source = makeDisplayTrack(
+    { displaySurface: "monitor", width: 1280, height: 720 },
+    { width: { max: 1280 }, height: { max: 720 }, frameRate: { ideal: 30, max: 30 } },
+  );
+  const low: VideoSenderProfile = {
+    resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000,
+    degradationPreference: "balanced", displaySource: true,
+  };
+  const high: VideoSenderProfile = {
+    resolution: { width: 1920, height: 1080 }, maxFramerate: 60, maxBitrate: 8_000_000,
+    degradationPreference: "maintain-resolution", displaySource: true,
+  };
+  try {
+    transport.setOutgoing(new Map([["screen", {
+      kind: "screen", stream: new MediaStream([source as unknown as MediaStreamTrack]), profile: low,
+    }]]));
+    const sender = add.mock.results[0]!.value.sender;
+    const input = clones[0]!;
+    await vi.waitFor(() => expect(input.applyConstraints).toHaveBeenCalledTimes(1));
+    input.applyConstraints.mockClear();
+
+    // Upgrading 720p30 -> 1080p60 lifts the cloned input's capture ceiling and syncs contentHint.
+    await transport.configureVideo("screen", high);
+    expect(input.applyConstraints).toHaveBeenCalledExactlyOnceWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { min: 1, ideal: 60, max: 60 },
+    });
+    expect(sender.track.contentHint).toBe("detail");
+    expect(input.contentHint).toBe("detail");
+    expect(sender.getParameters().encodings[0]).toMatchObject({
+      maxBitrate: 8_000_000, maxFramerate: 60, scaleResolutionDownBy: 1,
+    });
+
+    // Bitrate-only edits do not re-apply capture constraints on the cloned input.
+    await transport.configureVideo("screen", { ...high, maxBitrate: 6_000_000 });
+    expect(input.applyConstraints).toHaveBeenCalledTimes(1);
+
+    // Downgrading 1080p60 -> 720p30 updates input settings before configureVideoSender computes scale.
+    await transport.configureVideo("screen", low);
+    expect(input.applyConstraints).toHaveBeenCalledTimes(2);
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1280 }, height: { max: 720 }, frameRate: { min: 1, ideal: 30, max: 30 },
+    });
+    expect(sender.getParameters().encodings[0]).toMatchObject({
+      maxFramerate: 30, scaleResolutionDownBy: 1,
+    });
+    expect(sender.track.contentHint).toBe("motion");
+    expect(input.contentHint).toBe("motion");
+
+    // Failed sender parameter write rolls back the cloned input constraints when the caller restores the previous profile.
+    const originalSet = sender.setParameters.bind(sender);
+    sender.setParameters = vi.fn().mockRejectedValueOnce(new Error("sender rejected")).mockImplementation(originalSet);
+    await expect(transport.configureVideo("screen", high)).rejects.toThrow("sender rejected");
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { min: 1, ideal: 60, max: 60 },
+    });
+    await transport.configureVideo("screen", low);
+    expect(input.applyConstraints).toHaveBeenLastCalledWith({
+      width: { max: 1280 }, height: { max: 720 }, frameRate: { min: 1, ideal: 30, max: 30 },
+    });
+  } finally {
+    transport.close();
+  }
+});
+
+test("live quality edits update plain cloned tracks, catch up after late SDP negotiation, and skip unconstrained remote tracks", async () => {
+  const { add, transport } = setup(true);
+  const clones: Array<ReturnType<typeof makeTrack>> = [];
+  const makeTrack = (capabilities: MediaTrackCapabilities) => {
+    const item = {
+      kind: "video" as const,
+      enabled: true,
+      contentHint: "motion",
+      readyState: "live",
+      stop: vi.fn(),
+      getSettings: () => ({ width: 1280, height: 720 }),
+      getCapabilities: () => capabilities,
+      applyConstraints: vi.fn(async () => undefined),
+      clone() {
+        const copy = makeTrack(capabilities);
+        clones.push(copy);
+        return copy;
+      },
+    };
+    return item;
+  };
+  const low: VideoSenderProfile = {
+    resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 3_000_000, degradationPreference: "balanced",
+  };
+  const high: VideoSenderProfile = {
+    resolution: { width: 1920, height: 1080 }, maxFramerate: 60, maxBitrate: 8_000_000, degradationPreference: "balanced",
+  };
+  try {
+    // 1. Plain local clone (no Processor/Generator) whose sender has no encodings during the edit catches up once negotiated.
+    const localSource = makeTrack({ width: { min: 1, max: 1920 }, height: { min: 1, max: 1080 }, frameRate: { min: 1, max: 60 } });
+    const remoteSource = makeTrack({});
+    transport.setOutgoing(new Map([
+      ["local", { kind: "screen", stream: new MediaStream([localSource as unknown as MediaStreamTrack]), profile: low }],
+      ["relay", { kind: "screen", stream: new MediaStream([remoteSource as unknown as MediaStreamTrack]), profile: low }],
+    ]));
+    const localTransceiver = add.mock.results[0]!.value;
+    const localClone = clones[0]!;
+    const remoteClone = clones[1]!;
+
+    // Simulate an unnegotiated sender (0 encodings) during configureVideo, then renegotiation finishing.
+    const realGetParameters = localTransceiver.sender.getParameters.bind(localTransceiver.sender);
+    localTransceiver.sender.getParameters = () => ({ ...realGetParameters(), encodings: [] });
+    await transport.configureVideo("local", high);
+    expect(localClone.applyConstraints).not.toHaveBeenCalled();
+
+    localTransceiver.sender.getParameters = realGetParameters;
+    await transport.configureVideo("relay", high);
+    expect(remoteClone.applyConstraints).not.toHaveBeenCalled();
+
+    // Direct projection update (e.g. late stabilization / setOutgoing) applies the missed capture ceiling to the local clone.
+    transport.setOutgoing(new Map([
+      ["local", { kind: "screen", stream: new MediaStream([localSource as unknown as MediaStreamTrack]), profile: { ...high, maxFramerate: 45 } }],
+      ["relay", { kind: "screen", stream: new MediaStream([remoteSource as unknown as MediaStreamTrack]), profile: high }],
+    ]));
+    await vi.waitFor(() => expect(localClone.applyConstraints).toHaveBeenCalledExactlyOnceWith({
+      width: { max: 1920 }, height: { max: 1080 }, frameRate: { ideal: 45, max: 45 },
+    }));
+    expect(remoteClone.applyConstraints).not.toHaveBeenCalled();
+  } finally {
+    transport.close();
+  }
+});

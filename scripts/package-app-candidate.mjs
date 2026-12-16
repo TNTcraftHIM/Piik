@@ -2,9 +2,6 @@
 
 import { spawnSync } from "node:child_process";
 import {
-  chmodSync,
-  copyFileSync,
-  createWriteStream,
   existsSync,
   mkdirSync,
   realpathSync,
@@ -12,13 +9,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
-import { Readable } from "node:stream";
-import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
-import { appArtifactName, appPackageTarget, CLOUDFLARED_VERSION } from "./app-package-targets.mjs";
-import { createZip, extractZip, tarExecutable } from "./archive-tool.mjs";
+import { appArtifactName, appPackageTarget } from "./app-package-targets.mjs";
+import { createZip, extractZip } from "./archive-tool.mjs";
 import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
 import { buildVersion } from "./release-version.mjs";
 import { checkAppPackageStatic, checkAppPackageRuntime } from "./check-app-package.mjs";
@@ -54,21 +49,13 @@ function assertOutsideRepository(repositoryRoot, outputRoot) {
   }
 }
 
-async function download(url, path) {
-  const response = await fetch(url);
-  if (!response.ok || !response.body) {
-    fail(`Public-link runtime download failed with HTTP ${response.status}`);
-  }
-  await pipeline(Readable.fromWeb(response.body), createWriteStream(path));
-}
-
 const { values, positionals } = parseArgs({
   args: process.argv.slice(2), allowPositionals: true,
-  options: { "tunnel-asset": { type: "string" }, web: { type: "string" } },
+  options: { web: { type: "string" } },
 });
 if (positionals.length !== 2) {
   fail(
-    "Usage: node scripts/package-app-candidate.mjs <target> <new-output-directory> [--tunnel-asset <raw-release-asset>] [--web <built-web-directory>]",
+    "Usage: node scripts/package-app-candidate.mjs <target> <new-output-directory> [--web <built-web-directory>]",
   );
 }
 
@@ -87,35 +74,13 @@ if (values.web !== undefined) assertBuildInputRetained(values.web, join(reposito
 const temporaryRoot = resetBuildWorkspace(repositoryRoot, "app-package", target.id, "candidate");
 let outputOwned = false;
 try {
-  const tunnelDownload = join(temporaryRoot, target.tunnelAsset);
-  if (values["tunnel-asset"] !== undefined) {
-    copyFileSync(realpathSync(resolve(values["tunnel-asset"])), tunnelDownload);
-  } else {
-    await download(
-      `https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${target.tunnelAsset}`,
-      tunnelDownload,
-    );
-  }
-  if (sha256(tunnelDownload) !== target.tunnelSha256) {
-    fail("Public-link runtime digest does not match the pinned release");
-  }
-
-  let tunnel = tunnelDownload;
-  if (target.tunnelArchive) {
-    run(tarExecutable(), ["-xzf", tunnelDownload, "-C", temporaryRoot], repositoryRoot);
-    tunnel = join(temporaryRoot, target.tunnelName);
-  }
-  if (!existsSync(tunnel)) fail("Public-link runtime is missing");
-  if (process.platform !== "win32") chmodSync(tunnel, 0o755);
-
   const packageRoot = join(temporaryRoot, `piik-app-${target.id}`);
   const assembleArguments = [
     join(repositoryRoot, "scripts", "assemble-app.mjs"),
     packageRoot,
     "--target",
     target.id,
-    "--tunnel",
-    tunnel,
+    "--with-tunnel",
     ...(values.web !== undefined ? ["--web", resolve(values.web)] : []),
   ];
   run(process.execPath, assembleArguments, repositoryRoot);

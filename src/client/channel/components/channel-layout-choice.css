@@ -1,0 +1,150 @@
+/* Keep the heading, two choices and notes together. Both previews scale like a picture in a frame. */
+.c3-layout-choice {
+  --gap: 12px;
+  --top: 16px;
+  --option-inset: 8px;
+  --option-gap: 8px;
+  /* The space, divider and heading above the cards; a card's edges, insets with 2px more under the label, gap and
+     label; a scene at 30% of the home's width; the description and the pointer to the menu. */
+  --head: calc(var(--top) + 1px + var(--type-label-line));
+  --card: calc(2 * (var(--control-border-width) + var(--option-inset)) + 2px + var(--option-gap) + var(--type-label-line));
+  --scene: calc((100cqi - var(--gap)) * .3);
+  --notes: calc(2 * var(--type-caption-line) + 4px);
+  /* The smallest scene that still shows its arrangement. */
+  --scene-least: 64px;
+  flex: 0 1 calc(var(--head) + 2 * var(--gap) + var(--scene) + var(--card) + var(--notes));
+  min-height: calc(var(--head) + 2 * var(--gap) + var(--scene-least) + var(--card) + var(--type-caption-line));
+  container: layout-choice / size;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: var(--gap);
+  padding-top: var(--top);
+  border-top: 1px solid var(--line);
+}
+.c3-layout-choice h3 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+
+.c3-layout-options {
+  display: grid;
+  grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  gap: var(--gap);
+  container: layout-options / size;
+}
+/* Hover and focus change what is inside a card, never the card. */
+.c3-layout-option.lr-tile {
+  --control-hover-transform: none;
+  container: layout-option / size;
+  grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: stretch;
+  gap: var(--option-gap);
+  padding: var(--option-inset) var(--option-inset) calc(var(--option-inset) + 2px);
+  text-align: center;
+  transition: var(--control-motion),
+    background-color var(--motion-feedback) ease, color var(--motion-feedback) ease,
+    border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
+}
+.c3-layout-option-label { padding-inline: 4px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+/* The captions under the options: the current option's description, then where the choice lives later. */
+.c3-layout-notes {
+  display: grid; gap: 4px; color: var(--muted);
+  font-size: var(--type-caption-size); line-height: var(--type-caption-line);
+  & > p { margin: 0; text-wrap: pretty; }
+  & > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
+}
+/* Size one shared line from both descriptions so a longer translation cannot move the controls. */
+.c3-layout-descriptions {
+  display: grid;
+  & > span { grid-area: 1 / 1; text-wrap: pretty; }
+  & > :not([data-current]) { visibility: hidden; }
+}
+
+/* Split the visible area 60:40. Scaling both axes by sqrt(2/3) keeps Full's two sidebars in view. */
+.c3-layout-option:not([data-preview]) > .c3-layout-mini { opacity: .84; transform: scale(.8165); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-reduced-motion]) .c3-layout-mini { transition: transform var(--motion-surface) ease, opacity var(--motion-feedback) ease; }
+  html:not([data-reduced-motion]) .c3-layout-mini-tv { transition: transform var(--motion-surface) var(--spring); }
+  html:not([data-reduced-motion]) .c3-layout-option[data-preview]:is(:hover, :focus-visible) .c3-layout-mini-tv { transform: scale(1.05); }
+}
+
+/* The miniature takes the card's height above its label. One em is a hundredth of that height, so every part keeps
+   its proportion. */
+.c3-layout-mini {
+  --mini-height: min(62.5cqi, 100cqb - var(--option-gap) - var(--type-label-line));
+  --mini-text: color-mix(in srgb, var(--muted) 40%, transparent);
+  --mini-edge: color-mix(in srgb, var(--control-edge) 65%, transparent);
+  display: grid;
+  place-self: center;
+  aspect-ratio: 16 / 10;
+  height: var(--mini-height);
+  overflow: hidden;
+  font-size: calc(var(--mini-height) / 100);
+  border: 1px solid var(--line);
+  border-radius: calc(var(--c3-inset-radius) - 6px);
+  background: var(--surface-room);
+}
+.c3-layout-mini > * { min-width: 0; min-height: 0; }
+:where(.c3-layout-mini span, .c3-layout-mini i) { display: block; }
+.c3-layout-mini-top { grid-area: top; display: flex; align-items: center; gap: 4em; padding-inline: 4em; border-bottom: 1px solid var(--line); }
+.c3-layout-mini-top > .lr-brand-mark { width: 7em; height: 7em; color: var(--ink); }
+.c3-layout-mini-title { width: 22em; height: 3em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 70%, transparent); }
+
+.c3-layout-mini-rail { grid-area: rail; display: flex; flex-direction: column; gap: 2em; padding: 4em 3em; background: var(--surface-frame); border-inline-end: 1px solid var(--line); }
+.c3-layout-mini-room { display: flex; align-items: center; flex-wrap: wrap; gap: 1.4em; padding: 2em 2.4em; border-radius: 2.6em; }
+.c3-layout-mini-room > span { flex: 1 0 100%; height: 2.6em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-room.is-current { background: var(--control-selected); }
+.c3-layout-mini-room.is-current > span { background: color-mix(in srgb, var(--control-selected-ink) 70%, transparent); }
+.c3-layout-mini-room > i { width: 3.6em; height: 3.6em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self { display: flex; align-items: center; gap: 2em; }
+.c3-layout-mini-self::before { content: ""; flex: none; width: 4.5em; height: 4.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-self > span { width: 10em; height: 2.6em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-rail > .c3-layout-mini-self { margin-block-start: auto; padding-inline: 2.4em; }
+
+.c3-layout-mini-tv { grid-area: tv; place-self: center; aspect-ratio: 16 / 10; padding: 1.6em 1.6em 3em; border-radius: 3.4em; background: var(--frame); }
+.c3-layout-mini-tv > svg { display: block; width: 100%; height: 100%; border-radius: 1.6em; background: var(--stage); }
+.c3-layout-mini-couch { grid-area: couch; justify-self: center; display: block; height: auto; }
+
+.c3-layout-mini-chat { grid-area: chat; display: flex; flex-direction: column; gap: 5em; padding: 5em 4em 4em; overflow: hidden; background: var(--surface-room-aside); border-inline-start: 1px solid var(--line); }
+.c3-layout-mini-message { display: grid; grid-template-columns: 5.5em minmax(0, 1fr); align-items: center; gap: 2em 3em; }
+.c3-layout-mini-message::before { content: ""; grid-row: span 2; align-self: start; width: 5.5em; height: 5.5em; border-radius: 50%; background: var(--mini-who); }
+.c3-layout-mini-message > span { height: 2.4em; border-radius: 9em; background: var(--mini-text); }
+.c3-layout-mini-message > span:first-child { width: 55%; background: color-mix(in srgb, var(--ink) 55%, transparent); }
+.c3-layout-mini-composer { margin-block-start: auto; height: 9em; border: 1px solid var(--mini-edge); border-radius: 3em; background: var(--surface-room); }
+
+.c3-layout-mini-bar { grid-area: bar; display: flex; align-items: center; justify-content: center; gap: 2em; padding-inline: 4em; border-top: 1px solid var(--line); }
+.c3-layout-mini-bar > i { width: 11em; height: 5.5em; border: .8em solid var(--mini-edge); border-radius: 9em; }
+.c3-layout-mini-bar > i:last-child { background: color-mix(in srgb, var(--ink) 12%, transparent); border-color: transparent; }
+.c3-layout-mini-bar > .c3-layout-mini-self { margin-inline-end: auto; }
+
+/* Full keeps rooms and chat beside the television; Minimal gives the television the room. */
+.c3-layout-mini[data-layout="full"] {
+  grid-template-columns: 26em minmax(0, 1fr) 36em;
+  grid-template-rows: 10em minmax(0, 1fr) auto;
+  grid-template-areas: "top top top" "rail tv chat" "rail couch chat";
+}
+/* Widths keep each television inside its row: 16 by 10 within the height the other parts leave. */
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-tv { width: min(86%, 100em); }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-couch { width: 44em; margin-block-end: 3em; }
+.c3-layout-mini[data-layout="full"] > .c3-layout-mini-bar { display: none; }
+.c3-layout-mini[data-layout="minimal"] {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 10em minmax(0, 1fr) auto 10em;
+  grid-template-areas: "top" "tv" "couch" "bar";
+}
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-tv { width: min(84%, 98em); }
+.c3-layout-mini[data-layout="minimal"] > .c3-layout-mini-couch { width: 32em; margin-block-end: 1em; }
+
+/* A phone keeps the arrangement with tighter spacing and scenes wide enough to compare. Its top left holds the
+   navigation button and the mascot's menu waits inside the drawer, so the pointer to it stays on larger screens. */
+.c3-shell[data-sidebars="phone"] .c3-layout-choice {
+  --gap: 8px;
+  --top: 12px;
+  --option-inset: 6px;
+  --option-gap: 6px;
+  --scene: min(28cqi, 120px);
+  --notes: var(--type-caption-line);
+  & .c3-layout-notes > p { display: none; }
+}
+/* The pointer to the menu goes before the pictures shrink further: below two lines of notes, the gaps, the smallest
+   scene and its card's edges. */
+@container layout-choice (height < 12.25rem) {
+  .c3-layout-notes > p { display: none; }
+}
