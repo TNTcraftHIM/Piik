@@ -111,6 +111,9 @@ test("screen keyboard suppresses physical reports while virtual sticks remain av
   clock.advance(160);
   expect(reads).toBe(1);
   expect(connections).toEqual([true, false]);
+  expect(events).toHaveLength(1);
+  clock.advance(400);
+  expect(reads).toBe(1);
   expect(events).toEqual(Array(2).fill({
     type: "gamepad",
     gamepad: { buttons: 0, leftTrigger: 0, rightTrigger: 0, leftX: 32767, leftY: 0, rightX: 0, rightY: 0 },

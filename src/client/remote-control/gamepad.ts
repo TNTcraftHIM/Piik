@@ -68,6 +68,8 @@ export class RemoteGamepad {
     if (!active) this.pause();
     if (!physicalInput && this.index !== null) {
       this.index = null;
+      this.lastReport = null;
+      this.nextKeepalive = 0;
       this.input({ type: "gamepad-stop" });
       this.setConnected(false);
     }
