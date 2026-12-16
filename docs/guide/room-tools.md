@@ -180,7 +180,7 @@ Do one of the following:
 To remove a person's room access and prevent re-entry with an old invitation:
 
 1. Make the room private, reset its invitation and change or remove its password.
-2. Under **Room → Users with access**, select **Remove room access** for that person.
+2. Under **Room → Approved members**, select **Remove room access** for that person.
 
 Their access and activities in this room end. For invitation options, see [Invite friends](./getting-started.md#invite-friends).
 
