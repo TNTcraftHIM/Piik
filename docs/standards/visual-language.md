@@ -960,8 +960,9 @@ stroke to luminous sky-cobalt so the unboxed linework stays crisp on dark tabs.
 The App badge keeps the fixed snow-white porcelain squircle tile, cool contact
 rim and softly lit white-to-ice screen required by desktop packages and
 `apple-touch-icon.png`, with optical padding around the television.
-At 16–24 px, the outline and open eye (and the App badge's contact rim) are
-strengthened, and the decorative sparkle is omitted. The antenna, feet and wink
+At 16–24 px, strengthen the outline, open eye and App badge rim, and omit the
+sparkle. The browser SVG keeps this treatment through 32 px because Chrome
+can scale that rendering down to a 16 px tab icon. The antenna, feet and wink
 stay at every size.
 Each export is rendered at its target viewport and judged at actual 16/24/32/48 px
 on light and dark backgrounds rather than as an enlarged master. This follows
