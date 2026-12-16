@@ -160,7 +160,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
       : !available ? <p role="status">{t("invite.room.unavailable")}</p>
         : <>
           {(invitation.state === "loading" || (busy && invitation.state === "available")) && <p role="status">{t("invite.room.loading")}</p>}
-          {invitation.state === "failed" && <><p role="status">{t("invite.room.failed")}</p>
+          {invitation.state === "failed" && <><p className="c3-settings-error" role="alert">{t("invite.room.failed")}</p>
             <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && <ChannelAction icon="link" label={t("invite.room.generate")} busy={busy} onClick={generate} />}
         </>)}

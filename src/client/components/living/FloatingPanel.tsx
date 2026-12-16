@@ -304,7 +304,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         }} />}
       </header>
       <div className="lr-floating-body lr-floating-scroll">
-        {panelWindow.failed && <p className="lr-floating-error" role="status">{directWindow
+        {panelWindow.failed && <p className={directWindow ? "lr-floating-note" : "lr-floating-error"} role="status">{directWindow
           ? t("floating.openedInPage")
           : t("floating.detachFailed")}</p>}
         {children}

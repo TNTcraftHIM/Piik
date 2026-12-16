@@ -57,7 +57,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
     <div className="c3-voice-shortcuts-body">
     {background.available && <SwitchItem checked={background.enabled} onChange={background.enable} label={t("voice.shortcuts.background")} />}
     <header>
-      <p role="status">{backgroundStatus ? t(backgroundStatus) : hasBackgroundBinding || recording ? "" : t("voice.shortcuts.scope")}</p>
+      <p role="status" className={background.error ? "c3-settings-error" : undefined}>{backgroundStatus ? t(backgroundStatus) : hasBackgroundBinding || recording ? "" : t("voice.shortcuts.scope")}</p>
       <Btn icon="refresh" title="voice.shortcuts.reset" textTooltip quiet size="compact" onClick={reset} />
     </header>
     {voiceShortcutActions.filter(action => action !== "talk" || pushToTalk).map(action => {
@@ -83,7 +83,7 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
           <Btn icon="x" title={{ text: t("voice.shortcuts.clear", { action: name }) }} textTooltip quiet size="compact"
             disabled={!binding} onClick={() => save({ [action]: null })} />
         </div>
-        <p role="status">{editing ? !background.recordReady
+        <p role="status" className={editing && (background.recordReady ? feedback : background.error) ? "c3-settings-error" : undefined}>{editing ? !background.recordReady
           ? t(background.error ? "voice.shortcuts.backgroundPauseFailed" : "voice.shortcuts.backgroundPausing")
           : feedback === "unsupported" ? t("voice.shortcuts.unsupported")
             : feedback ? t("voice.shortcuts.duplicate", { action: actionName(feedback.duplicate) }) : t("voice.shortcuts.record")

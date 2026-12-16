@@ -451,7 +451,8 @@ export function CaptureSourcePicker({
               <Glyph name="loader" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}
             </span>
           ) : issueMessage ? (
-            <Pill icon="alert" label={issueMessage} comic="warning" />
+            <Pill icon="alert" label={issueMessage} tone={nativeFailure ? "bad" : "warn"} alert={!!nativeFailure}
+              comic={nativeFailure ? "source-failed" : "warning"} />
           ) : browserCapture || activeTab === "camera" || activeTab === "external" ? null : sources.length === 0 ? (
             <span
               className="lr-source-picker-status"
