@@ -521,9 +521,14 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Compare capability-based relay ties and grandparent standby reuse. Remotely
   collected telemetry needs its own decision under the privacy
   [invariants](../AGENTS.md#invariants).
-- [ ] **Public Demo capacity.** Track anonymous admission, persisted identity
-  growth, room-host recovery and individual queue delays through peak traffic.
-  [Local package control](./verification-status.md#current-evidence)
+- [ ] **Public Demo capacity.** Compare peak traffic with the
+  [isolated recovery test](./verification-status.md#current-evidence).
+  Vary retained identities, offline rooms and active writers independently.
+  Measure wait, directory encoding, SQLite commit, delivery and time to
+  first usable media. Compare the current directory checkpoint with grouped
+  commits and per-room storage. Exercise write failure, restart, revocation,
+  invitation reset and backup restore before choosing a storage change.
+  Define recovery that preserves newer grants and revocations.
 - [ ] **Physical camera orientation.** Check portrait capture on a phone through
   Native and pooled Browser paths. Compare the orientation of the source and
   the decoded viewer picture after a device rotation.
