@@ -161,7 +161,8 @@ export function ChannelRoomPage(props: RoomPageProps) {
     const waiting = sourceView.waiting.flatMap(source => {
       if (channel.recoveringViews?.get(source.id)?.roomId === source.roomId) return [{ ...source, recovering: true }];
       return !source.recovering && sameSession && state.channel.rooms.some(room => room.id === source.roomId && can(room, "read"))
-      && !(state.publications.some(live => live.id === source.id && live.roomId === source.roomId) && state.subscriptions.includes(source.id))
+      && !state.publications.some(live => live.kind === "screen" && live.id === source.id &&
+        live.roomId === source.roomId && live.userId === source.userId)
       && !(state.watchActivities.some(live => live.id === source.id && live.roomId === source.roomId) && (state.watchSubscriptions.some(sub => sub.id === source.id) || channel.waitingWatchPages?.has(source.id))) ? [source] : [];
     });
     if (old && state && old.channel.id === state.channel.id) {
@@ -291,7 +292,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
   function closeWaiting(id: string) {
     const recovering = channel.recoveringViews?.get(id);
-    if (recovering?.kind === "screen") attemptPicture(id, () => channel.unwatch(id));
+    if (recovering?.kind === "screen" || channel.waitingForScreen?.(id)) attemptPicture(id, () => channel.unwatch(id));
     else if (recovering?.kind === "watch" || channel.watchPlayers.has(id) || channel.waitingWatchPages?.has(id)) watchAction(id, () => channel.leaveWatch(id));
     else if (state?.publications.some(p => p.id === id && p.kind === "screen") && channel.pending.has(`watch:${id}`)) attemptPicture(id, () => channel.unwatch(id));
     dismissWaiting(id);

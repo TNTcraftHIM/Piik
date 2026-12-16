@@ -242,6 +242,7 @@ export class ChannelSession {
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, sendingByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
+    waitingForScreen: id => this.following.current(id)?.confirmed?.recovery === "screen",
     screenUnwatchPending: id => this.pendingActions.has(`watch:${id}`) && !this.watching.has(id)
       && this.following.current(id)?.state === "left",
     receiveStage: id => this.media.receiveStage(id, this.watching.has(id)
@@ -326,6 +327,7 @@ export class ChannelSession {
   /** How this page follows each watch source or screen it follows, waits to follow or left, by the source's id. */
   private readonly following = new SourceFollowing(
     id => this.watching.has(id), id => !!this.watchPlayer(id), id => !!this.pendingWatchPlayer(id),
+    (id, sessionId) => this.view.sessionId === sessionId || this.view.localScreens.has(id),
   );
   private readonly voiceCaptures = new Map<string, VoiceCapture>();
   private readonly voice = new VoiceParticipation({
@@ -3198,7 +3200,7 @@ export class ChannelSession {
     const watch = this.watching.get(publicationId);
     const intent = this.following.current(publicationId);
     const roomId = this.view.state?.publications.find(value => value.id === publicationId)?.roomId ?? intent?.roomId;
-    const recovering = intent?.confirmed?.recovering;
+    const recovering = intent?.confirmed?.recovery;
     if (roomId) this.following.leave(publicationId, roomId);
     if (watch?.operation) {
       this.retireWatch(publicationId);
@@ -4223,7 +4225,7 @@ export class ChannelSession {
       ? this.roomSnapshot?.watchActivities.find(activity => activity.id === id) : undefined;
     if (player?.owner || (!waiting && !player && !candidate?.mode && !intent?.confirmed && !probingActivity)) return;
     const roomId = player?.roomId ?? waiting?.roomId ?? candidate?.roomId ?? intent?.roomId ?? probingActivity!.roomId;
-    const recovering = intent?.confirmed?.recovering;
+    const recovering = intent?.confirmed?.recovery;
     this.following.leave(id, roomId);
     if (waiting?.predecessor) this.following.leave(waiting.predecessor.id, roomId);
     this.retireWatchPlayer(id);

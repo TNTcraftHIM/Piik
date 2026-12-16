@@ -23684,6 +23684,63 @@ test.each(["admit", "leave", "deny", "rebind", "ended"] as const)("fresh Browser
   } finally { session.close(); }
 });
 
+test.each(["return", "dismiss", "denied", "revoked", "own preview", "unconfirmed", "new channel", "lost again"] as const)(
+  "a missing screen keeps only its confirmed remote viewer choice (%s)", async outcome => {
+    const { session, socket } = await setup(1000, outcome === "return");
+    const base = session.getSnapshot().state!;
+    const screen = { id: "obs", userId: outcome === "own preview" ? "self" : "friend", sessionId: outcome === "own preview" ? "endpoint" : "app", roomId: "first",
+      kind: "screen" as const, paused: false, audience: [], source: { kind: "screen" as const, name: "OBS" }, title: null };
+    const show = (publication = screen, subscribed = false) => socket.receive({ type: "state", state: {
+      ...base, publications: [publication], subscriptions: subscribed ? [publication.id] : [],
+    } });
+    const missing = () => socket.receive({ type: "state", state: base });
+    const commands = () => socket.sent.filter(c => c.type === "subscribe");
+    const reply = (denied = false) => socket.receive({ type: "reply", requestId: commands().at(-1)!.requestId,
+      result: denied ? { type: "error", code: "forbidden" } : { type: "done" } });
+    try {
+      show();
+      const opening = session.watch(screen.id);
+      reply(); await opening;
+      if (outcome !== "unconfirmed") show(screen, true);
+      if (outcome === "return") {
+        session.browse("second");
+        const browse = socket.sent.at(-1)!;
+        expect(browse).toMatchObject({ type: "browse", active: true, roomId: "second" });
+        socket.receive({ type: "reply", requestId: browse.requestId, result: { type: "done" } });
+      }
+      missing();
+      missing();
+      if (outcome === "return") await vi.waitFor(() => expect(socket.sent).toContainEqual({ type: "browse", active: false, roomId: "first" }));
+      const waiting = () => session.getSnapshot().waitingForScreen?.(screen.id);
+      expect(session.getSnapshot().recoveringViews?.has(screen.id)).toBe(false);
+      expect(waiting()).toBe(outcome !== "own preview" && outcome !== "unconfirmed");
+      if (outcome === "dismiss") await session.unwatch(screen.id);
+      if (outcome === "new channel") socket.receive({ type: "state", state: { ...base, channel: { ...base.channel, id: "elsewhere" } } });
+      if (outcome === "revoked") socket.receive({ type: "state", state: { ...base, channel: {
+        ...base.channel, rooms: base.channel.rooms.map(room => room.id === "first" ? { ...room, can: [] } : room),
+      } } });
+      show({ ...screen, id: "another" });
+      show({ ...screen, userId: "other" });
+      show({ ...screen, roomId: "second" });
+      expect(commands()).toHaveLength(1);
+      show();
+      show();
+      expect(waiting()).toBe(false);
+      if (outcome !== "return" && outcome !== "denied" && outcome !== "lost again") {
+        expect(commands()).toHaveLength(1);
+        return;
+      }
+      expect(commands().map(c => c.enabled)).toEqual([true, true]);
+      reply(outcome === "denied");
+      await vi.waitFor(() => expect(session.getSnapshot().pending.has("watch:obs")).toBe(false));
+      if (outcome === "return") show(screen, true);
+      missing();
+      show();
+      expect(commands().filter(c => c.enabled)).toHaveLength(outcome === "return" ? 3 : 2);
+    } finally { session.close(); }
+  },
+);
+
 test.each(["confirmed", "same screen", "same screen at welcome", "denied same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
   "fresh viewer follows only its exact confirmed screen intent (%s)", async outcome => {
     const { session, socket } = await setup(1000, false);

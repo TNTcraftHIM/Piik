@@ -552,9 +552,10 @@ and ordinary viewer routes remain the existing owners.
 
 Configure input picture and sound in OBS. Piik retains automatic delivery
 adaptation without treating its capture presets as OBS's encoding limits.
-Closing the settings panel leaves the connection active. Stopping OBS ends that
-picture but retains the input connection; viewers select Watch again after a
-restart. **Stop OBS sharing**, closing the controlling page, or losing room
+Closing the settings panel leaves the connection active. Stopping the stream in
+OBS ends that picture but retains the input connection. Viewers who keep the
+waiting picture open automatically rejoin when the same share returns.
+**Stop OBS sharing**, closing the controlling page, or losing room
 authority revokes the connection and joins its receiver. Credentials stay in
 memory and are not part of room history or backups.
 Before OBS starts sharing, **Cancel OBS input** closes its pending input while
@@ -575,7 +576,9 @@ page open. In OBS on the same computer, select WHIP, copy the endpoint and
 bearer from that page, and stream a moving scene with audible sound using H264
 and Opus. Have a second room participant watch and listen. Stop streaming in
 OBS, confirm the picture ends, then restart with the same settings and confirm
-the viewer can watch and hear the new stream. Record the OBS package and
+the viewer sees and hears the new stream without selecting **Watch** again.
+Repeat with the viewer closing the waiting picture. Playback should now wait
+for the viewer to select **Watch**. Record the OBS package and
 version, whether its log reaches `Connected`, and the viewer result for each
 start. Keep the endpoint and bearer out of the report.
 

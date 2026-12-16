@@ -10,7 +10,7 @@ import { can, type ChannelPublication, type ChannelSnapshot, type WatchActivity,
  */
 interface SourceIntent {
   roomId: string;
-  confirmed?: { kind: "screen" | "watch"; userId: string; mode?: WatchMode; successor?: string; recovering?: boolean };
+  confirmed?: { kind: "screen" | "watch"; userId: string; mode?: WatchMode; successor?: string; recovery?: "session" | "screen" };
   /** The route this page's person chose by a switch that succeeded. A named successor starts with its predecessor's. */
   preference?: WatchMode;
   /** The routes this page took by itself for the source. While it has any, the page chooses, not the person. */
@@ -47,13 +47,14 @@ export class SourceFollowing {
     private readonly isWatching: (id: string) => boolean,
     private readonly hasPlayer: (id: string) => boolean,
     private readonly hasCandidate: (id: string) => boolean,
+    private readonly isLocalScreen: (id: string, sessionId: string) => boolean = () => false,
   ) {}
 
   current(id: string): FollowingRecord | undefined { return this.intents.get(id); }
   entries(): IterableIterator<[string, FollowingRecord]> { return this.intents.entries(); }
 
   recoveringViews() {
-    return new Map([...this.intents].flatMap(([id, intent]) => intent.confirmed?.recovering
+    return new Map([...this.intents].flatMap(([id, intent]) => intent.confirmed?.recovery === "session"
         ? [[id, { roomId: intent.roomId, kind: intent.confirmed.kind }] as const] : []));
   }
   waitingIds(): ReadonlySet<string> {
@@ -86,7 +87,7 @@ export class SourceFollowing {
   release(readmit: boolean): void {
     for (const [id, intent] of this.intents) {
       if (!readmit || !intent.confirmed) this.intents.delete(id);
-      else intent.confirmed.recovering = true;
+      else intent.confirmed.recovery = "session";
     }
   }
   *waitingSources(): Generator<[string, WaitingSource]> {
@@ -97,6 +98,7 @@ export class SourceFollowing {
     return value?.state === "waiting" ? value : undefined;
   }
   observeSnapshot(state: ChannelSnapshot, previous: ChannelSnapshot | undefined) {
+    if (previous && state.channel.id !== previous.channel.id) this.intents.clear();
     this.confirmViewIntents(state);
     // A named predecessor never returns: a declined source that is neither present nor named is settled.
     for (const [id, { roomId, state: kind }] of this.intents) {
@@ -108,14 +110,15 @@ export class SourceFollowing {
     const nextScreens: ChannelPublication[] = [], nextWatches: WatchActivity[] = [];
     const matches: [NonNullable<Intent["confirmed"]>, string][] = [];
     for (const next of [...state.publications, ...state.watchActivities]) {
-      // A fresh viewer session can lose its subscription while the original source stays live.
+      // Either endpoint can return without the old subscription. Only a new confirmation arms another return.
       if (!("kind" in next) || next.kind === "screen") {
         const prior = this.intents.get(next.id);
-        if (prior?.confirmed?.recovering && prior.confirmed.kind === ("kind" in next ? "screen" : "watch") &&
+        if (prior?.confirmed?.recovery && prior.confirmed.kind === ("kind" in next ? "screen" : "watch") &&
           prior.roomId === next.roomId && prior.confirmed.userId === next.userId &&
           canFollowInRoom(state, next.roomId) && !declined(next)) {
-          delete prior.confirmed.recovering;
+          delete prior.confirmed.recovery;
           if ("kind" in next) {
+            delete prior.confirmed;
             if (!this.isWatching(next.id) && !state.subscriptions.includes(next.id)) nextScreens.push(next);
           } else if (!this.hasPlayer(next.id) && !this.hasCandidate(next.id) && !state.watchSubscriptions.some(sub => sub.id === next.id)) {
             this.intents.set(next.id, { roomId: next.roomId, state: "waiting", preference: prior.routes ? undefined : prior.preference,
@@ -166,7 +169,7 @@ export class SourceFollowing {
       if (!this.intents.has(source.id)) this.intents.set(source.id, intent);
     };
     for (const publication of state.publications) if (publication.kind === "screen" && this.isWatching(publication.id)
-      && state.subscriptions.includes(publication.id)) remember(publication, "screen");
+      && state.subscriptions.includes(publication.id) && !this.isLocalScreen(publication.id, publication.sessionId)) remember(publication, "screen");
     for (const activity of state.watchActivities) {
       const mode = state.watchSubscriptions.find(subscription => subscription.id === activity.id)?.mode;
       if (mode && (this.hasPlayer(activity.id) || this.hasCandidate(activity.id) || this.waitingFor(activity.id))) remember(activity, "watch", mode);
@@ -175,12 +178,16 @@ export class SourceFollowing {
       const anchor = intent.confirmed;
       if (!anchor) continue;
       const room = state.channel.rooms.find(room => room.id === intent.roomId);
-      if (!room && !anchor.recovering) { delete intent.confirmed; continue; }
+      if (room ? !can(room, "read") : anchor.recovery !== "session") { delete intent.confirmed; continue; }
       const sources = anchor.kind === "screen" ? state.publications : state.watchActivities;
       const subscribed = anchor.kind === "screen" ? state.subscriptions.includes(id) : state.watchSubscriptions.some(value => value.id === id);
       const named = [...state.publications, ...state.watchActivities].some(source => matchingAnchor(source, id, intent));
-      if (room?.available && (!can(room, "read") || !anchor.recovering && !subscribed && !named && (!anchor.successor || sources.some(source => source.id === id))))
-        delete intent.confirmed;
+      if (anchor.recovery || subscribed || named) continue;
+      const present = sources.some(source => source.id === id);
+      if (!present && !anchor.successor && anchor.kind === "screen" && this.isWatching(id)) {
+        // A waiting tile keeps this choice without keeping the room open or claiming the producer is reconnecting.
+        anchor.recovery = "screen";
+      } else if (room?.available && (!anchor.successor || present)) delete intent.confirmed;
     }
   }
   /** The page chooses a route for the source by itself, which sets aside the person's choice until they switch. */

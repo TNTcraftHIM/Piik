@@ -205,6 +205,12 @@ Each outgoing lease references its admitted incoming flow. Incumbent and shadow
 inputs can forward concurrently; selecting the shadow preserves its already
 warm output, stream, SSRC, source clock and feedback owner.
 
+Local WHIP input can start on the first complete independent picture, before
+the first usable RTCP sender report. RTP timestamps retain the encoder's
+intervals. Once reports arrive, the two tracks share a local time offset.
+A sample already received bounds that mapping even if the report arrives
+after the last packet. Adjusting the offset leaves the source NTP values intact.
+
 ## Android NDK Binding
 
 The Native, Server and Android workspaces use the same local patch of

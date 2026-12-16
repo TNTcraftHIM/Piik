@@ -137,10 +137,158 @@ pub(crate) fn advance(at: Instant, ticks: i64, rate: u64) -> Instant {
     }
 }
 
+/// A WHIP input has one sender-report origin. A sample can arrive late, but
+/// its mapped presentation time cannot be later than its arrival. Move the
+/// shared origin earlier when needed, keeping both tracks' RTP intervals.
+#[cfg(any(feature = "capture", test))]
+#[derive(Default)]
+pub(crate) struct InputClock {
+    video: SourceReport,
+    audio: SourceReport,
+    shift: Mutex<Duration>,
+}
+
+#[cfg(any(feature = "capture", test))]
+pub(crate) struct InputTrack<'a> {
+    pub report: &'a SourceReport,
+    other: &'a SourceReport,
+    shift: &'a Mutex<Duration>,
+    rate: u64,
+    latest: Option<(u32, Instant)>,
+}
+
+#[cfg(any(feature = "capture", test))]
+impl InputClock {
+    pub fn track(&self, kind: super::MediaKind, rate: u32) -> InputTrack<'_> {
+        let (report, other) = match kind {
+            super::MediaKind::Video => (&self.video, &self.audio),
+            super::MediaKind::Audio => (&self.audio, &self.video),
+        };
+        InputTrack {
+            report,
+            other,
+            shift: &self.shift,
+            rate: rate.into(),
+            latest: None,
+        }
+    }
+}
+
+#[cfg(any(feature = "capture", test))]
+impl InputTrack<'_> {
+    pub fn update(&self, (sr, at): (super::SourceClockReport, Instant)) {
+        let mut shift = self.shift.lock().unwrap();
+        let mut report = self.report.lock().unwrap();
+        let report = report.insert((sr, at - *shift));
+        // A writer may already have the last picture queued when the SR arrives.
+        if let Some((timestamp, received)) = self.latest {
+            self.align(&mut shift, report, timestamp, received);
+        }
+    }
+
+    pub fn observe(&mut self, timestamp: u32, received: Instant) -> Instant {
+        if self
+            .latest
+            .is_some_and(|(last, _)| timestamp.wrapping_sub(last) as i32 <= 0)
+        {
+            return received;
+        }
+        self.latest = Some((timestamp, received));
+        let mut shift = self.shift.lock().unwrap();
+        let mut report = self.report.lock().unwrap();
+        // The first useful report may arrive seconds after the first complete IDR.
+        let Some(report) = report.as_mut() else {
+            return received;
+        };
+        self.align(&mut shift, report, timestamp, received)
+    }
+
+    fn align(
+        &self,
+        shift: &mut Duration,
+        (sr, base): &mut (super::SourceClockReport, Instant),
+        timestamp: u32,
+        received: Instant,
+    ) -> Instant {
+        let ticks = i64::from(timestamp.wrapping_sub(sr.rtp_time) as i32);
+        let at = advance(*base, ticks, self.rate);
+        if at <= received {
+            return at;
+        }
+        let lead = at - received;
+        *shift += lead;
+        *base -= lead;
+        if let Some((_, other)) = self.other.lock().unwrap().as_mut() {
+            *other -= lead;
+        }
+        received
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::super::{MediaKind, SourceClockReport};
     use super::*;
-    use super::super::SourceClockReport;
+
+    #[test]
+    fn input_corrects_a_late_report_before_exposing_it_to_an_idle_reader() {
+        let clock = InputClock::default();
+        let mut video = clock.track(MediaKind::Video, 90_000);
+        let now = Instant::now();
+        let base = u32::MAX - 89_999;
+        let first = video.observe(base, now);
+        assert_eq!(first, now);
+        let source = SourceTime::incoming(first, base, video.report.clone());
+        let pts = source.presentation(0);
+        let second = now + Duration::from_secs(1);
+        assert_eq!(pts, second);
+        assert!(source.ntp(pts).is_none());
+        video.observe(0, second);
+        video.observe(base, second + Duration::from_millis(25));
+        let sr = SourceClockReport {
+            ssrc: 1,
+            ntp_time: 123 << 32,
+            rtp_time: base,
+        };
+        video.update((sr.clone(), second));
+        // No further packet is needed to release the last frame.
+        assert_eq!(source.projected(pts), Some((second, 124 << 32)));
+        video.update((sr, second));
+        assert_eq!(source.projected(pts), Some((second, 124 << 32)));
+    }
+
+    #[test]
+    fn earlier_audio_corrects_both_tracks_without_changing_source_time() {
+        let clock = InputClock::default();
+        let mut video = clock.track(MediaKind::Video, 90_000);
+        let mut audio = clock.track(MediaKind::Audio, 48_000);
+        let now = Instant::now();
+        let late = now + Duration::from_secs(1);
+        let sr = SourceClockReport {
+            ssrc: 1,
+            ntp_time: 123 << 32,
+            rtp_time: 0,
+        };
+        video.update((sr.clone(), late));
+        audio.update((
+            SourceClockReport {
+                ssrc: 2,
+                ..sr.clone()
+            },
+            late,
+        ));
+        assert_eq!(audio.observe(0, now), now);
+        let first = video.observe(0, now + Duration::from_millis(25));
+        assert_eq!(first, now);
+        let source = SourceTime::incoming(first, 0, video.report.clone());
+        video.update((sr, late));
+        assert_eq!(source.projected(first), Some((now, 123 << 32)));
+        assert_eq!(
+            audio.observe(48_000, late + Duration::from_millis(25)),
+            late
+        );
+    }
+
     #[test]
     fn remote_clock_keeps_source_ntp_across_wrap_and_static_idr_without_wall_sync() {
         let epoch = Instant::now();
