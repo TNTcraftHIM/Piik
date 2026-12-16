@@ -147,7 +147,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
   const members = groups.flatMap(group => group.users);
   const selected = active && target ? members.find(user => user.id === target.id) : undefined;
   useLayoutEffect(() => {
-    if (target && (!selected || !target.trigger.isConnected)) setTarget(null);
+    if (target && (!selected || !target.trigger.isConnected || target.preview && !selected.avatar)) setTarget(null);
   }, [target, selected]);
   const canHideOffline = can(state?.channel, "manage_site");
   const duplicates = duplicateMemberNames(members);
@@ -172,7 +172,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
       <div className="c3-users">{group.users.map(row)}</div>
     </section>)}
     {/* A modal closes the popover. Keep the image with the member row that opened it. */}
-    {selected && target && state && (target.preview && selected.avatar ? <ChannelImageDialog
+    {selected && target && state && (target.preview ? selected.avatar && <ChannelImageDialog
       src={selected.avatar} name={t("channel.user.avatar", { name: memberName(selected.id, selected.name, true) })}
       onClose={() => setTarget(null)} /> : <MemberCard key={selected.id} user={selected} trigger={target.trigger}
       state={state} self={self?.id === selected.id} online={online.has(selected.id)} owner={room?.creatorId === selected.id}

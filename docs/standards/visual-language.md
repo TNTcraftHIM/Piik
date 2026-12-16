@@ -113,7 +113,8 @@ touch targets or legible text on narrow screens.
 Align the visible edges of text, icons and framed controls. Titles start on
 the content line. Actions and values end on the opposite line. A quiet button
 can reach into the margin if its full target and focus ring stay inside the
-surface. A desktop sidebar centres icons on its collapsed rail and starts
+surface. In a panel heading, keep the hover backgrounds of Back and Close
+at least 8 px from the panel's inner side edges. A desktop sidebar centres icons on its collapsed rail and starts
 names under the heading. The launcher and room use the same two lines.
 
 Use spacing, alignment and type hierarchy to group UI facts. Write explanations

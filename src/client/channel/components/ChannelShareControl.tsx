@@ -592,8 +592,9 @@ function ShareFailure({ error, onDismiss }: { error?: string; onDismiss(): void 
   </span>;
 }
 
-export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, confirmation, children }: {
+export function ChannelShareListDisclosure({ rowCount, publishedCount, failures = [], compact, showLabel, confirmation, children }: {
   rowCount: number; publishedCount: number;
+  showLabel?: boolean;
   confirmation?: CaptureConfirmation;
   /** What went wrong among the rows, so a folded list says it on its button. Without a label a share could not start. */
   failures?: readonly { id: string; code?: string; label?: string }[];
@@ -639,7 +640,9 @@ export function ChannelShareListDisclosure({ rowCount, publishedCount, failures 
     </span>
     {disclosed && !open && confirmation && <ConfirmInApp {...confirmation} />}
     {disclosed && <span ref={trigger} className="c3-share-list-trigger">
-      <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
+      <Btn size="compact" className="is-tonal" icon={failed ? "alert" : "cast"} cap={showLabel
+        ? { text: publishedCount ? t("screen.shares", { count: String(publishedCount) }) : t("host.shareControls") }
+        : publishedCount ? { text: String(publishedCount) } : undefined} title={{ text: label }} textTooltip
         hasPopup="dialog" expanded={open} controls={id} popoverTarget={id} />
     </span>}
     <div ref={panelRef} id={id} popover={disclosed ? "auto" : undefined}

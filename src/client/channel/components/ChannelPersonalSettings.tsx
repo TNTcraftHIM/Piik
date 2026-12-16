@@ -11,7 +11,6 @@ import { currentThemePreference, subscribeTheme } from "../../ui/theme";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { locales } from "../../locales";
-import { usePageTransition } from "../../components/living/use-page-transition";
 import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -46,7 +45,6 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   const owner = useSurfaceDocument();
   const theme = useSyncExternalStore(subscribeTheme, currentThemePreference) ?? "system";
   const playbackDevice = usePlaybackDeviceName();
-  usePageTransition(pages, section ? 1 : 0);
   useLayoutEffect(() => {
     setSection(entry.section ?? null);
     if (entry.section) setVisited(previous => previous.has(entry.section!) ? previous : new Set(previous).add(entry.section!));
@@ -93,12 +91,70 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     { value: "playback", label: t("personal.playback"), icon: "branch" },
     { value: "storage", label: t("personal.storage"), icon: "folder" },
   ];
-  const page = (value: PersonalSettingsSection) => ({ "data-page": true, hidden: section !== value });
-  return <ChannelSettingsDialog title={section ? parts.find(part => part.value === section)!.label : t("personal.settings")}
-    onBack={section ? () => select(null) : undefined}
+  const activePart = section ? parts.find(part => part.value === section) : undefined;
+  return <ChannelSettingsDialog title={t("personal.settings")}
+    subpage={{
+      pageKey: section,
+      title: activePart?.label,
+      onBack: () => select(null),
+      render: active => {
+        const page = (value: PersonalSettingsSection) => ({ "data-page": true, hidden: active !== value });
+        return <div className="c3-settings-panels c3-personal-settings-panels">
+          <div {...page("interface")}>
+            {visited.has("interface") && <div className="c3-personal-setting-list">
+              <AppearanceSettings />
+              {returnHome && <section className="c3-setting-row">
+                <h3>{t("client.appSettings")}</h3>
+                <Btn icon="arrowLeft" quiet size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
+                  hasPopup="dialog" onClick={() => setConfirmReturn(true)} />
+              </section>}
+              {appSettingsURL && <section className="c3-setting-row">
+                <h3>{t("client.quit.action")}</h3>
+                <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer">
+                  <Glyph name="sliders" size={16} /><span className="lr-cap">{t("client.appSettings")}</span>
+                </a>
+              </section>}
+              <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
+                <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
+                  options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
+              </section>
+            </div>}
+          </div>
+          <div {...page("audio")}>
+            {visited.has("audio") && <div className="c3-audio-settings">
+              <section className="lr-audio-settings">
+                <h3>{t("stats.group.playback")}</h3>
+                <PlaybackDeviceSelect showRecoveryGuide={false} />
+                <div className="c3-setting-row c3-setting-wide lr-audio-settings">
+                  <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
+                </div>
+                <GuideLink topic="voiceAudio" />
+              </section>
+              <div ref={microphone} className="c3-audio-settings c3-personal-voice">
+                <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
+              </div>
+              <ChannelFeedbackSounds channel={channel} active={section === "audio"} />
+            </div>}
+          </div>
+          <div {...page("playback")}>
+            {visited.has("playback") && <>
+              <section>
+                <PlaybackSettings buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} reconnect={null} />
+              </section>
+              {channel.self && <section>
+                <ChannelForwardingSettingsForm channel={channel} />
+              </section>}
+            </>}
+          </div>
+          <div {...page("storage")}>
+            {active === "storage" && <ChannelHostMediaCleanup channel={channel} />}
+          </div>
+        </div>;
+      },
+    }}
     className="c3-personal-settings" sheet dismissOnBackdrop onClose={close}>
       <div ref={pages} className="c3-settings-panels c3-personal-settings-panels">
-        <ul className="c3-settings-page-list" data-page hidden={section !== null}>
+        <ul className="c3-settings-page-list">
           {parts.map(part => <li key={part.value}>
             <button type="button" className="lr-disclosure-summary c3-settings-page-row" data-section={part.value}
               aria-labelledby={`${id}-${part.value}`} aria-describedby={part.summary ? `${id}-${part.value}-summary` : undefined}
@@ -110,55 +166,6 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             </button>
           </li>)}
         </ul>
-        <div {...page("interface")}>
-          {visited.has("interface") && <div className="c3-personal-setting-list">
-            <AppearanceSettings />
-            {returnHome && <section className="c3-setting-row">
-              <h3>{t("client.appSettings")}</h3>
-              <Btn icon="arrowLeft" quiet size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
-                hasPopup="dialog" onClick={() => setConfirmReturn(true)} />
-            </section>}
-            {appSettingsURL && <section className="c3-setting-row">
-              <h3>{t("client.quit.action")}</h3>
-              <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer">
-                <Glyph name="sliders" size={16} /><span className="lr-cap">{t("client.appSettings")}</span>
-              </a>
-            </section>}
-            <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
-              <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
-                options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
-            </section>
-          </div>}
-        </div>
-        <div {...page("audio")}>
-          {visited.has("audio") && <div className="c3-audio-settings">
-            <section className="lr-audio-settings">
-              <h3>{t("stats.group.playback")}</h3>
-              <PlaybackDeviceSelect showRecoveryGuide={false} />
-              <div className="c3-setting-row c3-setting-wide lr-audio-settings">
-                <AudioVolumeControl volume={channel.listeningVolume} onVolume={channel.setListeningVolume} label="voice.listeningVolume" />
-              </div>
-              <GuideLink topic="voiceAudio" />
-            </section>
-            <div ref={microphone} className="c3-audio-settings c3-personal-voice">
-              <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
-            </div>
-            <ChannelFeedbackSounds channel={channel} active={section === "audio"} />
-          </div>}
-        </div>
-        <div {...page("playback")}>
-          {visited.has("playback") && <>
-            <section>
-              <PlaybackSettings buffering={{ target: channel.screenBufferTargetMs, status: channel.screenBufferStatus, onChange: channel.setScreenBufferTarget }} reconnect={null} />
-            </section>
-            {channel.self && <section>
-              <ChannelForwardingSettingsForm channel={channel} />
-            </section>}
-          </>}
-        </div>
-        <div {...page("storage")}>
-          {section === "storage" && <ChannelHostMediaCleanup channel={channel} />}
-        </div>
       </div>
       {confirmReturn && returnHome && <ChannelConfirmDialog navigates icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
         label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}

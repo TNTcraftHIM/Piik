@@ -80,23 +80,110 @@
   .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
 }
 
+.c3-entry-swap {
+  --entry-shift: 8px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.c3-entry-swap:dir(rtl) { --entry-shift: -8px; }
+.c3-entry-swap > :is(.c3-entry-panel, .c3-room-join-step) { grid-area: 1 / 1; min-width: 0; }
+.c3-quick-start.c3-entry-swap { gap: 0; align-content: stretch; align-items: center; justify-items: stretch; }
+.c3-quick-start-body { display: grid; place-items: center; align-content: center; gap: 12px; min-width: 0; }
+.c3-quick-start-last-room { display: grid; justify-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.c3-quick-start-last-room > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-quick-start-last-room > p { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
+.c3-entry-panel {
+  opacity: 1;
+  translate: 0 0;
+  visibility: visible;
+  transition:
+    opacity var(--motion-surface) ease,
+    translate var(--motion-surface) cubic-bezier(.22, 1, .36, 1),
+    visibility 0s;
+}
+.c3-entry-panel[data-entry-hidden] {
+  opacity: 0;
+  translate: calc(-1 * var(--entry-shift)) 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-control) ease,
+    translate var(--motion-control) ease,
+    visibility 0s linear var(--motion-control);
+}
+
 .c3-living-couch { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
-.c3-living-couch > h2 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; }
+.c3-living-couch-body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 12px; min-width: 0; text-align: center; }
+.c3-living-couch-body > h2,
+.c3-living-couch .c3-room-join-title { max-width: 24em; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; text-align: center; }
 /* The lead actions of an empty page or stage are capsules. */
 .c3-living-couch-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
 .c3-recent-room { display: grid; align-self: stretch; min-width: 0; gap: 8px; text-align: start; }
 .c3-recent-room > h2 { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-/* The join form takes the place of the last room and the actions, so nothing is kept for it while it is closed: Back,
+/* The join step shares the entry's place and heading rhythm so opening it reads as one complete step: Back,
    then the field with its action, and the room list's shortcut under the field. */
-#c3-room-join { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px; align-self: stretch; justify-self: stretch; text-align: start; }
-#c3-room-join > .lr-btn { grid-column: 2; justify-self: start; }
+.c3-room-join-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  align-self: start;
+  justify-self: stretch;
+  min-width: 0;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--motion-surface) ease,
+    translate var(--motion-surface) cubic-bezier(.22, 1, .36, 1);
+}
+.c3-quick-start .c3-room-join-step { align-self: center; gap: 10px; }
+.c3-quick-start .c3-room-join-title { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); text-align: center; }
+@container room-empty-stage (height < 160px) {
+  .c3-quick-start .c3-room-join-title { display: none; }
+}
+@starting-style {
+  .c3-room-join-step[data-entry-state="open"] {
+    opacity: 0;
+    translate: var(--entry-shift) 0;
+  }
+}
+.c3-room-join-step[data-entry-state="closing"] {
+  opacity: 0;
+  translate: var(--entry-shift) 0;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-control) ease,
+    translate var(--motion-control) ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .c3-entry-panel, .c3-room-join-step { transition: none; translate: none; }
+}
+html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
+[data-comic-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step) {
+  transition: none;
+  translate: none;
+}
+.c3-room-join {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  align-self: stretch;
+  justify-self: stretch;
+  text-align: start;
+}
+.c3-room-join > .lr-btn { grid-column: 2; justify-self: start; }
 /* The password step belongs to the code just entered, so the room list's shortcut, the first step's
    alternative, steps aside until the step ends and leaves its place to the step's fields and actions. */
-#c3-room-join:has(> .c3-room-link-form input[type="password"]) > .lr-btn { display: none; }
+.c3-room-join:has(> .c3-room-link-form input[type="password"]) > .lr-btn { display: none; }
 /* A television below 192px is too narrow for the field and its action on one row, and too short for the shortcut
    under them; the navigation button above still opens the list. */
 @container room-empty-stage (height < 192px) {
-  #c3-room-join > .lr-btn { display: none; }
+  .c3-room-join > .lr-btn { display: none; }
 }
 .c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
 /* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
@@ -109,9 +196,9 @@
    beneath the form so a wrapped error and the shortcut both fit. */
 @container room-home (width < 400px) {
   .c3-living-tv .lr-tv-screen.has-entry:has(#c3-room-join) { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
-  #c3-room-join > .lr-btn { grid-column: 1 / -1; justify-self: center; }
-  #c3-room-join .c3-input { flex-basis: 30%; }
-  #c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
+  .c3-room-join > .lr-btn { grid-column: 1 / -1; justify-self: center; }
+  .c3-room-join .c3-input { flex-basis: 30%; }
+  .c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
 }
 .c3-room-link-form > :is([role="alert"], .c3-settings-error) {
   flex-basis: 100%;
@@ -598,7 +685,7 @@
 }
 .c3-shell[data-layout="living"][data-sidebars="phone"][data-panel-below] {
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
-  grid-template-rows: minmax(min-content, auto) minmax(min-content, auto) minmax(0, 1fr) auto max-content;
+  grid-template-rows: minmax(min-content, auto) minmax(min-content, auto) minmax(min-content, 1fr) auto max-content;
   grid-template-areas: "top" "stage" "side" "couch" "self";
   overflow: hidden auto;
 }

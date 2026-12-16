@@ -212,7 +212,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>
       <label><span>{t("client.bookmarks.openInvitation")}</span>
         <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr" autoComplete="off" autoCapitalize="none" spellCheck={false} disabled={busy || opening}
-          aria-label={t("client.bookmarks.invitationAddress")} placeholder="https://friends.example" value={address} aria-invalid={inlineOpen && invalidAddress} aria-describedby={inlineOpen && openError ? promptId : undefined}
+          aria-label={t("client.bookmarks.invitationAddress")} placeholder="friends.example" value={address} aria-invalid={inlineOpen && invalidAddress} aria-describedby={inlineOpen && openError ? promptId : undefined}
           onBlur={() => setAddress(completeSiteAddress)}
           onChange={event => { setAddress(event.target.value); setOpenError(undefined); }} /></span></label>
       {cancelInvitation ? <Btn icon="x" size="compact" title="common.cancel" cap="common.cancel" onClick={event => { event?.preventDefault(); cancelNavigation(); }} />

@@ -74,9 +74,12 @@
   .lr-launcher-welcome-mark svg { width: 58px; height: 58px; }
 }
 @media (max-width: 600px) {
-  .lr-launcher-shell { flex: none; width: calc(100% - 16px); margin-block: 8px 16px; }
-  .lr-launcher-main { padding: 14px 18px 12px; }
+  .lr-launcher-shell { width: calc(100% - 16px); margin-block: 8px 16px; }
+  .lr-launcher-main { padding: 16px 18px; }
+  /* Keep both ways into a channel together. Only the welcome takes up extra height. */
+  .lr-launcher-welcome { margin-block: auto; }
   .lr-launcher-welcome h1 { font-size: 28px; }
+  .lr-launcher-welcome .lr-launcher-description { text-wrap: balance; }
   .lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome { display: none; }
   .lr-launcher-welcome-mark { padding: 12px 0 0 12px; }
   .lr-launcher-welcome-mark svg { width: 48px; height: 48px; }
@@ -86,8 +89,17 @@
   /* The action keeps one place in every state of the site: under its text, at the end. */
   .lr-launcher-host > .lr-launcher-host-summary { flex-basis: 100%; }
 }
+@media (max-width: 600px) and (min-height: 680px) {
+  .lr-launcher-welcome { text-align: center; }
+  .lr-launcher-welcome-mark { float: none; padding: 0 0 20px; }
+  .lr-launcher-welcome-mark svg { display: block; margin: auto; width: clamp(64px, 10dvh, 88px); height: auto; }
+  .lr-launcher-welcome h1 { font-size: 32px; text-wrap: balance; }
+}
 
 .lr-launcher-join form > label { flex: 1 0 min(100%, 14rem); }
+@media (max-width: 600px) {
+  .lr-launcher-join form > label { flex-basis: min(100%, 13rem); }
+}
 .lr-launcher-join form > label > .lr-input { display: flex; }
 .lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
 @media (max-height: 650px) and (min-width: 601px) {

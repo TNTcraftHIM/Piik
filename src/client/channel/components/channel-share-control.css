@@ -40,6 +40,7 @@
   &:not(:has(> .lr-cap)) { inline-size: var(--button-size); padding-inline: 0; }
 }
 .c3-share-dock[data-density="rows"] { padding-inline: 4px; }
+.c3-share-dock[data-density="rows"] .c3-share-list-trigger :is(.lr-comic-tip-wrap, .lr-btn) { width: 100%; }
 /* In a column, starting another share keeps a group's distance from the running shares and their Stop. */
 .c3-share-dock[data-density="rows"] .c3-share-feedback:not([data-share-row]):has(~ [data-share-row]) { margin-block-end: 10px; }
 :is(.c3-share-dock[data-density="rows"], .c3-share-list) .c3-share-feedback:not([data-share-row]) > .c3-share-actions > .c3-share-action-group > .c3-share-control {

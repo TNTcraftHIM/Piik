@@ -143,14 +143,15 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const link = invite ? withRoomLayout(invite, layout) : undefined;
   const chooseAccess = room.access === "private" && room.hasPassword && manage;
   const showCode = supportsCode && !busy && (!codeFromInvitation || invitation.state === "available");
+  // A reset stands after everything it replaces: beside the one value it replaces, or after the link and the code
+  // together when the code is made from the invitation.
+  const resetsBoth = !!link && supportsCode && codeFromInvitation;
   const reset = room.access === "private" && !passwordLink && manage && available && !busy && invitation.state === "available" &&
-    <ChannelInlineConfirm key={owner} icon="refresh" size="dense" quiet label={t("invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
-      question={joinCompleteSentences(lang, [
-        t(supportsCode && !room.hasPassword ? "invite.room.resetNoteCode" : "invite.room.resetNote"),
-        room.hasPassword && t("invite.room.resetPassword"), t("invite.room.resetKept"),
-      ])} onConfirm={generate} />;
+    <ChannelInlineConfirm key={owner} icon="refresh" size={resetsBoth ? "compact" : "dense"} quiet
+      label={t(resetsBoth ? "invite.room.resetBoth" : "invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
+      question={t(supportsCode && codeFromInvitation ? "invite.room.resetNoteCode" : "invite.room.resetNote")} onConfirm={generate} />;
   return <>
-    {link && <InvitationValue primary className="c3-invitation-link" action={reset} glyph="link" value={link} label={passwordLink ? t("invite.room.passwordLink")
+    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={passwordLink ? t("invite.room.passwordLink")
       : room.access === "public" ? t("invite.room.publicLink")
         : t(room.hasPassword ? "invite.room.invitationLink" : "invite.room.privateLink")}
       copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
@@ -165,6 +166,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
     {/* A code made from the invitation changes with it. */}
     {showCode && <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
       requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />}
+    {resetsBoth && reset}
     {link && <ChannelInviteQrCode url={link} group={detailsGroup} label={t("channel.invitationLink.qrCode")} />}
     {!roomURL && !link && addressStatus()}
     {passwordLink && !manage && <p>{t("invite.room.passwordLinkNote")}</p>}

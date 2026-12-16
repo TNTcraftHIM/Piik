@@ -44,6 +44,7 @@
   --tv-frame-shadow: inset 0 1px 0 rgb(255 255 255 / .16), 0 2px 0 var(--surface-shade), 0 12px 28px color-mix(in srgb, var(--surface-shade) 48%, transparent);
   --surface-floating: var(--paper);
   --floating-inset: 16px;
+  --heading-action-inset: 8px;
   --radius: 16px;
   --c3-surface-radius: var(--radius);
   --c3-inset-radius: var(--control-radius);
@@ -741,11 +742,14 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* A second page leads its title with the way back. */
 .lr-anchored-dialog-heading.has-back { gap: 4px; }
 .lr-anchored-dialog-heading.has-back > :first-child { flex: none; }
-/* The way back and the close control stand their glyphs on the card's lines. */
+/* Let the icons approach the text edges without pressing the hover fill against the card. */
+.lr-anchored-dialog-heading .lr-btn.is-quiet {
+  --heading-offset: max(calc(-1 * var(--button-edge)), var(--heading-action-inset) - var(--floating-inset));
+}
 .lr-anchored-dialog-heading.has-back > .lr-btn.is-quiet:first-child,
-.lr-anchored-dialog-heading.has-back > :first-child > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
+.lr-anchored-dialog-heading.has-back > :first-child > .lr-btn.is-quiet { margin-inline-start: var(--heading-offset); }
 .lr-anchored-dialog-heading > .lr-btn.is-quiet:last-child:not(:first-child),
-.lr-anchored-dialog-heading > :last-child:not(:first-child) > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+.lr-anchored-dialog-heading > :last-child:not(:first-child) > .lr-btn.is-quiet { margin-inline-end: var(--heading-offset); }
 .lr-anchored-dialog-heading.has-back > :nth-child(2) {
   flex: 1; min-width: 0; overflow-wrap: anywhere;
   font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong);
