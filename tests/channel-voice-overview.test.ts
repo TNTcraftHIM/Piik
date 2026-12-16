@@ -64,7 +64,7 @@ test("Full keeps an offline last room only while the member can still read it", 
     vi.stubGlobal("location", new URL(`https://room.test/?layout=full&host-offline${extra}`));
     return renderToStaticMarkup(createElement(ChannelRoomPreview));
   };
-  expect(render("")).toContain(`<h2>${say("channel.previewPage.lastRoom")}</h2>`);
+  expect(render("")).toContain(`<small>${say("channel.previewPage.lastRoom")}</small>`);
   expect(render("&offline-locked")).not.toContain(say("channel.previewPage.lastRoom"));
 });
 

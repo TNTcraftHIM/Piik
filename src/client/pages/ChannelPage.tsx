@@ -1194,8 +1194,9 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
                   <div className="c3-entry-swap">
                     <div className="c3-entry-panel c3-living-couch-body" data-entry-hidden={joinOpen ? "" : undefined}
                       inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
-                      {(lastRoom || firstRoom) && <h2>{lastRoom ? t("channel.previewPage.lastRoom") : overviewGreeting}</h2>}
+                      {(lastRoom || firstRoom) && <h2>{overviewGreeting}</h2>}
                       {lastRoom && <div className="c3-overview-rooms">
+                        <small>{t("channel.previewPage.lastRoom")}</small>
                         <ChannelRoomListItem key={lastRoom.id} overview channel={channel} room={lastRoom} selected={false}
                           settingsOpen={managedRoomId === lastRoom.id} unopened={channel.roomOpenFailures.has(lastRoom.id)}
                           onSelect={() => openRoomChat(lastRoom.id)} onManage={() => setManagedSettings({ id: lastRoom.id })} />

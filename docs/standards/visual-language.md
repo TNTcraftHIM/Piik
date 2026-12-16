@@ -397,10 +397,11 @@ list and personal controls follow the same layout in both places. Keep the
 entry above the two previews and preserve their position as space permits.
 Hover and focus animate the picture inside each target.
 Reserve one space for either description. In short windows the entry and
-previews share the available height. Keep both previews in proportion.
-Drop the menu reminder and then the artwork as space runs out, keeping
-both layout labels and their actions. Allow vertical scrolling if the actions
-still need space. Inside a room the room list can slide along its edge.
+previews share the available height. Keep the two labelled previews together
+and in proportion. In short windows, omit the decorative channel mark,
+overview greeting and menu reminder as needed. If the previews no longer fit,
+keep both layouts available from the channel menu. Allow vertical scrolling
+if the actions still need space. Inside a room the room list can slide along its edge.
 Full shows the last room under **Last visited** while the member can still read it. An offline
 room keeps its card and shows the same status as in the room list.
 A first visit offers room

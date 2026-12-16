@@ -71,11 +71,18 @@
   display: grid;
   grid-template: minmax(var(--entry-least), auto) / minmax(0, 1fr);
 }
-.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 252px; }
-/* A short overview can fit the last room and its actions by giving up the decorative channel mark. */
-@container channel-home (height < 24rem) {
-  .c3-room-home[data-last-room] > .c3-room-entry { grid-template-rows: minmax(calc(var(--entry-least) - 48px - 8px), auto); }
-  .c3-room-home[data-last-room] .c3-living-couch > .c3-identity-mark { display: none; }
+.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 272px; }
+/* Scenery yields before pictures: a short overview gives up the channel mark and the greeting above the last room
+   so the room, its actions and the layout scenes keep their size. */
+@container channel-home (height < 32rem) {
+  .c3-room-home[data-last-room] > .c3-room-entry { grid-template-rows: minmax(calc(var(--entry-least) - 48px - var(--type-heading-line) - 2 * 8px), auto); }
+  .c3-room-home[data-last-room] :is(.c3-living-couch > .c3-identity-mark, .c3-living-couch-body > h2) { display: none; }
+}
+/* The layout choice comes after entering a room and also lives in the channel menu. An overview too short for its
+   smallest scenes leaves it out rather than show it without pictures: below the first-use entry (216px), the gap
+   and the choice's least height (191px). */
+@container channel-home (height < 26.25rem) {
+  .c3-room-home > .c3-layout-choice { display: none; }
 }
 .c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
 .c3-room-home .c3-quick-start { padding: 8px; }
@@ -208,12 +215,15 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   column-gap: 8px;
   & > p { margin: 0; }
 }
+/* The last room is captioned in small type, as on Minimal's television, and the caption starts at the card's content. */
 .c3-overview-rooms {
   display: grid;
   align-self: stretch;
+  gap: 4px;
   min-width: 0;
   text-align: start;
   grid-template-columns: minmax(0, 1fr);
+  > small { padding-inline: 16px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
   > .c3-room-list-item { min-width: 0; }
   .c3-room-list-item > .c3-room-item {
     grid-template-columns: 32px minmax(0, 1fr) var(--room-line);

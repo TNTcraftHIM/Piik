@@ -10,8 +10,10 @@
   --card: calc(2 * (var(--control-border-width) + var(--option-inset)) + 2px + var(--option-gap) + var(--type-label-line));
   --scene: calc((100cqi - var(--gap)) * .3);
   --notes: calc(2 * var(--type-caption-line) + 4px);
+  /* The smallest scene that still shows its arrangement. */
+  --scene-least: 64px;
   flex: 0 1 calc(var(--head) + 2 * var(--gap) + var(--scene) + var(--card) + var(--notes));
-  min-height: calc(var(--head) + 2 * var(--gap) + var(--control-compact-size) + var(--type-caption-line));
+  min-height: calc(var(--head) + 2 * var(--gap) + var(--scene-least) + var(--card) + var(--type-caption-line));
   container: layout-choice / size;
   display: grid;
   grid-template-rows: auto minmax(0, 1fr) auto;
@@ -141,15 +143,8 @@
   --notes: var(--type-caption-line);
   & .c3-layout-notes > p { display: none; }
 }
-/* Let the secondary hint go first. When the artwork would be too small to compare the two modes, keep two full-sized labelled controls. */
-@container layout-choice (height < 12rem) {
+/* The pointer to the menu goes before the pictures shrink further: below two lines of notes, the gaps, the smallest
+   scene and its card's edges. */
+@container layout-choice (height < 12.25rem) {
   .c3-layout-notes > p { display: none; }
-}
-@container layout-options (height < 6.5rem) {
-  .c3-layout-option.lr-tile {
-    grid-template-rows: auto;
-    align-self: center;
-    min-height: var(--control-compact-size);
-  }
-  .c3-layout-mini { display: none; }
 }
