@@ -69,9 +69,20 @@
 .c3-share-publication-actions:empty { display: none; }
 .c3-share-publication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 12px 12px 0; }
 .c3-monitor-grid [data-compact-caption] .c3-monitor-source-row { padding-inline: 4px; }
-.c3-monitor-grid [data-compact-caption] .c3-monitor-layout-action {
+/* Each of several pictures carries its own layout switch in its top corner, so Focus and Grid are found in one place.
+   The switch belongs to its picture's overlay: it hides with the picture's playback controls and, with a pointer,
+   while the pointer is over another picture, so it never stays over a picture and no other picture lights up with it.
+   Keyboard focus shows it wherever it is. */
+.c3-monitor-grid .c3-monitor-layout-action {
   position: absolute; top: 4px; right: 4px; z-index: 1;
   background: var(--wall); border-radius: var(--c3-inset-radius);
+  transition: opacity var(--motion-feedback) ease;
+}
+.c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible)) {
+  opacity: 0; pointer-events: none;
+}
+@media (hover: hover) {
+  .c3-monitor-tile:not(:hover) .c3-monitor-layout-action:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
 }
 @container source-info (width < 128px) {
   .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
