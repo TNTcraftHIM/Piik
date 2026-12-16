@@ -2568,6 +2568,56 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
 }
 
 #[test]
+fn scoped_presence_limits_guest_reconnect_updates() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+
+    for scoped in [false, true] {
+        let mut net = core();
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        net.authority.set_standby_scope(StandbyScope::Room);
+        net.authority.set_room_scoped_presence(scoped);
+        let [writer, text, guest, app, resumed] = [(); 5].map(|_| Uuid::new_v4());
+        admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+        room(&mut net, writer, "private", true);
+        command(&mut net, text, json!({"type":"join","name":"Text",
+            "snapshotForm":"conversation","canUsePeerTransport":false}));
+
+        let check_outsiders = |effects: &Effects| {
+            for target in [writer, text] {
+                assert_eq!(effects.events.iter().any(|(to, event)| *to == target && matches!(event,
+                    Event::State { .. } | Event::ConversationState { .. })), !scoped);
+            }
+        };
+        let joined = command(&mut net, guest, json!({"type":"join","name":"Guest"}));
+        check_outsiders(&joined);
+        let (session, credential) = joined.events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, credential, .. } => Some((session_id, credential)),
+            _ => None,
+        }).unwrap();
+        let paired = command(&mut net, app, json!({"type":"join","name":"Guest","credential":credential}));
+        check_outsiders(&paired);
+        let app_session = paired.events.iter().find_map(|(to, event)| match event {
+            Event::Welcome { session_id, state, .. } if *to == app => {
+                assert!(state.sessions.iter().any(|s| s.id == session && s.online));
+                Some(*session_id)
+            }
+            _ => None,
+        }).unwrap();
+        assert!(state(paired, guest).sessions.iter().any(|s| s.id == app_session && s.online));
+
+        let lost = net.authority.disconnect(guest, 101);
+        let restored = net.command_at(resumed, json!({"type":"join","name":"Guest",
+            "sessionId":session,"credential":credential}), 102);
+        assert!(restored.events.iter().any(|(to, event)| *to == resumed && matches!(event,
+            Event::Welcome { session_id, .. } if *session_id == session)));
+        for (effects, online) in [(lost, false), (restored, true)] {
+            check_outsiders(&effects);
+            assert!(state(effects, app).sessions.iter().any(|s| s.id == session && s.online == online));
+        }
+    }
+}
+
+#[test]
 fn browsing_updates_room_readers_and_only_the_text_session_that_switched() {
     use piik_core::{wire::RoomCreationPolicy, StandbyScope};
     use std::collections::BTreeSet;

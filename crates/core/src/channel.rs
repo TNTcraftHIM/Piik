@@ -52,17 +52,16 @@ pub(crate) struct Presence {
     pub users: BTreeSet<Uuid>,
 }
 
-/// Borrowed for one broadcast. The room still decides every recipient's
-/// access. A dormant room need only be considered for its creator and site owner.
+/// Candidates borrowed for one broadcast. The room still decides access.
 #[derive(Default)]
 pub(crate) struct BroadcastDirectory<'a> {
     shared: Vec<&'a RemoteRoom>,
-    by_creator: BTreeMap<Uuid, Vec<&'a RemoteRoom>>,
+    by_user: BTreeMap<Uuid, Vec<&'a RemoteRoom>>,
 }
 
 impl<'a> BroadcastDirectory<'a> {
     fn for_user(&self, user: Uuid) -> std::borrow::Cow<'_, [&'a RemoteRoom]> {
-        let Some(own) = self.by_creator.get(&user) else { return self.shared.as_slice().into() };
+        let Some(own) = self.by_user.get(&user) else { return self.shared.as_slice().into() };
         if self.shared.is_empty() { return own.as_slice().into(); }
         let mut rooms = self.shared.clone();
         rooms.extend_from_slice(own);
@@ -322,11 +321,11 @@ impl Channel {
         input: Admission<'_>,
         connection: Uuid,
         now: u64,
-    ) -> Result<Admitted, &'static str> {
+    ) -> Result<(Admitted, Option<Uuid>), &'static str> {
         let witnessed = self.transports.witnessed_sessions(&self.identity);
         let admitted = self.identity.admit(&witnessed, input, connection, now)?;
-        self.reconcile(now);
-        Ok(admitted)
+        let only_user = self.reconcile_presence(admitted.session_id, now);
+        Ok((admitted, only_user))
     }
 
     pub fn handle(
@@ -1584,19 +1583,45 @@ impl Channel {
             .collect()
     }
 
+    fn tracks_endpoint(&self, room: &RemoteRoom, session: &crate::identity::Session) -> bool {
+        room.writer_tracks(session.id, session.user_id, self.service_transit)
+            || room.binding().is_some_and(|b| b.pending_member(session.user_id))
+            || session.helper_session_id.is_some_and(|app|
+                room.writer_tracks(app, session.user_id, self.service_transit))
+    }
+
+    /// Only the user's other devices see an unrelated guest connect or leave.
+    /// A disconnected writer can still have a retained projection.
+    pub(crate) fn reconcile_presence(&mut self, id: Uuid, now: u64) -> Option<Uuid> {
+        if !self.room_scoped_presence() || self.standby_scope == crate::StandbyScope::Channel {
+            self.reconcile(now);
+            return None;
+        }
+        let service = self.service_transit;
+        let groups = self.shared_forwarding.clone();
+        let changed = self.reconcile(now);
+        if self.service_transit != service || self.shared_forwarding != groups || !changed.is_empty()
+            || self.transports.admitted_pairs().any(|(a, b)| a == id || b == id)
+        {
+            return None;
+        }
+        let endpoint = &self.identity.sessions[&id];
+        if self.remote.values().any(|room| room.binding().is_some_and(|binding|
+            !room.hidden_private() || binding.session() == id || self.tracks_endpoint(room, endpoint)))
+        {
+            return None;
+        }
+        Some(endpoint.user_id)
+    }
+
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
         let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
-                HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) => {
-                    let endpoint = &self.identity.sessions[&id];
-                    room.writer_tracks(id, endpoint.user_id, self.service_transit)
-                        || room.binding().is_some_and(|b| b.pending_member(endpoint.user_id))
-                        || endpoint.helper_session_id.is_some_and(|app|
-                            room.writer_tracks(app, endpoint.user_id, self.service_transit))
-                }
+                HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) =>
+                    self.tracks_endpoint(room, &self.identity.sessions[&id]),
                 HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
             }
         }).map(|(id, _)| id.clone()).collect();
@@ -2359,8 +2384,16 @@ impl Channel {
     pub(crate) fn broadcast_directory(&self) -> BroadcastDirectory<'_> {
         let mut directory = BroadcastDirectory::default();
         for room in self.remote.values().filter(|room| !room.is_reserved()) {
+            let creator = room.summary().creator_id;
             if room.creator_only() {
-                directory.by_creator.entry(room.summary().creator_id).or_default().push(room);
+                directory.by_user.entry(creator).or_default().push(room);
+            } else if self.room_scoped_presence() && room.listed_summary().hidden {
+                let users: BTreeSet<_> = room.directory_sessions()
+                    .filter_map(|id| self.identity.sessions.get(id).map(|s| s.user_id))
+                    .chain([creator]).collect();
+                for user in users {
+                    directory.by_user.entry(user).or_default().push(room);
+                }
             } else {
                 directory.shared.push(room);
             }

@@ -200,6 +200,19 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     }
 }
 
+fn listen(address: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+    let socket = match address {
+        SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
+        SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
+    };
+    // Preserve Mio's bind semantics, especially exclusive use on Windows.
+    #[cfg(not(windows))]
+    socket.set_reuseaddr(true)?;
+    socket.bind(address)?;
+    // Let the OS size the accept queue for simultaneous reconnects after a restart.
+    socket.listen(i32::MAX as u32)
+}
+
 #[tokio::main]
 async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::ExitCode> {
     let executable = std::env::current_exe().context("Locate the Server executable")?;
@@ -266,7 +279,7 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .unwrap_or_else(|| resources.join("web"));
     let routes = web::frontend(&frontend)
         .with_context(|| format!("Load Server frontend from {}", frontend.display()))?;
-    let listener = tokio::net::TcpListener::bind((address, port)).await?;
+    let listener = listen(SocketAddr::new(address, port))?;
     let bound = listener.local_addr()?;
     let origin = origin.unwrap_or_else(|| format!("http://{}", listener_client_address(bound)));
     let udp_port = udp_port.unwrap_or(bound.port());
@@ -357,6 +370,17 @@ mod cli_tests {
 
     fn parse(args: &[&str]) -> Result<ServerCommand, String> {
         parse_server_args(args.iter().map(OsString::from))
+    }
+
+    #[tokio::test]
+    async fn listener_reports_the_bound_port_and_rejects_a_second_listener() {
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let bound = listener.local_addr().unwrap();
+        assert_ne!(bound.port(), 0);
+        assert!(listen(bound).is_err());
+        let client = tokio::net::TcpStream::connect(bound).await.unwrap();
+        let (_, peer) = listener.accept().await.unwrap();
+        assert_eq!(client.local_addr().unwrap(), peer);
     }
 
     #[test]

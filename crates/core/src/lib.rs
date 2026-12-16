@@ -754,9 +754,9 @@ impl Authority {
             for (room, reply) in self.channel.retire_host_connection_replies(connection) {
                 self.room_reply(&room, reply, &mut effects);
             }
-            self.channel.reconcile(now);
+            let only_user = self.channel.reconcile_presence(session_id, now);
             self.sync_after_connection_change(&mut effects, HostSync::ConnectionRetired(session_id), false, service, now);
-            self.broadcast(None, &mut effects);
+            self.broadcast_presence(None, only_user, &mut effects);
         }
         effects
     }
@@ -850,7 +850,7 @@ impl Authority {
             connection,
             now,
         ) {
-            Ok(admitted) => {
+            Ok((admitted, only_user)) => {
                 let session_id = admitted.session_id;
                 let cause = if let Some(old) = admitted.replaced_connection {
                     effects.close.push(old);
@@ -862,6 +862,8 @@ impl Authority {
                     HostSync::Endpoint(session_id)
                 };
                 let user_id = self.channel.identity.sessions[&session_id].user_id;
+                // A returning unlisted user can change a manager's directory.
+                let relisted = before.as_ref().is_some_and(|r| r.before.identity.users.contains_key(&user_id));
                 effects.checkpoint = before.map(|rollback| Checkpoint::User(user_id, rollback));
                 let welcome = match snapshot_form {
                     SnapshotForm::Full => Event::Welcome {
@@ -883,7 +885,8 @@ impl Authority {
                 };
                 effects.events.push((connection, welcome));
                 self.sync_after_connection_change(effects, cause, admitted.invalidate_projection, service, now);
-                self.broadcast(Some(admitted.session_id), effects);
+                let only_user = only_user.filter(|_| !relisted && !admitted.invalidate_projection);
+                self.broadcast_presence(Some(session_id), only_user, effects);
             }
             Err(code) => {
                 effects.events.push((
@@ -1005,9 +1008,14 @@ impl Authority {
     }
 
     fn broadcast(&mut self, welcomed: Option<Uuid>, effects: &mut Effects) {
+        self.broadcast_presence(welcomed, None, effects);
+    }
+
+    fn broadcast_presence(&mut self, welcomed: Option<Uuid>, only_user: Option<Uuid>, effects: &mut Effects) {
         // Welcome includes the public state, but not the source's input registrations.
         self.publish_input_states(welcomed, effects);
-        self.broadcast_state(|_, session| Some(session.id) != welcomed, effects);
+        self.broadcast_state(|_, session| Some(session.id) != welcomed
+            && only_user.is_none_or(|user| session.user_id == user), effects);
     }
 
     fn broadcast_readers(&mut self, room_id: &str, reading_changed: &BTreeSet<Uuid>, effects: &mut Effects) {

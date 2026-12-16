@@ -772,6 +772,12 @@ impl RemoteRoom {
         self.binding.is_none() && (self.projection.is_none() || self.known_sessions.is_empty())
     }
 
+    /// A hidden room can affect a non-creator's snapshot through a retained
+    /// directory row or a projected view, including a transit-only view.
+    pub(crate) fn directory_sessions(&self) -> impl Iterator<Item = &Uuid> {
+        self.known_sessions.iter().chain(self.projection.iter().flat_map(|p| p.views.keys()))
+    }
+
     fn hosted_by(&self, session: Uuid) -> bool {
         self.binding
             .as_ref()

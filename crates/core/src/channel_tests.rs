@@ -33,6 +33,10 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
     for scoped in [true, false] {
         channel.room_scoped_presence = scoped;
         let directory = channel.broadcast_directory();
+        let candidates = |id: Uuid| directory.for_user(channel.identity.sessions[&id].user_id)
+            .iter().map(|room| room.summary().id.clone()).collect::<Vec<_>>();
+        assert_eq!(candidates(creator), if scoped { vec!["a", "d"] } else { vec!["a", "c", "d"] });
+        assert_eq!(candidates(reader), ["c"]);
         for session in channel.identity.sessions.values() {
             for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
                 let mut recipient = session.clone();
@@ -205,11 +209,11 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
     let mut channel = Channel::new("owner".into(), vec![]);
     let sessions: Vec<_> = (0..20)
         .map(|index| {
-            channel
+            let (admitted, _) = channel
                 .join(
                     Admission {
                         app_forwarding_limit: None,
-                app_forwarding_seq: 0,
+                        app_forwarding_seq: 0,
                         version: crate::PRODUCT_VERSION,
                         snapshot_form: Default::default(),
                         capabilities: PeerCapabilities {
@@ -225,8 +229,8 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                     Uuid::new_v4(),
                     0,
                 )
-                .unwrap()
-                .session_id
+                .unwrap();
+            admitted.session_id
         })
         .collect();
     let owner = channel.identity.sessions[&sessions[0]].user_id;
@@ -537,7 +541,7 @@ fn malformed_known_command_preserves_request_id() {
 #[test]
 fn text_limits_match_browser_utf16_and_room_history() {
     let mut channel = Channel::new("owner".into(), vec![]);
-    let owner = channel
+    let (owner, _) = channel
         .join(
             Admission {
                 app_forwarding_limit: None,
@@ -645,7 +649,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
 #[test]
 fn consecutive_profile_and_domain_patches_merge_before_projection() {
     let mut channel = Channel::new("owner".into(), vec![]);
-    let owner = channel
+    let (owner, _) = channel
         .join(
             Admission {
                 app_forwarding_limit: None,
@@ -742,7 +746,7 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
     let mut channel = Channel::new("owner".into(), vec![]);
     let admit = |ch: &mut Channel, name: &str, owner_key: Option<&str>, credential: Option<&str>, app_limit: Option<Option<u32>>| {
         let conn = Uuid::new_v4();
-        let res = ch.join(
+        let (res, _) = ch.join(
             Admission {
                 app_forwarding_limit: app_limit,
                 app_forwarding_seq: 0,
