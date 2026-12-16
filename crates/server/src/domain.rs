@@ -1041,11 +1041,11 @@ impl Domain {
                 }
             }
         };
-        tokio::pin!(expiry, stop);
+        // Drop any queued expiry turn before close_clients requests the same writer.
         let mut result = tokio::select! {
-            _ = &mut stop => Ok(()),
+            _ = stop => Ok(()),
             result = servers.next() => result.expect("HTTP entry is present"),
-            _ = &mut expiry => unreachable!(),
+            _ = expiry => unreachable!(),
         };
         // A failed listener must retire its WebSocket owners as well.
         self.close_clients().await;

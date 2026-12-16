@@ -4502,6 +4502,29 @@ async fn a_cancelled_caller_does_not_interrupt_a_commit_or_block_the_runtime() {
     assert!(tokio::time::timeout(Duration::from_secs(5), next).await.unwrap());
 }
 
+#[tokio::test(start_paused = true)]
+async fn shutdown_cancels_expiry_waiting_for_the_domain_writer() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let writer = domain.turns.acquire().await.unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let mut service = Box::pin(domain.clone().serve(listener, Router::new(), async {
+        stopped.await.unwrap();
+    }));
+
+    // Hold the writer until both the expiry tick and shutdown have requested it.
+    assert!(futures_util::poll!(&mut service).is_pending());
+    tokio::time::advance(Duration::from_secs(1)).await;
+    assert!(futures_util::poll!(&mut service).is_pending());
+    stop.send(()).unwrap();
+    assert!(futures_util::poll!(&mut service).is_pending());
+    drop(writer);
+    tokio::time::resume();
+    tokio::time::timeout(Duration::from_secs(5), service).await
+        .expect("stopped expiry must release its place ahead of shutdown").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
 async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     use piik_core::wire::RoomAccess;
