@@ -152,9 +152,8 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
       label={t(resetsBoth ? "invite.room.resetBoth" : "invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
       question={t(supportsCode && codeFromInvitation ? "invite.room.resetNoteCode" : "invite.room.resetNote")} onConfirm={generate} />;
   return <>
-    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={passwordLink ? t("invite.room.passwordLink")
-      : room.access === "public" ? t("invite.room.publicLink")
-        : t(room.hasPassword ? "invite.room.invitationLink" : "invite.room.privateLink")}
+    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={t(passwordLink ? "invite.room.passwordLink"
+      : room.access === "private" && room.hasPassword ? "invite.room.invitationLink" : "invite.room.link")}
       copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
     {room.access === "private" && !passwordLink && (!manage ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
       : !available ? <p role="status">{t("invite.room.unavailable")}</p>

@@ -980,7 +980,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     {minimal && identity}
     <div className="c3-living-actions">
       {voiceInTool && <small className="c3-popout-voice">{voiceRoomName
-        ? `${t("channel.voiceDock.voiceJoined")}: ${voiceRoomName}`
+        ? t("channel.voiceDock.voiceJoinedIn", { name: voiceRoomName })
         : t(hasVoiceIntent ? "channel.voiceDock.voiceConnecting" : "channel.voiceDock.notJoined")}</small>}
       <div ref={voiceSlot} className="c3-room-slot" />
       {phone && can(room, "read") && <div ref={setToolTriggerHome} className="c3-standing-room-tools" data-tooltip-controls />}
@@ -1018,7 +1018,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
     {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}
       action={<Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected}
         onClick={error.retry} />}>
-      <div className="lr-notice-message"><strong>{error.label}</strong><ChannelSettingsError error={error.code} /></div>
+      <div className="lr-notice-message"><strong>{t("screen.stopFailed", { title: error.label ?? "" })}</strong><ChannelSettingsError error={error.code} /></div>
     </Notice>)}
     {state && failure.message && <Notice bar tone="bad" icon="alert" role="group" onDismiss={channel.clearError}>
       <div className="lr-notice-message">{errorRoomName && <strong>{errorRoomName}</strong>}<ChannelSettingsError error={channel.error} /></div>

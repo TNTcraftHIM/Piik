@@ -111,7 +111,7 @@ describe("Playback audio controls", () => {
     expect(html).toContain('aria-label="Own screen的分享控制"');
     expect(html.split("<footer>")[0]).not.toContain("所有观众");
     expect(html).not.toContain('c3-mini-volume');
-    expect(html.match(/<button\b[^>]*aria-label="这路分享没有声音"[^>]*>/)?.[0]).toContain("disabled");
+    expect(html.match(/<button\b[^>]*aria-label="这个分享没有声音"[^>]*>/)?.[0]).toContain("disabled");
 
     const live = { ...sourceAudio, hasAudio: true, available: true };
     const silent = render({ ...live, muted: true, level: 0 });
@@ -237,7 +237,7 @@ describe("Screen delivery result", () => {
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain(en["screen.deliveryRetry"]);
     expect(failed).toContain('aria-label="No picture?"');
-    expect(failed).not.toContain("Connecting picture");
+    expect(failed).not.toContain(en["screen.connectingPicture"]);
     expect(failed).toContain('aria-label="Stop watching Shared screen"');
 
     for (const [playbackError, copy] of [[3, en["screen.decodeFailed"]], [4, en["screen.unplayable"]]] as const) {
