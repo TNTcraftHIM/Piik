@@ -24,8 +24,8 @@
 
 1. 在 [Piik 首页](https://piik.tv/#download)下载 Piik App。
    - **Windows**：解压整个下载包，再打开 `piik-app.exe`。
-   - **macOS**：解压下载包，再打开 `Piik App.app`。如果 macOS 阻止首次打开，按 [Mac 打开说明](./troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
-   - **Linux**：解压整个下载包，再运行 `./piik-app`。
+   - **macOS**：解压下载包，再打开 `Piik App.app`（原生采集需 macOS 13 及以上）。如果 macOS 阻止首次打开，按 [Mac 打开说明](./troubleshooting.zh-CN.md#如果-macos-阻止打开-piik-app)处理。
+   - **Linux**：解压整个下载包，再运行 `./piik-app`（原生采集需[额外系统组件](../../crates/native/README.md)）。
    - **Android**：安装 APK，再打开 Piik App。
 2. 在 Piik App 中点击**启动**。
 3. 点击**创建第一间房间**，Piik 会打开邀请窗口。
@@ -60,6 +60,8 @@
 5. 在浏览器的选择器里选中要分享的画面。
 
 浏览器采集需要 HTTPS 或 localhost 地址。想使用 App 提供的来源，可以把这个频道连接到自己的 App。
+
+公开在线版（[demo.piik.tv](https://demo.piik.tv)）仅使用设备间 P2P 连接，未启用服务器转发，严格网络下可能无法连接画面或语音；自建 Piik Server 频道可在**房间设置 → 网络**中启用[服务器转发](./network.zh-CN.md#校园网或严格-nat)兜底。
 
 ### 通过已有频道使用 App
 

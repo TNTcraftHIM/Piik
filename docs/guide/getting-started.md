@@ -24,8 +24,8 @@ You can type in the message box before anyone shares. To talk, select **Join voi
 
 1. Get Piik App from the [Piik homepage](https://piik.tv/#download).
    - **Windows.** Extract the entire download, then open `piik-app.exe`.
-   - **macOS.** Extract the download, then open `Piik App.app`. If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#if-macos-blocks-piik-app).
-   - **Linux.** Extract the entire download, then run `./piik-app`.
+   - **macOS.** Extract the download, then open `Piik App.app` (native capture requires macOS 13+). If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#if-macos-blocks-piik-app).
+   - **Linux.** Extract the entire download, then run `./piik-app` (native capture requires [additional system components](../../crates/native/README.md)).
    - **Android.** Install the APK, then open Piik App.
 2. In Piik App, select **Start**.
 3. Select **Create your first room**. Piik opens its invitation.
@@ -60,6 +60,8 @@ Open the invitation beside the room title. If Piik is preparing a public address
 5. In the browser’s picker, select the source you want to share.
 
 Browser capture requires HTTPS or localhost. For App sources, connect the channel to your App.
+
+The public online channel ([demo.piik.tv](https://demo.piik.tv)) uses direct P2P connections without server forwarding, so strict networks may block video or voice. A self-hosted Piik Server channel can enable [server forwarding](./network.md#campus-networks-and-strict-nat) under **Room settings → Network** as a fallback.
 
 ### Use App with an existing channel
 
