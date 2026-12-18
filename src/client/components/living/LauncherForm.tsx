@@ -244,8 +244,11 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   const check = tunnel.check === "different_channel" ? "client.launch.tunnel.check.differentChannel"
     : tunnel.check === "unverified" ? "client.launch.tunnel.check.unverified" : undefined;
   return <div {...block} className="lr-launcher-address" data-state={stuck ? "unavailable" : tunnel.state}>
+    {/* Only an address the node serves opens, here until a revoke is confirmed or on the device that took it over; the
+        others stay readable and copyable. */}
     {tunnel.url && !gone && <p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
-      <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a></p>}
+      {tunnel.state === "active" || tunnel.state === "retiring" || elsewhere
+        ? <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a> : <span dir="ltr">{tunnel.url}</span>}</p>}
     {check && <p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>}
     {status && addressRequest(status, !askKey && retry)}
     {why && <p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>}

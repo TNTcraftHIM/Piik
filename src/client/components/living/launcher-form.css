@@ -13,7 +13,9 @@
   .lr-site-start-fields .lr-client-mode { min-height: 64px; }
 }
 
-.lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
+/* The address wraps anywhere; it is a link only while it opens. */
+.lr-launcher-public-address > :last-child { overflow-wrap: anywhere; }
+.lr-launcher-public-address a { color: var(--action-text); text-underline-offset: 3px; }
 /* A temporary address: its state and what can be done about it, then what asking it found and help, each on its own
    line, so a new message or countdown never moves an action. */
 .lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }

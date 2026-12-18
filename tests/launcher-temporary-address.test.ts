@@ -81,10 +81,11 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const first = show({ server, state: "connecting" });
   expect(first).toContain(t("en", "client.launch.tunnel.connecting", node));
   expect(actions(first)).toEqual([]);
-  // A kept address can be copied and revoked whatever the node is doing with it.
+  // A kept address can be copied and revoked whatever the node is doing with it; only one the node serves opens.
   for (const state of ["connecting", "active", "offline"] as const) {
     const shown = show({ server, state, url: tunnelURL });
-    expect(shown).toContain(`href="${tunnelURL}"`);
+    expect(shown.includes(`href="${tunnelURL}"`)).toBe(state === "active");
+    expect(shown).toContain(tunnelURL);
     expect(actions(shown)).toEqual([copy, revoke]);
   }
   expect(show({ server, state: "offline", url: tunnelURL })).toContain(t("en", "client.launch.tunnel.offline"));
@@ -129,6 +130,7 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const elsewhere = show({ server, state: "unavailable", url: tunnelURL, reason: "superseded" });
   expect(elsewhere).toContain(t("en", "client.launch.tunnel.superseded"));
   expect(elsewhere).not.toContain(t("en", "client.launch.tunnel.unavailable", node));
+  expect(elsewhere).toContain(`href="${tunnelURL}"`);
   expect(actions(elsewhere)).toEqual([useHere, copy, revoke]);
   // A node that no longer serves this App is not asked again: the way on is updating the App.
   const outdated = show({ server, state: "unavailable", url: tunnelURL, reason: "version_retired" });
