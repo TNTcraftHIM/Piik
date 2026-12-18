@@ -3,7 +3,7 @@ import controls from "./window-controls.json";
 import { windowAppearance } from "./window-appearance";
 import { applyWindowTheme } from "./theme";
 import { applyWindowCopy } from "./copy";
-import { isLang } from "../locales";
+import { isLang } from "../locales/meta";
 import "./native-window.css";
 
 declare global {

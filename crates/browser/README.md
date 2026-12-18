@@ -37,11 +37,11 @@ build entry point. It generates the adapter, Web/WASM notices and Vite bundle:
 node scripts/build-web.mjs
 ```
 
-The ignored `build/channel-web/` directory contains the HTML, styles, JavaScript
-and WASM. The
+The ignored `build/channel-web/` directory contains the HTML, styles, JavaScript,
+WASM, `asset-integrity.json` and the `index.external.html` server template. The
 [Rust service](../server/README.md#run) can serve this directory directly.
-A separate web host must serve `index.html` for `/`,
-route the existing `/channel` WebSocket to the domain service on the
+A separate web host must serve `index.html` for `/`, keep `index.external.html`
+unexposed, route the existing `/channel` WebSocket to the domain service on the
 same origin, and serve WASM as `application/wasm`.
 Node, Vite and the WASM tools are build dependencies; the deployed App or Server
 needs no Node runtime or source-file routes.

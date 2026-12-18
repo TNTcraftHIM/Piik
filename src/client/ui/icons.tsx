@@ -26,6 +26,7 @@ const PATHS = {
   keyboard: { body: (<><rect pathLength={1} x="2" y="5" width="20" height="14" rx="3"/><path pathLength={1} d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></>) },
   mouse: { body: (<><rect pathLength={1} x="6" y="2" width="12" height="20" rx="6"/><path pathLength={1} d="M12 2v7M6 10h12"/></>) },
   star: { body: <path pathLength={1} d="m12 3 2.8 5.7 6.3.9-4.5 4.4 1.1 6.3-5.7-3-5.7 3 1.1-6.3L3.1 9.6l6.3-.9Z" /> },
+  search: { body: (<><circle pathLength={1} cx="11" cy="11" r="7"/><path pathLength={1} d="m16 16 5 5"/></>) },
   pin: { body: (<><path pathLength={1} d="m14 3 7 7-3 1-4 5-1 4-9-9 4-1 5-4 1-3Z"/><path pathLength={1} d="m8.5 15.5-6 6"/></>) },
   opacity: { body: (<><circle pathLength={1} cx="12" cy="12" r="9"/><path pathLength={1} d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" opacity=".4"/></>) },
   danmaku: { body: (<><rect pathLength={1} x="2" y="4" width="20" height="16" rx="4"/><path pathLength={1} d="M7 9h7M11 14h6m-3-2 3 2-3 2"/></>) },
@@ -128,10 +129,11 @@ export function Glyph({
   size?: number;
   className?: string;
   /**
-   * Declares an explicit state-entry drawing. Hover/focus replay belongs only
-   * to primary actions; ordinary controls keep their icon visible.
+   * Draws the icon in as it appears, for a state its control has just entered.
+   * Hover/focus replay belongs only to primary actions; ordinary controls keep
+   * their icon visible.
    */
-  draw?: string;
+  draw?: boolean;
 }) {
   const icon: GlyphDefinition = PATHS[name];
   const isSolid = icon.solid === true;

@@ -1,4 +1,4 @@
-import { resolveLang } from "../locales";
+import { resolveLang } from "../locales/meta";
 
 /** Bounds belong to the displaying document, including its Native overlay caption. */
 export function surfaceViewport(document: Document) {

@@ -16,7 +16,12 @@ Participants return through the channel URL or a saved bookmark.
 Conversation uses the existing domain WebSocket to reach its current room host.
 Each connection owns its ordered, encoded outgoing queue. The reader commits
 commands in order and can process the next command while its writer drains
-earlier output. Pending payload stays charged until flushed or discarded.
+earlier output. While awaiting a hosted room creation or deletion (`CreateRoom`
+or `DeleteRoom`), the Server read loop may buffer bounded read-ahead frames (up
+to 256 frames and `CHANNEL_MESSAGE_BYTES`) and answer only request-ID-bearing
+empty-member liveness probes (`profiles` with `ids: []`, no `after` or `query`)
+out of order ahead of the queued wait; ordinary queries, edits, malformed
+requests, and `Leave` preserve strict connection order. Pending payload stays charged until flushed or discarded.
 The per-connection
 allowance follows [NATS max_pending](https://docs.nats.io/reference/config/max_pending);
 exceeding it retires that connection through its existing lifecycle. This is
@@ -96,6 +101,24 @@ WebRTC leaves the signaling carrier to the application
 
 The App creates room runtimes through normal create/join actions, without a
 separate public URL, daemon, storage server or permission owner.
+
+A full Welcome with `answersEveryRequest: true` promises one terminal `reply`
+on that connection for each subsequent domain command carrying a top-level
+`requestId`, except `conversation`. Each request uses a fresh ID. A success
+follows any state the command synchronously makes visible to the caller.
+Host binding and subsequent projections can still arrive independently.
+Explicit failure and `unknown_outcome` also end the wait. A caller can cancel
+its wait or lose the connection. Neither revokes a write already handed off.
+Without the capability, clients retain their local request deadlines.
+The promise excludes conversation records, peer paths, HTTP and local waits.
+
+The domain bounds the wait for a room writer to 60 seconds, allowing two slow
+socket legs and time for the writer. A creation still waiting for queue space
+can fail before allocation. After handoff, or after committing directory
+removal, expiry reports an unknown outcome and the writer still settles
+storage. The domain accepts a late authorized deletion or projection without
+answering twice. It requests a covering Sync for outstanding revisions so
+a recovered writer can release the backlog on its current binding.
 
 Admitted participants send chat, history requests, message reactions and live
 room interactions through the domain WebSocket to the current room host. This
@@ -228,17 +251,24 @@ A viewer estimates the offset of its local monotonic clock from a join reply.
 If the request was sent at local time $a$, the reply arrived at $z$, and it
 reported domain time $d$, the viewer uses $t=\mathrm{localNow}+d-(a+z)/2$.
 A late or reconnected viewer applies the latest anchor when its player and
-clock are ready. For ordinary video, a known duration bounds the target.
+clock are ready. A viewer joining HLS on the media timeline hints the initial
+segment from the shared position. If the clock reply wins the race with the
+manifest, the viewer refines the hint before loading starts. A late reply
+still aligns the player at metadata without restarting the loader. For
+ordinary video, a known duration bounds the target.
 Autoplay refusal leaves the viewer a local play action.
 [Playback clock](../../src/client/channel/watch-playback.ts)
 When the sharer's player waits for data, the room clock pauses at its measured
 position. Actual playback resumes the clock. A viewer's local buffering affects
 only that viewer. Joining applies the initial position once for a given anchor.
+When the clock remains continuous across a pause and resume, a viewer with
+known buffer ranges keeps any pending read and follows the pause state.
+An explicit seek, end of media or manual sync can still select another range.
 Automatic drift correction, including recovery after buffering, waits until
 its target is locally buffered and the player can continue playback. Players
 that cannot report buffer ranges retain their one-shot recovery alignment.
-A manual local seek leaves the viewer a Sync action. An explicit sharer seek
-may select a new range.
+A viewer who seeks locally or resumes playback behind a moving target outside
+the buffer can choose Sync, including while the shared clock is paused.
 
 Standard live HLS uses the source's unambiguous Program Date Time as its shared
 position coordinate. The activity retains that coordinate after the playlist
@@ -704,6 +734,17 @@ description. Temporary remove/add events inside that operation are not a failed
 media input. Stream ownership includes the actual object as well as its signaled ID.
 The combined physical graph may contain cycles while each forwarding plan
 remains acyclic and each publication has one committed input at a receiver.
+
+On some cold Chromium processes, creating the first PeerConnection waits
+synchronously for [GPU codec support](https://github.com/chromium/chromium/blob/main/third_party/blink/renderer/platform/peerconnection/gpu_codec_support_waiter.cc).
+The Browser starts a local [WebRTC capability query](https://www.w3.org/TR/media-capabilities/#dom-mediacapabilities-encodinginfo)
+alongside channel startup. Joining, chat and codec selection are independent
+of the answer. Only the initial set of idle pairs may defer construction.
+Media or a room data lease starts the current plan immediately. Early signals
+follow their pair and peer in receipt order. Reaching the signaling budget,
+an unsuccessful query or the preparation deadline resumes ordinary setup.
+Withdrawal discards the affected signals. After disconnection the next
+Welcome establishes which pairs may be created.
 
 When a pair starts with data channels alone, the initiator includes one
 [inactive media section](https://www.rfc-editor.org/rfc/rfc3264.html#section-6).

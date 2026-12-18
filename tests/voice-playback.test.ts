@@ -124,6 +124,19 @@ test.each<[ReceiveStage | undefined, string]>([
   expect(receiveStage).toHaveBeenCalledWith("voice-a");
 });
 
+test("a voice room waiting to rejoin is named as its row was while a fresh session recovers the room", () => {
+  setCopy({ lang: "en" });
+  const { state } = fixture();
+  const roomId = "7c9e6679-7425-40de-944b-e07fc1f90ae7";
+  Object.assign(state, { channel: { rooms: [], hostingMode: "lightweight", ownerId: "owner" }, users: [], sessions: [] });
+  const channel = { sessionId: "listener", recoveringRooms: new Map([[roomId, "Lounge"]]), voiceInput: { volume: 1 }, listeningVolume: 1,
+    voiceMicrophonePending: () => false, canUnmute: () => true } as unknown as ChannelController;
+  const html = renderToStaticMarkup(createElement(ChannelVoiceRooms, { channel, state, joined: [], pending: [roomId], browsingRoomId: "a",
+    onBrowse() {}, renderingBySpeaker: new Map(), shortcuts: { bindings: {} as never, mac: false } }));
+  expect(html).toContain(">Lounge</button>");
+  expect(html).not.toContain(roomId);
+});
+
 test("one room action plays all its blocked voices in the same press", async () => {
   setCopy({ lang: "en" });
   const { state } = fixture();

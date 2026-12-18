@@ -5,7 +5,7 @@ import type { NativePageCandidate, NativePageMpdCatalog, NativePageMpdSelection 
 import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { WatchPlayback, WatchMode } from "./protocol";
-import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, RoomCreationPolicy, RoomInvitationState, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate } from "./protocol";
+import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, HostingMode, RoomCreationPolicy, RoomInvitationState, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate } from "./protocol";
 export type { ChatOptions } from "./protocol";
 import type { ChannelAttachments, DraftFile } from "./attachments";
 import type { FeedbackCue } from "./feedback-audio";
@@ -28,7 +28,7 @@ import type { BrowserVideoCodec, BrowserVideoCodecMode, SenderVideoCodec } from 
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import type { ChannelMedia } from "./media";
 import type { ConnectionMetrics } from "../types";
-import type { TemporaryAddress } from "../native/temporary-address";
+import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 
 export interface ChannelMediaMetric {
   pairId: string;
@@ -94,6 +94,8 @@ export interface ChannelView {
   canManageSiteAddress?: boolean;
   /** Temporary public address state owned by the hosting App, when connected. */
   temporaryAddress?: TemporaryAddress;
+  /** The tunnel node's address of the channel the connected App hosts. */
+  tunnelAddress?: TunnelAddress;
   externalScreenInputAvailable: boolean;
   /** The connected App offers the system's picker in place of windows and screens. */
   captureSystemPicker?: boolean;
@@ -129,6 +131,8 @@ export interface ChannelView {
   self: ChannelUser | null;
   profiles: ReadonlyMap<string, ChannelUser>;
   connection: "connecting" | "connected" | "reconnecting" | "closed";
+  /** Previously readable rooms awaiting their writer on a fresh session, each with the name its row had. Grants come only from state. */
+  recoveringRooms?: ReadonlyMap<string, string>;
   messagesByRoom: Record<string, ChannelMessage[]>;
   /** This page's chat send in each room that its room writer has not answered yet. */
   sendingByRoom: Readonly<Record<string, SendingMessage>>;
@@ -193,6 +197,11 @@ export class WatchAddInterrupted extends Error {
 
 export function sourceActionKey(roomId: string, target: SourceTarget): string {
   return `screen:${roomId}:${target.kind}:${target.id}`;
+}
+
+/** Whether the session runs an action, for the whole channel or for one ID. */
+export function actionPending(pending: ReadonlySet<string>, action: string, id?: string): boolean {
+  return pending.has(action) || pending.has(`${action}:${id}`);
 }
 
 export interface ChannelActions {
@@ -274,6 +283,7 @@ export interface ChannelActions {
   hideOfflineMember(userId: string): Promise<void>;
   updateDomain(settings: Partial<DomainSettings>): Promise<void>;
   setRoomCreationPolicy(policy: RoomCreationPolicy): Promise<void>;
+  setHostingMode(mode: HostingMode): Promise<void>;
   hostMediaTargets(signal?: AbortSignal): Promise<HostMediaTarget[]>;
   clearHostMedia(target: HostMediaTarget): Promise<import("./hosting-api").MediaClearResult>;
   exportDomainBackup(signal?: AbortSignal): Promise<Blob>;
@@ -354,9 +364,21 @@ export interface ChannelActions {
   setVoiceMuted(userId: string, muted: boolean): void;
   clearError(): void;
   reconnect(): void;
+  canReplaceAttempt(): boolean;
   retryTemporaryAddress?(): Promise<void>;
   replaceTemporaryAddress?(): Promise<void>;
   cancelTemporaryAddress?(): Promise<void>;
+  retryTunnelAddress?(joinKey?: string): Promise<void>;
+  renewTunnelAddress?(): Promise<void>;
+  retireTunnelAddress?(): Promise<void>;
 }
 
 export type ChannelController = ChannelView & ChannelActions;
+
+export type OwnerBootstrap = { key: string; parameter?: "launch" | "owner"; restoredOwner?: { domainId: string; userId: string } };
+
+export interface ChannelAccount {
+  credential?: string;
+  ownerBootstrap?: OwnerBootstrap;
+  roomId: string;
+}

@@ -61,13 +61,13 @@ export function GlyphMotionPreview() {
       animation.pause(); animation.currentTime = parseFloat(getComputedStyle(svg).getPropertyValue("--glyph-duration")) * value / 100;
     }
   };
-  return <div className="lr-app"><AppHeader appControl={null} diagnosticControl={null} />
+  return <div className="lr-app"><AppHeader appControl={null} diagnostics={false} />
     <main className="lr-room gm-main"><header><h1>{zh ? "控件节奏与图标笔顺" : "Control timing and icon strokes"}</h1>
       <p>{zh ? "相同图形与总时长，比较同时描画和语义笔顺。只在主动作或明确状态反馈时播放，普通图标保持静止。" : "Same shapes and total duration: compare simultaneous drawing with semantic stroke order. Primary actions and explicit state feedback draw; ordinary icons stay still."}</p></header>
       <dl className="gm-tokens" aria-label={zh ? "当前共享时长" : "Current shared durations"}>{motionTokens.map((token, index) =>
         <div key={token}><dt>{token}</dt><dd>{durations[index] || "—"}</dd></div>)}</dl>
       <section className="gm-runtime"><h2>{zh ? "实际控件" : "Actual controls"}</h2>
-        <Btn icon={selected ? "speakerOff" : "speaker"} draw="motion-preview" tone="primary" disabled={disabled} pressed={selected}
+        <Btn icon={selected ? "speakerOff" : "speaker"} tone="primary" disabled={disabled} pressed={selected}
           title={{ text: zh ? "切换主动作反馈" : "Toggle primary feedback" }}
           cap={{ text: zh ? "主动作反馈" : "Primary feedback" }} onClick={() => setSelected(value => !value)} />
         <ChannelAction icon="key" quiet label={zh ? "普通动作：图标不重画" : "Ordinary: icon stays visible"} />
@@ -86,8 +86,8 @@ export function GlyphMotionPreview() {
         <label>{zh ? "查看过程" : "Inspect progress"}<RangeSlider min={0} max={100} value={position} onChange={event => seek(Number(event.target.value))} /><output>{position}%</output></label></div>
       <div ref={board} className="gm-board">{examples.map(example => <section className="gm-example" key={example.icon}>
         <h2>{zh ? example.zh : example.en}</h2><div className="gm-comparison">
-          <div className="gm-before"><span>{zh ? "同时描画" : "Simultaneous"}</span><Glyph name={example.icon} size={76} draw="comparison" /></div>
-          <div className="gm-after"><span>{zh ? "语义笔顺" : "Semantic order"}</span><Glyph name={example.icon} size={76} draw="comparison" /></div>
+          <div className="gm-before"><span>{zh ? "同时描画" : "Simultaneous"}</span><Glyph name={example.icon} size={76} draw /></div>
+          <div className="gm-after"><span>{zh ? "语义笔顺" : "Semantic order"}</span><Glyph name={example.icon} size={76} draw /></div>
         </div></section>)}</div>
     </main>
   </div>;

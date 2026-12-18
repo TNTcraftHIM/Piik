@@ -2,7 +2,7 @@
 
 English · [简体中文](./privacy.zh-CN.md) · [Documentation](./README.md)
 
-This statement covers Piik 3.x App, rooms in a browser, the server you join, `piik.tv` and `demo.piik.tv`.
+This statement covers Piik 3.x App, rooms in a browser, the server you join, `piik.tv`, `assets.piik.tv` and `demo.piik.tv`.
 
 ## Room access and sharing
 
@@ -22,9 +22,21 @@ STUN services see the public address and port you use to connect. When `PIIK_ICE
 
 Setting `PIIK_ICE_SERVERS` replaces the default list with the operator’s list, including any TURN servers they add. See the [network guide](./network.md).
 
+### Static files
+
+By default, Piik App (across all launch modes) and standalone Piik Server serve their local web assets directly from their own bundle without contacting `assets.piik.tv`. A Piik Tunnel server configured with `--web-dir` serves its static Web UI directly for visitors (using `PIIK_ASSET_BASE` only if the deployer explicitly configures it). An operator can still opt in to offloading verified scripts, styles and WebAssembly files by setting `PIIK_ASSET_BASE=piik` (`assets.piik.tv`) or another mirror URL; local visitors on loopback always use the channel’s own copy.
+
+When a deployer enables mirroring via `PIIK_ASSET_BASE`, cross-origin mirror requests omit cookies, room identifiers, invitation fragments and the referring page URL. The mirror receives your IP address, the requested file paths and the channel origin in the CORS `Origin` header. If the mirror is unavailable or verification fails, the browser uses the channel’s own copy.
+
+### Piik Tunnel
+
+Under **Public access → Automatic**, **Address provider → Piik Tunnel** defaults to prefilling `https://piik.cc` (or you can enter a self-hosted `piik-server tunnel`). App connects to the selected tunnel server only after you start the channel.
+
+When you publish through Piik Tunnel, the tunnel server assigns a short random channel subdomain (`https://<id>.<domain>`, starting at 6 characters and lengthening automatically on collisions while keeping existing 16-character assignments) and stores that channel ID along with a SHA-256 digest (`key_digest`) of the App’s locally generated channel key (retaining permanent tombstones with `key_digest` for retired IDs so neither subdomains nor keys are ever reused). If a tunnel server requires a join key, App sends it in the registration body only when prompted and never stores or displays it. Under normal operation, WebRTC media travels directly between participants (or your configured ICE servers) rather than through the tunnel. However, because HTTPS terminates at the tunnel server and its reverse proxy (including Cloudflare when using `piik.cc`), the tunnel operator can see connecting IP addresses and serves or forwards the channel’s webpage and WebSocket signaling traffic; using Piik Tunnel requires trusting its operator not to alter served pages or signaling (including WebRTC DTLS fingerprints). When an operator enables `--web-dir`, the tunnel server prioritizes its configured static webpage for visitors directly and forwards only `/healthz`, `/channel`, and `/channel/*` over the tunnel; when an operator configures menu links with `--tunnel-url` (or `PIIK_TUNNEL_URLS`), the built-in default `404` offline page lists them at the bottom and `--web-dir` tunnel servers expose them at the top of **More options** under **From the `<domain>` tunnel**—without channel, room, or invitation parameters. An operator can also replace the default `404` page with a local HTML file or a startup remote HTML snapshot served in place under a strict no-script policy. The tunnel server strips cookies and proxy client-IP headers (`Forwarded`, `X-Forwarded-*`, `X-Real-IP`, edge IP headers) in both directions so visitor IP addresses are not forwarded in HTTP proxy headers, though WebRTC peer connections still expose participating network addresses to peers. Room hosts store room passwords hashed and keep private keys locally, while a password submitted when entering a room travels in signaling inside the HTTPS-terminated tunnel and is readable by the HTTPS-terminating service. Once active, App runs one non-blocking `/healthz` reachability check on its assigned address without sending invitation fragments or blocking use.
+
 ## Update checks
 
-Released versions of App and Server request release metadata from GitHub first and use AtomGit as a fallback.
+Released versions of App and Server—and the release badge and version history on `piik.tv`—request release metadata from GitHub first and use AtomGit as a fallback.
 
 - GitHub — `https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest`
 - AtomGit — `https://api.atomgit.com/api/v5/repos/TNTcraftHIM/Piik/releases`
@@ -33,9 +45,11 @@ Each host you contact sees the address the request comes from. The check does no
 
 ## Diagnostic reports
 
-You can download a report from **More options → Diagnostic report** or from the App launcher. Piik saves the report locally and does not upload it. **Hide network addresses** is on by default.
+You can download a report from **More options → Report a problem** or from the App launcher. Piik saves the report locally and does not upload it. **Hide network addresses** is on by default.
 
 Reports exclude authentication secrets, invitation details that grant access, chat, files, media contents and input events. App keeps diagnostic logs for the current run and up to nine previous runs in the local profile, with a limit of 128 KiB per run.
+
+**Connection check** runs only when you select it. It contacts the channel, the App and the STUN or TURN servers the channel already uses. **Report on GitHub** opens GitHub's issue form with a short summary in its address: the Piik version, client, system and browser, the kind of problem and the result of a check you ran. GitHub receives the summary when the form opens. An issue you submit is public.
 
 See [Reporting a problem](./troubleshooting.md#reporting-a-problem) and the [diagnostic export rules](../standards/diagnostics.md).
 
@@ -45,7 +59,7 @@ App stores the channel identity, approved web addresses and databases for rooms 
 
 ## Website
 
-GitHub Pages hosts `piik.tv` as a static site behind Cloudflare. Language and appearance preferences stay in browser storage. Documentation search uses a local index.
+Cloudflare serves the static site at `piik.tv` and the separate file mirror at `assets.piik.tv`. Depending on the deployment, GitHub Pages hosts the website’s origin or a separate copy of the site. Language and appearance preferences stay in browser storage. Documentation search uses a local index.
 
 ## Contact
 

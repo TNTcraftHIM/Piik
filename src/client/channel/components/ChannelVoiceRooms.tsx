@@ -13,7 +13,7 @@ import { resolveRoomVoiceControls } from "../voice-dock-controls";
 import { voiceShortcutAria, voiceShortcutLabel } from "../voice-shortcut-binding";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { roomVoiceCandidates, roomVoiceStatus, waitingVoicePublication, type VoiceRendering } from "../use-voice-playback";
-import { stagePeer, receivingUdpPreparation, udpPreparationCopy } from "../presentation";
+import { roomName, stagePeer, receivingUdpPreparation, udpPreparationCopy } from "../presentation";
 import "./channel-voice-rooms.css";
 
 type VoiceActivity = ChannelSnapshot["voice"][number];
@@ -48,7 +48,7 @@ export function ChannelVoiceRooms({ channel, state, joined, pending = [], browsi
     { rooms: String(joined.length), open: String(open) });
   const row = (roomId: string, visible: boolean, direct = false, dismiss?: () => void, others?: ReactNode) => {
     const activity = joined.find(value => value.roomId === roomId);
-    const name = state.channel.rooms.find(room => room.id === roomId)?.name ?? roomId;
+    const name = roomName(roomId, state, channel.recoveringRooms);
     const current = roomId === browsingRoomId;
     const status = !activity ? "joining" : roomVoiceStatus(state, channel.sessionId, roomId, renderingBySpeaker);
     const showRoomInfo = !direct || !current || roomIds.length > 1 || status === "joining";

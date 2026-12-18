@@ -48,7 +48,7 @@
   display: grid; gap: 4px; color: var(--muted);
   font-size: var(--type-caption-size); line-height: var(--type-caption-line);
   & > p { margin: 0; text-wrap: pretty; }
-  & > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; color: var(--ink); }
+  & > p > .lr-brand-mark { display: inline-block; margin-inline: 3px; vertical-align: -4px; }
 }
 /* Size one shared line from both descriptions so a longer translation cannot move the controls. */
 .c3-layout-descriptions {
@@ -84,7 +84,7 @@
 .c3-layout-mini > * { min-width: 0; min-height: 0; }
 :where(.c3-layout-mini span, .c3-layout-mini i) { display: block; }
 .c3-layout-mini-top { grid-area: top; display: flex; align-items: center; gap: 4em; padding-inline: 4em; border-bottom: 1px solid var(--line); }
-.c3-layout-mini-top > .lr-brand-mark { width: 7em; height: 7em; color: var(--ink); }
+.c3-layout-mini-top > .lr-brand-mark { width: 7em; height: 7em; }
 .c3-layout-mini-title { width: 22em; height: 3em; border-radius: 9em; background: color-mix(in srgb, var(--ink) 70%, transparent); }
 
 .c3-layout-mini-rail { grid-area: rail; display: flex; flex-direction: column; gap: 2em; padding: 4em 3em; background: var(--surface-frame); border-inline-end: 1px solid var(--line); }

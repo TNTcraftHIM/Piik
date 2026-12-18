@@ -171,3 +171,13 @@
 .c3-voice-talk-muted:is(:popover-open, .\:popover-open) { display: flex; align-items: center; gap: 6px; }
 
 [data-sidebars="phone"] .c3-voice-audio-controls .c3-voice-options { min-inline-size: var(--control-compact-size); }
+.c3-voice-entry { display: flex; align-items: center; gap: 8px; padding: 12px; }
+.c3-voice-entry:empty { display: none; }
+.c3-voice-entry > div { flex: 1; min-width: 0; }
+.c3-voice-entry small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-bottom: 4px; }
+.c3-voice-entry strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-voice-entry > .lr-comic-tip-wrap { flex: none; }
+/* A join failure takes its own line under the row it belongs to. */
+.c3-voice-entry:has(> .c3-settings-error) { flex-wrap: wrap; }
+.c3-voice-entry > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }

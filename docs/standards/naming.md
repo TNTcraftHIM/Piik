@@ -24,8 +24,11 @@ domains retain their technical meanings.
 Two words changed meaning between the generations. In 2.x a **Host** is the
 person sharing and controlling the room. In 3.0 a room's **host** is the device
 or server that runs its writer, and the person who created the room is its
-owner. A **relay** is a participant that forwards for another. Forwarding by a
-server is called **server forwarding**. Its placement is owned by the
+owner. Media forwarding between participants is called **forwarding** (转发)
+in the interface, and forwarding by a server is called **server forwarding**
+(服务器转发); **Piik Tunnel** (Piik 隧道, `piik-server tunnel` or `https://piik.cc`)
+routes only a channel's web origin and signaling over an outbound tunnel
+without carrying media. Its placement is owned by the
 [network model](../research/channel-network-design.md).
 
 | 3.x context | Client wording |
@@ -33,7 +36,7 @@ server is called **server forwarding**. Its placement is owned by the
 | Roles | A room owner (房主) manages the room. A channel owner (频道所有者) manages the channel. A channel administrator (频道管理员) maintains the server. |
 | People | Use member (成员), viewer (观众) and guest (访客) for participation, watching and guest identity. Address friends in invitations. |
 | Sharing | Use 分享 for actions, 分享者 for the person sharing and 屏幕共享 for the capability in guides and product descriptions. Match OBS menu labels in OBS instructions. |
-| Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Keep 公网地址 and 局域网 in hosting settings. |
+| Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Use 公网访问 (Public access), 局域网访问 (Local network), 自动地址 (Automatic), Piik 隧道 (Piik Tunnel), 临时隧道 (Temporary tunnel), 固定地址 (Fixed address) and 自有地址 (Your own) in App hosting settings. |
 | Windows | Use picture-in-picture (画中画) for the browser feature and pop-out window (小窗) for Piik's own windows, such as the room window and pop-out keyboard. Reserve App for Piik App. Call other programs 应用. |
 | Settings | Use 本机 for this device, 布局 for the interface layout and 声音 for everyday controls. Keep 音频 in technical settings such as 音频码率. |
 | Playback | Use video for the received picture and screen for a screen source. Retain picture for still images. |

@@ -7,20 +7,121 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Channel directory upgrade.** The released 3.1.0 Windows Server created
+  disposable lightweight and hosted channels. The per-room SQLite build
+  opened each at the same origin and restarted. Channel, creator and room
+  installation identities matched. An admitted guest read the earlier
+  message and sent the next one. A revoked guest stayed out. Resetting
+  the invitation invalidated the old link and the new link admitted a guest.
+  Both 3.1.0 and the build at `b8201394a` rejected upgraded copies without
+  changing any database. Injected write and readback failures left the
+  previous file intact. A separate disposable 3.1.0 Windows App profile
+  kept its channel, owner, approved site and revoked site across the upgrade.
+  A new approval survived the next restart. These checks exclude power loss,
+  platform capture and upgrades on other systems. [Recovery](./deployment.md#recovery)
+
 - **Large channel recovery.** An isolated four-vCPU Linux VM ran the
-  3.1.0 Server and the change at `728887228` with room-scoped presence,
-  room standby and service forwarding off. The synthetic directory held
+  released 3.1.0 and 3.1.1 Servers with room-scoped presence, room
+  standby and service forwarding off. The synthetic directory held
   12,222 identities, 5,409 offline rooms and 1,187 restorable entries.
   With 470 clients reconnecting up to 96 at a time, 100 writers rebound
   private rooms. All 470 sessions resumed and the 270 outsiders saw no
   other group's members or rooms. The 95th percentile from socket start
-  to Welcome was 6.47 s on 3.1.0 and 1.03–1.20 s in three candidate runs.
-  The candidate's HTTP probes all finished within 42 ms in those runs.
-  After a process restart the same identities received fresh sessions.
-  An upgrade check rejected a revoked visitor's old invitation and
-  accepted a new one. These loopback tests measure admission and room
-  recovery. They exclude live media at this scale and public network paths.
+  to Welcome was 6.47 s on 3.1.0 and 1.55 s on 3.1.1. After a process
+  restart, 470 simultaneous connections to 3.1.1 received fresh sessions
+  for the same identities in 357 ms at p95. Neither 3.1.1 run recorded
+  a listen overflow or a failed HTTP probe. Both exited normally.
+  With the Server pinned to one CPU, the maintenance build at `233e6005a`
+  also passed restart and live reconnect checks. An upgrade check rejected
+  a revoked visitor's old invitation and accepted a new one.
+  These loopback tests covered admission and room recovery. They exclude
+  live media at this scale and public network paths.
   [Remaining load checks](./todo.md#30-maintenance)
+
+- **Room setup under load.** A separate Windows loopback test used the
+  same directory size and client mix. With 100 private rooms starting
+  together, the median of three p95 times from creation through both
+  participants opening the room was 3.15 s at `b8201394a` and 1.24 s with
+  per-room storage. Restricting temporary lists to broadcast recipients
+  reduced it to 0.85 s. With starts spread over five seconds, the latter
+  two builds took 50 and 46 ms. With only five historical rooms, the
+  change to recipient lists had little effect on setup and the median
+  reconnect p95 rose from 178 to 201 ms across five runs. On Linux, the
+  median of three p95 times from creation through both participants
+  opening the room fell from 5.70 s to 1.51 s with per-room storage and
+  recipient lists. That comparison used 100 simultaneous starts, the same
+  directory size and the same shutdown fix on both sides.
+
+- **Profile delivery.** With room-scoped presence and 470 connections,
+  renaming one of eight readers sent eight full updates. Unrelated
+  sessions went from 462 extra updates on the first edit to zero. The
+  second edit, stopping and resuming reading, revocation and reconnect
+  also preserved visibility.
+
+- **Repeated room updates.** On a four-vCPU Linux VM, 64 readers shared
+  a private room and 32 other sessions stayed outside. One reader stopped
+  and resumed reading. Across 144 changes per group, the median total
+  state payload per change was 1.36 MB with complete lists, 817 kB with
+  half the clients opting in and 274 kB with all clients reusing unchanged
+  lists. Median reply time went from 17.9 to 11.7 ms with all clients
+  opting in. At eight readers it went from 2.3 to 2.4 ms. With 32 readers
+  the mixed group's p95 was 10.7 ms against 9.1 ms for complete lists.
+  The tests used both 3.1.1 and current Browser decoders and verified
+  permission changes, revocation and a new socket after revocation.
+
+- **Private room reconnects.** The large directory above ran with 470
+  clients and 100 private rooms. In three waves, 12 writers, 12 guests
+  and 14 outsiders disconnected and rejoined while other rooms requested
+  invitations. All clients then reconnected, up to 24 at a time. With
+  the Server pinned to one CPU, limiting presence updates to affected
+  users reduced the median of three reconnect p95s from 603 to 47 ms.
+  The median of the slowest invitation in each run fell from 482 to 65 ms.
+  Both builds sampled pending payloads after multi-recipient dispatches.
+  The samples include writes in flight and can miss peaks. No HTTP probe
+  failed or listen queue overflowed. All 270 outsiders remained isolated.
+  This test exercised signaling and room writers without live media.
+
+- **Calls during recovery.** Two Chrome 160 profiles exchanged synthetic
+  voice and a 640×360 canvas while another 470 clients occupied the same
+  single-CPU Server. In four runs the room writer lost signaling twice.
+  Both sides exchanged messages after recovery, audio energy rose in both
+  directions and the viewer decoded more frames without another click.
+  A separate restart gave both clients new sessions. The viewer arrived
+  first and the writer delayed registration another 2.3 seconds. The
+  Browser kept the selection until the room returned. Voice, viewing and
+  chat resumed. With the writer held past the timeout, the microphone
+  stopped and the late room did not reopen the picture.
+
+  The 3.1.1 Browser (`4d33271b5`) recovered voice and video after two
+  writer disconnects on Server `357ed209a`. In the reverse pairing and
+  with both sides at `357ed209a`, the viewer lost signaling again after
+  a Server restart while still waiting for the writer to register. The
+  viewer kept the room selected and recovered two-way voice and screen
+  playback when the writer returned in time. The mixed versions ran with
+  36 other clients and the matching builds with 470. In the reverse
+  pairing, the viewer reloaded once after a local asset request failed.
+  These local checks show recovery, without measuring uninterrupted playback.
+
+- **Pinned windows.** Chrome 160 with a simulated window bridge kept the
+  foreground opaque as the backing faded. An isolated WebView2 window
+  rendered transparent, translucent and opaque test pixels across two
+  pin and unlock cycles. The [desktop check](./todo.md#non-blocking-interface-refinement)
+  still needs overlapping applications and real pointer input.
+
+- **First WebRTC connection.** On one Windows machine, Chrome 160 spent
+  826–836 ms in its first PeerConnection constructor. With
+  [asynchronous standby preparation](./research/channel-network-design.md#one-owner-for-actual-connections),
+  the constructor took 1.4–2.1 ms. Six isolated two-browser runs covered
+  direct invitations, pasting a link, early offers, voice during a screen
+  share and chat after stopping. Three runs had another 470 simulated
+  connections. The viewer's first frame reached the compositor 293–342 ms
+  after clicking Watch. Only the two browsers sent synthetic media.
+  Constructor time excludes the capability query, which ran concurrently.
+  Separate Edge 159 and Firefox 155 pairs also carried simultaneous
+  voice and screen video. The Windows WebKit 26.6 test environment
+  lacked WebRTC and covered room entry and two-way chat only. Chrome
+  kept chat usable with missing, rejected and unresponsive queries.
+  These results do not establish timing on other browsers or networks.
 
 - **Forwarded HTTP requests.** A Windows loopback test finished writing an
   HTTP/1.1 GET and kept reading the response. Before the channel listener
@@ -47,11 +148,15 @@ Delivery readiness and published 2.x verification have separate records.
   This used synthetic sources with the screen mixer unavailable. Local
   Browser tests covered Chrome 160 and Firefox 155 in both roles and a
   3.0.1 Chrome responder. An older initiator can still leave extension
-  IDs in conflict. Native and Chrome loopback checks included Native RTP
-  receipt but did not measure Native decoding. With the updated Native
-  offer, Firefox 155 renegotiated voice without a payload type collision.
-  There was no matching local ICE path in this fixture, so this last
-  result covers signaling only. [Open checks](./todo.md#30-maintenance)
+  IDs in conflict. On Windows at `63e757ebd`, Firefox 155 and the Native
+  transport each initiated a loopback connection. On each connection,
+  their first media offers crossed. Firefox rendered Native VP8 video
+  while Native received Opus from Firefox. With the roles reversed,
+  Firefox received Opus while Native received VP8. All four combinations
+  passed twice, including a data echo before and after renegotiation.
+  The Firefox and Chrome checks measured Native RTP receipt only. Native
+  decoding and physical capture remain unverified in these tests.
+  [Open checks](./todo.md#30-maintenance)
 
 - **Launcher read authority.** At `c5a34298c`, the rebuilt Windows App rejects
   launcher state and bookmark reads without same-origin browser request metadata.

@@ -248,6 +248,8 @@ describe("release automation", () => {
         "scripts/network-lab.ts", "scripts/media-gate-geometry.ts",
         "scripts/network-lab/network.ts", "scripts/network-lab/udp.ts", "scripts/network-lab/packets.ts",
         "tests/room.test.ts", ".agents/skills/ponytail/SKILL.md", ".github/workflows/website.yml",
+        ".github/workflows/app-assets.yml", ".github/actions/cloudflare-pages/action.yml",
+        "deploy/cloudflare/app-assets/_headers", "scripts/stage-app-assets.mjs",
         ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
         ".github/workflows/atomgit-mirror.yml", ".github/workflows/gitee-mirror.yml", "mobile/README.md", "scripts/release-mirror-source.mjs"]) {
         mkdirSync(dirname(join(root, path)), { recursive: true });

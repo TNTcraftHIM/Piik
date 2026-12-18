@@ -1,4 +1,4 @@
-import { isLang, type Lang } from "../locales";
+import { isLang, type Lang } from "../locales/meta";
 import { withBrowserDebug } from "./debug";
 
 const CLIENT_LAUNCH_STORAGE_KEY = "piik:app-launch:v1";

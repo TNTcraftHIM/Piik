@@ -2,6 +2,131 @@ use crate::identity::PeerCapabilities;
 use super::*;
 
 #[test]
+fn profile_updates_only_reach_sessions_with_the_member_in_their_directory() {
+    use serde_json::json;
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    site.set_hosting_mode(HostingMode::Lightweight);
+    site.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    site.set_room_scoped_presence(true);
+    let mut join = |credential: Option<&str>, form: SnapshotForm, minor| {
+        let socket = Uuid::new_v4();
+        let request = json!({"type":"join","name":"Guest","major":crate::PRODUCT_VERSION.major,
+            "minor":minor,"credential":credential,"snapshotForm":form});
+        let events = site.handle(socket, Request::parse(&request.to_string()).unwrap(), 0).events;
+        events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, self_profile, credential, .. } =>
+                Some((socket, session_id, self_profile.id, credential)),
+            Event::ConversationWelcome { session_id, self_profile, credential, .. } =>
+                Some((socket, session_id, self_profile.id, credential)),
+            _ => None,
+        }).unwrap()
+    };
+    let current = crate::PRODUCT_VERSION.minor;
+    let (socket, page, user, token) = join(None, SnapshotForm::Full, current);
+    let (app, _, _, _) = join(Some(&token), SnapshotForm::Full, 0);
+    let (writer, host, creator, _) = join(None, SnapshotForm::Full, current);
+    let (observer, _, _, _) = join(None, SnapshotForm::Full, current);
+    let (reader, _, reader_id, _) = join(None, SnapshotForm::Full, current);
+    join(Some(&token), SnapshotForm::Conversation, current);
+    let mut policy = crate::RoomState::new("room".into(), "Room".into(), Default::default(),
+        creator, RoomAccess::Private, true, None).unwrap();
+    policy.grants.extend([user, reader_id]);
+
+    // The host knows the grant before the room has a view for the member.
+    let project = |site: &mut crate::Authority, policy: &crate::RoomState, include: bool| {
+        let endpoints = site.channel.identity.endpoints_for(|s| s.user_id != user || (include && s.id == page));
+        let projection = crate::RoomRuntime::new(policy.clone()).projection(&endpoints, site.channel.identity.owner_id);
+        let summary = projection.summary.clone();
+        let mut room = RemoteRoom::restored(summary.clone());
+        room.bind(host, writer, summary.clone(), None);
+        room.apply_output(1, projection, Some(&site.channel.identity));
+        site.channel.remote.insert(summary.id.clone(), room);
+    };
+    let update = |site: &mut crate::Authority, mut cmd: Value, expected: &[Uuid]| {
+        let before = site.channel.identity.users[&user].version.clone();
+        cmd["type"] = json!("set_profile");
+        cmd["requestId"] = json!("edit");
+        let fx = site.handle(socket, Request::parse(&cmd.to_string()).unwrap(), 1);
+        let saved = &site.channel.identity.users[&user];
+        assert_eq!(saved.version != before, !expected.is_empty());
+        assert!(matches!(fx.events.last(), Some((id, Event::Reply { result: ReplyResult::Done, .. })) if *id == socket));
+        let mut delivered = BTreeSet::new();
+        for (to, event) in &fx.events[..fx.events.len() - 1] {
+            let Event::State { state } = event else { panic!("unexpected profile event") };
+            assert!(delivered.insert(*to));
+            assert!(state.users.iter().any(|u| u.id == user && u.name == saved.name && u.version == saved.version));
+            let id = site.session_for_connection(*to).unwrap();
+            assert_eq!(serde_json::to_vec(state).unwrap(), serde_json::to_vec(&site.channel.snapshot(id)).unwrap());
+        }
+        assert_eq!(delivered, expected.iter().copied().collect());
+        assert_eq!(fx.checkpoint.is_some(), !expected.is_empty());
+    };
+    project(&mut site, &policy, false);
+    update(&mut site, json!({"name":"Granted"}), &[socket, app, writer]);
+    project(&mut site, &policy, true);
+    update(&mut site, json!({"name":"Visible"}), &[socket, app, writer, reader]);
+    update(&mut site, json!({"name":"Visible"}), &[]);
+    update(&mut site, json!({"avatar":"data:image/png;base64,iVBORw0KGgo="}), &[socket, app, writer, reader]);
+    assert_eq!(site.channel.identity.users[&user].name, "Visible");
+    policy.grants.remove(&user);
+    project(&mut site, &policy, false);
+    update(&mut site, json!({"avatar":null}), &[socket, app]);
+    site.set_room_scoped_presence(false);
+    update(&mut site, json!({"name":"Listed"}), &[socket, app, writer, observer, reader]);
+}
+
+#[test]
+fn retiring_a_reserved_room_under_scoped_presence_updates_the_site_owner() {
+    use serde_json::json;
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    site.set_hosting_mode(HostingMode::Lightweight);
+    site.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    site.set_room_scoped_presence(true);
+    site.set_standby_scope(crate::StandbyScope::Room);
+    assert!(site.channel.room_scoped_presence());
+    assert!(site.channel.can_scope_presence());
+
+    let mut join = |owner_key: Option<&str>| {
+        let socket = Uuid::new_v4();
+        let request = json!({"type":"join","name":"Member","ownerKey":owner_key,
+            "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+        let events = site.handle(socket, Request::parse(&request.to_string()).unwrap(), 0).events;
+        let session_id = events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, .. } => Some(session_id),
+            _ => None,
+        }).unwrap();
+        (socket, session_id)
+    };
+    let (owner_socket, owner_session) = join(Some("owner"));
+    let (creator_socket, creator_session) = join(None);
+    let (bystander_socket, _bystander_session) = join(None);
+
+    let mut policy = crate::RoomState::new("draft".into(), "Draft".into(), Default::default(),
+        site.channel.identity.sessions[&creator_session].user_id, RoomAccess::Private, true, None).unwrap();
+    policy.hidden = true;
+    let settings = crate::host::RoomSummary::from_policy(&policy).creation_settings();
+    let create = json!({"type":"create_room","requestId":"r1","room":settings});
+    let created = site.handle(creator_socket, Request::parse(&create.to_string()).unwrap(), 1);
+    let room_id = created.events.iter().find_map(|(_, event)| match event {
+        Event::Reply { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id.clone()),
+        _ => None,
+    }).unwrap();
+    assert!(site.channel.snapshot(owner_session).channel.managed_room_ids.contains(&room_id));
+
+    let leave = json!({"type":"leave"});
+    let fx = site.handle(creator_socket, Request::parse(&leave.to_string()).unwrap(), 2);
+    let owner_state = fx.events.iter().find_map(|(to, event)| match event {
+        Event::State { state } if *to == owner_socket => Some(state),
+        _ => None,
+    }).expect("site owner receives state update when an uncommitted reservation retires");
+    assert!(!owner_state.channel.managed_room_ids.contains(&room_id));
+    assert!(
+        !fx.events.iter().any(|(to, _)| *to == bystander_socket),
+        "unrelated member must not receive scoped presence update"
+    );
+}
+
+#[test]
 fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() {
     use serde_json::json;
     let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
@@ -25,18 +150,35 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
         };
         let mut room = RemoteRoom::restored(summary.clone());
         if id == "c" {
+            let policy = crate::RoomState::new(id.into(), id.into(), Default::default(),
+                summary.creator_id, RoomAccess::Private, true, None).unwrap();
+            let projection = crate::RoomRuntime::new(policy)
+                .projection(&channel.identity.endpoints(), channel.identity.owner_id);
             room.bind(session, channel.identity.sessions[&session].connection.unwrap(), summary, None);
+            room.apply_output(1, projection, Some(&channel.identity));
+            // A creator can appear in both the retained and live reader sets.
+            assert!(room.directory_sessions().filter(|id| **id == session).count() >= 2);
         }
         if id == "e" { room.reserve_for(session); }
         channel.remote.insert(id.into(), room);
     }
     for scoped in [true, false] {
         channel.room_scoped_presence = scoped;
-        let directory = channel.broadcast_directory();
+        let directory = channel.broadcast_directory(channel.identity.sessions.values().map(|s| s.user_id));
         let candidates = |id: Uuid| directory.for_user(channel.identity.sessions[&id].user_id)
             .iter().map(|room| room.summary().id.clone()).collect::<Vec<_>>();
         assert_eq!(candidates(creator), if scoped { vec!["a", "d"] } else { vec!["a", "c", "d"] });
         assert_eq!(candidates(reader), ["c", "e"]);
+        let reader_id = channel.identity.sessions[&reader].user_id;
+        let only_reader = channel.broadcast_directory([reader_id, reader_id].into_iter());
+        assert_eq!(only_reader.by_user.len(), 1);
+        assert_eq!(only_reader.for_user(reader_id).iter().map(|room| room.summary().id.as_str())
+            .collect::<Vec<_>>(), ["c", "e"]);
+        let creator_id = channel.identity.sessions[&creator].user_id;
+        assert!(!only_reader.by_user.contains_key(&creator_id));
+        let reader_session = &channel.identity.sessions[&reader];
+        assert_eq!(serde_json::to_vec(&channel.broadcast_event(reader_session, &only_reader)).unwrap(),
+            serde_json::to_vec(&channel.broadcast_event(reader_session, &directory)).unwrap());
         for session in channel.identity.sessions.values() {
             for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
                 let mut recipient = session.clone();
@@ -47,6 +189,63 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
             }
         }
     }
+}
+
+#[test]
+fn switching_host_checks_the_active_writer_and_preserves_private_room_state() {
+    use crate::host::ServiceEndpoint;
+    use HostingModeChange::*;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let [writer, page] = std::array::from_fn(|_| {
+        let socket = Uuid::new_v4();
+        let join = serde_json::json!({"type":"join","name":"Owner","ownerKey":"owner",
+            "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+        authority.handle(socket, Request::parse(&join.to_string()).unwrap(), 0);
+        ServiceEndpoint { connection_id: socket, session_id: authority.session_for_connection(socket).unwrap() }
+    });
+    let status = |site: &crate::Authority| site.channel.snapshot(page.session_id).channel.hosting_mode_change;
+    let change = |site: &mut crate::Authority| site.handle(page.connection_id,
+        Request::parse(r#"{"type":"set_hosting_mode","mode":"hosted","requestId":"switch"}"#).unwrap(), 1);
+    assert_eq!(status(&authority), None);
+    assert!(matches!(change(&mut authority).events.as_slice(), [(_, Event::Reply {
+        result: ReplyResult::Error { code }, ..
+    })] if code == "forbidden"));
+    authority.set_room_writer(writer).unwrap();
+    assert_eq!(status(&authority), Some(Available));
+    authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    authority.set_room_scoped_presence(true);
+    assert_eq!(status(&authority), Some(RoomPresence));
+    let rejected = change(&mut authority);
+    assert!(rejected.checkpoint.is_none());
+    assert!(matches!(rejected.events.as_slice(), [(_, Event::Reply {
+        result: ReplyResult::Error { code }, ..
+    })] if code == "hosting_mode_unavailable"));
+    assert!(authority.channel.room_scoped_presence());
+    authority.set_room_scoped_presence(false);
+    authority.channel.restorable_rooms.insert("former".into(), Uuid::new_v4());
+    assert_eq!(status(&authority), Some(RoomStorage));
+    authority.channel.restorable_rooms.clear();
+    authority.reserve_bootstrap_rooms(writer, &[("living", "Living room")]).unwrap();
+    assert_eq!(status(&authority), Some(RoomBusy));
+    authority.cancel_reservation(writer.session_id, "living", &mut crate::Effects::default());
+    let policy = crate::RoomState::new("own".into(), "Owner".into(), Default::default(),
+        authority.identity().1, RoomAccess::Private, true, None).unwrap();
+    let projection = crate::RoomRuntime::new(policy).projection(&BTreeMap::new(), Uuid::nil());
+    for endpoint in [page, writer] {
+        let binding = Binding::for_test(Uuid::new_v4(), endpoint.session_id, endpoint.connection_id, 1, 1);
+        authority.channel.remote.insert("own".into(), RemoteRoom::hosted_for_test(binding, projection.clone()));
+        if endpoint == page { assert_eq!(status(&authority), Some(RoomStorage)); }
+    }
+    let changed = change(&mut authority);
+    assert!(changed.checkpoint.is_some());
+    assert!(changed.events.iter().any(|(to, event)| *to == writer.connection_id && matches!(event,
+        Event::HostInput { input, .. } if input.hosting_mode == HostingMode::Hosted && matches!(input.action, HostAction::Sync))));
+    assert!(change(&mut authority).checkpoint.is_none());
+    authority.channel.pending_room_deletions.insert("removing".into(), authority.identity().1);
+    assert_eq!(status(&authority), Some(RoomBusy));
+    authority.channel.pending_room_deletions.clear();
+    authority.disconnect(writer.connection_id, 2);
+    assert_eq!(status(&authority), Some(WriterOffline));
 }
 
 #[test]
@@ -89,7 +288,8 @@ fn only_the_registered_lightweight_writer_skips_other_owners_inventory() {
     for (endpoint, state) in [(service, own), (page, expected)] {
         let session = &channel.identity.sessions[&endpoint.session_id];
         let direct = Event::State { state };
-        assert_eq!(serde_json::to_vec(&channel.broadcast_event(session, &channel.broadcast_directory())).unwrap(),
+        let directory = channel.broadcast_directory(std::iter::once(session.user_id));
+        assert_eq!(serde_json::to_vec(&channel.broadcast_event(session, &directory)).unwrap(),
             serde_json::to_vec(&direct).unwrap());
     }
     // A resumed socket has no service role before its own registration.
@@ -125,6 +325,13 @@ fn ambiguous_room_code_never_routes_to_the_first_matching_writer() {
     }
     assert!(matches!(channel.issue_room_code(session, "example-592"), Err("room_code_ambiguous")));
     assert!(matches!(channel.resolve_room_code(40970), Err("room_code_ambiguous")));
+    let attempt = |now| RequestContext { connection, session_id: session, request_id: None, now };
+    assert!(matches!(channel.enter_room_code(attempt(5), "040970", None), Err("room_code_ambiguous")));
+    assert!(matches!(channel.enter_room_code(attempt(6), "040970", None), Err("rate_limited")));
+    // Reading the current code is independent of the entry cooldown.
+    channel.remote.remove("example-1160");
+    assert!(channel.issue_room_code(session, "example-592").is_ok());
+    assert!(channel.enter_room_code(attempt(5 + crate::access::ACCESS_RETRY_MS), "040970", None).is_ok());
 }
 
 #[test]
@@ -152,7 +359,7 @@ fn malformed_confirmation_replies_to_the_readers_request() {
     }).unwrap();
     let binding = input.binding_id;
     host.dispatch(input).unwrap();
-    authority.channel.accept_host(&room.id, writer_session, writer, host.finish(None).unwrap(), 0).unwrap();
+    authority.channel.accept_host(&room.id, writer_session, writer, host.finish(None).unwrap(), 0, None).unwrap();
 
     let request = json!({"type":"conversation", "packet":{
         "sender":writer_session, "recipient":reader_session, "roomId":room.id,
@@ -162,6 +369,101 @@ fn malformed_confirmation_replies_to_the_readers_request() {
     assert!(matches!(effects.events.as_slice(), [(connection, Event::Reply {
         room_id: Some(id), request_id, result: ReplyResult::Error { code },
     })] if *connection == reader && id == &room.id && request_id == "reader-send" && code == "invalid_conversation"));
+}
+
+#[test]
+fn a_stalled_writer_backpressures_only_new_requests_for_its_room() {
+    use crate::remote::MAX_PENDING_ROOM_REQUESTS;
+    let mut authority = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let connection = Uuid::new_v4();
+    let join = serde_json::json!({"type":"join","name":"Owner","ownerKey":"owner",
+        "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+    authority.handle(connection, Request::parse(&join.to_string()).unwrap(), 0);
+    let channel = &mut authority.channel;
+    let session = channel.identity.session_for_connection(connection).unwrap();
+    let creator = channel.identity.sessions[&session].user_id;
+    for id in ["slow", "other"] {
+        let mut policy = crate::RoomState::new(id.into(), id.into(), Default::default(), creator,
+            RoomAccess::Private, true, None).unwrap();
+        // Only this room has a code, so the independent room cannot collide with it.
+        if id == "slow" { policy.invite(); }
+        let projection = crate::RoomRuntime::new(policy).projection(&BTreeMap::new(), Uuid::nil());
+        let binding = Binding::for_test(Uuid::new_v4(), session, connection, 1, 1);
+        channel.remote.insert(id.into(), RemoteRoom::hosted_for_test(binding, projection));
+    }
+    let caller = |request_id| RequestContext { session_id: session, connection, request_id, now: 1 };
+    let browse = |room: &str| Command::Browse { room_id: room.into(), active: true };
+    for i in 0..MAX_PENDING_ROOM_REQUESTS {
+        channel.forward_room("slow", caller(Some(i.to_string())), browse("slow")).unwrap();
+    }
+    assert!(matches!(channel.forward_room("slow", caller(None), browse("slow")), Err("room_busy")));
+    let request = serde_json::json!({"type":"browse","roomId":"slow","active":true,"requestId":"overflow"});
+    let rejected = authority.handle(connection, Request::parse(&request.to_string()).unwrap(), 2);
+    assert!(matches!(rejected.events.as_slice(), [(to, Event::Reply {
+        room_id: Some(id), request_id, result: ReplyResult::Error { code },
+    })] if *to == connection && id == "slow" && request_id == "overflow" && code == "room_busy"));
+    let mut stalled = authority.clone();
+    assert!(stalled.expire(crate::ROOM_REQUEST_WAIT_MS).events.is_empty());
+    let expired = stalled.expire(1 + crate::ROOM_REQUEST_WAIT_MS);
+    let mut ids = BTreeSet::new();
+    let mut sync = None;
+    for (target, event) in expired.events {
+        assert_eq!(target, connection);
+        match event {
+            Event::Reply { request_id, room_id: Some(id), result: ReplyResult::Unknown } if id == "slow" =>
+                assert!(ids.insert(request_id)),
+            Event::HostInput { room_id, input } if room_id == "slow" && matches!(input.action, HostAction::Sync) =>
+                assert!(sync.replace(input).is_none()),
+            _ => panic!("only the slow binding needs a reply or repair"),
+        }
+    }
+    assert_eq!(ids.len(), MAX_PENDING_ROOM_REQUESTS);
+    assert!(stalled.expire(2 + crate::ROOM_REQUEST_WAIT_MS).events.is_empty());
+    let sync = sync.unwrap();
+    let room = stalled.channel.remote.get_mut("slow").unwrap();
+    room.apply_output(sync.revision, room.projection().unwrap().clone(), None);
+    assert!(stalled.channel.forward_room("slow", caller(Some("fresh".into())), browse("slow")).is_ok());
+    assert_eq!(stalled.channel.remote.get_mut("slow").unwrap().pause(crate::wire::OfflineReason::Stopped).len(), 1);
+
+    let channel = &mut authority.channel;
+    let (code, Some(_)) = channel.room_code(&channel.remote["slow"]).unwrap() else { unreachable!() };
+    assert!(matches!(channel.enter_room_code(caller(None), &format!("{code:06}"), None), Err("room_busy")));
+    let revoke = Command::RevokeRoomAccess { room_id: "slow".into(), user_id: creator };
+    assert!(matches!(channel.forward_room("slow", caller(None), revoke), Err("room_busy")));
+    assert!(channel.remote["slow"].binding().unwrap().read_policy_current());
+    assert!(channel.forward_room("other", caller(None), browse("other")).is_ok());
+    let (_, Event::HostInput { input, .. }) = channel.host_input("slow", HostAction::Sync, 2).unwrap()
+        else { panic!("sync must still reach the stalled writer") };
+    assert_eq!(input.revision, MAX_PENDING_ROOM_REQUESTS as u64 + 2);
+    let refusal = HostAction::FlowState {
+        context: caller(None), flow_id: Uuid::new_v4(), sender: session, receiver: Uuid::new_v4(),
+        state: FlowState::CapacityUnavailable,
+    };
+    assert!(matches!(channel.forward_request("slow", refusal.clone(), 2), Err("room_busy")));
+    let (_, Event::HostInput { input: internal, .. }) = channel.host_input("slow", refusal, 2).unwrap()
+        else { panic!("internal capacity refusals must still reach the writer") };
+    channel.unsupported_host_input("slow", session, connection, input.binding_id, internal.revision, 2).unwrap();
+    let (_, Event::HostInput { input: wake, .. }) = channel.host_input("slow", HostAction::RouteWake, 2).unwrap()
+        else { panic!("the route wake needs its own acknowledgement") };
+    assert!(channel.remote["slow"].binding().unwrap().route_wake_pending());
+    channel.unsupported_host_input("slow", session, connection, input.binding_id, wake.revision, 2).unwrap();
+    let binding = channel.remote["slow"].binding().unwrap();
+    let valid = RoomReply { context: caller(Some("0".into())), result: RoomResult::Invite { key: "x".repeat(ID_BYTES) } };
+    assert!(binding.validate_reply(2, Some(&valid)).is_ok());
+    for result in [
+        RoomResult::Invite { key: "x".repeat(ID_BYTES + 1) },
+        RoomResult::InviteState { invitation: RoomInvitation::Available { key: "x".repeat(ID_BYTES + 1) } },
+    ] {
+        let reply = RoomReply { context: caller(Some("0".into())), result };
+        assert_eq!(binding.validate_reply(2, Some(&reply)), Err("invalid_room_reply"));
+    }
+    let completed = channel.unsupported_host_input("slow", session, connection, input.binding_id, 2, 3).unwrap();
+    assert_eq!(completed.replies.len(), 1);
+    assert_eq!(completed.replies[0].context.request_id.as_deref(), Some("0"));
+    assert!(channel.forward_room("slow", caller(None), browse("slow")).is_ok());
+    let retired = channel.remote.get_mut("slow").unwrap().pause(crate::wire::OfflineReason::Stopped);
+    assert_eq!(retired.len(), MAX_PENDING_ROOM_REQUESTS);
+    assert!(retired.iter().all(|(_, reply)| reply.context.request_id.as_deref() != Some("0")));
 }
 
 #[test]
@@ -620,16 +922,8 @@ fn text_limits_match_browser_utf16_and_room_history() {
         now: 0,
     };
     let prior = crate::Effects::default();
-    assert!(channel
-        .handle(
-            &context,
-            Command::SetProfile {
-                avatar: Some(None),
-                name: Some("\u{1f600}".repeat(21))
-            },
-            &prior
-        )
-        .is_err());
+    assert_eq!(channel.identity.users.get_mut(&channel.identity.owner_id).unwrap()
+        .set_profile(Some("\u{1f600}".repeat(21)), Some(None)), Err("invalid_name"));
     assert!(channel
         .handle(
             &context,
@@ -638,7 +932,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
                 name: Some("\u{1f600}".repeat(33)),
                 icon: Default::default(),
             },
-            &prior
+            &prior, None
         )
         .is_err());
     assert!(channel
@@ -649,7 +943,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
                 name: Some("   ".into()),
                 icon: Default::default(),
             },
-            &prior
+            &prior, None
         )
         .is_err());
     channel
@@ -660,7 +954,7 @@ fn text_limits_match_browser_utf16_and_room_history() {
                 name: Some(format!(" {} ", "\u{1f600}".repeat(32))),
                 icon: Default::default(),
             },
-            &prior,
+            &prior, None,
         )
         .unwrap();
     assert_eq!(
@@ -699,59 +993,34 @@ fn text_limits_match_browser_utf16_and_room_history() {
 
 #[test]
 fn consecutive_profile_and_domain_patches_merge_before_projection() {
-    let mut channel = Channel::new("owner".into(), vec![]);
-    let (owner, _) = channel
-        .join(
-            Admission {
-                app_forwarding_limit: None,
-                app_forwarding_seq: 0,
-                version: crate::PRODUCT_VERSION,
-                snapshot_form: Default::default(),
-                capabilities: PeerCapabilities {
-                    can_use_peer_transport: true,
-                    ..PeerCapabilities::default()
-                },
-                name: "Owner",
-                avatar: None,
-                credential: None,
-                owner_key: Some("owner"),
-                resume: None,
-            },
-            Uuid::new_v4(),
-            0,
-        )
-        .unwrap();
-
+    use serde_json::json;
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let socket = Uuid::new_v4();
+    let join = json!({"type":"join","name":"Owner","ownerKey":"owner","major":crate::PRODUCT_VERSION.major,
+        "minor":crate::PRODUCT_VERSION.minor,"canUsePeerTransport":true});
+    site.handle(socket, Request::parse(&join.to_string()).unwrap(), 0);
+    let session = site.session_for_connection(socket).unwrap();
+    let user_id = site.channel.identity.owner_id;
     let image = "data:image/png;base64,iVBORw0KGgo=";
-    let session = owner.session_id;
-    let user_id = channel.identity.owner_id;
-    let context = crate::host::RequestContext {
-        connection: channel.identity.sessions[&session].connection.unwrap(),
-        session_id: session,
-        request_id: None,
-        now: 0,
+    let apply = |site: &mut crate::Authority, mut value: Value| {
+        value["requestId"] = json!("edit");
+        let fx = site.handle(socket, Request::parse(&value.to_string()).unwrap(), 0);
+        assert!(matches!(fx.events.last(), Some((to, Event::Reply { result: ReplyResult::Done, .. })) if *to == socket));
     };
-    let prior = crate::Effects::default();
-    let mut apply = |value| channel.handle(&context, serde_json::from_value(value).unwrap(), &prior);
-    apply(serde_json::json!({"type":"set_profile","avatar":image})).unwrap();
-    apply(serde_json::json!({"type":"set_profile","name":"Renamed"})).unwrap();
-    apply(serde_json::json!({"type":"update_domain","icon":"star"})).unwrap();
-    apply(serde_json::json!({"type":"update_domain","name":"New site"})).unwrap();
-    let user = &channel.identity.users[&user_id];
+    apply(&mut site, json!({"type":"set_profile","avatar":image}));
+    apply(&mut site, json!({"type":"set_profile","name":"Renamed"}));
+    apply(&mut site, json!({"type":"update_domain","icon":"star"}));
+    apply(&mut site, json!({"type":"update_domain","name":"New site"}));
+    let user = &site.channel.identity.users[&user_id];
     assert_eq!(user.name, "Renamed");
     assert_eq!(user.avatar.as_deref(), Some(image));
-    let domain = channel.snapshot(session).channel;
+    let domain = site.channel.snapshot(session).channel;
     assert_eq!(domain.name, "New site");
     assert_eq!(serde_json::to_value(domain.icon).unwrap(), "star");
-    let clear =
-        serde_json::from_value(serde_json::json!({"type":"set_profile","avatar":null})).unwrap();
-    channel.handle(&context, clear, &prior).unwrap();
-    assert_eq!(channel.identity.users[&user_id].avatar, None);
-    assert_eq!(channel.identity.users[&user_id].name, "Renamed");
-    assert!(serde_json::from_value::<Command>(
-        serde_json::json!({"type":"set_profile","avatar":"bad"})
-    )
-    .is_err());
+    apply(&mut site, json!({"type":"set_profile","avatar":null}));
+    assert_eq!(site.channel.identity.users[&user_id].avatar, None);
+    assert_eq!(site.channel.identity.users[&user_id].name, "Renamed");
+    assert!(serde_json::from_value::<Command>(json!({"type":"set_profile","avatar":"bad"})).is_err());
 }
 
 #[test]
@@ -833,20 +1102,20 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
         now: 10,
     };
     let prior = crate::Effects::default();
-    channel.handle(&ctx(page, page_conn), Command::SetHelper { helper_session_id: Some(app) }, &prior).unwrap();
+    channel.handle(&ctx(page, page_conn), Command::SetHelper { helper_session_id: Some(app) }, &prior, None).unwrap();
 
     // 2 -> 0 -> 2 causal seq update triggers broadcast even when scalar returns to 2.
     let mut seq_channel = channel.clone();
     let unchanged_same_seq = seq_channel.handle(
         &ctx(app, app_conn),
         Command::SetAppForwardingLimit { limit: Some(2), seq: 0 },
-        &prior,
+        &prior, None,
     ).unwrap();
     assert!(!unchanged_same_seq.broadcast);
     let return_to_two = seq_channel.handle(
         &ctx(app, app_conn),
         Command::SetAppForwardingLimit { limit: Some(2), seq: 2 },
-        &prior,
+        &prior, None,
     ).unwrap();
     assert!(return_to_two.broadcast);
     assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit_seq, 2);
@@ -855,7 +1124,7 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
     let stale_cmd = seq_channel.handle(
         &ctx(app, app_conn),
         Command::SetAppForwardingLimit { limit: Some(0), seq: 1 },
-        &prior,
+        &prior, None,
     ).unwrap();
     assert!(!stale_cmd.broadcast);
     assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit, Some(2));

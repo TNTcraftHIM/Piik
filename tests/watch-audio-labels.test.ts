@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelWatchVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import type { WatchPlayer } from "../src/client/channel/watch-playback";
 import { setCopy } from "../src/client/ui/copy";
 

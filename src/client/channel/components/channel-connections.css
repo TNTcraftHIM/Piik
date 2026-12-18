@@ -24,9 +24,9 @@
   fill: transparent;
   stroke: transparent;
   stroke-width: 1.25;
-  transition: stroke 140ms ease, stroke-width 140ms ease, fill 140ms ease;
+  transition: stroke var(--motion-feedback) ease, stroke-width var(--motion-feedback) ease, fill var(--motion-feedback) ease;
 }
-.c3-route-node { transition: opacity 140ms ease; }
+.c3-route-node { transition: opacity var(--motion-feedback) ease; }
 .c3-route-node[data-you] .c3-route-card {
   stroke: var(--you);
   stroke-width: 1.65;
@@ -49,7 +49,7 @@
 .c3-route-node[data-selected] .c3-route-card { stroke-width: 2.5; }
 .c3-route-node[data-selected] .c3-route-name { font-weight: 800; }
 .c3-route-edges { pointer-events: none; }
-.c3-route-edge-item { transition: opacity 140ms ease; }
+.c3-route-edge-item { transition: opacity var(--motion-feedback) ease; }
 svg[data-focus-active="true"] .c3-route-node:not([data-related="true"]),
 svg[data-focus-active="true"] .c3-route-edge-item:not([data-related="true"]) {
   opacity: 0.28;

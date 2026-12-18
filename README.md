@@ -4,7 +4,7 @@
 <p align="center">
   <a href="https://piik.tv">Website</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">Download</a> ·
-  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">AtomGit mirror</a> ·
+  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">China mirror (AtomGit)</a> ·
   <a href="https://demo.piik.tv">Use online</a> ·
   <a href="./docs/guide/README.md">Documentation</a>
 </p>
@@ -67,15 +67,15 @@ voice** even before anyone shares.
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="Choose a screen, send an invitation, watch together."></p>
 
-1. Select **Copy** beside the link in the room invitation and send it to friends. They can also scan the QR code or enter the **Room code** in **Join a room** on the same channel.
+1. Select **Copy** beside the link in the room invitation and send it to friends, or expand **More ways to invite** for a QR code or same-channel **Room code**.
 2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
 3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
-Piik follows your browser language across English, Simplified/Traditional Chinese, Japanese, and Korean (switchable in **Personal settings → Interface** or **App settings**); switch between **Full** and **Minimal** layouts from the top-left channel menu. Keep Piik App running while hosting locally (use **Change settings** on the launcher for **Public address** or **Local network**), or link it to an existing channel via **Connect App** at the top right.
+Piik follows your browser language across English, Simplified/Traditional Chinese, Japanese, and Korean (switchable in **Personal settings → Interface** or **App settings**); switch between **Full** and **Minimal** layouts from the top-left channel menu. Keep Piik App running while hosting locally (use **Change settings** on the launcher for **Public access** or **Local network**), or link it to an existing channel via **Connect App** at the top right.
 
 [Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
 
-> Browser capture, microphone access, and remote control require HTTPS or `localhost`. Piik App’s automatic public address uses Cloudflare Tunnel for web and signaling; media travels between participants. See [public address help](./docs/guide/troubleshooting.md#if-a-friends-link-wont-open) if a link won’t open, or [network checks](./docs/guide/network.md) if media won’t connect. For the 2.x maintenance line, see [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) ([keeping 2.x and 3.x separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
+> Browser capture, microphone access, and remote control require HTTPS or `localhost`. Piik App’s automatic public access uses **Piik Tunnel** or a **Temporary tunnel** (Cloudflare) for web and signaling; media travels between participants. See [public address help](./docs/guide/troubleshooting.md#if-a-friends-link-wont-open) if a link won’t open, or [network checks](./docs/guide/network.md) if media won’t connect. For the 2.x maintenance line, see [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) ([keeping 2.x and 3.x separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
 
 ## Self-hosting
 

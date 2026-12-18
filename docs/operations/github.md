@@ -17,10 +17,10 @@ deletions. Required check settings are the repository owner's. PR/issue
 templates live in `.github/`; [naming](../../CONTRIBUTING.md#commit-pr-and-branch-names)
 is shared with automatic version selection.
 
-These protections are active, including conversation resolution. GitHub Pages
-uses the **GitHub Actions** publishing source and the `piik.tv` custom domain;
-the repository homepage points to `https://piik.tv`. The dedicated Website
-workflow publishes the static site under [website operations](./website.md).
+These protections are active, including conversation resolution. The repository
+homepage points to `https://piik.tv`. Keep **GitHub Actions** as the Pages source.
+The [Website runbook](./website.md#publish) covers the optional second origin,
+the custom domain and the independent GitHub project URL.
 
 ## Enable Automatic Publication Once
 

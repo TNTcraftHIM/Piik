@@ -1,8 +1,9 @@
 <resources>
  <style name="PiikTheme" parent="android:style/Theme.Material">
+  <item name="android:windowBackground">@color/piik_wall</item>
   <item name="android:windowLightStatusBar">false</item>
   <item name="android:windowLightNavigationBar">false</item>
-  <item name="android:statusBarColor">?android:attr/colorBackground</item>
-  <item name="android:navigationBarColor">?android:attr/colorBackground</item>
+  <item name="android:statusBarColor">@color/piik_wall</item>
+  <item name="android:navigationBarColor">@color/piik_wall</item>
  </style>
 </resources>

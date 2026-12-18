@@ -411,6 +411,7 @@ pub(super) mod tests {
                 room_creation_policy: Default::default(),
                 ask_unnamed_member_name: false,
                 room_invite_codes: true,
+                hosting_mode_change: None,
                 managed_room_ids: vec![],
                 can: vec![],
                 removable_rooms: vec![],

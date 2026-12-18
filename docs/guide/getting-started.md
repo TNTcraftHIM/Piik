@@ -16,7 +16,9 @@ To open another channel, enter its address in the same field and select **Open c
 
 In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access. In **Minimal**, the TV offers **Open room** or **Start sharing**.
 
-Select the TV in the top left to open the channel menu. Select it again to return to the room overview. In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a fixed address to save it.
+Select the TV in the top left to open the channel menu. Select it again to return to the room overview, where you can also select **Invite to channel** to copy or share the channel address itself (room invitations and six-digit room codes stay inside each room). In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
+
+If you use **Temporary tunnel** (`Cloudflare`), each new address is treated as a separate site by browsers. [Which records carry over?](../../cmd/piik-app/README.md#public-access)
 
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
@@ -34,17 +36,17 @@ You can type in the message box before anyone shares. To talk, select **Join voi
 
 Friends can select **Watch** when they see your share in the room.
 
-**Note:** If your channel is already running, select **Continue**. To invite people to a room you already use, open it and select the invitation button beside the room title.
+**Note:** If your channel is already running, select **Continue** (or select **Stop channel** on the launcher to adjust **Change settings** without quitting Piik App). To invite people to a room you already use, open it and select the invitation button beside the room title; to invite people to the channel overview first, select **Invite to channel** on the overview.
 
 Keep Piik App open while friends are in the room. Your rooms and chat history are there when you start it again. If friends can’t get in with the old link, send them a fresh room link.
 
 ## Invite friends
 
-Open the invitation beside the room title. If Piik is preparing a public address, you can share the room code with friends already on the channel while you wait for the link.
+Open the invitation beside the room title. When the channel does not have a reachable address yet, the invitation card shows the address status instead of a room code or QR code.
 
 - **Send a room link.** Select **Create invitation** if prompted, then select **Copy** beside the link.
-- **Invite someone next to you.** Ask them to scan the QR code in the invitation.
-- **Share the room code.** If the invitation shows a six-digit room code, select **Copy** beside it and send the code to friends on the same channel. In a room with a password, they also enter the password. Use the link with older versions.
+- **Invite someone next to you.** Expand **More ways to invite** and ask them to scan the QR code shown above **Room code**.
+- **Share the room code.** Expand **More ways to invite**. At the bottom, select **Show** beside **Room code**, then select **Copy** and send the six-digit code to friends on the same channel. In a room with a password, they also enter the password. Use the link with older versions.
 - **Forward a received link.** On the page you joined from, open the invitation and select **Copy** beside the link while the invitation is valid.
 - **Choose who needs a password.** In a room with a password, **No password** is selected by default. To ask new visitors for the room password, open **Invite options** and select **Password needed** before sharing the link. The room code always asks for the password. Send the password separately.
 - **Reset the invitation.** In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the invitation link.
@@ -75,15 +77,17 @@ Access applies to each exact web address. Once approved, that channel can host r
 
 ### Choose an App mode
 
-On the launcher, select **Change settings** before starting your channel. **Public address** with **Automatic** gives you a temporary address for friends on other networks. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
+On the launcher, select **Change settings** before starting your channel. Choose **Public access** for friends on other networks: **Automatic** publishes through the selected **Address provider** (**Piik Tunnel**, prefilled with `https://piik.cc` for a fixed address across restarts or set to your own tunnel server, or **Temporary tunnel** (`Cloudflare`) for a temporary address). **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
 
-Piik App opens the **Launcher** by default. In **App settings → On startup**, choose **Local channel (last settings)** to start your channel using the public address or local network settings you used last time.
+Piik App opens the **Launcher** by default. In **App settings → On startup**, choose **Local channel (last settings)** to start your channel using the public access or local network settings you used last time.
 
 Friends can open the invitation directly. If their browser shows a [local certificate warning](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the link in Piik App on Android or Windows.
 
 ### Use an existing public address
 
-Use your own HTTPS address when you already have a domain and reverse proxy. Keep Piik App and the proxy running while friends use the room. See [Use an existing public address](./network.md#use-an-existing-public-address).
+If you already have your own domain and reverse proxy (or [frp](./frp.md)), choose **Public access → Your own** and enter your HTTPS address. Keep Piik App and the proxy running while friends use the room. See [Use an existing public address](./network.md#use-an-existing-public-address).
+
+For a fixed address across restarts without setting up your own reverse proxy, choose **Public access → Automatic → Address provider → Piik Tunnel** (see [Public access](../../cmd/piik-app/README.md#public-access)).
 
 ## Version compatibility and upgrades
 
@@ -91,8 +95,8 @@ If you only use a browser, open your friend's latest invitation. For public rele
 
 On the channel page, open **More options** or **Help** to find the **Piik Web** version. On the launcher, open **More options** to find the **Piik App** version. Older Apps show it at the bottom of the launcher.
 
-- **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [AtomGit mirror](https://atomgit.com/TNTcraftHIM/Piik/releases).
-- **Hosting a channel?** [Back up your channel and rooms](../../cmd/piik-app/README.md#data-and-backups) and end active shares and calls first. Within a major version, newer releases reuse your data directory directly; for a major upgrade, keep the old binary and backup, follow the release notes, and verify before inviting friends.
+- **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [China mirror (AtomGit)](https://atomgit.com/TNTcraftHIM/Piik/releases).
+- **Hosting a channel?** End active shares and calls, [export any needed backups](../../cmd/piik-app/README.md#data-and-backups) while the channel is still running, then stop the App or Server. Within a major version, newer releases can open the existing data directory, and the first launch may upgrade its format: on desktop or Server, copy the stopped data directory before upgrading (on Android, keep data by updating with the APK from the same source), because an older Piik App or Server may no longer open an upgraded directory. For a major upgrade, keep the old program and backup, follow the release notes, and check the channel before inviting friends.
 
 ## Want to learn more?
 

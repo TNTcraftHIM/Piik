@@ -25,7 +25,7 @@ jobs:
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success'))
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 15
     permissions:
       contents: read
       pages: write
@@ -47,13 +47,22 @@ jobs:
       - run: npm ci
       - run: npm ci --prefix site/docs
       - run: npm run build:website
+        id: site
       - uses: actions/configure-pages@v5
+        id: pages
+      - name: Prepare the GitHub Pages site at its configured URL
+        env:
+          GITHUB_PAGES_URL: ${{ steps.pages.outputs.base_url }}
+        run: node scripts/release-website-targets.mjs
       - uses: actions/upload-pages-artifact@v4
+        id: uploaded
         with:
-          path: build/site
+          path: build/site-github
           retention-days: 1
+      # A GitHub Pages failure must not disable the other origin or skip the publication checks.
       - name: Match the current website to the public downloads
         id: current
+        if: ${{ !cancelled() && steps.site.outcome == 'success' }}
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -71,5 +80,15 @@ jobs:
           fi
           echo "deploy=true" >> "$GITHUB_OUTPUT"
       - uses: actions/deploy-pages@v4
-        if: steps.current.outputs.deploy == 'true'
+        if: steps.current.outputs.deploy == 'true' && steps.uploaded.outcome == 'success'
         id: deployment
+        timeout-minutes: 5
+      - name: Upload the root site to Cloudflare Pages
+        if: ${{ !cancelled() && steps.current.outcome == 'success' && steps.current.outputs.deploy == 'true' && vars.CLOUDFLARE_PAGES_PROJECT != '' }}
+        uses: ./.github/actions/cloudflare-pages
+        with:
+          directory: build/site
+          project: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          other-project: ${{ vars.CLOUDFLARE_ASSETS_PROJECT }}
+          account: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          token: ${{ secrets.CLOUDFLARE_API_TOKEN }}

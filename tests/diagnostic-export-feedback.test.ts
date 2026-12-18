@@ -1,23 +1,28 @@
 import { act, createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { DiagnosticsButton } from "../src/client/components/living/Header";
+import { DiagnosticScope, ReportProblemButton } from "../src/client/components/living/ReportProblem";
 import { Btn } from "../src/client/components/living/primitives";
 import * as files from "../src/client/lib/download";
 import { downloadAppDiagnostic, exportDiagnostics } from "../src/client/lib/diagnostic-export";
+import { formatSelfCheckSummary } from "../src/client/lib/feedback-issue";
+import * as selfCheck from "../src/client/lib/self-check";
 import { receiveLinkedDiagnostic } from "../src/client/lib/linked-diagnostic";
 import { say } from "../src/client/ui/copy";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { mountReactDOM } from "./fixtures/react-dom";
 
-const controls = vi.hoisted(() => ({ button: vi.fn(), notice: vi.fn(), option: vi.fn(), collect: vi.fn() }));
+const controls = vi.hoisted(() => ({ button: vi.fn(), notice: vi.fn(), option: vi.fn(), collect: vi.fn(), dialog: vi.fn() }));
 vi.mock("../src/client/components/living/primitives", () => ({
   Btn: (props: unknown) => { controls.button(props); return null; },
   Pill: (props: unknown) => { controls.notice(props); return null; },
   SwitchItem: (props: unknown) => { controls.option(props); return null; },
 }));
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", () => ({
-  ChannelSettingsDialog: ({ children }: { children: React.ReactNode }) => createElement("dialog", { open: true }, children),
-  ChannelSettingsActions: ({ children }: { children: React.ReactNode }) => children,
+  ChannelSettingsDialog: (props: { children: React.ReactNode; onClose(): void }) => {
+    controls.dialog(props);
+    return createElement("dialog", { open: true }, props.children);
+  },
+  ChannelSettingsActions: ({ lead, children }: { lead?: React.ReactNode; children: React.ReactNode }) => createElement("footer", null, lead, children),
 }));
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: unknown }) => children }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => () => {} }));
@@ -27,7 +32,7 @@ vi.mock("../src/client/lib/debug", async importOriginal => ({
 }));
 
 beforeEach(() => {
-  controls.button.mockClear(); controls.notice.mockClear(); controls.option.mockClear(); controls.collect.mockReset();
+  controls.button.mockClear(); controls.notice.mockClear(); controls.option.mockClear(); controls.collect.mockReset(); controls.dialog.mockClear();
   controls.collect.mockImplementation(async (options: { includeNetworkAddresses: boolean }) => JSON.stringify({
     partial: false, includeNetworkAddresses: options.includeNetworkAddresses,
     events: [{ scope: "capture", event: "retired-failure" }], state: [{ scope: "voice", event: "live-state" }],
@@ -238,10 +243,8 @@ test.each([true, false])("the report dialog hides addresses by default and honor
   const { root, container } = mountReactDOM();
   const download = downloader();
   try {
-    await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, {
-      launcher: false,
-    })));
-    await act(() => { control("debug.export").onClick?.({} as never); });
+    await act(() => root.render(createElement(ReportProblemButton)));
+    await act(() => { control("report.title").onClick?.({} as never); });
     expect(container.getElementsByTagName("dialog").length).toBe(1);
     expect(controls.option.mock.lastCall?.[0].checked).toBe(true);
     expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
@@ -253,13 +256,30 @@ test.each([true, false])("the report dialog hides addresses by default and honor
   } finally { await act(() => root.unmount()); }
 });
 
+test.each(["cancelled", "unconfirmed", "saved", "dispatched"] as const)(
+  "the report dialog describes coverage only after delivery (%s)", async outcome => {
+    const { root, container } = mountReactDOM();
+    const delivered = outcome === "saved" || outcome === "dispatched";
+    vi.spyOn(files, "downloadBlob").mockImplementation((_blob, _name, options) => options?.outcome?.(outcome));
+    try {
+      await act(() => root.render(createElement(ReportProblemButton)));
+      await act(() => { control("report.title").onClick?.({} as never); });
+      await act(() => { control("debug.exportAction").onClick?.({} as never); });
+      expect(container.textContent?.includes(say("debug.pageOnlyNormal"))).toBe(delivered);
+      if (outcome === "cancelled") {
+        expect(controls.notice.mock.lastCall?.[0].label).toBe(say("channel.attachment.downloadCancelled"));
+      }
+    } finally { await act(() => root.unmount()); }
+  },
+);
+
 test("slow App keeps the main action stable and offers page-only separately, without accepting the retired response", async () => {
   const { root, container } = mountReactDOM(), download = downloader();let reply!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _request: RequestInit) => new Promise<Response>(resolve => { reply = resolve; }));vi.stubGlobal("fetch", fetch);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
-    await act(() => root.render(createElement<NonNullable<ComponentProps<typeof DiagnosticsButton>>>(DiagnosticsButton, { launcher: true })));
-    await act(() => { control("debug.export").onClick?.({} as never); });
+    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { launcher: true } }, createElement(ReportProblemButton))));
+    await act(() => { control("report.title").onClick?.({} as never); });
     expect(controls.option.mock.lastCall?.[0].checked).toBe(true);
     await act(() => { controls.option.mock.lastCall![0].onChange(false); });
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
@@ -271,5 +291,82 @@ test("slow App keeps the main action stable and offers page-only separately, wit
     expect(container.textContent).toContain(say("debug.appSkipped"));
     controls.notice.mockClear();await act(() => reply(new Response("retired archive")));
     expect(controls.notice).not.toHaveBeenCalled();expect(download).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); }
+});
+
+const checked: selfCheck.SelfCheckResult = {
+  page: { secureContext: true, webAssembly: true, webrtc: true, online: true },
+  channel: { connection: "connected", siteStatus: "reused-connected", guideTopic: null },
+  app: { status: "not-connected", guideTopic: null },
+  iceGathering: { stage: "browser-ice-gathering", configSource: "channel", configMode: "stun", outcome: "host-only-with-ice",
+    observed: { host: true, srflx: false, prflx: false, relay: false, udp: true, tcp: false }, gatheringComplete: true, guideTopic: "strictNat" },
+  suggestedTopics: ["strictNat"],
+};
+// The help beside a finding opens its guide the same way, so the issue link is the one that goes to GitHub.
+const issueLink = (container: Element) => {
+  const link = Array.from(container.getElementsByTagName("a")).find(anchor => anchor.getAttribute("href")?.startsWith("https://github.com/"))!;
+  expect([link.getAttribute("target"), link.getAttribute("rel")]).toEqual(["_blank", "noopener noreferrer"]);
+  return link.getAttribute("href")!;
+};
+
+test("the issue link carries the failure's category and a check only the person ran, whatever the export did", async () => {
+  const { root, container } = mountReactDOM();
+  const writeText = vi.fn(async (_text: string) => {});
+  Object.assign(window, { navigator: { clipboard: { writeText } } });
+  Object.assign(document, { defaultView: window });
+  const download = downloader();
+  const run = vi.spyOn(selfCheck, "runSelfCheck").mockResolvedValue(checked);
+  const scope = { channelConnection: "connected" as const, iceServers: [] };
+  try {
+    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: scope },
+      createElement(ReportProblemButton, { topic: "picture" }))));
+    await act(() => { control("report.title").onClick?.({} as never); });
+    const before = issueLink(container);
+    const fields = new URL(before).searchParams;
+    expect([fields.get("symptom"), fields.get("client")]).toEqual(["Video or screen share will not connect", "Browser"]);
+    expect(fields.has("check-summary")).toBe(false);
+
+    // Opening the dialog and exporting start no check, and the link stays as it was.
+    await act(() => { control("debug.exportAction").onClick?.({} as never); });
+    expect(download).toHaveBeenCalledOnce();
+    expect(run).not.toHaveBeenCalled();
+    expect(issueLink(container)).toBe(before);
+
+    await act(async () => { control("report.check.run").onClick?.({} as never); });
+    expect(run).toHaveBeenCalledOnce();
+    expect(run.mock.calls[0][0]).toBe(scope);
+    expect(container.textContent).toContain(say("report.check.addressesLocalOnly"));
+    expect(new URL(issueLink(container)).searchParams.get("check-summary")).toBe(formatSelfCheckSummary(checked));
+
+    const copy = controls.button.mock.calls.findLast(([props]) => props.title === "report.copy")?.[0] as ComponentProps<typeof Btn>;
+    await act(async () => { copy.onClick?.(); });
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toContain("Symptom: Video or screen share will not connect");
+    expect(copied.endsWith("\n" + issueLink(container))).toBe(true);
+  } finally { await act(() => root.unmount()); }
+});
+
+test("closing the report stops a check that is still running", async () => {
+  const { root } = mountReactDOM();
+  let signal: AbortSignal | undefined;
+  vi.spyOn(selfCheck, "runSelfCheck").mockImplementation((_scope, given) => { signal = given; return new Promise(() => {}); });
+  try {
+    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { channelConnection: "closed" as const } },
+      createElement(ReportProblemButton))));
+    await act(() => { control("report.title").onClick?.({} as never); });
+    await act(() => { control("report.check.run").onClick?.({} as never); });
+    expect(signal?.aborted).toBe(false);
+    await act(() => { controls.dialog.mock.lastCall![0].onClose(); });
+    expect(signal?.aborted).toBe(true);
+  } finally { await act(() => root.unmount()); }
+});
+
+test("a page without a channel offers the report alone", async () => {
+  const { root } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { launcher: true } }, createElement(ReportProblemButton))));
+    await act(() => { control("report.title").onClick?.({} as never); });
+    expect(control("debug.exportAction")).toBeDefined();
+    expect(control("report.check.run")).toBeUndefined();
   } finally { await act(() => root.unmount()); }
 });

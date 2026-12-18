@@ -1,6 +1,7 @@
 //! The local Server experiment's metadata and confirmed room history.
 //! Media sessions and routes never enter this database.
 mod domain;
+pub mod sqlite;
 pub use domain::DomainStorage;
 use crate::{
     backup::{DeletedHistoryRow, HistoryImport, HistoryRow, LiveHistoryRow},
@@ -135,25 +136,46 @@ const LAST_SEQ: &str = "SELECT max(coalesce((SELECT max(seq) FROM message WHERE 
     coalesce((SELECT max(seq) FROM deleted_message WHERE room_id=?1),0))";
 
 fn open_connection(path: &Path, flags: OpenFlags) -> StoreResult<Connection> {
-    // Resolve the existing directory before SQLite creates the file and its journals.
-    let normalized = match path.file_name() {
-        Some(name) if path != Path::new(":memory:") => {
-            let parent = path
-                .parent()
-                .filter(|parent| !parent.as_os_str().is_empty())
-                .unwrap_or(Path::new("."));
-            Some(std::fs::canonicalize(parent)?.join(name))
-        }
-        _ => None,
-    };
-    Ok(Connection::open_with_flags(normalized.as_deref().unwrap_or(path), flags)?)
+    sqlite::open_canonical(path, flags)
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum OpenMode {
+    DurableWal,
+    StagingDelete,
+    ReadOnly,
 }
 
 pub struct Storage {
     connection: Connection,
+    #[cfg(test)]
+    pub(crate) fail_post_commit_checkpoint: bool,
 }
 impl Storage {
     pub const SCHEMA_VERSION: u32 = 12;
+
+    fn from_connection(connection: Connection) -> Self {
+        Self {
+            connection,
+            #[cfg(test)]
+            fail_post_commit_checkpoint: false,
+        }
+    }
+
+    fn post_commit_checkpoint(&self, operation: &str) {
+        #[cfg(test)]
+        if self.fail_post_commit_checkpoint {
+            let error = rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                Some("injected_post_commit_checkpoint_failure".into()),
+            );
+            report_storage_error(operation, "room-store", &error);
+            return;
+        }
+        if let Err(error) = sqlite::checkpoint_truncate(&self.connection) {
+            report_storage_error(operation, "room-store", &error);
+        }
+    }
 
     pub fn schema_version(&self) -> StoreResult<u32> {
         Ok(self.connection.query_row("PRAGMA user_version", [], |row| row.get(0))?)
@@ -161,6 +183,12 @@ impl Storage {
 
     pub(crate) fn reclaim_space(&mut self) -> StoreResult<()> {
         self.connection.execute_batch("VACUUM")?;
+        // Under WAL mode, VACUUM rewrites through the WAL; truncate so disk space actually
+        // shrinks and pre-clear WAL frames are scrubbed. If a concurrent reader keeps WAL
+        // busy (`busy != 0`), surface compaction incomplete while preserving the committed clear.
+        if !sqlite::checkpoint_truncate(&self.connection)? {
+            return Err(StorageDataError("wal_checkpoint_busy".into()).into());
+        }
         Ok(())
     }
 
@@ -169,22 +197,58 @@ impl Storage {
             .query_row(LAST_SEQ, [room], |row| row.get(0))
             .map_err(read_error)
     }
+
     pub fn open(path: &Path) -> StoreResult<Self> {
-        Self::open_with_flags(path, OpenFlags::default(), false)
+        Self::open_with_mode(path, OpenFlags::default(), OpenMode::DurableWal, false)
+    }
+
+    /// Open a disposable or pre-publish staging room store in DELETE journal mode so all data
+    /// lives inside the single `.sqlite` file prior to atomic rename (`persist_noclobber`).
+    pub fn open_staging(path: &Path) -> StoreResult<Self> {
+        Self::open_with_mode(path, OpenFlags::default(), OpenMode::StagingDelete, false)
     }
 
     /// Open existing room storage without creating or initializing its database.
     pub fn open_existing(path: &Path) -> StoreResult<Self> {
-        Self::open_with_flags(
+        Self::open_with_mode(
             path,
             OpenFlags::default() & !OpenFlags::SQLITE_OPEN_CREATE,
+            OpenMode::DurableWal,
             false,
         )
     }
 
-    fn open_with_flags(path: &Path, flags: OpenFlags, no_wait: bool) -> StoreResult<Self> {
+    /// Read room policy strictly read-only without mutating page 1, WAL mode, or temp views.
+    pub fn load_policy_readonly(path: &Path) -> StoreResult<Option<RoomState>> {
+        let store = Self::open_checked(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+            OpenMode::ReadOnly,
+            false,
+        )?;
+        store.load()
+    }
+
+    /// Checkpoint WAL (when applicable) and close the connection, surfacing close errors.
+    /// Returns `wal_checkpoint_busy` if another reader keeps the WAL from truncating so
+    /// callers such as file retirement never delete an uncheckpointed WAL sidecar.
+    pub fn close(self) -> StoreResult<()> {
+        let truncated = sqlite::checkpoint_truncate(&self.connection)?;
+        sqlite::close_checked(self.connection)?;
+        if !truncated {
+            return Err(StorageDataError("wal_checkpoint_busy".into()).into());
+        }
+        Ok(())
+    }
+
+    fn open_with_mode(
+        path: &Path,
+        flags: OpenFlags,
+        mode: OpenMode,
+        no_wait: bool,
+    ) -> StoreResult<Self> {
         log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"started","supportedSchemaVersion":Self::SCHEMA_VERSION}));
-        let result = Self::open_checked(path, flags, no_wait);
+        let result = Self::open_checked(path, flags, mode, no_wait);
         match &result {
             Ok(_) => log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION})),
             Err(error) => report_storage_error("open", "room-store", error.as_ref()),
@@ -192,27 +256,60 @@ impl Storage {
         result
     }
 
-    fn open_checked(path: &Path, flags: OpenFlags, no_wait: bool) -> StoreResult<Self> {
+    fn open_checked(
+        path: &Path,
+        flags: OpenFlags,
+        mode: OpenMode,
+        no_wait: bool,
+    ) -> StoreResult<Self> {
         let mut connection = open_connection(path, flags)?;
-        if no_wait {
-            connection.busy_timeout(std::time::Duration::ZERO)?;
-        }
+        connection.busy_timeout(if no_wait {
+            std::time::Duration::ZERO
+        } else {
+            sqlite::BUSY_TIMEOUT
+        })?;
         let version: u32 = connection
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .map_err(read_error)?;
         if version != Self::SCHEMA_VERSION
-            && (version != 0 || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
+            && (version != 0
+                || mode == OpenMode::ReadOnly
+                || !flags.contains(OpenFlags::SQLITE_OPEN_CREATE))
         {
             log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"failed","code":"unsupported_storage_version","schemaVersion":version,"supportedSchemaVersion":Self::SCHEMA_VERSION}));
             return Err(StorageDataError("unsupported_storage_version".into()).into());
         }
-        if version == Self::SCHEMA_VERSION {
+        if version == 0 {
+            let existing_tables: u32 = connection
+                .query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table'",
+                    [],
+                    |row| row.get(0),
+                )
+                .map_err(read_error)?;
+            if existing_tables != 0 {
+                return Err(StorageDataError("invalid_storage_schema".into()).into());
+            }
+        } else {
             let tables: u32 = connection.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('checkpoint','message','deleted_message')", [], |row| row.get(0)).map_err(read_error)?;
             if tables != 3 {
                 return Err(StorageDataError("invalid_storage_schema".into()).into());
             }
         }
-        connection.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
+        if mode == OpenMode::ReadOnly {
+            return Ok(Self::from_connection(connection));
+        }
+        // Enable durable WAL or DELETE staging ONLY after version/schema checks pass.
+        match mode {
+            OpenMode::DurableWal => {
+                sqlite::enable_wal_full(&connection, path == Path::new(":memory:"))?;
+            }
+            OpenMode::StagingDelete => {
+                sqlite::configure_staging(&connection)?;
+            }
+            OpenMode::ReadOnly => unreachable!(),
+        }
+        connection.execute_batch("PRAGMA secure_delete=ON;")?;
         if version == 0 {
             let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute_batch(
@@ -239,7 +336,7 @@ impl Storage {
              FROM message m LEFT JOIN message target
                ON target.room_id=m.room_id AND target.seq=json_extract(m.reply,'$.seq');"
         )?;
-        Ok(Self { connection })
+        Ok(Self::from_connection(connection))
     }
 
     pub(crate) fn create_room(&self, policy: &crate::RoomState, lineage: Uuid) -> StoreResult<()> {
@@ -258,22 +355,38 @@ impl Storage {
     }
 
     /// Install one frozen, locally validated SQLite room in a single transaction.
-    pub(crate) fn install_room(&mut self, source: &Self, lineage: Uuid) -> StoreResult<()> {
+    pub(crate) fn install_room(
+        &mut self,
+        source: &Self,
+        policy: &RoomState,
+        lineage: Uuid,
+    ) -> StoreResult<()> {
+        let body = serde_json::to_string(policy)?;
         let path = source.connection.path().ok_or("invalid_backup_path")?;
         self.connection.execute("ATTACH DATABASE ?1 AS frozen", [path])?;
         let result = (|| -> StoreResult<()> {
-            let tx = self.connection.transaction()?;
+            let tx = self
+                .connection
+                .transaction_with_behavior(TransactionBehavior::Immediate)?;
             tx.execute_batch("DELETE FROM main.message; DELETE FROM main.deleted_message; DELETE FROM main.checkpoint;
                 INSERT INTO main.message SELECT * FROM frozen.message;
                 INSERT INTO main.deleted_message SELECT * FROM frozen.deleted_message;")?;
             tx.execute(
-                "INSERT INTO main.checkpoint(id,body,history_lineage) SELECT id,body,?1 FROM frozen.checkpoint",
-                [lineage.to_string()],
+                "INSERT INTO main.checkpoint(id,body,history_lineage) VALUES(1,?1,?2)",
+                params![body, lineage.to_string()],
             )?;
             tx.commit()?;
             Ok(())
         })();
-        self.connection.execute_batch("DETACH DATABASE frozen")?;
+        if let Err(error) = self.connection.execute_batch("DETACH DATABASE frozen") {
+            report_storage_error("install-room-detach", "room-store", &error);
+        }
+        if result.is_ok() {
+            // The replacement transaction already committed durably under WAL + FULL.
+            // Checkpoint is best-effort post-commit maintenance and must never prevent
+            // `StoredRoomHost::replace` from converging in-memory policy/bindings.
+            self.post_commit_checkpoint("install-room-checkpoint");
+        }
         result
     }
 
@@ -306,11 +419,17 @@ impl Storage {
     /// One room store loses policy and history together. An empty container is
     /// skipped by discovery; filesystem unlink is not a second commit boundary.
     pub fn delete_room(&mut self, room_id: &str) -> StoreResult<()> {
-        let transaction = self.connection.transaction()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute("DELETE FROM checkpoint WHERE id=1", [])?;
         transaction.execute("DELETE FROM message WHERE room_id=?1", [room_id])?;
         transaction.execute("DELETE FROM deleted_message WHERE room_id=?1", [room_id])?;
         transaction.commit()?;
+        // Deletion already committed durably under WAL + FULL. Keep WAL truncation as
+        // best-effort post-commit maintenance so `StoredRoomHost::dispatch` never aborts
+        // after disk deletion has already succeeded.
+        self.post_commit_checkpoint("delete-room-checkpoint");
         Ok(())
     }
 
@@ -320,14 +439,81 @@ impl Storage {
         path: &Path,
         mut cancelled: impl FnMut() -> bool,
     ) -> StoreResult<Self> {
+        let deadline = std::time::Instant::now() + sqlite::BUSY_TIMEOUT;
+        let is_busy_error = |error: &rusqlite::Error| {
+            matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+            )
+        };
         let result = (|| -> StoreResult<Self> {
-            let source = Self::open_with_flags(
-                source,
-                OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-                true,
-            )?;
-            let mut snapshot = Self::open_with_flags(path, OpenFlags::default(), true)?;
-            {
+            log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"started","supportedSchemaVersion":Self::SCHEMA_VERSION}));
+            let open_result = loop {
+                if cancelled() {
+                    break Err("snapshot_cancelled".into());
+                }
+                match Self::open_checked(
+                    source,
+                    OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+                    OpenMode::ReadOnly,
+                    true,
+                ) {
+                    Ok(store) => break Ok(store),
+                    Err(error)
+                        if error
+                            .downcast_ref::<rusqlite::Error>()
+                            .is_some_and(&is_busy_error) =>
+                    {
+                        if std::time::Instant::now() >= deadline {
+                            break Err("storage_busy".into());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => break Err(error),
+                }
+            };
+            let source = match open_result {
+                Ok(store) => {
+                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION}));
+                    store
+                }
+                Err(error) => {
+                    report_storage_error("open", "room-store", error.as_ref());
+                    return Err(error);
+                }
+            };
+            // Pin a WAL read snapshot across all backup steps so concurrent writers append new
+            // frames without triggering sqlite3BackupRestart livelock.
+            loop {
+                if cancelled() {
+                    return Err("snapshot_cancelled".into());
+                }
+                match source.connection.execute_batch("BEGIN DEFERRED").and_then(|()| {
+                    source
+                        .connection
+                        .query_row("SELECT 1 FROM sqlite_master LIMIT 1", [], |row| {
+                            row.get::<_, i64>(0)
+                        })
+                }) {
+                    Ok(_) => break,
+                    Err(error) if is_busy_error(&error) => {
+                        let _ = source.connection.execute_batch("ROLLBACK");
+                        if std::time::Instant::now() >= deadline {
+                            return Err("storage_busy".into());
+                        }
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                    }
+                    Err(error) => {
+                        let _ = source.connection.execute_batch("ROLLBACK");
+                        return Err(error.into());
+                    }
+                }
+            }
+            // Keep disposable snapshot destination in DELETE mode to avoid WAL page-size
+            // mismatches (SQLITE_READONLY) and unnecessary -wal/-shm sidecars.
+            let mut snapshot =
+                Self::open_with_mode(path, OpenFlags::default(), OpenMode::StagingDelete, true)?;
+            let copy_result = (|| -> StoreResult<()> {
                 let copy =
                     rusqlite::backup::Backup::new(&source.connection, &mut snapshot.connection)?;
                 loop {
@@ -337,10 +523,24 @@ impl Storage {
                     match copy.step(SNAPSHOT_PAGES_PER_STEP)? {
                         rusqlite::backup::StepResult::Done => break,
                         rusqlite::backup::StepResult::More => std::thread::yield_now(),
+                        rusqlite::backup::StepResult::Busy | rusqlite::backup::StepResult::Locked => {
+                            if std::time::Instant::now() >= deadline {
+                                return Err("storage_busy".into());
+                            }
+                            std::thread::sleep(std::time::Duration::from_millis(10));
+                        }
                         _ => return Err("storage_busy".into()),
                     }
                 }
-            }
+                Ok(())
+            })();
+            let _ = source.connection.execute_batch("ROLLBACK");
+            copy_result?;
+            // sqlite3_backup copies page-1 WAL header bytes verbatim from a WAL source; switch
+            // the disposable snapshot back to DELETE mode so it stays self-contained without sidecars.
+            snapshot
+                .connection
+                .execute_batch("PRAGMA journal_mode = DELETE;")?;
             Ok(snapshot)
         })();
         result.map_err(|error| {
@@ -389,7 +589,9 @@ impl Storage {
         rows: impl IntoIterator<Item = StoreResult<HistoryRow>>,
         mut import: HistoryImport,
     ) -> StoreResult<()> {
-        let transaction = self.connection.transaction()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         transaction.execute(
             "INSERT INTO checkpoint(id,body) VALUES(1,?1)",
             [serde_json::to_string(policy)?],
@@ -1239,7 +1441,14 @@ mod tests {
         let (first, _) = confirmed(&mut store, "room", &draft);
         draft.nonce = "newer".into();
         let (newer, _) = confirmed(&mut store, "room", &draft);
-        let before = std::fs::metadata(&path).unwrap().len();
+        let total_size = |db: &Path| -> u64 {
+            let main = std::fs::metadata(db).map(|m| m.len()).unwrap_or(0);
+            let mut wal = db.as_os_str().to_os_string();
+            wal.push("-wal");
+            let wal_len = std::fs::metadata(Path::new(&wal)).map(|m| m.len()).unwrap_or(0);
+            main + wal_len
+        };
+        let before = total_size(&path);
         let clear = |history_lineage| HistoryRequest::ClearMedia {
             room_id: "room".into(), history_lineage, through_seq: first.seq,
         };
@@ -1251,9 +1460,16 @@ mod tests {
         assert!(store.reclaim_space().is_err());
         assert!(page(&mut store, "room", None).0[0].inline_images.is_empty());
         store.connection.execute_batch("PRAGMA query_only=OFF").unwrap();
-        let cleared = std::fs::metadata(&path).unwrap().len();
+        let cleared = total_size(&path);
         store.reclaim_space().unwrap();
-        let compacted = std::fs::metadata(&path).unwrap().len();
+        let compacted = total_size(&path);
+        let mut wal_path = path.as_os_str().to_os_string();
+        wal_path.push("-wal");
+        assert_eq!(
+            std::fs::metadata(Path::new(&wal_path)).map(|m| m.len()).unwrap_or(0),
+            0,
+            "reclaim_space must truncate WAL so disk space shrinks and pre-clear frames are scrubbed"
+        );
         assert!(compacted < cleared && compacted < before);
         let messages = page(&mut store, "room", None).0;
         let mut expected = first;
@@ -1368,6 +1584,203 @@ mod tests {
         );
         drop(connection);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn storage_open_uses_wal_full_and_preserves_future_version_bytes() {
+        let dir = std::env::temp_dir().join(format!("piik-wal-future-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let future = dir.join("future.sqlite");
+        {
+            let db = Connection::open(&future).unwrap();
+            db.execute_batch("CREATE TABLE future_data(x INTEGER); PRAGMA user_version = 99;")
+                .unwrap();
+        }
+        let before = std::fs::read(&future).unwrap();
+        assert!(Storage::open(&future).is_err());
+        assert!(Storage::load_policy_readonly(&future).is_err());
+        assert_eq!(
+            std::fs::read(&future).unwrap(),
+            before,
+            "unknown future room schema must stay byte-for-byte untouched without WAL header mutation"
+        );
+        assert!(!dir.join("future.sqlite-wal").exists());
+
+        let live = dir.join("live.sqlite");
+        let store = Storage::open(&live).unwrap();
+        let journal: String = store
+            .connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        let sync: i64 = store
+            .connection
+            .pragma_query_value(None, "synchronous", |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal.to_ascii_lowercase(), "wal");
+        assert_eq!(sync, 2, "room storage must use synchronous=FULL (2)");
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_policy_readonly_and_wal_snapshot_work_under_live_writer() {
+        let dir = std::env::temp_dir().join(format!("piik-wal-snap-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live_path = dir.join("room.sqlite");
+        let snap_path = dir.join("snap.sqlite");
+        let mut store = Storage::open(&live_path).unwrap();
+        let author = Uuid::new_v4();
+        let lineage = Uuid::new_v4();
+        let policy = crate::RoomState::new(
+            "wal-room".into(),
+            "WAL Room".into(),
+            Default::default(),
+            author,
+            crate::wire::RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        store.create_room(&policy, lineage).unwrap();
+        let mut draft = MessageDraft::new(
+            author,
+            "msg-0".into(),
+            "initial".into(),
+            vec![],
+            Default::default(),
+            vec![],
+            None,
+            1,
+        )
+        .unwrap();
+        confirmed(&mut store, "wal-room", &draft);
+
+        // Read-only discovery must succeed while the WAL writer holds the store open.
+        let discovered = Storage::load_policy_readonly(&live_path).unwrap().unwrap();
+        assert_eq!(discovered.id, "wal-room");
+
+        // Snapshot concurrently while the writer appends new messages.
+        let src = live_path.clone();
+        let dst = snap_path.clone();
+        let snap_thread = std::thread::spawn(move || {
+            Storage::snapshot_readonly(&src, &dst, || false).unwrap()
+        });
+        for idx in 1..=20 {
+            draft.nonce = format!("msg-{idx}");
+            draft.text = format!("message {idx}");
+            confirmed(&mut store, "wal-room", &draft);
+        }
+        let snapshot = snap_thread.join().unwrap();
+        let snap_journal: String = snapshot
+            .connection
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(
+            snap_journal.to_ascii_lowercase(),
+            "delete",
+            "disposable snapshot destination must remain in DELETE mode"
+        );
+        assert_eq!(snapshot.load().unwrap().unwrap().id, "wal-room");
+        assert!(!dir.join("snap.sqlite-wal").exists());
+        snapshot.close().unwrap();
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshot_readonly_retries_transient_exclusive_lock_during_open_and_honors_cancel() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+        let dir = std::env::temp_dir().join(format!("piik-snap-lock-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live_path = dir.join("live.sqlite");
+        let snap_path = dir.join("snap.sqlite");
+        let cancel_path = dir.join("cancel.sqlite");
+
+        // Use DELETE journal mode so BEGIN EXCLUSIVE genuinely blocks PRAGMA user_version reads.
+        let mut store = Storage::open_staging(&live_path).unwrap();
+        let room = RoomState::new(
+            "lock-room".into(),
+            "Locked".into(),
+            Default::default(),
+            Uuid::new_v4(),
+            crate::wire::RoomAccess::Public,
+            true,
+            None,
+        )
+        .unwrap();
+        store.save(&room).unwrap();
+
+        let locker = rusqlite::Connection::open(&live_path).unwrap();
+        locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+
+        // Confirm directly that a no-wait read-only open hits SQLITE_BUSY on PRAGMA user_version.
+        let probe = rusqlite::Connection::open_with_flags(
+            &live_path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .unwrap();
+        probe.busy_timeout(std::time::Duration::ZERO).unwrap();
+        let probe_err = probe
+            .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+            .unwrap_err();
+        assert!(matches!(
+            probe_err.sqlite_error_code(),
+            Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+        ));
+        drop(probe);
+
+        // Wait until snapshot_readonly has actually retried open multiple times while locked,
+        // then release the lock and confirm it completes cleanly.
+        let attempts = Arc::new(AtomicUsize::new(0));
+        let attempts_bg = attempts.clone();
+        let src = live_path.clone();
+        let dst = snap_path.clone();
+        let snap_thread = std::thread::spawn(move || {
+            Storage::snapshot_readonly(&src, &dst, move || {
+                attempts_bg.fetch_add(1, Ordering::SeqCst);
+                false
+            })
+        });
+        let wait_start = std::time::Instant::now();
+        while attempts.load(Ordering::SeqCst) < 4 {
+            assert!(
+                wait_start.elapsed() < std::time::Duration::from_secs(2),
+                "expected open retry attempts while exclusive lock held"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        locker.execute_batch("ROLLBACK;").unwrap();
+
+        let snapshot = snap_thread
+            .join()
+            .unwrap()
+            .expect("snapshot must retry open while exclusive lock clears");
+        assert_eq!(snapshot.load().unwrap().unwrap().id, "lock-room");
+        snapshot.close().unwrap();
+
+        // While the exclusive lock is held, cancellation must abort inside the open retry loop
+        // promptly instead of waiting BUSY_TIMEOUT.
+        locker.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let mut checks = 0u32;
+        let started = std::time::Instant::now();
+        let cancelled = Storage::snapshot_readonly(&live_path, &cancel_path, || {
+            checks += 1;
+            checks >= 4
+        });
+        locker.execute_batch("ROLLBACK;").unwrap();
+        assert_eq!(
+            cancelled.err().expect("expected cancellation error").to_string(),
+            "snapshot_cancelled"
+        );
+        assert_eq!(checks, 4);
+        assert!(started.elapsed() < std::time::Duration::from_secs(2));
+
+        drop(locker);
+        store.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1492,5 +1905,525 @@ mod tests {
         assert!(inserted);
         assert_eq!(retried.seq, 2);
         assert_eq!(retried.attachments, vec![file]);
+    }
+
+    #[test]
+    fn reclaim_space_reports_busy_wal_while_preserving_committed_clear_then_succeeds_after_reader_exits()
+    {
+        use base64ct::{Base64, Encoding};
+        let dir = std::env::temp_dir().join(format!("piik-reclaim-busy-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("room.sqlite");
+        let mut store = Storage::open(&path).unwrap();
+        let lineage = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let policy = crate::RoomState::new(
+            "room".into(),
+            "Busy Reclaim".into(),
+            Default::default(),
+            user_id,
+            crate::wire::RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        store.create_room(&policy, lineage).unwrap();
+        let file = crate::AttachmentDescriptor {
+            name: "sample.gif".into(),
+            media_type: "image/gif".into(),
+            ..attachment()
+        };
+        let mut bytes = vec![0; 48 * 1024];
+        bytes[..6].copy_from_slice(b"GIF89a");
+        let mut draft = MessageDraft::new(
+            user_id,
+            "media-1".into(),
+            "with-image".into(),
+            vec![file.clone()],
+            std::collections::BTreeMap::from([(
+                file.id,
+                crate::attachment::ImageRendition {
+                    data: Base64::encode_string(&bytes),
+                    media_type: "image/gif".into(),
+                    width: 1,
+                    height: 1,
+                },
+            )]),
+            vec![],
+            None,
+            10,
+        )
+        .unwrap();
+        assert_eq!(confirmed(&mut store, "room", &draft).0.seq, 1);
+        draft.nonce = "media-2".into();
+        draft.time = 20;
+        assert_eq!(confirmed(&mut store, "room", &draft).0.seq, 2);
+        let cleared = store
+            .history(&HistoryRequest::ClearMedia {
+                room_id: "room".into(),
+                history_lineage: lineage,
+                through_seq: 2,
+            })
+            .unwrap();
+        assert!(matches!(cleared, HistoryResult::MediaCleared { through_seq: 2 }));
+
+        // Pin a WAL read snapshot on a second read-only connection so VACUUM's WAL rewrite
+        // cannot be truncated (`wal_checkpoint(TRUNCATE)` returns busy=1).
+        let reader = sqlite::open_canonical(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .unwrap();
+        reader
+            .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM message;")
+            .unwrap();
+
+        let err = store
+            .reclaim_space()
+            .expect_err("reclaim_space must report incomplete compaction when WAL checkpoint is busy");
+        assert!(
+            err.to_string().contains("wal_checkpoint_busy"),
+            "unexpected error: {err}"
+        );
+        // The committed media clear must remain intact despite incomplete compaction.
+        assert!(page(&mut store, "room", None)
+            .0
+            .iter()
+            .all(|msg| msg.inline_images.is_empty()));
+
+        reader.execute_batch("COMMIT;").unwrap();
+        drop(reader);
+
+        store.reclaim_space().unwrap();
+        let mut wal_path = path.as_os_str().to_os_string();
+        wal_path.push("-wal");
+        assert_eq!(
+            std::fs::metadata(Path::new(&wal_path))
+                .map(|m| m.len())
+                .unwrap_or(0),
+            0,
+            "WAL must truncate to zero bytes once the reader releases its snapshot"
+        );
+        drop(store);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn close_reports_wal_checkpoint_busy_and_preserves_files_and_latest_commit() {
+        let dir = std::env::temp_dir().join(format!("piik-busy-close-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("room.sqlite");
+        let mut wal_os = path.as_os_str().to_os_string();
+        wal_os.push("-wal");
+        let wal_path = std::path::PathBuf::from(wal_os);
+
+        let mut store = Storage::open(&path).unwrap();
+        let lineage = Uuid::new_v4();
+        let user_id = Uuid::new_v4();
+        let policy = crate::RoomState::new(
+            "room".into(),
+            "Busy Close".into(),
+            Default::default(),
+            user_id,
+            crate::wire::RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        store.create_room(&policy, lineage).unwrap();
+        let mut draft = MessageDraft::new(
+            user_id,
+            "msg-1".into(),
+            "before snapshot".into(),
+            vec![],
+            Default::default(),
+            vec![],
+            None,
+            10,
+        )
+        .unwrap();
+        assert_eq!(confirmed(&mut store, "room", &draft).0.seq, 1);
+
+        // Pin a WAL read snapshot on a second read-only connection, then commit a newer write
+        // so the latest commit lives in the WAL past the reader's snapshot.
+        let reader = sqlite::open_canonical(
+            &path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )
+        .unwrap();
+        reader
+            .execute_batch("BEGIN DEFERRED; SELECT count(*) FROM message;")
+            .unwrap();
+
+        draft.nonce = "msg-2".into();
+        draft.text = "after snapshot".into();
+        draft.time = 20;
+        assert_eq!(confirmed(&mut store, "room", &draft).0.seq, 2);
+
+        // Mirror `discard_unpublished`: only unlink database files when `close()` succeeds.
+        let discard = (|| -> StoreResult<()> {
+            store.close()?;
+            sqlite::remove_database_files(&path)?;
+            Ok(())
+        })();
+        let err = discard.expect_err("busy close must refuse WAL truncation and block deletion");
+        assert!(
+            err.to_string().contains("wal_checkpoint_busy"),
+            "unexpected error: {err}"
+        );
+        assert!(path.exists(), "main sqlite file must be preserved on busy close");
+        assert!(
+            wal_path.exists() && std::fs::metadata(&wal_path).unwrap().len() > 0,
+            "uncheckpointed WAL sidecar must be preserved while reader pins snapshot"
+        );
+
+        reader.execute_batch("COMMIT;").unwrap();
+        drop(reader);
+
+        // Reopening must recover both the pre-snapshot and post-snapshot commits from WAL.
+        let mut reopened = Storage::open(&path).unwrap();
+        let texts: Vec<String> = page(&mut reopened, "room", None)
+            .0
+            .into_iter()
+            .map(|msg| msg.text)
+            .collect();
+        assert_eq!(texts, vec!["before snapshot", "after snapshot"]);
+
+        reopened.close().unwrap();
+        assert_eq!(
+            std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0),
+            0,
+            "WAL must truncate once no reader pins a snapshot"
+        );
+        sqlite::remove_database_files(&path).unwrap();
+        assert!(!path.exists());
+        assert!(!wal_path.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn post_commit_checkpoint_failure_still_converges_stored_room_replace_and_delete() {
+        use crate::{
+            backup::RoomMetadata,
+            host::{HostAction, HostInput, RequestContext, RoomResult, TransitPolicy},
+            stored_room::{RoomBackup, StoredRoomHost},
+            wire::{HostingMode, RoomAccess},
+            RoomState,
+        };
+        let dir = std::env::temp_dir().join(format!("piik-post-commit-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let room_path = dir.join("room.sqlite");
+        let stage_path = dir.join("stage.sqlite");
+        let creator = Uuid::new_v4();
+        let original = RoomState::new(
+            "room-1".into(),
+            "Original".into(),
+            Default::default(),
+            creator,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        let mut host = StoredRoomHost::create(&room_path, original).unwrap();
+        host.set_fail_post_commit_checkpoint(true);
+
+        // 1. Backup replacement commits to disk; post-commit checkpoint error must NOT leave
+        // the old in-memory policy or installation active, while preserving existing access policy.
+        let mut replacement = RoomState::new(
+            "room-1".into(),
+            "Replaced".into(),
+            Default::default(),
+            creator,
+            RoomAccess::Private,
+            false,
+            None,
+        )
+        .unwrap();
+        replacement.voice_bitrate = 96_000;
+        let backup = RoomBackup::stage(
+            &stage_path,
+            RoomMetadata {
+                version: RoomMetadata::VERSION,
+                domain_id: Uuid::new_v4(),
+                policy: replacement.clone(),
+                own_credential: None,
+                retained_files: Vec::new(),
+            },
+            std::iter::empty(),
+        )
+        .unwrap();
+        let previous_installation = host.installation();
+        host.replace(&backup)
+            .expect("committed replace must succeed even when post-commit checkpoint fails");
+        assert_eq!(host.policy().name, "Replaced");
+        assert_eq!(host.policy().voice_bitrate, 96_000);
+        assert!(matches!(host.policy().access, RoomAccess::Public));
+        assert_ne!(host.installation(), previous_installation);
+        let reopened = Storage::open_existing(&room_path).unwrap().load().unwrap().unwrap();
+        assert_eq!(reopened.name, "Replaced");
+        assert_eq!(reopened.voice_bitrate, 96_000);
+        assert!(matches!(reopened.access, RoomAccess::Public));
+        drop(backup);
+
+        // 2. Room deletion commits to disk; post-commit checkpoint error must NOT trigger
+        // `StoredRoomHost::dispatch` abort or leave the deleted room alive in memory.
+        let session_id = Uuid::new_v4();
+        let endpoints = std::collections::BTreeMap::from([(
+            session_id,
+            crate::identity::Endpoint {
+                member: crate::identity::Member { user_id: creator },
+                connected: true,
+                can_use_peer_transport: true,
+                helper_session_id: None,
+                linked_forwarding_limit: None,
+            },
+        )]);
+        let output = host
+            .dispatch(HostInput {
+                hosting_mode: HostingMode::Hosted,
+                channel_owner_id: creator,
+                now: 100,
+                binding_id: Uuid::new_v4(),
+                host_session_id: session_id,
+                revision: 1,
+                failed_pairs: Vec::new(),
+                confirmed_pairs: Default::default(),
+                disconnected_pairs: Default::default(),
+                endpoints,
+                service_endpoint: None,
+                transit_policy: TransitPolicy::default(),
+                action: HostAction::RemoveHostedRoom {
+                    context: RequestContext {
+                        connection: Uuid::new_v4(),
+                        session_id,
+                        request_id: Some("del-1".into()),
+                        now: 100,
+                    },
+                },
+            })
+            .expect("committed delete must finish without aborting on post-commit checkpoint failure");
+        assert!(matches!(
+            output.reply.as_ref().map(|reply| &reply.result),
+            Some(RoomResult::Deleted { data_removed: true })
+        ));
+        assert!(
+            Storage::open_existing(&room_path)
+                .unwrap()
+                .load()
+                .unwrap()
+                .is_none(),
+            "room checkpoint must remain deleted on disk"
+        );
+        drop(host);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn readonly_discovery_detects_hot_rollback_journal_776_and_recovers_via_open_existing() {
+        use crate::{wire::RoomAccess, RoomState};
+
+        let dir = std::env::temp_dir().join(format!("piik-hot-rollback-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let live_path = dir.join("legacy.sqlite");
+        let hot_path = dir.join("crashed.sqlite");
+        let creator = Uuid::new_v4();
+        let policy = RoomState::new(
+            "hot-room".into(),
+            "Hot Room".into(),
+            Default::default(),
+            creator,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        // Create a legacy DELETE-mode room store and commit its original policy.
+        let store = Storage::open_staging(&live_path).unwrap();
+        store.create_room(&policy, Uuid::new_v4()).unwrap();
+        store.close().unwrap();
+
+        // Start an uncommitted write in DELETE mode with a tiny page cache and enough dirty pages
+        // to spill onto disk, producing a genuine non-empty SQLite hot rollback journal.
+        let writer = sqlite::open_canonical(&live_path, OpenFlags::default()).unwrap();
+        writer
+            .execute_batch(
+                "PRAGMA journal_mode = DELETE;
+                 PRAGMA cache_size = 1;
+                 BEGIN IMMEDIATE;
+                 UPDATE checkpoint SET body = 'uncommitted-crash-data' WHERE id = 1;",
+            )
+            .unwrap();
+        let filler = "x".repeat(4096);
+        for seq in 1..=64i64 {
+            writer
+                .execute(
+                    "INSERT INTO message(room_id, seq, id, user_id, nonce, text, time, attachments, reactions, archived_author_name, inline_images, mentions, reply, edited_at)
+                     VALUES('hot-room', ?1, ?2, ?3, ?4, ?5, ?1, '[]', '{}', NULL, '{}', '[]', NULL, NULL)",
+                    params![seq, Uuid::new_v4().to_string(), creator.to_string(), format!("n-{seq}"), &filler],
+                )
+                .unwrap();
+        }
+        let live_journal = dir.join("legacy.sqlite-journal");
+        let hot_journal = dir.join("crashed.sqlite-journal");
+        assert!(
+            std::fs::metadata(&live_journal).map(|m| m.len()).unwrap_or(0) > 0,
+            "spilled DELETE transaction must produce a non-empty -journal"
+        );
+        std::fs::copy(&live_path, &hot_path).unwrap();
+        std::fs::copy(&live_journal, &hot_journal).unwrap();
+        writer.execute_batch("ROLLBACK;").unwrap();
+        drop(writer);
+
+        // Read-only discovery hits SQLITE_READONLY_ROLLBACK (776), recognized by is_readonly_recovery.
+        let err = match Storage::load_policy_readonly(&hot_path) {
+            Ok(_) => panic!("read-only open cannot recover a hot rollback journal"),
+            Err(error) => error,
+        };
+        assert!(
+            sqlite::is_readonly_recovery(err.as_ref()),
+            "SQLITE_READONLY_ROLLBACK (776) must be recognized as recovery-needed, got: {err}"
+        );
+        // Plain SQLITE_READONLY (8) permission denial must NOT be treated as recovery-needed.
+        let plain_ro = rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_READONLY),
+            None,
+        );
+        assert!(!sqlite::is_readonly_recovery(&plain_ro));
+
+        // Falling back to `open_existing` rolls back the uncommitted transaction cleanly.
+        let recovered = Storage::open_existing(&hot_path).unwrap();
+        let loaded = recovered.load().unwrap().unwrap();
+        assert_eq!(loaded.id, "hot-room");
+        assert_eq!(loaded.name, "Hot Room");
+        recovered.close().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stored_room_replace_preserves_authority_while_fresh_from_backup_uses_archive_policy() {
+        use crate::{
+            backup::RoomMetadata,
+            stored_room::{RoomBackup, StoredRoomHost},
+            wire::RoomAccess,
+            RoomState,
+        };
+
+        let dir = std::env::temp_dir().join(format!("piik-restore-auth-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let room_path = dir.join("live.sqlite");
+        let fresh_path = dir.join("fresh.sqlite");
+        let creator = Uuid::new_v4();
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let mut retry_at = std::collections::BTreeMap::new();
+
+        // Snapshot A (older backup): Alice admitted, K1, P1.
+        let mut policy_a = RoomState::new(
+            "room-auth".into(),
+            "Archive A".into(),
+            Default::default(),
+            creator,
+            RoomAccess::Private,
+            false,
+            Some("pw-a".into()),
+        )
+        .unwrap();
+        let k1 = policy_a.invite();
+        assert_eq!(policy_a.enter(alice, None, Some(&k1), 1, &mut retry_at), Ok(true));
+        let backup_a = RoomBackup::stage(
+            &dir.join("stage-a.sqlite"),
+            RoomMetadata {
+                version: RoomMetadata::VERSION,
+                domain_id: Uuid::new_v4(),
+                policy: policy_a.clone(),
+                own_credential: None,
+                retained_files: Vec::new(),
+            },
+            std::iter::empty(),
+        )
+        .unwrap();
+
+        // Snapshot B (newer backup before final rotation): Alice + Bob, K2, P2.
+        let mut policy_b = policy_a.clone();
+        policy_b.name = "Archive B".into();
+        let k2 = policy_b.invite();
+        policy_b
+            .update(
+                "Archive B".into(),
+                Default::default(),
+                RoomAccess::Private,
+                false,
+                Some(Some("pw-b".into())),
+            )
+            .unwrap();
+        assert_eq!(policy_b.enter(bob, None, Some(&k2), 2, &mut retry_at), Ok(true));
+        let backup_b = RoomBackup::stage(
+            &dir.join("stage-b.sqlite"),
+            RoomMetadata {
+                version: RoomMetadata::VERSION,
+                domain_id: Uuid::new_v4(),
+                policy: policy_b.clone(),
+                own_credential: None,
+                retained_files: Vec::new(),
+            },
+            std::iter::empty(),
+        )
+        .unwrap();
+
+        // Live room revoked Alice, hid the room, and rotated to K3 / P3.
+        let mut live_policy = policy_b.clone();
+        live_policy.grants.remove(&alice);
+        let k3 = live_policy.invite();
+        live_policy
+            .update(
+                "Current Live".into(),
+                Default::default(),
+                RoomAccess::Private,
+                true,
+                Some(Some("pw-c".into())),
+            )
+            .unwrap();
+
+        let mut host = StoredRoomHost::create(&room_path, live_policy).unwrap();
+
+        // Replace with older backup A, then backup B: content updates, authority persists on disk.
+        host.replace(&backup_a).unwrap();
+        assert_eq!(host.policy().name, "Archive A");
+        assert!(host.policy().hidden);
+        assert!(!host.policy().reads(alice));
+        assert!(host.policy().reads(bob));
+        assert!(!host.policy().accepts_invite(&k1));
+        assert!(host.policy().accepts_invite(&k3));
+
+        host.replace(&backup_b).unwrap();
+        assert_eq!(host.policy().name, "Archive B");
+        assert!(!host.policy().reads(alice));
+        assert!(host.policy().reads(bob));
+        assert!(!host.policy().accepts_invite(&k2));
+        assert!(host.policy().accepts_invite(&k3));
+
+        // Reopen from disk to prove post-merge policy was committed to SQLite checkpoint.
+        host.close().unwrap();
+        let reopened = StoredRoomHost::open(&room_path).unwrap();
+        assert_eq!(reopened.policy().name, "Archive B");
+        assert!(reopened.policy().hidden);
+        assert!(!reopened.policy().reads(alice));
+        assert!(reopened.policy().reads(bob));
+        assert!(reopened.policy().accepts_invite(&k3));
+        assert!(!reopened.policy().accepts_invite(&k1));
+        assert!(!reopened.policy().accepts_invite(&k2));
+        reopened.close().unwrap();
+
+        // Fresh host import (`from_backup`) adopts the backup's initial authority verbatim.
+        let fresh = StoredRoomHost::from_backup(&fresh_path, &backup_a).unwrap();
+        assert_eq!(fresh.policy().name, "Archive A");
+        assert!(!fresh.policy().hidden);
+        assert!(fresh.policy().reads(alice));
+        assert!(fresh.policy().accepts_invite(&k1));
+        fresh.close().unwrap();
+
+        drop((backup_a, backup_b));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

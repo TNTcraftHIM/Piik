@@ -10,7 +10,8 @@ import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEdi
 import type { ProfileUpdate } from "../../channel/protocol";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { PHONE_WIDTH, useElementWidthLayout } from "../../lib/use-element-width";
+import { useElementWidthLayout } from "../../lib/use-element-width";
+import { PHONE_WIDTH } from "../../lib/workspace-metrics";
 import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
 
@@ -45,7 +46,7 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 /** Composition only: the launcher retains all navigation, approval and start owners. */
 export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
   profile, ready, starting = false, onSettings, invitationForm, localSiteAction, published, footer, children }: {
-  header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnosticControl" | "appControl">;
+  header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnostics" | "appControl">;
   directory(compact: boolean): ReactNode;
   addDisabled?: boolean;
   onAddBookmark(): void;

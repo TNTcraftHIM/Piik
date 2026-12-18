@@ -38,6 +38,16 @@ export default defineConfig({
   }],
   // Local build output includes Browser profiles, not application entries.
   optimizeDeps: { entries: ["index.html", "site/**/*.html"] },
+  experimental: {
+    renderBuiltUrl(filename, { hostType }) {
+      if (hostType === "html") return `/${filename}`;
+      const path = JSON.stringify(`/${filename}`);
+      // The mirror carries the build's scripts and WebAssembly (scripts/stage-app-assets.mjs). The import map's
+      // integrity covers scripts only, so stylesheets and every other file stay on the page's own origin.
+      return { runtime: /\.(?:js|wasm)$/.test(filename)
+        ? `(globalThis.__PIIK_ASSETS__?.base ?? "") + ${path}` : `new URL(${path}, location.origin).href` };
+    },
+  },
   build: {
     manifest: "vite-manifest.json",
     outDir: "build/channel-web",

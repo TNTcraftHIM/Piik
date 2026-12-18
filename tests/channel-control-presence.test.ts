@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { snapshotSchema } from "../src/client/channel/protocol";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
-import { roomPeople, roomActivityPeople } from "../src/client/channel/presentation";
+import { roomPeople } from "../src/client/channel/presentation";
 import { ChannelCouch } from "../src/client/channel/components/ChannelCouch";
 import { ChannelUser } from "../src/client/channel/components/ChannelUser";
 import { setCopy } from "../src/client/ui/copy";
@@ -28,7 +28,7 @@ test("source-confirmed control flows through the actual participant projection t
   const seat = () => roomPeople(state, "room").find(person => person.userId === "viewer")!;
   const row = () => renderToStaticMarkup(createElement(ChannelUser, {
     id: "viewer", name: "viewer", self: false, owner: false, online: true,
-    roomActivity: roomActivityPeople(state, "room").find(person => person.id === "viewer"),
+    roomActivity: seat(),
   }));
   const couch = () => renderToStaticMarkup(createElement(ChannelCouch, {
     people: roomPeople(state, "room"), selfUserId: "viewer", session: null,

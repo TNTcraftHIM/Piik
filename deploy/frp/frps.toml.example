@@ -1,0 +1,8 @@
+# Run on the public server with the same nonempty FRP_TOKEN as frpc.
+# The HTTPS proxy on this machine connects to 127.0.0.1:8787.
+bindPort = 7000
+proxyBindAddr = "127.0.0.1"
+allowPorts = [{ single = 8787 }]
+transport.tls.force = true
+# An unset or empty token leaves an invalid value so startup fails.
+auth.token = {{ with .Envs.FRP_TOKEN }}{{ printf "%q" . }}{{ end }}

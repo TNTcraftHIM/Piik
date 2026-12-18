@@ -34,7 +34,7 @@
   background: var(--control-selected);
   box-shadow: inset 0 0 0 var(--control-border-width) var(--action);
   transform: translateX(calc(var(--lr-selected-index) * 100%));
-  transition: transform var(--motion-control) ease-out;
+  transition: transform var(--motion-control) var(--ease-standard);
   pointer-events: none;
 }
 /* The room's view controls use tonal selection. Keyboard focus keeps its separate indicator. */
@@ -46,7 +46,6 @@
 [data-layout="living"] .c3-monitor-layout .lr-toggle::before { box-shadow: none; }
 .lr-lang::before { width: var(--selection-item-size); }
 .lr-toggle.is-stacked {
-  --lr-segments: 3;
   grid-auto-flow: row;
   grid-template-columns: minmax(0, 1fr);
   grid-auto-rows: 1fr;
@@ -78,7 +77,8 @@
   width: var(--lr-selection-width, 0px);
   height: var(--lr-selection-height, 0px);
   transform: translate(var(--lr-selection-x, 0px), var(--lr-selection-y, 0px));
-  transition: transform var(--motion-control) ease-out, width var(--motion-control) ease-out, height var(--motion-control) ease-out;
+  transition: transform var(--motion-control) var(--ease-standard), width var(--motion-control) var(--ease-standard),
+    height var(--motion-control) var(--ease-standard);
 }
 :is(.lr-toggle, .lr-lang):not(:has(.is-selected, input:checked))::before,
 .lr-toggle:disabled::before { opacity: 0; }

@@ -45,8 +45,6 @@
   --surface-floating: var(--paper);
   --floating-inset: 16px;
   --heading-action-inset: 8px;
-  --radius: 16px;
-  --c3-surface-radius: var(--radius);
   --c3-inset-radius: var(--control-radius);
   --c3-media-radius: calc(var(--c3-surface-radius) - 1px);
 }
@@ -228,9 +226,12 @@ ul { margin: 0; padding: 0; list-style: none; }
 .lr-language-menu .lr-choice-menu-item { grid-template-columns: 32px minmax(0, 1fr) 16px; }
 .lr-menu-description { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 /* A separator divides a menu's groups, so the rows take their own heights around it. */
-.lr-menu:has(> [role="separator"]) { grid-auto-rows: auto; }
+.lr-menu:has(> [role="separator"]), .lr-more-menu [role="menu"]:has(> [role="separator"]) { grid-auto-rows: auto; }
 .lr-menu-separator { height: 1px; margin-inline: var(--menu-row-inset); background: var(--line); }
-.lr-menu.lr-more-menu { grid-auto-rows: auto; }
+/* A group's name starts where its items' words do: after the row's inset, the menu's icon column and the row's gap. */
+.lr-menu-group { display: grid; gap: 4px; }
+.lr-menu-group-label { overflow-wrap: anywhere; padding: 4px var(--menu-row-inset) 0 var(--menu-label-start); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-menu.lr-more-menu { --menu-label-start: calc(var(--menu-row-inset) + 16px + 10px); grid-auto-rows: auto; }
 .lr-more-menu [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
 .lr-more-menu .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }
 .lr-menu-footer {
@@ -293,7 +294,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   border-radius: var(--tv-frame-radius);
   background: var(--tv-frame-background);
   box-shadow: var(--tv-frame-shadow);
-  transition: width var(--motion-surface) ease-out;
+  transition: width var(--motion-surface) var(--ease-standard);
 }
 .lr-tv-screen, .lr-tv-overlay { color: #dfe8f2; }
 .lr-tv-screen {
@@ -730,8 +731,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   overflow: auto; overscroll-behavior: contain;
 }
 .lr-anchored-card.lr-anchored-dialog { padding: 0; overflow: hidden; }
-.lr-anchored-dialog:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: auto minmax(0, 1fr); }
-/* A titled card's header: its title on the line of its actions and close control, at the card's 16 px inset, with no rule below. */
+.lr-anchored-dialog:is(:popover-open, .\:popover-open) { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+/* A titled card's header: the title starts 16 px inside the card, on one line with its actions and close control, with no rule below. */
 .lr-anchored-dialog > header { padding: var(--floating-inset) var(--floating-inset) 0; }
 .lr-anchored-dialog-heading { display: flex; align-items: center; gap: 12px; }
 .lr-anchored-dialog-heading > :first-child {
@@ -742,7 +743,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* A second page leads its title with the way back. */
 .lr-anchored-dialog-heading.has-back { gap: 4px; }
 .lr-anchored-dialog-heading.has-back > :first-child { flex: none; }
-/* Let the icons approach the text edges without pressing the hover fill against the card. */
+/* Back and Close follow the panel heading rule instead of the 16 px line: a quiet one moves toward the card's edge until its hover fill is 8 px from it. */
 .lr-anchored-dialog-heading .lr-btn.is-quiet {
   --heading-offset: max(calc(-1 * var(--button-edge)), var(--heading-action-inset) - var(--floating-inset));
 }
@@ -755,6 +756,10 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong);
 }
 .lr-anchored-dialog-body { overflow: auto; overscroll-behavior: contain; }
+/* Actions that stay in reach while the body scrolls stand on a rule below it. A quiet one that starts the row stands its glyph on the card's line. */
+.lr-anchored-dialog > footer { padding: 8px var(--floating-inset); border-top: 1px solid var(--line); }
+.lr-anchored-dialog > footer .lr-btn { width: auto; }
+.lr-anchored-dialog > footer > .lr-btn.is-quiet:first-child { margin-inline-start: calc(-1 * var(--button-edge)); }
 .lr-app-connect-help p { margin: 12px 0; font-size: 13px; line-height: 1.6; text-align: center; }
 .lr-app-connect-help .lr-app-connect-version { color: var(--muted); font-size: 12px; }
 .lr-app-connect-help.is-compact-status:not(.lr-phone-sheet) { width: fit-content; }
@@ -870,6 +875,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* text inputs */
 .c3-form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .c3-form-actions-lead { display: inline-flex; margin-inline-end: auto; }
+.c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
 .c3-input, .lr-input, .lr-select, .lr-capture-device select {
   min-width: 0; box-sizing: border-box; height: var(--control-compact-size); padding-inline: 12px;
   border: 1px solid var(--control-edge); border-radius: var(--c3-inset-radius);
@@ -882,6 +888,18 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .c3-input:focus, .lr-input:focus-within { border-color: var(--action); outline: 2px solid var(--action); outline-offset: 2px; }
 .lr-input input { min-width: 0; flex: 1; height: 100%; border: 0; outline: 0; color: inherit; background: transparent; font: inherit; }
 .lr-input input[type="password"]:not(:placeholder-shown) { letter-spacing: .25em; }
+/* A value the person committed and the product refused gives its field the danger edge and shakes it once on the
+   emphasis beat, as 2.x's wrong code did. Fields mark themselves invalid only when a committed value is refused; a
+   limit a text area shows while typing is not a refusal. */
+input.c3-input[aria-invalid="true"], .lr-input:has(> input[aria-invalid="true"]) {
+  border-color: var(--danger);
+  animation: lr-refuse var(--motion-emphasis) ease;
+}
+@keyframes lr-refuse {
+  25% { translate: -7px 0; }
+  50% { translate: 6px 0; }
+  75% { translate: -4px 0; }
+}
 .lr-quality-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; min-width: 0; }
 .lr-quality-heading > .lr-comic-tip-wrap { max-width: 100%; }
 /* As a settings row: the name keeps at least half of the row, and a wider field moves under it and starts on its line. */
@@ -892,9 +910,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   padding: 0 10px; max-width: 100%; align-items: baseline; font-family: var(--font); font-weight: var(--type-weight-regular);
   transition: border-color var(--motion-feedback) ease, background-color var(--motion-feedback) ease;
 }
-.lr-input:is(.lr-quality-number, .lr-video-size):hover:not(:has(:disabled)) { border-color: var(--ink); background: var(--control-hover); }
+.lr-input:is(.lr-quality-number, .lr-video-size):where(:hover:not(:has(:disabled))) { border-color: var(--ink); background: var(--control-hover); }
 .lr-input:is(.lr-quality-number, .lr-video-size):has(:disabled) { opacity: .55; }
-.lr-input:is(.lr-quality-number, .lr-video-size):has([aria-invalid="true"]) { border-color: var(--danger); }
 .lr-quality-validation { color: var(--danger-ink); font-size: 12px; line-height: 1.5; scroll-margin-block: 12px; }
 .lr-input.lr-quality-number { width: 176px; gap: 6px; }
 .lr-input.lr-quality-number:has(.lr-number-steppers) { padding-inline-end: 3px; }
@@ -1005,7 +1022,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
   line-height: var(--type-label-line);
 }
 .lr-notice > .lr-glyph, .lr-pill > .lr-glyph { flex: none; color: var(--pill-tone); }
-.lr-notice-message { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.lr-notice-message { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: pretty; }
 /* A message keeps about twelve characters a line beside its actions; on a narrower bar the actions wrap below it, to the end. */
 .lr-notice.is-bar > .lr-notice-message:not(:last-child) { flex-basis: 12em; }
 /* Actions on a line of their own narrower than their words wrap the words instead of leaving the bar. */
@@ -1131,7 +1148,7 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 .lr-door-reveal {
   display: grid;
   grid-template-rows: 0fr;
-  transition: grid-template-rows var(--motion-surface) ease;
+  transition: grid-template-rows var(--motion-surface) var(--ease-standard);
 }
 .lr-door-reveal.is-open { grid-template-rows: 1fr; }
 .lr-door-reveal > div { overflow: hidden; }
@@ -1291,13 +1308,17 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 }
 .lr-client-mode strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-client-mode small { font-size: var(--type-caption-size); line-height: var(--type-caption-line); opacity: .7; }
-.lr-client-public-entry { display: grid; gap: 14px; width: min(460px, 100%); min-width: 0; }
+.lr-client-public-entry { display: grid; gap: 12px; width: min(460px, 100%); min-width: 0; }
 .lr-client-public-source { width: 100%; min-width: 0; margin: 0; }
-.lr-client-public-origin { display: grid; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
-.lr-client-public-origin .lr-input { width: 100%; min-width: 0; }
-.lr-client-public-origin input { width: 100%; }
+/* Who gives the automatic address: the choice, then the node's fields, at the gap between a summary and what it opens. */
+.lr-client-provider { display: grid; gap: 12px; min-width: 0; padding-top: 12px; }
+.lr-client-provider > .lr-toggle { width: 100%; }
+.lr-client-provider > p { margin: 0; font-size: 12px; line-height: 1.65; color: var(--muted); }
+.lr-client-public-field { display: grid; gap: 8px; min-width: 0; font-size: 12px; color: var(--muted); }
+.lr-client-public-field .lr-input { width: 100%; min-width: 0; }
+.lr-client-public-field input { width: 100%; }
 .lr-client-public-entry > p { margin: 0; font-size: 12px; line-height: 1.65; color: var(--muted); }
-.lr-client-public-entry > p[role="alert"] { color: var(--danger-ink); overflow-wrap: anywhere; }
+:is(.lr-client-public-entry, .lr-client-provider) > p[role="alert"] { color: var(--danger-ink); overflow-wrap: anywhere; }
 .lr-client-forward-target { display: grid; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
 .lr-client-forward-target > div { display: flex; align-items: center; gap: 10px; }
 .lr-client-forward-target code { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--ink); font: 12px/1.6 var(--mono); user-select: text; }
@@ -1324,6 +1345,20 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   html:not([data-reduced-motion]) .lr-disclosure-summary > svg:first-child { transition: transform var(--motion-control) var(--spring); }
 }
 .lr-disclosure-summary:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+/* What a shared disclosure reveals grows out of its summary and pushes what follows, on the surface beat; where
+   ::details-content or interpolate-size is missing it opens at once. It clips only in the block direction, so a
+   control reaching into the inline margin keeps its whole fill and ring, and the clip margin keeps a ring above or
+   below whole. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) details:has(> .lr-disclosure-summary) {
+    interpolate-size: allow-keywords;
+    &::details-content {
+      block-size: 0; overflow-x: visible; overflow-y: clip; overflow-clip-margin: 8px;
+      transition: block-size var(--motion-surface) var(--ease-standard), content-visibility var(--motion-surface) allow-discrete;
+    }
+    &[open]::details-content { block-size: auto; }
+  }
+}
 .c3-settings-value { min-width: 0; overflow-wrap: anywhere; margin-inline-start: auto; color: var(--muted); font-weight: var(--type-weight-regular); }
 .lr-client-access-hint { margin: 8px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
 .lr-client-local-address { width: min(460px, 100%); }
@@ -1403,7 +1438,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
   text-wrap: balance;
   opacity: .74;
 }
-.lr-waiting-caption > span { display: block; animation: lr-waiting-line-in var(--motion-surface) ease-out both; }
+.lr-waiting-caption > span { display: block; animation: lr-waiting-line-in var(--motion-surface) var(--ease-standard) both; }
 @keyframes lr-waiting-line-in {
   from { opacity: 0; transform: translateY(3px); }
   to { opacity: 1; transform: translateY(0); }
@@ -1451,7 +1486,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 .lr-sharing-panel {
   margin-top: 14px; padding: 24px; background: var(--surface-glaze) var(--paper);
   border: 1px solid var(--control-edge); border-radius: var(--c3-surface-radius); box-shadow: var(--panel-shadow);
-  animation: lr-sharing-enter var(--motion-surface) ease-out;
+  animation: lr-sharing-enter var(--motion-surface) var(--ease-standard);
 }
 .lr-sharing-section { display: grid; align-content: start; gap: 20px; min-width: 0; }
 .lr-sharing-section[hidden] { display: none; }
@@ -1632,7 +1667,7 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 .lr-comic-tip-wrap:is(.is-focus-open, .is-tip-open) > .lr-comic-tip {
   transition:
     opacity 130ms ease-out,
-    transform 190ms cubic-bezier(.22, 1.42, .36, 1);
+    transform 190ms var(--spring);
 }
 .lr-comic-tip[data-tone="busy"],
 .lr-comic-tip[data-tone="live"],
@@ -1937,5 +1972,8 @@ svg[data-comic-motion="still"] .lr-person-eyes > ellipse {
 @media (max-width: 640px) {
   .lr-tv-screen .lr-comic-tip.has-comic { max-width: min(62vw, var(--tooltip-max-width, calc(100vw - 16px))); }
 }
+
+/* mountApp leaves the HTML retry action in place if this sheet failed or arrived empty. */
+#root { --piik-entry-styles: ready; }
 
 /* append-sink: workflow agents append new rules ABOVE this line. */

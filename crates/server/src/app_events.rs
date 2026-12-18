@@ -17,6 +17,9 @@ pub enum ControlEvent {
     TemporaryAddress {
         address: Option<Value>,
     },
+    TunnelAddress {
+        address: Option<Value>,
+    },
     NativeEndpoint {
         session_id: Option<Uuid>,
     },

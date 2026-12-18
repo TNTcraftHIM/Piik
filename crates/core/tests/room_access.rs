@@ -1,6 +1,6 @@
 #![cfg(feature = "sqlite")]
 
-use piik_core::wire::ReplyResult;
+use piik_core::wire::{OfflineReason, ReplyResult};
 use piik_core::{
 
     wire::{Event, Snapshot},
@@ -71,6 +71,30 @@ fn deletion_withdraws_directory_authority_across_restart_without_recreating_the_
         })
         .unwrap();
     let output = network.host_turn(&deleted, input);
+    let mut slow = network.authority.clone();
+    let expired = slow.expire(100 + piik_core::ROOM_REQUEST_WAIT_MS);
+    assert_eq!(expired.events.iter().filter(|(target, event)| *target == requester && matches!(event,
+        Event::Reply { request_id, result: piik_core::wire::ReplyResult::Unknown, .. } if request_id == "delete"
+    )).count(), 1);
+    let retry = slow.handle(requester, piik_core::wire::Request::parse(
+        &json!({"type":"delete_room","deleteData":true,"roomId":deleted,"requestId":"retry"}).to_string()
+    ).unwrap(), 101 + piik_core::ROOM_REQUEST_WAIT_MS);
+    assert!(retry.events.iter().any(|(_, event)| matches!(event, Event::Reply {
+        request_id, result: piik_core::wire::ReplyResult::Error { code }, ..
+    } if request_id == "retry" && code == "room_busy")));
+    let mut late = slow.handle(creator, piik_core::wire::Request::parse(
+        &json!({"type":"host_output","requestId":"output","roomId":deleted,"output":output}).to_string()
+    ).unwrap(), 101 + piik_core::ROOM_REQUEST_WAIT_MS);
+    assert!(late.checkpoint.is_some(), "the late deletion still commits");
+    assert!(!late.events.iter().any(|(target, event)| *target == requester && matches!(event, Event::Reply { .. })));
+    assert!(matches!(late.events.last(), Some((target, Event::Reply { request_id,
+        result: piik_core::wire::ReplyResult::Done, .. })) if *target == creator && request_id == "output"));
+    let Some(piik_core::Checkpoint::Header(rollback)) = late.checkpoint.take() else { panic!("missing header") };
+    rollback.restore(&mut slow, &mut late, 102 + piik_core::ROOM_REQUEST_WAIT_MS);
+    assert!(!late.events.iter().any(|(target, event)| *target == requester && matches!(event, Event::Reply { .. })));
+    assert!(matches!(late.events.last(), Some((target, Event::Reply { request_id,
+        result: piik_core::wire::ReplyResult::Error { code }, .. }))
+        if *target == creator && request_id == "output" && code == "storage_failed"));
     network.authority.disconnect(requester, 100);
     let removed = command(
         &mut network,
@@ -358,6 +382,7 @@ fn public_discovery_ends_with_host_presence_while_known_sessions_keep_scoped_sta
     assert!(network.state(visitor).channel.rooms.is_empty());
     let offline = &network.state(reader).channel.rooms[0];
     assert_eq!(offline.id, id);
+    assert_eq!(json!(offline)["offlineReason"], "disconnected");
     assert!(!offline.available && offline.delivery.is_some() && offline.members.is_none());
     let direct = command(
         &mut network,
@@ -375,6 +400,57 @@ fn public_discovery_ends_with_host_presence_while_known_sessions_keep_scoped_sta
         .expire(200 + piik_core::RECOVERY_MS);
     network.deliver(expired);
     assert!(network.state(reader).channel.rooms[0].delivery.is_none());
+    assert_eq!(network.state(reader).channel.rooms[0].offline_reason, OfflineReason::Disconnected);
+}
+
+#[test]
+fn offline_reason_tracks_leave_policy_and_committed_replacement() {
+    use piik_core::{Checkpoint, wire::{Request, Room}};
+    let mut net = RoomNetwork::new();
+    let [owner, writer, other] = [(); 3].map(|_| Uuid::new_v4());
+    admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+    let (_, credential, _) = admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+    let id = room(&mut net, writer, "public", false);
+    let mut row = json!(net.state(writer).channel.rooms[0]);
+    assert!(row.get("offlineReason").is_none());
+    row["offlineReason"] = json!("future");
+    let decoded: Room = serde_json::from_value(row).unwrap();
+    assert!(json!(decoded).get("offlineReason").is_none());
+
+    command(&mut net, writer, json!({"type":"leave"}));
+    let join = json!({"type":"join","name":"Writer","credential":credential});
+    let (_, _, state) = admit(&mut net, other, join.clone());
+    assert_eq!(json!(state.channel.rooms[0])["offlineReason"], "stopped");
+    for (policy, reason) in [("owner_only", "paused"), ("ordinary", "stopped")] {
+        command(&mut net, owner, json!({"type":"set_room_creation_policy","policy":policy}));
+        assert_eq!(json!(net.state(other).channel.rooms[0])["offlineReason"], reason);
+    }
+
+    let backup = piik_core::StoredRoomHost::create(std::path::Path::new(":memory:"), net.policy(&id)).unwrap();
+    let replace = json!({"type":"accept_room_installation","roomId":id,"installation":backup.installation()});
+    let mut effects = net.authority.handle(other, Request::parse(&replace.to_string()).unwrap(), 101);
+    let Some(Checkpoint::Header(before)) = effects.checkpoint.take() else { panic!("missing checkpoint") };
+    before.restore(&mut net.authority, &mut effects, 101);
+    assert!(!effects.events.iter().any(|(_, e)| matches!(e, Event::State { .. })));
+    let (_, _, restored) = admit(&mut net, Uuid::new_v4(), join);
+    assert_eq!(restored.channel.rooms[0].offline_reason, OfflineReason::Stopped);
+
+    // The creator can explicitly reopen the saved copy once the policy allows it.
+    let original = net.take_copy(&id);
+    net.register_room(other, original);
+    assert_eq!(net.state(other).channel.rooms[0].offline_reason, OfflineReason::Unknown);
+
+    command(&mut net, other, replace);
+    let replaced = &net.state(other).channel.rooms[0];
+    assert!(!replaced.available && replaced.delivery.is_none());
+    assert_eq!(json!(replaced)["offlineReason"], "replaced");
+
+    // After an interrupted restore only the accepted copy may finish registration.
+    let stale = json!({"type":"host_register","installation":net.installation(&id),
+        "room":piik_core::host::RoomSummary::from_policy(&net.policy(&id))});
+    installation_refused(command(&mut net, other, stale));
+    net.register_room(other, backup);
+    assert_eq!(net.state(other).channel.rooms[0].offline_reason, OfflineReason::Unknown);
 }
 
 #[test]
@@ -471,6 +547,7 @@ fn writer_rebind_keeps_known_rows_without_authority_until_the_new_projection() {
             .unwrap();
         assert_eq!(row.name, summary.name);
         assert!(!row.available && !row.reading && row.can.is_empty());
+        assert!(json!(row).get("offlineReason").is_none());
         assert!(row.delivery.is_none() && row.history_lineage.is_none() && row.members.is_none());
         assert!(row.participant_session_ids.is_empty() && !row.capabilities.attachments);
         assert!(pending.publications.is_empty() && pending.subscriptions.is_empty());
@@ -522,6 +599,8 @@ fn writer_rebind_keeps_known_rows_without_authority_until_the_new_projection() {
             assert!(after.iter().all(|room| room.id != id));
         }
         let reopened = network.authority.handle(writer, register(), 103);
+        assert!(reopened.events.iter().any(|(to, e)| *to == writer && matches!(e, Event::State { state }
+            if state.channel.rooms[0].offline_reason == OfflineReason::Unknown)));
         if scoped {
             assert!(!reopened.events.iter().any(|(to, e)| *to == reader && matches!(e, Event::State { .. })));
             assert!(network.state(reader).channel.rooms.is_empty());
@@ -960,10 +1039,44 @@ fn issued_code(net: &mut RoomNetwork, creator: Uuid, id: &str, protected: bool, 
     let reply = net.authority.handle(creator, piik_core::wire::Request::parse(&request.to_string()).unwrap(), now);
     assert!(reply.checkpoint.is_none());
     reply.events.into_iter().find_map(|(to, e)| match e {
-        Event::Reply { room_id: Some(room), result: ReplyResult::RoomCode { code, valid_for_ms: None }, .. }
+        Event::Reply { room_id: Some(room), result: ReplyResult::RoomCode { code }, .. }
             if to == creator && room == id => Some(code),
         _ => None,
     }).unwrap()
+}
+
+#[test]
+fn invite_code_miss_cools_only_the_trying_session_and_survives_its_reconnect() {
+    let mut net = core();
+    let [owner, visitor, second, resumed] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, owner, json!({"type":"join","name":"Host"}));
+    let id = room(&mut net, owner, "public", false);
+    let code = issued_code(&mut net, owner, &id, false, 100);
+    let (session, key, _) = admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+    admit(&mut net, second, json!({"type":"join","name":"Second","credential":key}));
+    let enter = |value: &str| json!({"type":"enter_room_code","code":value,"requestId":"entry"});
+    let miss = if code == "000000" { "000001" } else { "000000" };
+    let check = |effects: Effects, expected: &str| {
+        assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::Reply {
+            result: ReplyResult::Error { code }, request_id, ..
+        } if request_id == "entry" && code == expected)));
+    };
+    let admitted = |effects: Effects| effects.events.iter().any(|(_, event)| matches!(event,
+        Event::Reply { room_id: Some(room), result: ReplyResult::Done, .. } if room == &id));
+    check(net.command_at(visitor, enter(miss), 100), "room_access_required");
+    assert!(admitted(net.command_at(second, enter(&code), 101)));
+    net.authority.disconnect(visitor, 102);
+    net.command_at(resumed, json!({"type":"join","name":"Visitor","credential":key,"sessionId":session}), 103);
+    check(net.command_at(resumed, enter(&code), 2_099), "rate_limited");
+    assert!(admitted(net.command_at(resumed, enter(&code), 2_100)));
+}
+
+#[test]
+fn invite_code_reply_preserves_leading_zeros_and_ignores_legacy_expiry() {
+    let reply: ReplyResult = serde_json::from_value(json!({
+        "type":"room_code","code":"012345","validForMs":60_000
+    })).unwrap();
+    assert_eq!(json!(reply), json!({"type":"room_code","code":"012345"}));
 }
 
 #[test]
@@ -2283,6 +2396,7 @@ fn resumed_host_can_retire_its_current_binding_before_registering_again() {
     );
     assert_eq!(current, session);
 
+    assert_eq!(network.state(resumed).channel.rooms[0].offline_reason, OfflineReason::Disconnected);
     let early_output = network.command(
         resumed,
         json!({"type":"host_output","roomId":id,"output":late_output}),
@@ -2311,6 +2425,7 @@ fn resumed_host_can_retire_its_current_binding_before_registering_again() {
         .find(|room| room.id == id)
         .unwrap();
     assert!(room.delivery.is_none() && !room.available);
+    assert_eq!(room.offline_reason, OfflineReason::Stopped);
 }
 
 #[test]
@@ -2624,7 +2739,161 @@ fn scoped_presence_limits_guest_reconnect_updates() {
             check_outsiders(&effects);
             assert!(state(effects, app).sessions.iter().any(|s| s.id == session && s.online == online));
         }
+
+        let left = net.command_at(resumed, json!({"type":"leave"}), 103);
+        check_outsiders(&left);
+        assert_eq!(left.close, [resumed]);
+        assert!(!state(left, app).sessions.iter().any(|s| s.id == session));
+
+        let extra = Uuid::new_v4();
+        let (stale, _, _) = admit(&mut net, extra, json!({"type":"join","name":"Guest","credential":credential}));
+        for socket in [app, extra] {
+            net.authority.disconnect(socket, 104);
+        }
+        let fresh = Uuid::new_v4();
+        net.command_at(fresh, json!({"type":"join","name":"Guest","credential":credential}), 105);
+        let expired = net.authority.expire(104 + piik_core::RECOVERY_MS);
+        check_outsiders(&expired);
+        assert!(state(expired, fresh).sessions.iter().all(|s| ![app_session, stale].contains(&s.id)));
     }
+}
+
+#[test]
+fn hidden_room_departure_updates_former_readers_and_skips_other_rooms() {
+    use piik_core::{wire::{Request, RoomCreationPolicy}, StandbyScope};
+
+    for (host_leaves, expires) in [(false, false), (false, true), (true, false), (true, true)] {
+        let mut net = core();
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        net.authority.set_standby_scope(StandbyScope::Room);
+        net.authority.set_room_scoped_presence(true);
+        let [writer, reader, neighbour, text] = [(); 4].map(|_| Uuid::new_v4());
+        let (host_id, _, _) = admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+        let (reader_id, _, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+        admit(&mut net, neighbour, json!({"type":"join","name":"Neighbour"}));
+        command(&mut net, text, json!({"type":"join","name":"Text",
+            "snapshotForm":"conversation","canUsePeerTransport":false}));
+        room(&mut net, neighbour, "private", true);
+        let id = room(&mut net, writer, "private", true);
+        let key = invite(&mut net, writer, &id);
+        command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        for socket in [writer, reader] {
+            command(&mut net, socket, json!({"type":"browse","roomId":id,"active":true}));
+        }
+        let (leaving, remaining, retired) = if host_leaves {
+            (writer, reader, host_id)
+        } else {
+            (reader, writer, reader_id)
+        };
+        assert!(net.state(remaining).sessions.iter().any(|s| s.id == retired));
+        let effects = if expires {
+            net.authority.disconnect(leaving, 101);
+            net.authority.expire(101 + piik_core::RECOVERY_MS)
+        } else {
+            net.authority.handle(leaving, Request::parse(r#"{"type":"leave"}"#).unwrap(), 101)
+        };
+        for (to, event) in &effects.events {
+            if matches!(event, Event::State { .. } | Event::ConversationState { .. }) {
+                assert!(![neighbour, text].contains(to), "unrelated update at leave={host_leaves}, expiry={expires}");
+            }
+        }
+        let state = state(effects, remaining);
+        assert!(!state.sessions.iter().any(|s| s.id == retired));
+        assert!(state.channel.rooms.iter().any(|r| r.id == id && r.available != host_leaves));
+    }
+}
+
+#[test]
+fn retiring_an_unprojected_app_updates_the_linked_page_in_its_private_room() {
+    use piik_core::{wire::{Request, RoomCreationPolicy}, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    net.authority.set_room_scoped_presence(true);
+    let [writer, reader, neighbour, app] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+    let (page, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    admit(&mut net, neighbour, json!({"type":"join","name":"Neighbour"}));
+    room(&mut net, neighbour, "private", true);
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    // Link and retire the helper before the writer has projected the new endpoint.
+    let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+    let joined = net.authority.handle(app, request(json!({"type":"join","name":"App","credential":credential,
+        "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true})), 101);
+    let helper = joined.events.iter().find_map(|(_, event)| match event {
+        Event::Welcome { session_id, .. } => Some(*session_id),
+        _ => None,
+    }).unwrap();
+    let linked = net.authority.handle(reader, request(json!({"type":"set_helper","helperSessionId":helper})), 102);
+    let before = state(linked, writer);
+    assert!(before.sessions.iter().any(|s| s.id == page && s.helper_session_id == Some(helper)));
+    assert!(!before.sessions.iter().any(|s| s.id == helper));
+    let effects = net.authority.handle(app, request(json!({"type":"leave"})), 103);
+    assert!(!effects.events.iter().any(|(to, _)| *to == neighbour));
+    assert!(state(effects, writer).sessions.iter().any(|s| s.id == page && s.helper_session_id.is_none()));
+}
+
+#[test]
+fn hidden_room_reconnect_updates_its_readers_and_their_other_devices() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    net.authority.set_room_scoped_presence(true);
+    let [writer, reader, other, text, sibling, outsider, rejoined] = [(); 7].map(|_| Uuid::new_v4());
+    let (host, _, _) = admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+    let (session, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    let (app, _, _) = admit(&mut net, other, json!({"type":"join","name":"Reader","credential":credential}));
+    command(&mut net, text, json!({"type":"join","name":"Reader","credential":credential,
+        "snapshotForm":"conversation","canUsePeerTransport":false}));
+    admit(&mut net, sibling, json!({"type":"join","name":"Neighbour"}));
+    command(&mut net, outsider, json!({"type":"join","name":"Visitor",
+        "snapshotForm":"conversation","canUsePeerTransport":false}));
+    room(&mut net, sibling, "private", true);
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    for client in [writer, reader] {
+        command(&mut net, client, json!({"type":"browse","roomId":id,"active":true}));
+    }
+    let check = |effects: &Effects, online: bool| {
+        for (to, event) in &effects.events {
+            if matches!(event, Event::State { .. } | Event::ConversationState { .. }) {
+                assert!(![sibling, outsider].contains(to), "unrelated room received presence");
+            }
+        }
+        for target in [writer, other] {
+            assert!(effects.events.iter().any(|(to, event)| *to == target && matches!(event,
+                Event::State { state } if state.sessions.iter().any(|s| s.id == session && s.online == online))));
+        }
+        assert!(effects.events.iter().any(|(to, event)| *to == text && matches!(event,
+            Event::ConversationState { state } if state.sessions.iter().any(|s| s.id == session))));
+    };
+    check(&net.authority.disconnect(reader, 101), false);
+    let resumed = net.command_at(rejoined, json!({"type":"join","name":"Reader",
+        "credential":credential,"sessionId":session}), 102);
+    check(&resumed, true);
+    let replacement = Uuid::new_v4();
+    assert!(net.state(writer).pairs.iter().any(|p| p.peer_id == session && !p.can_receive_video_layers));
+    let changed = net.command_at(replacement, json!({"type":"join","name":"Reader",
+        "credential":credential,"sessionId":session,"canReceiveVideoLayers":true}), 103);
+    check(&changed, true);
+    assert!(net.state(writer).pairs.iter().any(|p| p.peer_id == session && p.can_receive_video_layers));
+    let lost = net.authority.disconnect(writer, 104);
+    assert!(lost.events.iter().all(|(to, _)| ![sibling, outsider].contains(to)));
+    let offline = state(lost, replacement);
+    assert!(offline.channel.rooms.iter().any(|r| r.id == id && !r.available));
+    assert!(offline.sessions.iter().any(|s| s.id == host && !s.online));
+    net.command_at(replacement, json!({"type":"set_helper","helperSessionId":app}), 105);
+    let helper = |net: &RoomNetwork| net.state(replacement).sessions.iter().find(|s| s.id == session).unwrap().helper_session_id;
+    assert_eq!(helper(&net), Some(app));
+    net.command_at(Uuid::new_v4(), json!({"type":"join","name":"Reader","credential":credential,
+        "sessionId":app,"canUsePeerTransport":false}), 106);
+    assert_eq!(helper(&net), None);
 }
 
 #[test]
@@ -3088,6 +3357,7 @@ fn resuming_a_private_writer_refreshes_its_readers_and_site_owner() {
         let state = net.state(socket);
         assert!(readers.iter().all(|id| state.sessions.iter().any(|s| s.id == *id && s.online)));
         assert!(state.sessions.iter().any(|s| s.id == session && !s.online));
+        assert_eq!(state.channel.rooms[0].offline_reason, OfflineReason::Disconnected);
     }
     net.host_connection(&id, resumed);
     net.command_at(resumed, json!({"type":"join","name":"Host","sessionId":session,"credential":credential}), 102);
@@ -3101,6 +3371,7 @@ fn resuming_a_private_writer_refreshes_its_readers_and_site_owner() {
     for socket in [first, second] {
         let state = net.state(socket);
         assert!(state.sessions.iter().any(|s| s.id == session && s.online));
+        assert_eq!(state.channel.rooms[0].offline_reason, OfflineReason::Unknown);
         assert_eq!(state.channel.rooms[0].delivery.as_ref().unwrap().binding_id, binding);
     }
 }

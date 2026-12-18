@@ -1,0 +1,4 @@
+/* The room's notices share one stack in the page flow, so they never cover the picture or each other. */
+.c3-room-notices { flex: none; display: grid; gap: 8px; margin: 12px var(--room-inset, 16px); }
+.c3-room-notices:empty { display: none; }
+.c3-shell[data-sidebars="phone"] .c3-room-notices { margin: 8px var(--room-inset); }

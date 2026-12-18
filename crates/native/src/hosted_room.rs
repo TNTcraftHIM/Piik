@@ -58,7 +58,9 @@ impl HostedRoom {
         let result = (|| {
             backup_identity(backup, identity)?;
             let file_owner = lock(path)?;
-            Self::install(path, file_owner, |staged| StoredRoomHost::from_backup(staged, backup))
+            Self::install(path, file_owner, |staged| {
+                StoredRoomHost::from_backup_staged(staged, backup)
+            })
         })();
         Self::record("install-backup", &backup.metadata().policy.id, &result);
         result
@@ -104,7 +106,9 @@ impl HostedRoom {
         Self::began("create-room", &room_id);
         let result = (|| {
             let file_owner = lock(path)?;
-            Self::install(path, file_owner, |staged| StoredRoomHost::create(staged, policy))
+            Self::install(path, file_owner, |staged| {
+                StoredRoomHost::create_staged(staged, policy)
+            })
         })();
         Self::record("create-room", &room_id, &result);
         result
@@ -167,7 +171,12 @@ impl HostedRoom {
             .map_err(without_temp_path)
             .context("create room installation directory")?;
         let staged = tempfile::TempPath::try_from_path(staging.path().join("room.sqlite"))?;
-        drop(initialize(&staged).map_err(storage_error)?);
+        // Stage in DELETE mode and check explicit Connection::close() before atomic rename
+        // so every committed byte lives in the single `.sqlite` file with no sidecars left behind.
+        initialize(&staged)
+            .map_err(storage_error)?
+            .close()
+            .map_err(storage_error)?;
         staged.persist_noclobber(&target).map_err(|failure| {
             if failure.error.kind() == io::ErrorKind::AlreadyExists {
                 anyhow!("room_already_exists")
@@ -205,6 +214,10 @@ impl HostedRoom {
 
     pub fn installation(&self) -> Uuid { self.host.installation() }
 
+    pub fn policy(&self) -> &RoomState {
+        self.host.policy()
+    }
+
     pub fn summary(&self) -> RoomSummary {
         self.host.summary()
     }
@@ -225,14 +238,25 @@ impl HostedRoom {
     }
 
     pub(crate) fn discard_unpublished(self) -> Result<()> {
-        drop(self.host);
-        // Keep the stable advisory lock held until SQLite and its file are gone.
-        std::fs::remove_file(self.path)?;
+        // Checkpoint and check Connection::close() before unlinking `.sqlite`, `-wal`, and `-shm`
+        // while keeping the advisory `.lock` file held.
+        self.host.close().map_err(storage_error)?;
+        piik_core::storage::sqlite::remove_database_files(&self.path)?;
         Ok(())
     }
 
     pub(crate) fn delete_data(&mut self) -> Result<()> {
         self.host.delete_data().map_err(storage_error)
+    }
+
+    pub(crate) fn clear_media_records(
+        &mut self,
+    ) -> Result<Vec<piik_core::conversation::ConversationReply>, &'static str> {
+        self.host.clear_media()
+    }
+
+    pub(crate) fn reclaim_space(&mut self) -> bool {
+        self.host.reclaim_space().is_ok()
     }
 
     pub(crate) fn clear_media(
@@ -244,8 +268,8 @@ impl HostedRoom {
         ),
         &'static str,
     > {
-        let replies = self.host.clear_media()?;
-        let reclaimed = self.host.reclaim_space().is_ok();
+        let replies = self.clear_media_records()?;
+        let reclaimed = self.reclaim_space();
         Ok((replies, reclaimed))
     }
 
@@ -663,6 +687,31 @@ mod tests {
         drop(lock(&path)?);
         std::fs::remove_file(directory.join("room.sqlite.lock"))?;
         std::fs::remove_dir(directory)?;
+        Ok(())
+    }
+
+    #[test]
+    fn hosted_room_publishes_wal_and_discard_cleans_sidecars() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("wal-room.sqlite");
+        let owner = Uuid::new_v4();
+        let policy = RoomState::new(
+            "wal-room".into(),
+            "WAL Room".into(),
+            Default::default(),
+            owner,
+            piik_core::wire::RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        let room = HostedRoom::create(&path, policy)?;
+        assert!(path.exists());
+        // Discard must checkpoint, check close(), and leave zero `.sqlite`/`-wal`/`-shm` behind.
+        room.discard_unpublished()?;
+        assert!(!path.exists());
+        assert!(!dir.path().join("wal-room.sqlite-wal").exists());
+        assert!(!dir.path().join("wal-room.sqlite-shm").exists());
         Ok(())
     }
 }

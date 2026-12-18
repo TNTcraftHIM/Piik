@@ -23,6 +23,7 @@ export const guideSections = {
   attachment: ["troubleshooting", "an-attachment-will-not-open-or-download"],
   storage: ["troubleshooting", "unsupported-storage-version"],
   publicAddress: ["troubleshooting", "public-address-will-not-open-or-shows-1033"],
+  frp: ["frp", ""],
   appStartup: ["troubleshooting", "app-startup-fails-or-no-page-opens"],
   pictureQuality: ["troubleshooting", "picture-blurs-stutters-or-stops"],
   shareStart: ["troubleshooting", "sharing-does-not-start-after-source-selection"],
@@ -53,6 +54,7 @@ const guideLabels: Record<ChannelHelpTopic, CopyKey> = {
   attachment: "diagnosis.guide.attachment",
   storage: "diagnosis.guide.storage",
   publicAddress: "diagnosis.guide.publicAddress",
+  frp: "diagnosis.guide.frp",
   appStartup: "diagnosis.guide.appStartup",
   pictureQuality: "diagnosis.guide.pictureQuality",
   shareStart: "diagnosis.guide.shareStart",
@@ -66,7 +68,7 @@ const guideLabels: Record<ChannelHelpTopic, CopyKey> = {
 export function diagnosisGuide(topic: ChannelHelpTopic, lang: string) {
   const zh = lang === "zh" || lang === "zh-Hant";
   const [page, anchor] = guideSections[topic];
-  return `/docs/${zh ? "zh/" : ""}${page}.html${anchor && `#${anchor}`}`;
+  return `https://piik.tv/docs/${zh ? "zh/" : ""}${page}.html${anchor && `#${anchor}`}`;
 }
 
 export function diagnosisGuideLabel(topic: ChannelHelpTopic): CopyKey {

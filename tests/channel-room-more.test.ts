@@ -4,17 +4,26 @@ import { HeaderControls } from "../src/client/components/living/Header";
 import { say } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
+const tunnel = vi.hoisted(() => ({ domain: undefined as string | undefined, links: [] as { url: URL; title: string }[] }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
-afterEach(() => vi.unstubAllGlobals());
+vi.mock("../src/client/lib/tunnel-links", () => ({ tunnelLinks: () => tunnel }));
+afterEach(() => { vi.unstubAllGlobals(); Object.assign(tunnel, { domain: undefined, links: [] }); });
+
+const menuOf = (container: Element) =>
+  Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
+const rolesIn = (node: Element) =>
+  Array.from(node.getElementsByTagName("*")).filter(child => child.getAttribute("role") === "menuitem");
 
 test("More moves focus through its commands and troubleshooting link in both directions", async () => {
   const { root, container, dispatch } = mountReactDOM();
   try {
     await act(() => root.render(createElement(HeaderControls, {})));
-    const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
-    const items = Array.from(menu.getElementsByTagName("*")).filter(node => node.getAttribute("role") === "menuitem");
+    const menu = menuOf(container);
+    const items = rolesIn(menu);
     const last = items.at(-1)!;
-    expect(last.textContent).toBe(say("debug.export"));
+    // Its description keeps the diagnostic report findable under the name of the task it serves.
+    expect(last.textContent).toBe(say("report.title") + say("report.description"));
+    expect(last.getAttribute("aria-describedby")).toBeTruthy();
     // Supply focus and role queries for the XML DOM used by the React fixture.
     const page = menu.ownerDocument;
     for (const item of items) Object.assign(item, { focus: () => Object.assign(page, { activeElement: item }) });
@@ -27,5 +36,27 @@ test("More moves focus through its commands and troubleshooting link in both dir
     expect(Reflect.get(page, "activeElement")).toBe(items[0]);
     dispatch("keydown", items[0], "ArrowUp");
     expect(Reflect.get(page, "activeElement")).toBe(last);
+  } finally { await act(() => root.unmount()); }
+});
+
+test("More leads with the tunnel operator's pages, named by the tunnel they come from", async () => {
+  Object.assign(tunnel, { domain: "piik.cc", links: [
+    { url: new URL("https://piik.cc/notice"), title: "服务公告" },
+    { url: new URL("https://piik.tv/"), title: "Piik" },
+    { url: new URL("https://piik.cc/report"), title: "违规举报" },
+  ] });
+  const { root, container } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(HeaderControls, {})));
+    const menu = menuOf(container);
+    const [group, separator, guide] = Array.from(menu.childNodes) as Element[];
+    expect([group.getAttribute("role"), separator.getAttribute("role"), guide.getAttribute("role")]).toEqual(["group", "separator", "menuitem"]);
+    // The group is named by its tunnel; the website the footer links already is not repeated in it.
+    const label = Array.from(group.getElementsByTagName("span")).find(node => node.getAttribute("id") === group.getAttribute("aria-labelledby"));
+    expect(label?.textContent).toBe(say("help.tunnelFrom", { domain: "piik.cc" }));
+    expect(rolesIn(group).map(link => [link.getAttribute("href"), link.textContent])).toEqual([
+      ["https://piik.cc/notice", "服务公告↗"], ["https://piik.cc/report", "违规举报↗"],
+    ]);
+    expect(guide.textContent).toBe(say("help.troubleshooting") + "↗");
   } finally { await act(() => root.unmount()); }
 });

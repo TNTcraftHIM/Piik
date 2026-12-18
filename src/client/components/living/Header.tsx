@@ -1,21 +1,18 @@
 // App header: brand mark, connection state, and help.
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { debugError, withBrowserDebug } from "../../lib/debug";
-import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { withBrowserDebug } from "../../lib/debug";
 import { BrandMark } from "./BrandMark";
 import { Tooltip } from "./Tooltip";
 import type { ComicKind } from "./Comic";
 import { useCopy } from "../../ui/copy";
-import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
-import { useSurfaceDocument } from "../../ui/panel-window";
-import { useLongWait } from "../../ui/long-wait";
 import { webRelease, webVersion } from "../../lib/release-update";
-import { Btn, Notice, Pill, SwitchItem } from "./primitives";
-import "./diagnostic-export.css";
+import { tunnelLinks } from "../../lib/tunnel-links";
+import { Btn, Notice } from "./primitives";
+import { ReportProblemButton } from "./ReportProblem";
 
 export type LedState = "live" | "busy" | "warn" | "bad" | "off";
 
@@ -48,91 +45,15 @@ export function LedStrip({
   );
 }
 
-type DiagnosticTarget = { appPort?: number; launcher?: boolean };
-
-export function DiagnosticsButton({ quiet, size, appPort, launcher, renderTrigger }: Pick<ComponentProps<typeof Btn>, "quiet" | "size"> & DiagnosticTarget & { renderTrigger?: (open: () => void) => ReactNode } = {}) {
-  const { t } = useCopy();
-  const owner = useSurfaceDocument();
-  const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
-  const request = useRef<AbortController | null>(null);
-  useEffect(() => () => request.current?.abort(), []);
-  const [coverage, setCoverage] = useState<DiagnosticExportCoverage | null>(null);
-  const [redactAddresses, setRedactAddresses] = useState(true);
-  const [open, setOpen] = useState(false);
-  const returnFocus = useRef<HTMLElement | null>(null);
-  function openReport() {
-    setRedactAddresses(true);
-    returnFocus.current = owner?.activeElement?.closest<HTMLElement>("button, a[href]") ?? null;
-    setOpen(true);
-  }
-  const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
-  const offerPageOnly = useLongWait(appWaitStarted);
-  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
-  const failed = debugExport === "failed";
-  const result = debugExport === "saved" ? "debug.saved"
-    : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
-    : debugExport === "dispatched" ? "channel.attachment.downloadSent"
-    : debugExport === "unconfirmed" ? "channel.attachment.downloadUnconfirmed" : null;
-  function beginExport(pageOnly: boolean) {
-    request.current?.abort();
-    const controller = request.current = new AbortController();
-    setDebugExport("busy");
-    setCoverage(null);
-    void exportDiagnostics(appPort, launcher, controller.signal, state => {
-      if (controller.signal.aborted) return;
-      setDebugExport(state);
-    }, value => { if (!controller.signal.aborted) setCoverage(value); }, pageOnly, { includeNetworkAddresses: !redactAddresses }).catch((error) => {
-      if (controller.signal.aborted) return;
-      debugError("export", "collector-failed", error, { collector: "download" });
-      setDebugExport("failed");
-    });
-  }
-  const reportOptions = <>
-    <SwitchItem checked={redactAddresses} onChange={setRedactAddresses} label={t("debug.redactAddresses")} disabled={busy} />
-    <p>{t("debug.redactAddressesHint")}</p>
-    <p>{t("debug.privateContentExcluded")}</p>
-  </>;
-  const exportAction = <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
-    hint={failed ? "debug-export-failed" : "hint-debug-export"} hintText={failed ? "debug.exportFailed" : "debug.exportHint"}
-    hintTone={failed ? "bad" : busy ? "busy" : "off"} hintMotion={failed ? "still" : busy ? "progress" : "demo"}
-    icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
-    onClick={() => beginExport(false)} />;
-  const contents = (
-    <div className="lr-diagnostic-export">
-      <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>{reportOptions}</div>
-      {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
-      {offerPageOnly && <Btn size="compact" quiet icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
-        onClick={() => beginExport(true)} />}
-      {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
-        tone={debugExport === "saved" ? "live" : "off"} onDismiss={() => setDebugExport("idle")} label={t(result)} />}
-      {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
-      {result && coverage && <p role="status" className="lr-diagnostic-result">
-        {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
-          : coverage.partial ? "debug.partial" : coverage.app === "not_connected" ? "debug.pageOnlyNormal" : "debug.pageAndApp")}
-      </p>}
-    </div>
-  );
-  return <>
-    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu"
-      title="debug.export" cap="debug.export" hasPopup="dialog" onClick={openReport} />}
-    {open && <ChannelSettingsDialog title={t("debug.export")} compact dismissOnBackdrop={!busy} onClose={() => {
-      setOpen(false);
-      returnFocus.current?.focus({ preventScroll: true });
-    }}>
-      <div className="c3-settings-panels c3-report-dialog">{contents}</div>
-      <ChannelSettingsActions>{exportAction}</ChannelSettingsActions>
-    </ChannelSettingsDialog>}
-  </>;
-}
-
 function WebVersion({ onClick }: { onClick(): void }) {
   return webRelease ? <a href={webRelease} onClick={onClick} target="_blank" rel="noopener noreferrer"
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function HeaderControls({ diagnosticControl, appControl, helpIdentity, previewControls }: {
+export function HeaderControls({ diagnostics = true, appControl, helpIdentity, previewControls }: {
   helpIdentity?: ReactNode;
-  diagnosticControl?: DiagnosticTarget | null;
+  /** Design previews leave out reporting: they have nothing to report. */
+  diagnostics?: boolean;
   appControl?: ReactNode;
   previewControls?: ReactNode;
 } = {}) {
@@ -148,6 +69,23 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
     (last ? items?.item(items.length - 1) : items?.item(0))?.focus();
   };
   const dismiss = () => { panel.current?.hidePopover(); returnFocus()?.focus({ preventScroll: true }); };
+  // The rows above take focus by arrow keys, so Shift+Tab from the footer's first link returns to the last row.
+  const backIntoMenu = (event: KeyboardEvent) => {
+    if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); focusMenu(true); }
+  };
+  const [tunnel] = useState(tunnelLinks);
+  const guide = diagnosisGuide("troubleshooting", lang);
+  const website = "https://piik.tv";
+  // A page this menu links already is not repeated among the operator's.
+  const operatorLinks = tunnel.links.filter(link => link.url.href !== guide && link.url.href !== website + "/");
+  const menuLink = (href: string, label: string, icon: "book" | "globe", key?: number) =>
+    <a key={key} role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={href}
+      target="_blank" rel="noopener noreferrer" onClick={dismiss}
+      onKeyDown={event => {
+        if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
+      }}>
+      <Glyph name={icon} size={16} /><span>{label}</span><span aria-hidden="true">↗</span>
+    </a>;
   return <div className="lr-top-right lr-header-controls">
     {appControl}{previewControls}
     <span ref={trigger} className="lr-header-more" onKeyDown={event => {
@@ -169,22 +107,26 @@ export function HeaderControls({ diagnosticControl, appControl, helpIdentity, pr
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
-        <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={diagnosisGuide("troubleshooting", lang)}
-          target="_blank" rel="noopener noreferrer" onClick={dismiss}
-          onKeyDown={event => {
-            if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
-          }}>
-          <Glyph name="book" size={16} /><span>{t("help.troubleshooting")}</span><span aria-hidden="true">↗</span>
-        </a>
-        {diagnosticControl !== null && <DiagnosticsButton {...diagnosticControl} renderTrigger={openReport =>
+        {/* The tunnel's operator names its own pages: they lead the menu as a group named by the tunnel they come
+            from, apart from Piik's own help. */}
+        {operatorLinks.length > 0 && <>
+          <div role="group" className="lr-menu-group" aria-labelledby={tunnel.domain && `${id}-tunnel`}>
+            {tunnel.domain && <span id={`${id}-tunnel`} className="lr-menu-group-label">{t("help.tunnelFrom", { domain: tunnel.domain })}</span>}
+            {operatorLinks.map((link, index) => menuLink(link.url.href, link.title, "globe", index))}
+          </div>
+          <div role="separator" className="lr-menu-separator" />
+        </>}
+        {menuLink(guide, t("help.troubleshooting"), "book")}
+        {diagnostics && <ReportProblemButton renderTrigger={openReport =>
           <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
-            onClick={() => { dismiss(); openReport(); }}><Glyph name="cpu" size={16} /><span>{t("debug.export")}</span></button>} />}
+            aria-describedby={`${id}-report`} onClick={() => { dismiss(); openReport(); }}>
+            <Glyph name="cpu" size={16} />
+            <span><span>{t("report.title")}</span><small className="lr-menu-description" id={`${id}-report`}>{t("report.description")}</small></span>
+          </button>} />}
       </div>
       <small className="lr-menu-footer">
-        <a href="https://piik.tv" target="_blank" rel="noopener noreferrer" onClick={dismiss}
-          onKeyDown={event => {
-            if (event.key === "Tab" && event.shiftKey) { event.preventDefault(); focusMenu(true); }
-          }}>{t("help.website")}</a>
+        <a href={website} target="_blank" rel="noopener noreferrer" onClick={dismiss}
+          onKeyDown={backIntoMenu}>{t("help.website")}</a>
         <a href="https://github.com/TNTcraftHIM/Piik" target="_blank" rel="noopener noreferrer" onClick={dismiss}>GitHub</a>
         <span>{helpIdentity ?? <>Piik Web <WebVersion onClick={dismiss} /></>}</span>
       </small>
@@ -199,7 +141,7 @@ export function AppHeader({
   leadingControl,
   previewControls,
   homeHref = "/",
-  diagnosticControl,
+  diagnostics,
   appControl,
   atHome = false,
 }: {
@@ -209,7 +151,7 @@ export function AppHeader({
   leadingControl?: React.ReactNode;
   previewControls?: React.ReactNode;
   homeHref?: string;
-  diagnosticControl?: DiagnosticTarget | null;
+  diagnostics?: boolean;
   appControl?: React.ReactNode;
   atHome?: boolean;
 }) {
@@ -230,7 +172,7 @@ export function AppHeader({
       <div className="lr-top-right">
         {led}
         <HeaderControls helpIdentity={homeHref === "/app" ? <>Piik App {appVersion}</> : undefined}
-          previewControls={previewControls} diagnosticControl={diagnosticControl}
+          previewControls={previewControls} diagnostics={diagnostics}
           appControl={appControl} />
       </div>
     </header>

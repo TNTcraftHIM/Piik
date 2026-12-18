@@ -2,7 +2,7 @@ use super::*;
 use crate::room::RoomRuntime;
 
 struct Pending {
-    before: RoomRuntime,
+    before: Option<RoomRuntime>,
     action: HostAction,
     reply: Option<RoomReply>,
 }
@@ -406,13 +406,14 @@ impl RoomHost {
             self.room
                 .commit_ready_switches(input.now, &input.disconnected_pairs);
         }
-        let before = self.room.clone();
+        let context = input.action.request_context();
+        // Only commands and active routing can change the reconciled room before finish.
+        let before = (context.is_some() || self.room.has_route_work()).then(|| self.room.clone());
         let mut work = HostWork {
             policy: None,
             history: None,
             delete: false,
         };
-        let context = input.action.request_context();
         let apply = (|| -> Result<RoomResult, &'static str> {
             let member = context
                 .map(|c| {
@@ -531,7 +532,7 @@ impl RoomHost {
         let result = match apply {
             Ok(result) => result,
             Err(code) => {
-                self.room = before.clone();
+                self.room = before.as_ref().expect("a command has a rollback snapshot").clone();
                 work = HostWork {
                     policy: None,
                     history: None,
@@ -541,8 +542,10 @@ impl RoomHost {
             }
         };
         let reply = context.cloned().map(|context| RoomReply { context, result });
-        self.room
-            .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
+        if before.is_some() {
+            self.room
+                .reconcile_with_pairs(&input.endpoints, input.now, &input.confirmed_pairs);
+        }
         self.authority = Some(RoomAuthority {
             channel_now: input.now,
             confirmed_pairs: input.confirmed_pairs,
@@ -619,7 +622,9 @@ impl RoomHost {
 
     pub fn abort(&mut self, code: String) -> Result<HostOutput, &'static str> {
         let mut pending = self.pending.take().ok_or("no_room_operation")?;
-        self.room = pending.before;
+        if let Some(before) = pending.before {
+            self.room = before;
+        }
         if let Some(reply) = &mut pending.reply {
             reply.result = RoomResult::Error { code };
         }
@@ -785,6 +790,19 @@ mod tests {
                     .flows
                     .iter()
                     .any(|flow| flow.sender == source && flow.receiver == receiver));
+                // Losing the last publisher is authoritative even if storage later aborts.
+                input.endpoints.remove(&source);
+                input.revision += 1;
+                input.action = HostAction::RouteWake;
+                host.dispatch(input.clone()).unwrap();
+                let idle = host.abort("storage_failed".into()).unwrap().projection;
+                assert!(idle.publications.is_empty() && idle.flows.is_empty());
+                assert!(idle.views[&receiver].subscriptions.is_empty());
+                assert!(idle.delivery_frontiers.is_empty() && idle.next_route_deadline.is_none());
+                input.revision += 1;
+                input.action = HostAction::Sync;
+                host.dispatch(input).unwrap();
+                assert!(host.finish(None).unwrap().projection == idle);
             } else {
                 assert_eq!(projection.views[&receiver].files[0].upstream, Some(source));
                 // When the direct pair fails, the available reader can carry the same request.

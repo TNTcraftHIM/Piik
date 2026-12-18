@@ -244,8 +244,11 @@ room window control after it. The room sidebar toggle sits just before the divid
 any native window controls follow it. Keep these controls in place when opening
 the sidebar. On desktop, align the divider with the sidebar while the title
 fits. Keep one row. Release that alignment first, then use an icon for App
-and finally for Invite before shortening the room name. Reveal a truncated name on
-hover or focus.
+and finally for Invite before shortening the room name. While App awaits
+approval, keep its label until the first few characters of the title would
+no longer fit. On a phone, opening the room list makes the channel name the
+title. Its icon gives way before the App approval label. Reveal a truncated
+name on hover or focus.
 
 The right sidebar has one tab list for Chat, People and Connections. Show
 only available tabs. Omit Chat when it already occupies the main area or
@@ -384,7 +387,11 @@ room returns the window to Chat. Closing the window preserves voice participatio
 Supported Native windows keep pinning and opacity controls together.
 Pinning either view hides the window chrome and controls, passes clicks through
 and returns voice controls to the main page. The main page unlocks that same
-window.
+window. When the Native window supports per-pixel transparency, leave empty
+space clear. Set the opacity of the backing behind each message or participant
+and keep the text, avatar and microphone indicator opaque. An outline preserves
+contrast even at zero backing opacity. On other supported windows the slider
+adjusts the whole window. Label the slider for the effect the window supports.
 
 The focus filmstrip is compact and left aligned, with bounded thumbnail widths.
 Grid cards keep equal visual weight and column widths, centering an incomplete
@@ -512,6 +519,10 @@ verified in the actual platform, not imitated.
 
 Selection, expansion and pending operations describe different facts. Use the
 appropriate native/ARIA semantics even when controls share their styling.
+A button disabled while its request runs keeps keyboard focus, announces
+its busy and disabled states, and ignores repeated presses. If the button
+disappears, move focus to the updated controls or their named section.
+
 Shared control geometry and motion live in `button.css`, and `Btn` selects
 their variants. Each property of a control answers one question, so two
 controls look different only where their roles differ:
@@ -578,10 +589,15 @@ Storage offers hosted media cleanup only for targets this session can manage.
 Room and channel settings each group related controls under headings on one page.
 Room settings open only from the room's row. The current room keeps its
 settings button in view; other rows reveal theirs on hover or focus. More
-options lists troubleshooting,
-diagnostic export and (on a phone) People in the action list. Website, GitHub
+options lists troubleshooting, Report a problem and (on a phone) People.
+Keep diagnostic export visible in the feedback action's description. Website, GitHub
 and version information form a quieter footer reached by Tab.
-The same diagnostic dialog handles report options and export in both workspaces.
+The same dialog handles report options and export in both workspaces.
+In a channel, the person can also run a connection check. Align the values
+in one column. Each row reserves the same space for a mark. Use a check
+in `live` for a confirmed result and an alert in `warn` for a problem.
+Leave the mark empty for an inconclusive result. Text states what the check
+observed, including which stage of the connection it covered.
 `segmented-control.css` owns the sliding treatment for language, mode selection,
 tabs and native radio groups. Consumers supply selection and layout; they do
 not duplicate the selected colours or press animation. Language choices keep
@@ -623,8 +639,8 @@ window. Their shared panel's ability to detach is not a reason to expose it.
 
 A card groups an object's details and actions. Keep immediate adjustments beside
 the object. Titled contextual cards share a body-role title and a 44 px close
-control on one line without a header rule. The title and close icon sit
-16 px inside the card edges.
+control on one line without a header rule. The title starts 16 px inside the
+card. Align Close using the [panel heading spacing rule](#alignment-and-input).
 A room caption may sit above that line. Brief status popovers, such as the App
 connection card, use outside-click and Escape dismissal without a duplicate
 close control. A draft editor has a title and explicit Save and Cancel actions and
@@ -728,6 +744,9 @@ the renderer does not decide compatibility, reset data or invent recovery.
 | An ongoing connection, share or playback needs attention | Its existing persistent status and contextual help; keep unrelated room activities usable |
 | The App cannot start and its usual interface is unavailable | One platform-native error surface; on desktop a blocking dialog can explain the failed launch and offer exit. On mobile use the existing foreground Activity; a background notification leads there |
 | A terminal or service operation fails | A useful stderr message and the existing failure exit status; no additional GUI |
+
+When a submitted value is refused, give its field a danger border and shake
+it once as it becomes invalid. A length warning while typing stays still.
 
 The message states the failed action or affected object, the known reason and
 impact, and a useful next step when one exists. Follow the
@@ -836,10 +855,14 @@ captions remain readable throughout.
 ### Shared Control Feedback
 
 Raised buttons, chips and option tiles share a quiet lower edge; their shape
-follows [what each is](#control-selection). Standalone buttons, chips and option tiles
-use the shared hover/press transforms and [motion roles](#motion-grammar) in
-`button.css`; press feedback releases the lower shadow. Selected and unselected
-states use the same motion; selection changes only their colour and outline.
+follows [what each is](#control-selection). Use the shared transforms and
+[motion roles](#motion-grammar) in `button.css`. A standalone filled primary
+button rises 2 px on hover and presses 2 px below rest. Its lift and return
+use `--motion-surface`. A filled split button stays level on hover and presses
+as one piece by the same distance. Other standalone raised buttons, chips and
+option tiles travel 1 px each way and settle on `--motion-control`. Pressing
+uses `--motion-press` and releases the lower shadow. On `hover: none`, omit
+the lift. Selection changes only colour and outline.
 Keyboard focus shows the ring and fill without moving the control. Menu items
 keep their position on both hover and focus. Flat tonal buttons keep their
 position on hover and use the shared press.
@@ -951,12 +974,12 @@ Participant characters leave room for that distinctive presence.
 The browser favicons derive from [public/favicon.svg](../../public/favicon.svg),
 and the opaque App badge and touch icon derive from
 [cmd/piik-app/piik-icon.svg](../../cmd/piik-app/piik-icon.svg).
-Both share Piika's cobalt television outline, bright gold four-point sparkle,
+Both share Piika's blue television outline, gold four-point sparkle,
 antenna, feet and wink in the proportions of `BrandMark`.
+App and browser icons use `#245ed6` for the outline and `#f4c14d` for the sparkle.
 The browser favicon leaves both its outer canvas and screen interior transparent
-so Piika fills the tab viewport and keeps its face legible at 16 px; in dark
-browser schemes (`prefers-color-scheme: dark`), `favicon.svg` lifts its cobalt
-stroke to luminous sky-cobalt so the unboxed linework stays crisp on dark tabs.
+so the face stays legible at 16 px. On dark tabs the SVG switches the outline
+to `#90b6ff` through `prefers-color-scheme`.
 The App badge keeps the fixed snow-white porcelain squircle tile, cool contact
 rim and softly lit white-to-ice screen required by desktop packages and
 `apple-touch-icon.png`, with optical padding around the television.
@@ -980,13 +1003,14 @@ stroke completes; loading repeats the gesture without redrawing the shell.
 Page readiness never waits for this decoration. Reduced motion shows the static
 wink. A held film ending continues the complete shared gesture, while the
 wordmark and address remain still.
-Their stroke inherits the local surface's text colour:
-dark ink on light surfaces, light ink on dark surfaces, including deliberately
-light panels within a dark page. Gold sparkles remain a brand accent in both
-forms. Do not assign black/white outlines independently at each call site.
-The badge identifies App packages, browser tabs and search results. In-page
-branding, trusted App prompts and the [README mark](../../src/client/ui/brand-mark.svg) keep the unboxed outline;
-changing the badge does not restyle the UI, wordmark or illustrations.
+Inline marks take the surface's text colour from `--ink` through the shared
+`.lr-brand-mark` rule. Surfaces that stay dark in both themes set their own
+light ink. This leaves blue available to identify interactive controls.
+The Piik wordmark keeps its orange dot. Small gold sparkles have a deeper
+gold edge on light backgrounds.
+In-page branding, trusted App prompts and the
+[README mark](../../src/client/ui/brand-mark.svg) keep the unboxed outline.
+Illustrations, the film and the website game draw Piika in their own styles.
 
 | Meaning | Representation |
 | --- | --- |
@@ -1083,6 +1107,7 @@ warning triangle.
 | Meaning / 含义 | Symbols | Use and boundary |
 | --- | --- | --- |
 | Participants and room / 人与房间 | `users`, `couch`, `door` | People, shared room, room entry. Use the shared pawn for a person and `HostMark` for Host authority. |
+| Search / 搜索 | `search` | A magnifier marks a search field. Its label names the list being searched. Member search covers the people visible to the current user. |
 | Leave a private room / 退出房间 | `signOut` | An outward arrow with the full action label. Leaving ends the person's room access across sessions. The door alone ends a voice call. |
 | Create / 创建 | `plus` | Create the named object. |
 | Delete and remove / 删除与移除 | `trash` | Delete or remove a stored object, local copy or granted access. The label and confirmation name the affected object and scope. |
@@ -1322,19 +1347,30 @@ These assignments are Piik's design choices; one duration does not fit every eff
 | `--motion-press` | 70ms | Immediate pressed feedback |
 | `--motion-feedback` | 110ms | Control colour and opacity changes |
 | `--motion-control` | 150ms | Small movements, selection indicators and tooltip position/exit |
-| `--motion-surface` | 240ms | Floating-surface entrance, expansion and the complete glyph drawing |
-| `--motion-emphasis` | 400ms | Brief result emphasis, message-location highlight and reaction impact |
+| `--motion-surface` | 240ms | Floating-surface entrance, disclosure expansion and collapse, primary button lift and return, and the complete glyph drawing |
+| `--motion-emphasis` | 400ms | Brief result emphasis, a single shake on field rejection, message-location highlight and reaction impact |
 
-Keep the existing shared spring for Piik's control lift. Selection indicators
-move within their track without overshooting its edges; opacity/colour and
-continuous rotation retain their appropriate standard easing. Dependent visibility
-or unmount timing follows the same role. JavaScript animation consumers read the
+Keep the existing shared spring for Piik's control lift. Changes in size and
+position use `--ease-standard`, the [standard easing curve from Material](https://github.com/material-components/material-web/blob/main/internal/motion/animation.ts).
+Selection indicators stay within their track. Opacity, colour and continuous
+rotation retain their own easing. Visibility and unmount timing follow the same
+role. JavaScript animation consumers read the
 rendered surface's CSS token through `animation.ts`, including reduced motion;
 they do not copy its number. System or explicit reduced motion sets these roles
 to zero while existing final-pose rules retain readable state.
 Hover intent, long-press recognition, reading holds, reaction delivery/expiry and
 ongoing comic or idle-character cycles keep their existing semantic owners.
 Those lifetimes are not short interaction transitions.
+
+A shared disclosure grows from its summary, moving the content below it.
+Keep focus rings visible at the edges. Where the browser cannot animate
+the content size, reveal it immediately.
+
+When the empty television's primary action becomes available, its ring
+pulses twice. Each pulse fades by 45% of the 3.2-second comic beat. The
+second fades by 4.64 seconds, within five seconds of the start, even though
+the two CSS iterations span 6.4 seconds. Hover, visible focus and press hide
+the ring without restarting it. Reduced motion omits both pulses.
 
 Workspace motion follows four rules:
 
@@ -1402,10 +1438,12 @@ Replay belongs to opening/hovering/focusing the whole control, not just its SVG.
 Ordinary controls keep their icons visible during hover and keyboard focus;
 surface colour, lift, focus and press feedback carry the interaction. Icon
 drawing/replay is reserved for primary actions such as starting a share or
-joining a room, and for explicit state-entry feedback. The whole control owns
-the trigger. Stroke and solid drawings share one total duration and easing;
-stroke count does not lengthen the animation. [Path direction](https://www.w3.org/TR/SVG2/paths.html#PathDirectionality)
-and any grouped stroke phases belong to the shared icon definition: a check
+joining a room, and for explicit state-entry feedback. The shared button draws
+the new icon when a state change replaces the previous one. The first icon
+appears at rest. After a busy indicator, draw the icon only if it changed
+while the button was busy. Stroke and solid drawings share one duration and
+easing regardless of stroke count. [Path direction](https://www.w3.org/TR/SVG2/paths.html#PathDirectionality)
+and any grouped stroke phases belong to the shared icon definition. A check
 draws in one left-to-right stroke, an object builds before its details, and an
 off-state slash appears last. Related directions and on/off variants follow the
 same grammar; equivalent parts may draw together. Solid multi-part symbols enter

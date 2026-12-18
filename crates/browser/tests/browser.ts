@@ -406,6 +406,188 @@ window.runBrowserRoomCheck = async () => {
     } finally { await imageHost.close(); await new Promise<void>((resolve, reject) => { const request = indexedDB.deleteDatabase(name);
       request.onsuccess = () => resolve(); request.onerror = () => reject(request.error); }); }
   }
+  async function checkRestorePreservesExistingAuthority() {
+    const name = `${database}-restore-authority`;
+    const freshName = `${database}-restore-fresh`;
+    const aliceSession = crypto.randomUUID(), aliceMember = { userId: crypto.randomUUID() };
+    const bobSession = crypto.randomUUID(), bobMember = { userId: crypto.randomUUID() };
+    const roomEndpoints = {
+      [session]: { member: owner, connected: true, canUsePeerTransport: true },
+      [aliceSession]: { member: aliceMember, connected: true, canUsePeerTransport: true },
+      [bobSession]: { member: bobMember, connected: true, canUsePeerTransport: true },
+    };
+    const roomId = crypto.randomUUID();
+    const initialPolicy = await createRoomPolicy({
+      id: roomId, name: "Archive A", icon: "couch", creatorId: owner.userId,
+      access: "private", hidden: false, password: "pass-a",
+    });
+    let room = await BrowserRoomHost.open(name, initialPolicy);
+    let currentBinding = crypto.randomUUID(), turn = 0;
+    const sync = async (target = room) => {
+      await target.bind(currentBinding);
+      return await target.dispatch({
+        now: Date.now(), bindingId: currentBinding, hostingMode: "lightweight", transitPolicy,
+        channelOwnerId: owner.userId, hostSessionId: session, revision: ++turn, endpoints: roomEndpoints,
+        action: { type: "sync" },
+      }) as Output;
+    };
+    const runCommand = async (command: object, sender = session, now = Date.now(), target = room): Promise<Output> => target.dispatch({
+      now, bindingId: currentBinding, hostingMode: "lightweight", transitPolicy,
+      channelOwnerId: owner.userId, hostSessionId: session, revision: ++turn, endpoints: roomEndpoints,
+      action: { type: "command", context: { connection, sessionId: sender, requestId: crypto.randomUUID(), now }, command },
+    }) as Promise<Output>;
+    const sendAsOwner = async (text: string, nonce: string, target = room) => {
+      const replies = (await target.dispatchPeer({
+        roomId: target.roomId, bindingId: currentBinding, sender: session, recipient: session,
+        requestId: crypto.randomUUID(), command: { type: "chat", text, nonce, attachments: [] },
+      }, Date.now())).replies;
+      check(replies[0]?.record.type === "confirmed", `owner message ${nonce} committed`);
+    };
+    const readHistory = async (target = room) => {
+      const replies = (await target.dispatchPeer({
+        roomId: target.roomId, bindingId: currentBinding, sender: session, recipient: session,
+        requestId: crypto.randomUUID(), command: { type: "history", before: null },
+      }, Date.now())).replies;
+      const page = replies[0]?.record;
+      check(page?.type === "history_page", "restore authority history page");
+      return page.messages;
+    };
+    const captureSnapshot = async (target = room) => {
+      const snap = await target.snapshot();
+      const rows: BackupHistoryRow[] = [];
+      try { for await (const row of snap.rows) rows.push(row); return { policy: snap.policy, rows }; }
+      finally { await snap.close(); }
+    };
+    const restoreInto = async (dbName: string, snap: { policy: string; rows: BackupHistoryRow[] }) => {
+      const stage = await BrowserRoomHost.stage(dbName, snap.policy);
+      try { for (const row of snap.rows) await stage.append(row); await stage.replace(); }
+      finally { await stage.close(); }
+    };
+    try {
+      await sync();
+      const k1 = (await runCommand({ type: "room_invite", roomId })).reply!.result.key!;
+      check((await runCommand({ type: "enter_room", roomId, inviteKey: k1 }, aliceSession)).reply?.result.type === "done", "Alice joins via K1");
+      await sendAsOwner("From A", "msg-a");
+      const backupA = await captureSnapshot();
+
+      const k2 = (await runCommand({ type: "room_invite", roomId })).reply!.result.key!;
+      check((await runCommand({ type: "update_room", roomId, name: "Archive B", icon: "couch", access: "private", hidden: false, password: "pass-b" })).reply?.result.type === "done", "rotate password to B");
+      check((await runCommand({ type: "enter_room", roomId, inviteKey: k2 }, bobSession)).reply?.result.type === "done", "Bob joins via K2");
+      await sendAsOwner("From B", "msg-b");
+      const backupB = await captureSnapshot();
+
+      // Revoke Alice, hide room, rotate to K3 / pass-c.
+      const revoked = await room.dispatch({
+        now: Date.now(), bindingId: currentBinding, hostingMode: "lightweight", transitPolicy,
+        channelOwnerId: owner.userId, hostSessionId: session, revision: ++turn, endpoints: roomEndpoints,
+        action: { type: "revoke", context: { connection, sessionId: session, requestId: crypto.randomUUID(), now: Date.now() }, target: aliceMember },
+      }) as Output;
+      check(revoked.reply?.result.type === "done", "Alice revoked");
+      const k3 = (await runCommand({ type: "room_invite", roomId })).reply!.result.key!;
+      check((await runCommand({ type: "update_room", roomId, name: "Current Live", icon: "couch", access: "private", hidden: true, password: "pass-c" })).reply?.result.type === "done", "live room hides and rotates password");
+      await sendAsOwner("From Live", "msg-live");
+
+      // 1. Restore older backup A onto existing room: content & non-authority settings restore, existing authority stays intact.
+      await restoreInto(name, backupA);
+      await room.close();
+      room = await BrowserRoomHost.openExisting(name, roomId);
+      currentBinding = crypto.randomUUID();
+      const afterA = await sync();
+      check((await room.summary()).name === "Archive A", "restore A updates room name");
+      check((await readHistory()).map(m => m.text).join(",") === "From A", "restore A restores archive A history");
+      check(!afterA.projection.views[aliceSession]?.can?.includes("read") && !!afterA.projection.views[bobSession]?.can?.includes("read"), "restore A keeps Alice revoked and Bob admitted");
+      check(await room.invitationKey(currentBinding, owner.userId) === k3, "restore A retains K3");
+      check((await runCommand({ type: "enter_room", roomId, inviteKey: k1 }, aliceSession, 10_000)).reply?.result.code === "room_access_required", "old invite K1 stays rejected");
+      check((await runCommand({ type: "enter_room", roomId, password: "pass-a" }, aliceSession, 20_000)).reply?.result.code === "room_access_required", "old password A stays rejected");
+
+      // 2. Multi-backup cross-restore A -> B: K2 / pass-b never revive either.
+      await restoreInto(name, backupB);
+      await room.close();
+      room = await BrowserRoomHost.openExisting(name, roomId);
+      currentBinding = crypto.randomUUID();
+      const afterB = await sync();
+      check((await room.summary()).name === "Archive B" && (await room.summary()).hidden === true, "restore B updates name while preserving hidden");
+      check((await readHistory()).map(m => m.text).join(",") === "From A,From B", "restore B restores archive B history");
+      check(!afterB.projection.views[aliceSession]?.can?.includes("read") && !!afterB.projection.views[bobSession]?.can?.includes("read"), "restore B keeps Alice revoked and Bob admitted");
+      check(await room.invitationKey(currentBinding, owner.userId) === k3, "restore B retains K3");
+      check((await runCommand({ type: "enter_room", roomId, inviteKey: k2 }, aliceSession, 30_000)).reply?.result.code === "room_access_required", "old invite K2 stays rejected");
+      check((await runCommand({ type: "enter_room", roomId, password: "pass-b" }, aliceSession, 40_000)).reply?.result.code === "room_access_required", "old password B stays rejected");
+
+      // 3. Public backup over Private hidden room stays Private + hidden + K3, and stage.policy already reflects it for admission.
+      const publicPolicy = await createRoomPolicy({ id: roomId, name: "Old Public", icon: "couch", creatorId: owner.userId, access: "public", hidden: false });
+      const pubStage = await BrowserRoomHost.stage(name, publicPolicy);
+      try {
+        const stagedEffective = JSON.parse(pubStage.policy);
+        check(stagedEffective.name === "Old Public" && stagedEffective.access === "private" && stagedEffective.hidden && stagedEffective.passwordHash != null,
+          "staging a public backup over a private hidden room exposes the preserved private authority before admission");
+        for (const row of backupA.rows) await pubStage.append(row);
+        await pubStage.replace();
+      } finally { await pubStage.close(); }
+      await room.close();
+      room = await BrowserRoomHost.openExisting(name, roomId);
+      currentBinding = crypto.randomUUID();
+      await sync();
+      const afterPub = await room.summary();
+      check(afterPub.name === "Old Public" && afterPub.access === "private" && afterPub.hidden && afterPub.hasPassword, "public backup cannot downgrade private hidden room");
+      check(await room.invitationKey(currentBinding, owner.userId) === k3, "public backup retains existing K3");
+
+      // 4. Private backup over currently Public room stays Public, and stage.policy exposes Public before admission.
+      check((await runCommand({ type: "update_room", roomId, name: "Now Public", icon: "couch", access: "public", hidden: false })).reply?.result.type === "done", "switch room to public");
+      const privStage = await BrowserRoomHost.stage(name, backupB.policy);
+      try {
+        const stagedEffective = JSON.parse(privStage.policy);
+        check(stagedEffective.name === "Archive B" && stagedEffective.access === "public" && !stagedEffective.hidden && stagedEffective.passwordHash == null,
+          "staging a private backup over a public room exposes the preserved public authority before admission");
+        for (const row of backupB.rows) await privStage.append(row);
+        await privStage.replace();
+      } finally { await privStage.close(); }
+      await room.close();
+      room = await BrowserRoomHost.openExisting(name, roomId);
+      currentBinding = crypto.randomUUID();
+      await sync();
+      const afterPriv = await room.summary();
+      check(afterPriv.name === "Archive B" && afterPriv.access === "public" && !afterPriv.hidden && !afterPriv.hasPassword, "private backup cannot lock out a currently public room");
+
+      // 4b. Concurrent policy mutation between stage() and replace() on the same binding fails before mutating IndexedDB.
+      const racedStage = await BrowserRoomHost.stage(name, backupA.policy);
+      try {
+        for (const row of backupA.rows) await racedStage.append(row);
+        check((await runCommand({ type: "update_room", roomId, name: "Changed Mid-Restore", icon: "couch", access: "private", hidden: true })).reply?.result.type === "done", "policy changes before replace");
+        try { await racedStage.replace(); throw new Error("stale policy stage accepted"); }
+        catch (error) { check(String(error).includes("room_host_conflict"), "policy change between stage and replace aborts before write"); }
+      } finally { await racedStage.close(); }
+      check((await readHistory()).map(m => m.text).join(",") === "From A,From B", "aborted raced stage leaves existing history untouched");
+
+      // 5. Same roomId with different creatorId aborts before mutating anything.
+      const foreignPolicy = await createRoomPolicy({ id: roomId, name: "Foreign", icon: "couch", creatorId: crypto.randomUUID(), access: "public", hidden: false });
+      try { await restoreInto(name, { policy: foreignPolicy, rows: [] }); throw new Error("foreign creator accepted"); }
+      catch (error) { check(String(error).includes("backup_room_mismatch"), "mismatched creatorId rejected before mutation"); }
+      check((await readHistory()).map(m => m.text).join(",") === "From A,From B", "rejected mismatch preserves existing history");
+
+      // 6. Fresh host with no existing room record adopts backup A's initial authority verbatim.
+      await restoreInto(freshName, backupA);
+      const fresh = await BrowserRoomHost.openExisting(freshName, roomId);
+      try {
+        const freshBinding = crypto.randomUUID();
+        await fresh.bind(freshBinding);
+        const synced = await fresh.dispatch({
+          now: Date.now(), bindingId: freshBinding, hostingMode: "lightweight", transitPolicy,
+          channelOwnerId: owner.userId, hostSessionId: session, revision: ++turn, endpoints: roomEndpoints,
+          action: { type: "sync" },
+        }) as Output;
+        check(!!synced.projection.views[aliceSession]?.can?.includes("read") && !synced.projection.views[bobSession]?.can?.includes("read"), "fresh host restore adopts archive A grants");
+        check(await fresh.invitationKey(freshBinding, owner.userId) === k1, "fresh host restore adopts archive A invite key");
+      } finally { await fresh.close(); }
+    } finally {
+      await room.close();
+      for (const dbName of [name, freshName]) {
+        await new Promise<void>((resolve, reject) => {
+          const request = indexedDB.deleteDatabase(dbName);
+          request.onsuccess = () => resolve(); request.onerror = () => reject(request.error);
+        });
+      }
+    }
+  }
   try {
     const previousDatabase = `${database}-schema-previous`;
     const old = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -973,6 +1155,8 @@ window.runBrowserRoomCheck = async () => {
       }
       const ids = await BrowserRoomHost.storedRoomIds(database);
       check(ids.includes(legacyId) && ids.includes(host.roomId), "discovery retains both physical keys");
+      const found = await BrowserRoomHost.storedRoomIds(database, host.roomId);
+      check(found.length === 1 && found[0] === host.roomId, "a room lookup only returns the requested key");
       const healthy = await BrowserRoomHost.openExisting(database, host.roomId);
       try { check((await healthy.summary()).id === host.roomId, "a healthy sibling reopens"); }
       finally { await healthy.close(); }
@@ -984,6 +1168,7 @@ window.runBrowserRoomCheck = async () => {
       try { await BrowserRoomHost.openExisting(database, legacyId); throw new Error("deleted room reopened"); }
       catch (error) { check(String(error).includes("room_not_found"), "a disappeared key stays deleted"); }
       check(!(await BrowserRoomHost.storedRoomIds(database)).includes(legacyId), "recovery creates no room");
+      check((await BrowserRoomHost.storedRoomIds(database, legacyId)).length === 0, "a sibling cannot satisfy a missing key");
 
       for (const [field, value, expected] of [["icon", undefined, "invalid_request"], ["icon", png, "invalid_request"], ["voiceBitrate", 0, "invalid_room_policy"],
         ["relayCapacity", 0, "invalid_room_policy"], ["passwordHash", "invalid", "invalid_room_policy"],
@@ -1074,6 +1259,7 @@ window.runBrowserRoomCheck = async () => {
       });
     }
     await checkImageHistoryBudget();
+    await checkRestorePreservesExistingAuthority();
     await checkTransferStorage();
     let invalidations = 0;
     host.onInvalidated = () => { invalidations++; };
@@ -1100,6 +1286,7 @@ window.runBrowserRoomCheck = async () => {
       imageHistoryByteBudget: true, imageHistoryPageSizes: [2, 2, 2, 1],
       restoredWriterFence: true, boundedBackupSlot: true, previousChoicesSchemaRejected: true,
       missingIconRejectedWithoutOverwrite: true, invalidPolicyRejectedBeforeWrite: true, invalidSavedPolicyPreserved: true,
+      restorePreservesExistingAuthority: true,
       domainCredentialDatabaseProvided: false };
   } finally {
     await host.close();

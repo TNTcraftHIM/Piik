@@ -66,14 +66,6 @@ export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSett
   </section>;
 }
 
-export function PlaybackSettingsHeading({ onClose }: { onClose(): void }) {
-  const { t } = useCopy();
-  return <header className="lr-viewer-settings-heading lr-playback-settings-heading">
-    <h3>{t("playback.more")}</h3>
-    <Btn icon="x" title="common.close" quiet size="compact" textTooltip onClick={onClose} />
-  </header>;
-}
-
 // Local display and connection intent; media and routing keep their owners.
 export function PlaybackSettings({ picture, preview, remoteTouch, buffering, overlaySettings, reconnect, onOpenConnections }: Pick<PlaybackSettingsProps, "preview" | "remoteTouch" | "buffering"> & {
   onOpenConnections?(): void;

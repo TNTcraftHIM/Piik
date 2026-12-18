@@ -42,6 +42,8 @@ export interface WatchMedia {
   readonly presentation?: WatchPresentation;
   readonly seekTolerance?: number;
   readonly seekEvents?: boolean;
+  /** A hint for the first media request only. Metadata still owns the initial seek. */
+  setStartPosition?(seconds: number): void;
   playbackAvailable?(): boolean;
   playbackRates?(): readonly number[];
   audioTracks?(): readonly WatchAudioTrack[];
@@ -139,6 +141,13 @@ export class HTMLVideoMedia implements WatchMedia {
   // The same media lease proves initial data once; seeking does not revoke that proof.
   private initialDataReady = false;
   private hls?: Hls;
+  private startPosition?: number;
+  setStartPosition(seconds: number): void {
+    if (this.timeline !== "media" || this.lifetime.signal.aborted || this.initialDataReady || this.hls?.loadingEnabled) return;
+    // The manifest can arrive before or after the clock reply. Never restart a loader.
+    if (this.hls) this.hls.config.startPosition = seconds;
+    else this.startPosition = seconds;
+  }
   private hlsTimeline?: WatchHlsTimeline;
   private resource?: WatchResourceLease;
   private mp4?: WatchMp4Media;
@@ -246,6 +255,7 @@ export class HTMLVideoMedia implements WatchMedia {
     if (hlsModule) {
       const { Hls, watchHlsFailure } = hlsModule;
       const hls = this.hls = new Hls({ backBufferLength: 30, liveDurationInfinity: true, lowLatencyMode: false,
+        ...(this.startPosition !== undefined && { startPosition: this.startPosition }),
         ...(hlsResource && { loader: createWatchHlsLoader(hlsResource.read, this.lifetime.signal) }) });
       this.hlsTimeline = new WatchHlsTimeline(hls, this.timeline);
       for (const event of [Hls.Events.AUDIO_TRACKS_UPDATED, Hls.Events.AUDIO_TRACK_SWITCHING, Hls.Events.AUDIO_TRACK_SWITCHED])

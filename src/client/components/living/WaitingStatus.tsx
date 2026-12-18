@@ -1,6 +1,5 @@
 import { useRef } from "react";
-import { locales } from "../../locales";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { playful, useCopy, type CopyKey } from "../../ui/copy";
 import { useRotatingText } from "../../ui/use-text-rotation";
 import { PageStatus } from "./PageStatus";
 import { BrandLoader } from "./BrandMark";
@@ -9,7 +8,7 @@ import { BrandLoader } from "./BrandMark";
 export function WaitingCaption({ still = false }: { still?: boolean }) {
   const { lang } = useCopy();
   const captionRef = useRef<HTMLSpanElement>(null);
-  const line = useRotatingText<string>(locales[lang].playful.waiting,
+  const line = useRotatingText<string>(playful(lang).waiting,
     lang, { element: captionRef, still });
   if (!line) return null;
   return <span className="lr-waiting-caption" ref={captionRef} aria-hidden="true">

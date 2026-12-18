@@ -198,6 +198,7 @@ async fn welcome_restores_stored_rooms_for_the_admitted_creator_or_hosted_servic
         session
             .event(
                 Event::Welcome {
+                    answers_every_request: true,
                     connection_id: Uuid::new_v4(),
                     version: piik_core::PRODUCT_VERSION,
                     self_profile: self_profile(&state, session_id),
@@ -393,6 +394,7 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
     session
         .event(
             Event::Welcome {
+                answers_every_request: true,
                 connection_id: Uuid::new_v4(),
                 version: piik_core::PRODUCT_VERSION,
                 self_profile: self_profile(&state, native),
@@ -420,7 +422,9 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
 async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
     let (mut session, _socket, _remote, state) = capture_projection_session().await;
     let directory = tempfile::tempdir().unwrap();
-    let owner = Uuid::new_v4();
+    let session_id = session.live.as_ref().unwrap().session;
+    let owner = state.sessions.iter().find(|s| s.id == session_id).unwrap().user_id;
+    assert_ne!(state.channel.owner_id, Some(owner));
     let (_commands, received) = mpsc::channel(1);
     session.hosting = Some(Hosting {
         preparation: None,
@@ -449,6 +453,17 @@ async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
     session.snapshot_room(SnapshotRoom { room_id: "guest".into(), creator: None, own_credential: None, result }).await;
     assert_eq!(response.await.unwrap().err().unwrap(), "room_unavailable");
     assert!(session.snapshot_jobs.is_empty());
+
+    let (result, response) = oneshot::channel();
+    session.snapshot_room(SnapshotRoom {
+        room_id: "own".into(),
+        creator: None,
+        own_credential: Some(OwnCredential { user_id: owner, credential: "fixture".into() }),
+        result,
+    }).await;
+    let snapshot = response.await.unwrap().unwrap();
+    assert_eq!(snapshot.room.metadata().own_credential.as_ref().unwrap().credential, "fixture");
+    session.release().await.unwrap();
 }
 
 #[tokio::test]
@@ -572,7 +587,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
         ready: watch::channel(None).0,
         desktop: None,
     });
-    for outcome in ["denied", "remote-host", "retired"] {
+    for outcome in ["cancel-before-replay", "denied", "remote-host", "retired"] {
         let staging = tempfile::tempdir().unwrap();
         let path = staging.path().to_owned();
         let policy = RoomState::new(
@@ -622,7 +637,20 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
             stored_rooms(directory.path()).unwrap().is_empty(),
             "no destination room was written before admission"
         );
-        if outcome == "denied" {
+        if outcome == "cancel-before-replay" {
+            session.disconnect_openings();
+            drop(response);
+            let native = session.live.as_ref().unwrap().session;
+            session.event(Event::Welcome {
+                answers_every_request: true,
+                connection_id: Uuid::new_v4(),
+                version: piik_core::PRODUCT_VERSION,
+                self_profile: self_profile(&state, native),
+                credential: "fixture".into(),
+                session_id: native,
+                state: state.clone(),
+            }, &mut socket).await.unwrap();
+        } else if outcome == "denied" {
             session
                 .event(
                     Event::Reply { request_id: request.request_id.unwrap(), room_id: None, result: ReplyResult::Error { code: "forbidden".into() } },
@@ -722,9 +750,9 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
         }
     }
     for (access, cancelled, reject_acceptance) in [
-        (RoomAccess::Public, false, false),
         (RoomAccess::Private, true, false),
         (RoomAccess::Private, false, true),
+        (RoomAccess::Public, false, false),
         (RoomAccess::Private, false, false),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -813,43 +841,38 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
             assert_eq!(response.await.unwrap().err().unwrap().reason(), "room_restore_acceptance_unconfirmed");
             continue;
         }
-        if access == RoomAccess::Public {
-            assert_eq!(
-                response.await.unwrap().err().unwrap().reason(),
-                "room_creation_restricted"
-            );
-            let host = &session.live.as_ref().unwrap().room.rooms["guest"];
-            assert_eq!(host.binding(), Some(binding));
-            assert_eq!(
-                piik_core::StoredRoomHost::open(host.source.as_ref().unwrap())
-                    .unwrap()
-                    .summary()
-                    .name,
-                "Private"
-            );
-        } else {
-            let registration =
-                Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
-            assert!(matches!(registration.command, Command::HostRegister { .. }));
-            session
-                .event(
-                    Event::HostBound {
-                        room_id: "guest".into(),
-                        binding_id: Uuid::new_v4(),
-                    },
-                    &mut socket,
-                )
-                .await
-                .unwrap();
-            session
-                .event(
-                    Event::Reply { request_id: registration.request_id.unwrap(), room_id: None, result: ReplyResult::Done },
-                    &mut socket,
-                )
-                .await
-                .unwrap();
-            assert_eq!(response.await.unwrap().unwrap().name, "Restored");
-        }
+        let registration =
+            Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+        assert!(matches!(
+            &registration.command,
+            Command::HostRegister { room, .. }
+                if room.name == "Restored"
+                    && matches!(room.access, RoomAccess::Private)
+                    && room.hidden
+                    && !room.has_password
+        ));
+        session
+            .event(
+                Event::HostBound {
+                    room_id: "guest".into(),
+                    binding_id: Uuid::new_v4(),
+                },
+                &mut socket,
+            )
+            .await
+            .unwrap();
+        session
+            .event(
+                Event::Reply { request_id: registration.request_id.unwrap(), room_id: None, result: ReplyResult::Done },
+                &mut socket,
+            )
+            .await
+            .unwrap();
+        let restored = response.await.unwrap().unwrap();
+        assert_eq!(restored.name, "Restored");
+        assert!(matches!(restored.access, RoomAccess::Private));
+        assert!(restored.hidden);
+        assert!(!restored.has_password);
     }
     let bound = session.live.as_ref().unwrap().room.rooms["guest"].binding().unwrap();
     let directory = &session.hosting.as_ref().unwrap().directory;
@@ -863,6 +886,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
         response.send(()).unwrap();
     });
     session.event(Event::Welcome {
+        answers_every_request: true,
         connection_id: Uuid::new_v4(),
         version: piik_core::PRODUCT_VERSION,
         self_profile: self_profile(&state, native),
@@ -873,6 +897,309 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
     let stop = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
     assert!(matches!(stop.command, Command::HostStop { room_id, binding_id } if room_id == "guest" && binding_id == bound));
     assert!(!session.live.as_ref().unwrap().room.rooms.contains_key("guest"));
+    session.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn invite_only_existing_room_restore_admits_by_preserved_authority_in_both_directions() {
+    use piik_core::{
+        backup::RoomMetadata,
+        wire::{Request, RoomAccess, RoomCreationPolicy},
+        RoomBackup,
+    };
+
+    let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
+    let native = session.live.as_ref().unwrap().session;
+    let creator = state
+        .sessions
+        .iter()
+        .find(|s| s.id == native)
+        .unwrap()
+        .user_id;
+    let owner = Uuid::new_v4();
+    assert_ne!(creator, owner);
+    state.channel.owner_id = Some(owner);
+    state.channel.room_creation_policy = RoomCreationPolicy::InviteOnly;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (_commands, received) = mpsc::channel(1);
+    session.hosting = Some(Hosting {
+        preparation: None,
+        relay_capacity: None,
+        directory: directory.path().to_owned(),
+        identity: (state.channel.id, creator),
+        commands: received,
+        ready: watch::channel(None).0,
+        desktop: None,
+    });
+    session.state(state.clone(), &mut socket, BTreeSet::new()).await.unwrap();
+
+    // 1. Existing Private+hidden+no-password room; Public backup must be admitted as Private+hidden under InviteOnly.
+    let priv_policy = RoomState::new(
+        "priv-room".into(),
+        "Current Private".into(),
+        Default::default(),
+        creator,
+        RoomAccess::Private,
+        true,
+        None,
+    )
+    .unwrap();
+    let priv_path = directory.path().join("priv-room.sqlite");
+    let mut priv_host = HostedRoom::create(&priv_path, priv_policy).unwrap();
+    priv_host.bind(Uuid::new_v4()).unwrap();
+    session.live.as_mut().unwrap().room.rooms.insert("priv-room".into(), priv_host);
+
+    let pub_backup_policy = RoomState::new(
+        "priv-room".into(),
+        "Old Public History".into(),
+        Default::default(),
+        creator,
+        RoomAccess::Public,
+        false,
+        None,
+    )
+    .unwrap();
+    let pub_stage_dir = tempfile::tempdir().unwrap();
+    let pub_backup = RoomBackup::stage(
+        &pub_stage_dir.path().join("room.sqlite"),
+        RoomMetadata {
+            version: RoomMetadata::VERSION,
+            domain_id: state.channel.id,
+            policy: pub_backup_policy,
+            own_credential: None,
+            retained_files: vec![],
+        },
+        std::iter::empty(),
+    )
+    .unwrap();
+    let (tx, rx) = oneshot::channel();
+    session
+        .restore_room(
+            RestoreRoom {
+                accept_installation: None,
+                scratch: None,
+                existing: None,
+                snapshot: RoomSnapshot { room: pub_backup, directory: pub_stage_dir },
+                result: tx,
+            },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    session.flush_tests(&mut socket).await.unwrap();
+    let admit = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        &admit.command,
+        Command::AdmitRoom { room }
+            if room.id == "priv-room"
+                && room.name == "Old Public History"
+                && matches!(room.access, RoomAccess::Private)
+                && room.hidden
+                && !room.has_password
+    ));
+    // Reconnect replay of pending AdmitRestore must also send the preserved Private+hidden summary.
+    session
+        .event(
+            Event::Welcome {
+                answers_every_request: true,
+                connection_id: Uuid::new_v4(),
+                version: piik_core::PRODUCT_VERSION,
+                self_profile: self_profile(&state, native),
+                credential: "fixture".into(),
+                session_id: native,
+                state: state.clone(),
+            },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    let mut replayed_admit = None;
+    while let Ok(Some(Ok(frame))) = tokio::time::timeout(std::time::Duration::from_millis(50), remote.next()).await {
+        if let Ok(req) = Request::parse(frame.to_text().unwrap()) {
+            if matches!(req.command, Command::AdmitRoom { .. }) {
+                replayed_admit = Some(req);
+                break;
+            }
+        }
+    }
+    let replayed = replayed_admit.expect("pending AdmitRestore must replay after Welcome");
+    assert!(matches!(
+        &replayed.command,
+        Command::AdmitRoom { room }
+            if room.id == "priv-room"
+                && matches!(room.access, RoomAccess::Private)
+                && room.hidden
+                && !room.has_password
+    ));
+    session
+        .event(
+            Event::Reply { request_id: replayed.request_id.unwrap(), room_id: None, result: ReplyResult::Done },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    let accept = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(accept.command, Command::AcceptRoomInstallation { .. }));
+    session
+        .event(
+            Event::Reply { request_id: accept.request_id.unwrap(), room_id: None, result: ReplyResult::Done },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    let reg = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        &reg.command,
+        Command::HostRegister { room, .. }
+            if room.id == "priv-room"
+                && room.name == "Old Public History"
+                && matches!(room.access, RoomAccess::Private)
+                && room.hidden
+                && !room.has_password
+    ));
+    session
+        .event(Event::HostBound { room_id: "priv-room".into(), binding_id: Uuid::new_v4() }, &mut socket)
+        .await
+        .unwrap();
+    session
+        .event(
+            Event::Reply { request_id: reg.request_id.unwrap(), room_id: None, result: ReplyResult::Done },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    let ok = rx.await.unwrap().unwrap();
+    assert_eq!(ok.name, "Old Public History");
+    assert!(matches!(ok.access, RoomAccess::Private));
+    assert!(ok.hidden);
+
+    // 2. Existing suspended/offline Public room on disk; hidden Private backup must be rejected BEFORE touching disk
+    //    on BOTH the `existing: None` (AdmitRoom) and `existing: Some` (Server HTTP) paths.
+    let pub_live_policy = RoomState::new(
+        "pub-room".into(),
+        "Suspended Public".into(),
+        Default::default(),
+        creator,
+        RoomAccess::Public,
+        false,
+        None,
+    )
+    .unwrap();
+    let pub_path = directory.path().join("pub-room.sqlite");
+    drop(HostedRoom::create(&pub_path, pub_live_policy).unwrap());
+    let before_disk = piik_core::StoredRoomHost::open(&pub_path).unwrap().summary();
+    assert_eq!(before_disk.name, "Suspended Public");
+    assert!(matches!(before_disk.access, RoomAccess::Public));
+
+    let make_hidden_backup = || {
+        let dir = tempfile::tempdir().unwrap();
+        let hidden_policy = RoomState::new(
+            "pub-room".into(),
+            "Old Hidden Archive".into(),
+            Default::default(),
+            creator,
+            RoomAccess::Private,
+            true,
+            None,
+        )
+        .unwrap();
+        let backup = RoomBackup::stage(
+            &dir.path().join("room.sqlite"),
+            RoomMetadata {
+                version: RoomMetadata::VERSION,
+                domain_id: state.channel.id,
+                policy: hidden_policy,
+                own_credential: None,
+                retained_files: vec![],
+            },
+            std::iter::empty(),
+        )
+        .unwrap();
+        RoomSnapshot { room: backup, directory: dir }
+    };
+
+    // The HTTP caller can go away after the worker reads policy, before the session asks for admission.
+    let (result, cancelled) = oneshot::channel();
+    let snapshot = make_hidden_backup();
+    let scratch = snapshot.directory.path().to_owned();
+    session.restore_room(RestoreRoom {
+        accept_installation: None,
+        scratch: None,
+        existing: None,
+        snapshot,
+        result,
+    }, &mut socket).await.unwrap();
+    let done = session.live.as_mut().unwrap().room.rooms.finished.recv().await.unwrap();
+    assert_eq!(done.id, "pub-room");
+    drop(cancelled);
+    session.finish_room(done, Some(&mut socket)).await.unwrap();
+    assert!(!session.opening.contains_key("pub-room"));
+    assert!(!session.live.as_ref().unwrap().room.rooms.contains_key("pub-room"));
+    assert!(!scratch.exists());
+
+    // 2a. `existing: None` sends AdmitRoom with preserved `Public` access; even if a server replied Done,
+    //     `install_room_backup` still refuses before mutating disk.
+    let (tx_admit, rx_admit) = oneshot::channel();
+    session
+        .restore_room(
+            RestoreRoom {
+                accept_installation: None,
+                scratch: None,
+                existing: None,
+                snapshot: make_hidden_backup(),
+                result: tx_admit,
+            },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    session.flush_tests(&mut socket).await.unwrap();
+    let pub_admit = Request::parse(remote.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert!(matches!(
+        &pub_admit.command,
+        Command::AdmitRoom { room }
+            if room.id == "pub-room"
+                && room.name == "Old Hidden Archive"
+                && matches!(room.access, RoomAccess::Public)
+                && !room.hidden
+    ));
+    // Simulate server rejecting AdmitRoom with `room_creation_restricted`: disk stays untouched.
+    session
+        .event(
+            Event::Reply {
+                request_id: pub_admit.request_id.unwrap(),
+                room_id: None,
+                result: ReplyResult::Error { code: "room_creation_restricted".into() },
+            },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    assert_eq!(rx_admit.await.unwrap().err().unwrap().reason(), "room_creation_restricted");
+    assert_eq!(piik_core::StoredRoomHost::open(&pub_path).unwrap().summary().name, "Suspended Public");
+
+    // 2b. `existing: Some` (Server HTTP route, unloaded offline Public room) refuses before mutating disk.
+    let (tx_http, rx_http) = oneshot::channel();
+    session
+        .restore_room(
+            RestoreRoom {
+                accept_installation: Some(Box::new(|_, _| panic!("must not accept non-compliant room"))),
+                scratch: None,
+                existing: Some(ExistingRoomRestore { room_id: "pub-room".into(), creator }),
+                snapshot: make_hidden_backup(),
+                result: tx_http,
+            },
+            &mut socket,
+        )
+        .await
+        .unwrap();
+    session.flush_tests(&mut socket).await.unwrap();
+    assert_eq!(rx_http.await.unwrap().err().unwrap().reason(), "room_creation_restricted");
+    let after_disk = piik_core::StoredRoomHost::open(&pub_path).unwrap().summary();
+    assert_eq!(after_disk.name, "Suspended Public");
+    assert!(matches!(after_disk.access, RoomAccess::Public));
+
     session.release().await.unwrap();
 }
 
@@ -998,6 +1325,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             session.disconnect_openings();
             assert_eq!(restored_reply.await.unwrap().err().unwrap().reason(), "room_restore_acceptance_unconfirmed");
             session.event(Event::Welcome {
+                answers_every_request: true,
                 connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
                 self_profile: self_profile(&state, native), credential: "fixture".into(), session_id: native, state,
             }, &mut socket).await.unwrap();
@@ -1030,6 +1358,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
             let imported = std::fs::read(&installed).unwrap();
             std::fs::write(&path, &original).unwrap();
             session.event(Event::Welcome {
+                answers_every_request: true,
                 connection_id: Uuid::new_v4(),
                 version: piik_core::PRODUCT_VERSION,
                 self_profile: self_profile(&state, native),
@@ -1307,6 +1636,7 @@ async fn capture_projection_session() -> (
     session
         .event(
             Event::Welcome {
+                answers_every_request: true,
                 connection_id: Uuid::new_v4(),
                 version: piik_core::PRODUCT_VERSION,
                 self_profile: self_profile(&welcome, session_id),
@@ -1353,6 +1683,7 @@ async fn signaling_loss_releases_a_ready_pool_before_the_next_welcome() -> Resul
         let request = piik_core::wire::Request::parse(join.to_text()?).map_err(|(_, error)| anyhow!(error))?;
         assert!(matches!(request.command, Command::Join { .. }));
         let welcome = Event::Welcome {
+            answers_every_request: true,
             connection_id: Uuid::new_v4(), version: PRODUCT_VERSION, self_profile: self_profile(&state, local),
             credential: "fixture".into(), session_id: local, state,
         };
@@ -1399,6 +1730,7 @@ async fn dial_releases_stopped_driver_and_accepts_fresh_generation() -> Result<(
     session.config.server_udp = Some(fixed);
 
     let welcome = |session_id, state: Snapshot| Event::Welcome {
+        answers_every_request: true,
         connection_id: Uuid::new_v4(),
         version: piik_core::PRODUCT_VERSION,
         self_profile: self_profile(&state, session_id),
@@ -1858,6 +2190,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
             session
                 .event(
                     Event::Welcome {
+                        answers_every_request: true,
                         connection_id: Uuid::new_v4(),
                         version: piik_core::PRODUCT_VERSION,
                         self_profile: self_profile(&state, session_id),
@@ -2022,6 +2355,7 @@ async fn room_file_failures_keep_the_sibling_on_the_same_session() -> Result<()>
         id: "pending".into(), name: "New room".into(), bootstrap: false,
     });
     session.event(Event::Welcome {
+        answers_every_request: true,
         connection_id: Uuid::new_v4(), version: piik_core::PRODUCT_VERSION,
         self_profile: profile, credential: "fixture".into(), session_id, state,
     }, &mut socket).await?;
@@ -2121,6 +2455,7 @@ async fn check_hosting_description_file_failures(hosted_service: bool) -> Result
     state.channel.rooms[1].creator_id = profile.id;
     std::fs::write(directory.path().join("unreadable.sqlite"), b"invalid database")?;
     session.event(Event::Welcome {
+        answers_every_request: true,
         connection_id: Uuid::new_v4(), version: piik_core::PRODUCT_VERSION,
         self_profile: profile, credential: "fixture".into(), session_id, state: state.clone(),
     }, &mut socket).await?;
@@ -2251,7 +2586,7 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
         state.sessions.iter_mut().find(|s| s.id == old).unwrap().id = fresh;
         state.publications.clear();
         state.channel.rooms[0].delivery.as_mut().unwrap().binding_id = Uuid::new_v4();
-        session.event(Event::Welcome { connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
+        session.event(Event::Welcome { answers_every_request: true, connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
             self_profile: self_profile(&state, fresh), credential: "fixture".into(), session_id: fresh, state: state.clone(),
         }, &mut socket).await?;
         if end == "offline_stop" {
@@ -2321,7 +2656,7 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
                     }
                     "lost_reply" => {
                         session.fail_pending_requests("disconnected");
-                        session.event(Event::Welcome { connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
+                        session.event(Event::Welcome { answers_every_request: true, connection_id: Uuid::new_v4(), version: PRODUCT_VERSION,
                             self_profile: self_profile(&state, fresh), credential: "fixture".into(), session_id: fresh, state }, &mut socket).await?;
                         assert!(session.pending_captures.is_empty());
                     }

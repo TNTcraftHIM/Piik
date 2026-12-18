@@ -433,7 +433,7 @@ enum OpeningWork {
         unpublished_copy: bool,
     },
     AcceptRestore { summary: RoomSummary, installation: Uuid, previous: Option<Uuid>, reply: OpeningReply },
-    AdmitRestore(RestoreRoom, room_owner::Admission),
+    AdmitRestore(RestoreRoom, room_owner::Admission, RoomSummary),
     Create(RoomFile),
 }
 struct LocalAnswer<T> {
@@ -499,7 +499,7 @@ impl OpeningRoom {
                 }
             }
             OpeningWork::AcceptRestore { reply, .. } => reply.finish(Err(code.into())),
-            OpeningWork::AdmitRestore(request, _) => {
+            OpeningWork::AdmitRestore(request, _, _) => {
                 let _ = request.result.send(Err(code.into()));
             }
             OpeningWork::Create(_) => {},
@@ -1032,6 +1032,14 @@ pub async fn run_host(
     service_admission: Option<mpsc::Sender<ServiceAdmission>>,
     stop: impl Future<Output = ()> + Send,
 ) -> Result<()> {
+    if let Some(dir) = hosting.as_ref().map(|h| h.directory.join("tmp")) {
+        let _ = tokio::task::spawn_blocking(move || {
+            if let Err(error) = piik_core::storage::sqlite::sweep_temp_prefix(&dir, "piik-backup-") {
+                piik_core::storage::report_storage_error("tmp-cleanup", "room-backup-tmp", &error);
+            }
+        })
+        .await;
+    }
     let mut session = Session {
         release_error: None,
         ingress: signaling_budget(),
@@ -1093,7 +1101,7 @@ impl Session {
         writer: Option<&mut Writer<'_>>,
     ) -> Result<()> {
         let rooms = &mut self.live.as_mut().unwrap().room.rooms;
-        rooms.completed(&mut self.release_error);
+        rooms.completed(&done, &mut self.release_error);
         let current = rooms
             .get(&done.id)
             .is_some_and(|s| Arc::ptr_eq(&s.identity, &done.identity));
@@ -1283,6 +1291,7 @@ impl Session {
                     last_connect_failure = None;
                     let join = Command::Join {
                         snapshot_form: Default::default(),
+                        can_patch_state: false,
                         version: PRODUCT_VERSION,
                         can_use_peer_transport: true,
                         can_prepare_udp: self.config.server_udp.is_none(),
@@ -2048,7 +2057,7 @@ impl Session {
                     write(socket, &command, id.as_deref()).await?;
                 }
             }
-            (ReplyResult::Done, OpeningRoom { work: OpeningWork::AdmitRestore(request, local), .. }) => {
+            (ReplyResult::Done, OpeningRoom { work: OpeningWork::AdmitRestore(request, local, _), .. }) => {
                 self.install_room_backup(request, local, socket).await?
             }
             (unexpected, opening) => {
@@ -2077,6 +2086,7 @@ impl Session {
                     .find(|session| session.id == session_id)
                     .ok_or_else(|| anyhow!("welcome omitted current session"))?
                     .user_id;
+                let hosting_mode = state.channel.hosting_mode;
                 let service_hosts_room =
                     service_hosts_rooms(self.service_admission.is_some(), &state);
                 if self
@@ -2298,6 +2308,11 @@ impl Session {
                     let candidates = std::mem::take(&mut live.offline_candidates);
                     live.await_peer(&self.pending_captures, socket, |peers| peers.resync(candidates)).await?;
                 }
+                // The caller may have gone away while disconnected. Only uncommitted
+                // restores can be abandoned before replaying admission.
+                self.opening.retain(|_, opening| {
+                    !matches!(&opening.work, OpeningWork::AdmitRestore(request, ..) if request.result.is_closed())
+                });
                 let rooms = &mut self.live.as_mut().unwrap().room.rooms;
                 for id in rooms.keys().cloned().collect::<Vec<_>>() {
                     let request = self
@@ -2324,6 +2339,7 @@ impl Session {
                         socket,
                         &Command::CreateRoom {
                             room,
+                            hosting_mode: Some(hosting_mode),
                             has_password: false,
                             picture: None,
                             password: None,
@@ -2337,9 +2353,9 @@ impl Session {
                     .opening
                     .values()
                     .filter_map(|opening| match &opening.work {
-                        OpeningWork::AdmitRestore(request, _) => Some((
+                        OpeningWork::AdmitRestore(_, _, summary) => Some((
                             opening.request_id.clone(),
-                            RoomSummary::from_policy(&request.snapshot.room.metadata().policy),
+                            summary.clone(),
                         )),
                         _ => None,
                     })
@@ -3146,20 +3162,20 @@ impl Session {
                 .count(),
             ..Default::default()
         };
-        let mut pending = Vec::new();
-        // Enqueue every cutoff before later room work can enter this session.
+        let mut active_pending = Vec::new();
+        let mut dormant_pending = Vec::new();
+        // Enqueue every cutoff before later room work can enter this session. Active rooms run
+        // their fast SQLite media cutoff on the execution lane immediately, then reclaim disk
+        // space (VACUUM + WAL TRUNCATE) one room at a time only after acquiring the maintenance
+        // permit so other active rooms never wait behind another room's compaction.
         for (id, path) in targets {
-            let dormant = path.is_some();
-            if dormant {
-                rooms.reserve(&id, user);
-            }
-            let (answer, response) = oneshot::channel();
             let target = id.clone();
             let local = live.session;
-            let posted = rooms.post(&id, true, dormant, move |host| {
-                let mut saved;
-                let room = if let Some(path) = path {
-                    saved = (|| -> Result<HostedRoom> {
+            if let Some(path) = path {
+                rooms.reserve(&id, user);
+                let (answer, response) = oneshot::channel();
+                let posted = rooms.post_maintenance(&id, true, true, move |_host| {
+                    let mut saved = (|| -> Result<HostedRoom> {
                         let creator = if server {
                             stored_room_policy(&path)?
                                 .ok_or_else(|| anyhow!("room_unavailable"))?
@@ -3169,16 +3185,28 @@ impl Session {
                         };
                         HostedRoom::open(&path, &target, creator)
                     })();
-                    saved.as_mut().ok()
+                    let cleared = saved.as_mut().ok().and_then(|room| room.clear_media().ok());
+                    let reclaimed = cleared.map(|(_, reclaimed)| reclaimed);
+                    let _ = answer.send(reclaimed);
+                    Ok(Box::new(|_, _| Ok(vec![])))
+                });
+                // A later registration queues behind this file's exclusive turn.
+                rooms.remove(&id);
+                if posted.is_ok() {
+                    dormant_pending.push(response);
                 } else {
-                    host.as_mut()
+                    report.failed_rooms += 1;
+                }
+                continue;
+            }
+            let (answer, response) = oneshot::channel();
+            let posted = rooms.post(&id, true, false, move |host| {
+                let cleared = host.as_mut().and_then(|room| room.clear_media_records().ok());
+                let (replies, ok) = match cleared {
+                    Some(replies) => (replies, true),
+                    None => (vec![], false),
                 };
-                let cleared = room.and_then(|room| room.clear_media().ok());
-                let (replies, reclaimed) = match cleared {
-                    Some((replies, reclaimed)) => (replies, Some(reclaimed)),
-                    None => (vec![], None),
-                };
-                let _ = answer.send(reclaimed);
+                let _ = answer.send(ok);
                 Ok(Box::new(move |s, delivery| {
                     if !delivery.connected || replies.is_empty() {
                         return Ok(vec![]);
@@ -3219,22 +3247,50 @@ impl Session {
                         .collect()
                 }))
             });
-            if dormant {
-                // A later registration queues behind this file's exclusive turn.
-                rooms.remove(&id);
-            }
             if posted.is_ok() {
-                pending.push(response);
+                active_pending.push((response, rooms.weak_reclaim_handle(&id)));
             } else {
                 report.failed_rooms += 1;
             }
         }
-        if pending.is_empty() {
+        if active_pending.is_empty() && dormant_pending.is_empty() {
             let _ = result.send(Ok(report));
             return;
         }
+        let maintenance = rooms.maintenance_permits();
         rooms.tasks.spawn(async move {
-            for response in pending {
+            let mut to_reclaim = Vec::new();
+            for (response, handle) in active_pending {
+                match response.await {
+                    Ok(true) => {
+                        if let Some(handle) = handle {
+                            to_reclaim.push(handle);
+                        } else {
+                            report.cleared_rooms += 1;
+                            report.compaction_failures += 1;
+                        }
+                    }
+                    _ => report.failed_rooms += 1,
+                }
+            }
+            for handle in to_reclaim {
+                let permit = maintenance
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("native maintenance capacity");
+                let (reclaim_tx, reclaim_rx) = oneshot::channel();
+                let sent = handle.send(permit, move |host| {
+                    let reclaimed = host.as_mut().map(HostedRoom::reclaim_space);
+                    let _ = reclaim_tx.send(reclaimed);
+                    Ok(Box::new(|_, _| Ok(vec![])))
+                });
+                report.cleared_rooms += 1;
+                if !sent || !matches!(reclaim_rx.await, Ok(Some(true))) {
+                    report.compaction_failures += 1;
+                }
+            }
+            for response in dormant_pending {
                 match response.await {
                     Ok(Some(reclaimed)) => {
                         report.cleared_rooms += 1;
@@ -3343,6 +3399,8 @@ impl Session {
         let id = request.room_id.clone();
         let domain = hosting.identity.0;
         let expected = request.creator.unwrap_or(hosting.identity.1);
+        let channel_owner = live.room.snapshot.borrow().as_ref()
+            .and_then(|state| state.channel.owner_id);
         let require_binding = request.creator.is_some();
         if !live
             .room
@@ -3377,6 +3435,8 @@ impl Session {
         let stopped = cancel.clone();
         let room_id = id;
         let task_room = room_id.clone();
+        let snapshot_permits = live.room.rooms.snapshot_permits();
+        let tmp_dir = hosting.directory.join("tmp");
         let task = tokio::spawn(async move {
             let snapshot_id = tokio::task::id().to_string();
             let worker_id = snapshot_id.clone();
@@ -3401,6 +3461,21 @@ impl Session {
                     return;
                 }
             };
+            let _snapshot_permit = tokio::select! {
+                biased;
+                _ = request.result.closed() => {
+                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
+                        "roomId":source_room,"snapshotId":snapshot_id,"phase":"queue","outcome":"cancelled"}));
+                    return;
+                }
+                permit = snapshot_permits.acquire_owned() => match permit {
+                    Ok(permit) => permit,
+                    Err(_) => {
+                        let _ = request.result.send(Err("hosting_stopped".into()));
+                        return;
+                    }
+                },
+            };
             if let Err(error) = tokio::task::spawn_blocking(move || {
                 if stopped.load(Ordering::Acquire) || request.result.is_closed() {
                     log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
@@ -3408,7 +3483,10 @@ impl Session {
                     return;
                 }
                 let work = (|| -> Result<RoomSnapshot> {
-                    let directory = tempfile::Builder::new().prefix("piik-backup-").tempdir()
+                    std::fs::create_dir_all(&tmp_dir)?;
+                    let directory = tempfile::Builder::new()
+                        .prefix("piik-backup-")
+                        .tempdir_in(&tmp_dir)
                         .map_err(crate::hosted_room::without_temp_path)?;
                     let backup = piik_core::RoomBackup::snapshot_readonly(
                         &source,
@@ -3416,7 +3494,9 @@ impl Session {
                         domain,
                         &source_room,
                         creator,
-                        request.own_credential,
+                        // Keep the channel owner's login out of room archives.
+                        request.own_credential
+                            .filter(|_| channel_owner.is_some_and(|owner| owner != creator)),
                         || stopped.load(Ordering::Acquire) || request.result.is_closed(),
                     )
                     .map_err(anyhow::Error::from_boxed)?;
@@ -3449,7 +3529,7 @@ impl Session {
                 .install_room_backup(request, self.turn.clone(), socket)
                 .await;
         }
-        let admission = (|| -> Result<()> {
+        let checked = (|| -> Result<(PathBuf, Uuid)> {
             let hosting = self
                 .hosting
                 .as_ref()
@@ -3462,25 +3542,92 @@ impl Session {
                 .live
                 .as_ref()
                 .ok_or_else(|| anyhow!("hosting_unavailable"))?;
+            if live.room.rooms.get(&id).is_some_and(|s| s.installing) {
+                bail!("room_busy");
+            }
             if live.room.snapshot.borrow().is_none() {
                 bail!("hosting_unavailable");
             }
-            Ok(())
+            Ok((hosting.directory.clone(), hosting.identity.1))
         })();
-        if let Err(error) = admission {
-            let _ = request.result.send(Err(OpenRoomError::Operation(error.to_string())));
-            return Ok(());
-        }
-        let request_id = Uuid::new_v4().to_string();
-        let room = RoomSummary::from_policy(&request.snapshot.room.metadata().policy);
-        self.opening.insert(
-            id,
-            OpeningRoom {
-                request_id: request_id.clone(),
-                work: OpeningWork::AdmitRestore(request, self.turn.clone()),
-            },
-        );
-        write(socket, &Command::AdmitRoom { room }, Some(&request_id)).await
+        let (directory, creator) = match checked {
+            Ok(v) => v,
+            Err(error) => {
+                let _ = request.result.send(Err(OpenRoomError::Operation(error.to_string())));
+                return Ok(());
+            }
+        };
+        let rooms = &mut self.live.as_mut().unwrap().room.rooms;
+        rooms.reserve(&id, creator);
+        rooms.slot_mut(&id).unwrap().installing = true;
+        let local = self.turn.clone();
+        let target = id.clone();
+        rooms.post(&id, true, false, move |host| {
+            let prepared = (|| -> Result<RoomSummary> {
+                if request.result.is_closed() {
+                    bail!("room_unavailable");
+                }
+                if let Some(room) = host {
+                    effective_restore_summary(
+                        &request.snapshot.room.metadata().policy,
+                        Some(room.policy()),
+                    )
+                } else {
+                    let current = stored_rooms(&directory)?
+                        .remove(&target)
+                        .transpose()
+                        .map_err(anyhow::Error::msg)?
+                        .map(|file| stored_room_policy(&file.path))
+                        .transpose()?
+                        .flatten();
+                    effective_restore_summary(
+                        &request.snapshot.room.metadata().policy,
+                        current.as_ref(),
+                    )
+                }
+            })();
+            let empty = host.is_none();
+            Ok(Box::new(move |s, ctx| {
+                if ctx.current {
+                    let rooms = &mut s.live.as_mut().unwrap().room.rooms;
+                    if empty {
+                        rooms.remove(&target);
+                    } else if let Some(slot) = rooms.slot_mut(&target) {
+                        slot.installing = false;
+                    }
+                }
+                // Admission can create a directory entry. Recheck the caller after
+                // releasing the policy read's slot and before sending that command.
+                if request.result.is_closed() {
+                    return Ok(vec![]);
+                }
+                if !ctx.current || !ctx.connected {
+                    let _ = request.result.send(Err(OpenRoomError::Operation("hosting_unavailable".into())));
+                    return Ok(vec![]);
+                }
+                if s.opening.contains_key(&target) {
+                    let _ = request.result.send(Err(OpenRoomError::Operation("room_busy".into())));
+                    return Ok(vec![]);
+                }
+                match prepared {
+                    Ok(room) => {
+                        let request_id = Uuid::new_v4().to_string();
+                        s.opening.insert(
+                            target,
+                            OpeningRoom {
+                                request_id: request_id.clone(),
+                                work: OpeningWork::AdmitRestore(request, local, room.clone()),
+                            },
+                        );
+                        Ok(vec![(Command::AdmitRoom { room }, Some(request_id))])
+                    }
+                    Err(error) => {
+                        let _ = request.result.send(Err(OpenRoomError::Operation(error.to_string())));
+                        Ok(vec![])
+                    }
+                }
+            }))
+        })
     }
 
     async fn install_room_backup(
@@ -3513,6 +3660,7 @@ impl Session {
                 .as_ref()
                 .ok_or_else(|| anyhow!("hosting_unavailable"))?
                 .channel;
+            let policy_gate = (channel.owner_id, channel.room_creation_policy);
             let creator = if let Some(target) = &request.existing {
                 if target.room_id != id {
                     bail!("backup_room_mismatch")
@@ -3522,12 +3670,6 @@ impl Session {
                 if !live.room.rooms.get(&id).map_or(request.accept_installation.is_some(), |slot| slot.creator_id() == target.creator)
                 {
                     bail!("room_unavailable")
-                }
-                if !channel.room_creation_policy.permits(
-                    channel.owner_id,
-                    &RoomSummary::from_policy(&request.snapshot.room.metadata().policy),
-                ) {
-                    bail!("room_creation_restricted")
                 }
                 target.creator
             } else {
@@ -3550,9 +3692,9 @@ impl Session {
                 }
                 hosting.identity.1
             };
-            Ok((hosting.directory.clone(), (hosting.identity.0, creator)))
+            Ok((hosting.directory.clone(), (hosting.identity.0, creator), policy_gate))
         })();
-        let (directory, identity) = match checked {
+        let (directory, identity, policy_gate) = match checked {
             Ok(v) => v,
             Err(e) => {
                 let _ = request.result.send(Err(OpenRoomError::Operation(e.to_string())));
@@ -3571,7 +3713,18 @@ impl Session {
                 if answer.is_closed() {
                     bail!("room_unavailable")
                 }
+                let check_policy = |current: Option<&RoomState>| -> Result<()> {
+                    let summary = effective_restore_summary(
+                        &request.snapshot.room.metadata().policy,
+                        current,
+                    )?;
+                    if !policy_gate.1.permits(policy_gate.0, &summary) {
+                        bail!("room_creation_restricted");
+                    }
+                    Ok(())
+                };
                 let previous = if let Some(room) = host {
+                    check_policy(Some(room.policy()))?;
                     let bound = room.binding();
                     room.replace(&request.snapshot.room, identity)?;
                     bound
@@ -3582,9 +3735,11 @@ impl Session {
                         .map_err(anyhow::Error::msg)?;
                     *host = Some(if let Some(file) = existing {
                         let mut room = HostedRoom::open(&file.path, &target, identity.1)?;
+                        check_policy(Some(room.policy()))?;
                         room.replace(&request.snapshot.room, identity)?;
                         room
                     } else {
+                        check_policy(None)?;
                         let path = directory.join(format!("{}.sqlite", Uuid::new_v4()));
                         HostedRoom::from_backup(&path, &request.snapshot.room, identity)?
                     });
@@ -4088,6 +4243,19 @@ fn available_room_files(directory: &std::path::Path) -> Result<DiscoveredRooms> 
     })
 }
 
+fn effective_restore_summary(
+    backup: &RoomState,
+    current: Option<&RoomState>,
+) -> Result<RoomSummary> {
+    let mut merged = backup.clone();
+    if let Some(existing) = current {
+        merged
+            .preserve_authority_from(existing)
+            .map_err(anyhow::Error::msg)?;
+    }
+    Ok(RoomSummary::from_policy(&merged))
+}
+
 fn stored_rooms(directory: &std::path::Path) -> Result<DiscoveredRooms> {
     discover_rooms(directory, |path, error| {
         if room_data_unavailable(path, &error) { Ok(()) } else { Err(error) }
@@ -4152,12 +4320,20 @@ fn stored_room_policy(path: &std::path::Path) -> Result<Option<RoomState>> {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error.into()),
         }
-        let store = match piik_core::storage::Storage::open_existing(path) {
-            Ok(store) => store,
-            Err(_) if !path.try_exists()? => return Ok(None),
-            Err(error) => return Err(error),
-        };
-        store.load()
+        match piik_core::storage::Storage::load_policy_readonly(path) {
+            Ok(policy) => Ok(policy),
+            Err(_) if !path.try_exists()? => Ok(None),
+            // A crashed WAL database without -shm requires writable recovery before reading.
+            Err(error) if piik_core::storage::sqlite::is_readonly_recovery(error.as_ref()) => {
+                let store = match piik_core::storage::Storage::open_existing(path) {
+                    Ok(store) => store,
+                    Err(_) if !path.try_exists()? => return Ok(None),
+                    Err(error) => return Err(error),
+                };
+                store.load()
+            }
+            Err(error) => Err(error),
+        }
     };
     read().map_err(storage_error)
 }

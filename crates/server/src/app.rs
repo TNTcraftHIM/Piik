@@ -14,10 +14,12 @@ mod diagnostics;
 pub(crate) mod session_history;
 #[path = "app_domain.rs"]
 mod hosted;
-#[path = "app_sites.rs"]
-mod sites;
 #[path = "app_tunnel.rs"]
 mod tunnel;
+#[path = "app_sites.rs"]
+mod sites;
+#[path = "app_cloudflared.rs"]
+mod cloudflared;
 
 #[path = "app_events.rs"]
 pub(crate) mod events;
@@ -75,6 +77,7 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
+const EXTERNAL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCHER_OPEN_PATH: &str = "/api/app-launcher/open";
 const MAX_PAGE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -113,7 +116,6 @@ impl WindowNavigation {
         self.latest.lock().unwrap().is_some()
     }
 
-    #[cfg(any(test, all(target_os = "windows", feature = "capture")))]
     pub(crate) fn use_browser(&self) {
         *self.latest.lock().unwrap() = None;
     }
@@ -132,8 +134,8 @@ impl QuitCheck {
     pub fn remember(&self, choice: QuitPreference) -> Result<()> {
         let app = self.0.get().and_then(|(app, _)| app.upgrade())
             .ok_or_else(|| anyhow::anyhow!("App settings are unavailable"))?;
-        let registry = app.registry.blocking_lock();
-        registry.sites.set_quit_preference(choice)
+        let result = app.sites.blocking_lock().set_quit_preference(choice);
+        result
     }
 
     pub fn ask(&self, allow_background: bool, reply: impl FnOnce(QuitImpact, QuitPreference) + Send + 'static) {
@@ -165,6 +167,32 @@ pub struct Config {
     pub window_navigation: Option<WindowNavigation>,
     pub cloudflared: PathBuf,
     pub ice_servers: Vec<Value>,
+}
+
+/// Which URL the browser fallback opens when handing off from a native window.
+#[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum BrowserTarget {
+    /// Open the App's plain launcher (`/app`), dropping startup auto-open parameters.
+    Launcher,
+    /// Open the App's initial startup entry (including `?start=1` when configured).
+    InitialEntry,
+}
+
+/// Native confirmation fallback when a pending Quit handoff cannot start an interactive TUI.
+#[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
+pub(crate) type NativeQuitConfirm =
+    Box<dyn FnOnce(QuitImpact) -> oneshot::Receiver<bool> + Send>;
+
+/// A one-shot transition from an embedded native window to the system browser and App terminal.
+#[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
+pub(crate) struct BrowserModeRequest {
+    pub(crate) notice: Option<TerminalNotice>,
+    pub(crate) target: BrowserTarget,
+    pub(crate) open_browser: bool,
+    pub(crate) console_attached: bool,
+    pub(crate) pending_quit: Option<QuitImpact>,
+    pub(crate) confirm_quit_without_terminal: Option<NativeQuitConfirm>,
 }
 struct Permission {
     data_id: Uuid,
@@ -212,7 +240,6 @@ impl LocalSite {
     }
 }
 struct Registry {
-    sites: sites::Sites,
     approvals: BTreeMap<String, Arc<Permission>>,
     hosts: BTreeMap<HostKey, Host>,
     local: Option<LocalSite>,
@@ -220,7 +247,7 @@ struct Registry {
 impl Registry {
     fn can_manage_site_address(&self, site: &str) -> bool {
         self.local.as_ref().is_some_and(|local| {
-            local.origin == site && matches!(local.mode, hosted::Mode::Link)
+            local.origin == site && matches!(local.mode, hosted::Mode::Link | hosted::Mode::Tunnel)
         })
     }
 
@@ -258,15 +285,6 @@ impl Registry {
             .map(|local| &local.permission)
             .or_else(|| self.approvals.get(site))
     }
-
-    fn grant(&mut self, site: &str) -> Result<()> {
-        if self.permission(site).is_none() {
-            let id = self.sites.approve(site, true, false)?;
-            self.approvals.insert(site.to_owned(), Arc::new(Permission::new(id)));
-            log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":true,"origin":site}));
-        }
-        Ok(())
-    }
 }
 type CaptureCatalog = Option<Result<Value, String>>;
 type CaptureTargets = watch::Receiver<CaptureCatalog>;
@@ -288,7 +306,10 @@ struct App {
     port: u16,
     token: String,
     host_creation: tokio::sync::RwLock<()>,
+    sites: Arc<Mutex<sites::Sites>>,
+    permission_tasks: tokio_util::task::TaskTracker,
     registry: Mutex<Registry>,
+    tunnel: tunnel::Control,
     closing: watch::Sender<bool>,
     launch: Mutex<Option<hosted::Launch>>,
     desktop: Desktop,
@@ -398,13 +419,25 @@ impl App {
         self.terminal_active.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    #[cfg(test)]
     fn new(config: Config, port: u16, sites: sites::Sites, quit_settings: bool, trust: SiteTrust) -> Result<Self> {
-        let approvals = sites
-            .approved()?
+        let approvals = sites.approved()?;
+        Ok(Self::from_loaded(config, port, sites, approvals, quit_settings, trust))
+    }
+
+    fn from_loaded(
+        config: Config,
+        port: u16,
+        sites: sites::Sites,
+        approved: BTreeMap<String, Uuid>,
+        quit_settings: bool,
+        trust: SiteTrust,
+    ) -> Self {
+        let approvals = approved
             .into_iter()
             .map(|(site, id)| (site, Arc::new(Permission::new(id))))
             .collect();
-        Ok(Self {
+        Self {
             desktop: Desktop::new(),
             external_inputs: whip::Inputs::default(),
             capture_targets: CaptureTargetReader::default(),
@@ -417,15 +450,160 @@ impl App {
             port,
             token: Uuid::new_v4().to_string(),
             host_creation: Default::default(),
+            sites: Arc::new(Mutex::new(sites)),
+            permission_tasks: Default::default(),
             registry: Mutex::new(Registry {
-                sites,
                 approvals,
                 hosts: BTreeMap::new(),
                 local: None,
             }),
+            tunnel: Default::default(),
             closing: watch::channel(false).0,
             launch: Mutex::new(None),
-        })
+        }
+    }
+
+    async fn sites_io<T, F>(&self, op: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut sites::Sites) -> Result<T> + Send + 'static,
+    {
+        let mut sites = self.sites.clone().lock_owned().await;
+        tokio::task::spawn_blocking(move || op(&mut sites))
+            .await
+            .map_err(|error| anyhow!("App settings worker failed: {error}"))?
+    }
+
+    async fn grant_site(self: &Arc<Self>, site: &str) -> Result<()> {
+        let _ = self.grant_site_if(site, || true).await?;
+        Ok(())
+    }
+
+    /// Acquire `sites` in the caller, check `closing`, current permission, and `still_valid()`
+    /// before synchronously handing `sites_guard` to an App-tracked commit task. Cancelling
+    /// while queued on `sites` spawns nothing and has zero side effects.
+    async fn grant_site_if(
+        self: &Arc<Self>,
+        site: &str,
+        still_valid: impl FnOnce() -> bool,
+    ) -> Result<bool> {
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        let mut sites_guard = self.sites.clone().lock_owned().await;
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        if self.registry.lock().await.permission(site).is_some() {
+            return Ok(still_valid());
+        }
+        // Check shutdown and caller validity synchronously with zero `.await` before spawn
+        // so `App::shutdown`'s `sites` barrier strictly seals all permission commits.
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        if !still_valid() {
+            return Ok(false);
+        }
+        let app = Arc::clone(self);
+        let site = site.to_owned();
+        let (tx, rx) = oneshot::channel();
+        self.permission_tasks.spawn(async move {
+            let result: Result<()> = async {
+                let owned_site = site.clone();
+                let (sites_guard, approved) = tokio::task::spawn_blocking(move || {
+                    let result = sites_guard.approve(&owned_site, true, false);
+                    (sites_guard, result)
+                })
+                .await
+                .map_err(|error| anyhow!("App settings worker failed: {error}"))?;
+                let id = approved?;
+                let mut registry = app.registry.lock().await;
+                if registry.permission(&site).is_none() {
+                    let permission = Arc::new(Permission::new(id));
+                    if *app.closing.borrow() {
+                        permission.revoked.send_replace(true);
+                    }
+                    registry.approvals.insert(site.clone(), permission);
+                    log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":true,"origin":site}));
+                }
+                drop(registry);
+                drop(sites_guard);
+                Ok(())
+            }
+            .await;
+            let _ = tx.send(result);
+        });
+        rx.await
+            .map_err(|_| anyhow!("App permission task exited unexpectedly"))??;
+        Ok(true)
+    }
+
+    async fn revoke_site(self: &Arc<Self>, site: &str) -> Result<RevokeSite> {
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        // Acquire `sites` and validate in the caller BEFORE spawning so cancellation while
+        // queued leaves no ghost revoke task behind.
+        let mut sites_guard = self.sites.clone().lock_owned().await;
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        let current_invitation = {
+            let registry = self.registry.lock().await;
+            if registry
+                .local
+                .as_ref()
+                .is_some_and(|local| local.origin == site)
+            {
+                return Ok(RevokeSite::Conflict);
+            }
+            registry
+                .local
+                .as_ref()
+                .is_some_and(|local| local.invitation().as_deref() == Some(site))
+        };
+        if *self.closing.borrow() {
+            bail!("App is shutting down");
+        }
+        let app = Arc::clone(self);
+        let site = site.to_owned();
+        let (tx, rx) = oneshot::channel();
+        // Hand `sites_guard` synchronously to one App-tracked task so once SQLite revocation
+        // begins, caller cancellation cannot split durable state from live permissions/hosts.
+        self.permission_tasks.spawn(async move {
+            let result: Result<RevokeSite> = async {
+                let owned_site = site.clone();
+                let (sites_guard, saved) = tokio::task::spawn_blocking(move || {
+                    let result = sites_guard.approve(&owned_site, false, current_invitation);
+                    (sites_guard, result)
+                })
+                .await
+                .map_err(|error| anyhow!("App settings worker failed: {error}"))?;
+                saved?;
+                app.trust.forget(&site);
+                log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":false,"origin":site}));
+                let stopping = {
+                    let mut registry = app.registry.lock().await;
+                    if let Some(permission) = registry.approvals.remove(&site) {
+                        permission.revoked.send_replace(true);
+                    }
+                    registry.stop_matching_hosts(|(origin, ..)| origin == &site)
+                };
+                // Durable SQLite state, trust, in-memory approvals, and host stop signals have
+                // all converged; release `sites` before joining hosts so unrelated launcher reads
+                // and subsequent re-approvals are not blocked by a slow-stopping host.
+                drop(sites_guard);
+                for (key, task) in stopping {
+                    app.join_host(&key, task).await;
+                }
+                Ok(RevokeSite::Revoked)
+            }
+            .await;
+            let _ = tx.send(result);
+        });
+        rx.await
+            .map_err(|_| anyhow!("App permission task exited unexpectedly"))?
     }
 
     async fn hello(
@@ -581,26 +759,54 @@ impl App {
         format!("http://127.0.0.1:{}/app", self.port)
     }
 
+    fn embedded_window_retired(&self) -> bool {
+        self.config
+            .window_navigation
+            .as_ref()
+            .is_some_and(|navigation| !navigation.available())
+    }
+
+    fn retire_embedded_window(&self) {
+        if let Some(navigation) = &self.config.window_navigation {
+            navigation.use_browser();
+        }
+    }
+
+    fn page_player(&self) -> Option<&page::Dispatcher> {
+        (!self.embedded_window_retired())
+            .then_some(self.config.page_player.as_ref())
+            .flatten()
+    }
+
+    fn website_permission_reset(&self) -> Option<&WebsitePermissionReset> {
+        (!self.embedded_window_retired())
+            .then_some(self.config.website_permission_reset.as_ref())
+            .flatten()
+    }
+
     fn window_navigation_available(&self) -> bool {
         self.config.window_navigation.as_ref().is_some_and(WindowNavigation::available)
     }
 
     fn supports_quit_background(&self) -> bool {
-        cfg!(windows) && self.config.window_navigation.is_some()
+        cfg!(windows) && self.window_navigation_available()
     }
 
-    fn effective_quit_preference(&self, sites: &sites::Sites) -> Result<QuitPreference> {
-        match sites.quit_preference()? {
-            QuitPreference::Background if !self.supports_quit_background() => Ok(QuitPreference::Ask),
-            choice => Ok(choice),
+    fn normalize_quit_preference(&self, choice: QuitPreference) -> QuitPreference {
+        match choice {
+            QuitPreference::Background if !self.supports_quit_background() => QuitPreference::Ask,
+            choice => choice,
         }
     }
 
     async fn quit_preference(&self) -> QuitPreference {
-        self.effective_quit_preference(&self.registry.lock().await.sites).unwrap_or_else(|error| {
-            log::warn!(target: "piik.app", "Read quit preference: {error:#}");
-            QuitPreference::Ask
-        })
+        match self.sites_io(|sites| sites.quit_preference()).await {
+            Ok(choice) => self.normalize_quit_preference(choice),
+            Err(error) => {
+                log::warn!(target: "piik.app", "Read quit preference: {error:#}");
+                QuitPreference::Ask
+            }
+        }
     }
 
     async fn quit_impact(&self) -> QuitImpact {
@@ -623,6 +829,7 @@ impl App {
 
     async fn shutdown(&self) {
         self.closing.send_replace(true);
+        self.tunnel.begin_drain().await;
         let hosts = {
             let mut registry = self.registry.lock().await;
             for permission in registry.approvals.values() {
@@ -639,6 +846,14 @@ impl App {
             eprintln!("App shutdown: waiting for host tasks");
         }
         stop_hosts(hosts).await;
+        // Pass through the same `sites` mutex barrier used by `grant_site_if` and `revoke_site`:
+        // every caller that entered before `closing = true` has now either rejected or already
+        // spawned into `permission_tasks`, and any later HTTP caller will observe `closing`
+        // under `sites` and reject before spawning.
+        let _sites_barrier = self.sites.lock().await;
+        drop(_sites_barrier);
+        self.permission_tasks.close();
+        self.permission_tasks.wait().await;
         if report_shutdown {
             eprintln!("App shutdown: host tasks stopped");
         }
@@ -646,6 +861,7 @@ impl App {
         if let Some(launch) = self.launch.lock().await.take() {
             launch.close().await;
         }
+        self.tunnel.shutdown().await;
     }
 }
 async fn stop_hosts(hosts: Vec<Host>) {
@@ -719,7 +935,7 @@ pub async fn serve_with_shell(
 ) -> Result<()> {
     let _owner = lock_directory(&config.data_root)?;
     let session = session_history::Session::for_profile(&config.data_root);
-    let result = serve_owned(listener, config, stop, ready, quit, trust).await;
+    let result = serve_owned(listener, config, stop, ready, quit, trust, None).await;
     if let Err(error) = &result {
         log::error!(target: "piik.app", "App service ended: {error:#}");
     }
@@ -736,6 +952,35 @@ pub(crate) async fn serve_owned(
     ready: Option<oneshot::Sender<String>>,
     quit: Option<QuitCheck>,
     trust: SiteTrust,
+    browser_handoff: Option<oneshot::Receiver<BrowserModeRequest>>,
+) -> Result<()> {
+    serve_owned_with_hooks(
+        listener,
+        config,
+        stop,
+        ready,
+        quit,
+        trust,
+        browser_handoff,
+        terminal::open_browser,
+        || piik_native::shutdown_signal().map(|signal| signal.boxed()),
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn serve_owned_with_hooks(
+    listener: TcpListener,
+    config: Config,
+    stop: impl Future<Output = ()> + Send + 'static,
+    ready: Option<oneshot::Sender<String>>,
+    quit: Option<QuitCheck>,
+    trust: SiteTrust,
+    mut browser_handoff: Option<oneshot::Receiver<BrowserModeRequest>>,
+    mut open_browser_url: impl FnMut(String) -> std::io::Result<oneshot::Receiver<std::io::Result<()>>>
+        + Send
+        + 'static,
+    mut register_console_shutdown: impl FnMut() -> std::io::Result<BoxFuture<'static, ()>> + Send + 'static,
 ) -> Result<()> {
     // The App keeps its history from the start of its service, on every platform: the
     // desktop binary and the Android runtime both enter here. A later start in the same
@@ -748,8 +993,18 @@ pub(crate) async fn serve_owned(
     if !address.ip().is_loopback() {
         bail!("App service requires a loopback listener");
     }
-    let sites = sites::Sites::open(&config.data_root)?;
-    let startup_intent = sites.startup()?;
+    let data_root = config.data_root.clone();
+    let (sites, startup_intent, language, approved) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let _ = piik_core::storage::sqlite::sweep_temp_prefix(&data_root.join("tmp"), "piik-restore-");
+        let sites = sites::Sites::open(&data_root)?;
+        let startup_intent = sites.startup()?;
+        // The terminal speaks the console language the App last saved, as the line console does.
+        let language = sites.console_language().ok().flatten();
+        let approved = sites.approved()?;
+        Ok((sites, startup_intent, language, approved))
+    })
+    .await
+    .map_err(|error| anyhow!("App startup storage worker failed: {error}"))??;
     let mut entry = format!("http://{address}/app");
     if !matches!(startup_intent, sites::StartupIntent::None) {
         entry.push_str("?start=1");
@@ -761,13 +1016,19 @@ pub(crate) async fn serve_owned(
     let bundles = web::bundle_routes(&config.assets)?;
     let assets =
         web::static_files(ServeDir::new(&config.assets).fallback(web::document(index.clone())));
-    // The terminal speaks the console language the App last saved, as the line console does.
-    let language = sites.console_language().ok().flatten();
     let mut terminal =
         terminal::Terminal::start(terminal_enabled, address.port(), terminal_notice.clone(), language.as_deref());
-    let app = Arc::new(App::new(config, address.port(), sites, quit.is_some() || terminal.is_some(), trust)?);
+    let app = Arc::new(App::from_loaded(
+        config,
+        address.port(),
+        sites,
+        approved,
+        quit.is_some() || terminal.is_some(),
+        trust,
+    ));
     app.terminal_active.store(terminal.is_some(), std::sync::atomic::Ordering::Relaxed);
     if let Some(quit) = quit { let _ = quit.0.set((Arc::downgrade(&app), tokio::runtime::Handle::current())); }
+    app.tunnel.resume(&app).await?;
     // A site that has never started has no record, and so nothing to start with the App.
     if matches!(startup_intent, sites::StartupIntent::Owned) {
         hosted::begin_published(&app)
@@ -779,6 +1040,7 @@ pub(crate) async fn serve_owned(
         .route("/", web::document(index.clone()))
         .route("/index.html", web::document(index))
         .fallback_service(assets)
+        .layer(middleware::from_fn(web::block_build_templates))
         .layer(middleware::map_request(web::static_range))
         .route("/connect-discovery", get(discovery))
         .route("/health", get(health))
@@ -790,6 +1052,7 @@ pub(crate) async fn serve_owned(
         .route("/rooms/{domain}/{user}/media/clear", post(backup::clear_media))
         .route("/rooms/{domain}/{user}/hosting", get(backup::describe))
         .route("/api/app-launcher", get(launcher))
+        .route("/api/app-launcher/tunnel", post(tunnel::change))
         .route(
             "/api/app-launcher/bookmarks",
             get(bookmarks).post(save_bookmark),
@@ -816,7 +1079,11 @@ pub(crate) async fn serve_owned(
         .layer(middleware::from_fn_with_state(app.clone(), access))
         .with_state(app.clone());
     // After the full screen the line console speaks its language; without one it is unchanged.
-    let console = console::Console::new(terminal.as_ref().map(terminal::Terminal::language));
+    let console_language = Arc::new(std::sync::OnceLock::<&'static str>::new());
+    if let Some(view) = &terminal {
+        let _ = console_language.set(view.language());
+    }
+    let console = console::Console::new(console_language.get().copied());
     if terminal.is_none() {
         console.startup(BUILD_VERSION, BUILD_REVISION, address.port());
         if let Some(notice) = &terminal_notice {
@@ -827,32 +1094,15 @@ pub(crate) async fn serve_owned(
     if let Some(ready) = ready {
         let _ = ready.send(entry.clone());
     }
-    let mut opening = if open_browser {
-        match terminal::open_browser(entry) {
-            Ok(opening) => {
-                if let Some(view) = &mut terminal { view.feedback(terminal::Message::OpeningLauncher); }
-                Some(opening)
-            }
-            Err(error) => {
-                match &mut terminal {
-                    Some(view) => view.feedback(terminal::Message::BrowserFailed(error.to_string())),
-                    None => eprintln!("Could not open Browser: {error}"),
-                }
-                None
-            }
-        }
-    } else { None };
+    let mut launch = open_browser.then(|| (entry.clone(), terminal::Message::OpeningLauncher));
+    let mut opening = None;
     // Raw mode turns Ctrl+C into a key; the terminal hands it here so it stops the App as the signal does.
-    let interrupt = terminal.as_ref().map(terminal::Terminal::interrupt);
-    let stop = async move {
-        match interrupt {
-            Some(interrupt) => tokio::select! {
-                () = stop => {}
-                () = interrupt.notified() => {}
-            },
-            None => stop.await,
-        }
-    };
+    let mut terminal_interrupt = terminal.as_ref().map(terminal::Terminal::interrupt);
+    let mut console_shutdown: Option<BoxFuture<'static, ()>> = None;
+    // Only a quit transferred from a failed window has a browser entry to resume.
+    let mut resume_launch = None;
+    let mut fallback_confirmation: Option<(QuitImpact, Option<NativeQuitConfirm>)> = None;
+    let mut native_quit_confirm: Option<oneshot::Receiver<bool>> = None;
     let shutdown_app = app.clone();
     let shutdown = async move {
         shutdown_app.desktop.revoke();
@@ -860,6 +1110,7 @@ pub(crate) async fn serve_owned(
     }
     .shared();
     let stop_shutdown = shutdown.clone();
+    let handoff_console_language = console_language.clone();
     let result = crate::web::serve_http(listener, router, crate::web::HttpEntry::App, async move {
         tokio::pin!(stop);
         let mut closing = app.closing.subscribe();
@@ -872,9 +1123,105 @@ pub(crate) async fn serve_owned(
             if *closing.borrow() {
                 break;
             }
+            if let Some((url, message)) = launch.take() {
+                match open_browser_url(url) {
+                    Ok(task) => {
+                        if let Some(view) = &mut terminal { view.feedback(message); }
+                        opening = Some(task);
+                    }
+                    Err(error) => match &mut terminal {
+                        Some(view) => view.feedback(terminal::Message::BrowserFailed(error.to_string())),
+                        None => eprintln!("Could not open Browser / 无法打开浏览器: {error}"),
+                    },
+                }
+            }
+            // The console may be absent at handoff or lose its input during the question.
+            if terminal.is_none() {
+                if let Some((impact, confirm)) = fallback_confirmation.take() {
+                    let Some(confirm) = confirm else {
+                        eprintln!("Quit confirmation unavailable; stopping Piik App.");
+                        break;
+                    };
+                    native_quit_confirm = Some(confirm(impact));
+                }
+            }
             tokio::select! {
                 _ = &mut stop => break,
+                _ = async {
+                    match terminal_interrupt.as_ref() {
+                        Some(interrupt) => interrupt.notified().await,
+                        None => std::future::pending().await,
+                    }
+                } => break,
+                _ = async {
+                    match console_shutdown.as_mut() {
+                        Some(signal) => signal.await,
+                        None => std::future::pending().await,
+                    }
+                } => break,
                 _ = closing.changed() => break,
+                handoff = async {
+                    match browser_handoff.as_mut() {
+                        Some(receiver) => receiver.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    browser_handoff = None;
+                    let Ok(request) = handoff else {
+                        continue;
+                    };
+                    app.retire_embedded_window();
+                    // On Windows GUI runs, subscribe console shutdown only after the fallback
+                    // console is attached so Tokio's one-shot Ctrl handler binds to that console.
+                    if request.console_attached && console_shutdown.is_none() {
+                        match register_console_shutdown() {
+                            Ok(signal) => console_shutdown = Some(signal),
+                            Err(error) => log::warn!(
+                                target: "piik.app",
+                                "Register fallback console shutdown handler: {error:#}"
+                            ),
+                        }
+                    }
+                    debug_assert!(terminal.is_none() && opening.is_none());
+                    let target = match request.target {
+                        BrowserTarget::Launcher => app.launcher_url(),
+                        BrowserTarget::InitialEntry => entry.clone(),
+                    };
+                    if request.console_attached {
+                        let current_language = app
+                            .sites_io(|sites| sites.console_language())
+                            .await
+                            .ok()
+                            .flatten()
+                            .or_else(|| language.clone());
+                        terminal = terminal::Terminal::start(
+                            true,
+                            address.port(),
+                            request.notice.clone(),
+                            current_language.as_deref(),
+                        );
+                        if let Some(view) = &terminal {
+                            terminal_interrupt = Some(view.interrupt());
+                            app.terminal_active.store(true, std::sync::atomic::Ordering::Relaxed);
+                            let _ = handoff_console_language.set(view.language());
+                            refreshing.spawn(terminal_snapshot(app.clone()));
+                        } else {
+                            let fallback_console = console::Console::new(current_language.as_deref());
+                            fallback_console.startup(BUILD_VERSION, BUILD_REVISION, address.port());
+                            if let Some(notice) = &request.notice {
+                                eprintln!("{notice}");
+                            }
+                            eprintln!("App room socket listening on {address}");
+                        }
+                    }
+                    if let Some(impact) = request.pending_quit {
+                        if let Some(view) = &mut terminal { view.ask_quit(impact); }
+                        resume_launch = Some((target, terminal::Message::OpeningLauncher));
+                        fallback_confirmation = Some((impact, request.confirm_quit_without_terminal));
+                    } else if request.open_browser {
+                        launch = Some((target, terminal::Message::OpeningLauncher));
+                    }
+                }
                 _ = app.desktop.tick_when_needed(&mut desktop_timer) => {}
                 _ = refresh.tick(), if terminal.is_some() && refreshing.is_empty() => {
                     refreshing.spawn(terminal_snapshot(app.clone()));
@@ -883,14 +1230,29 @@ pub(crate) async fn serve_owned(
                     let (state, activity) = result.unwrap_or_else(|error| (Err(error.into()), None));
                     if let Some(view) = &mut terminal { view.show(state, activity); }
                 }
+                decision = async {
+                    match native_quit_confirm.as_mut() {
+                        Some(answer) => answer.await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if !matches!(decision, Ok(false)) { break; }
+                    native_quit_confirm = None;
+                    launch = resume_launch.take();
+                }
                 command = async { match terminal.as_mut() {
                     Some(view) => view.next().await,
                     None => std::future::pending().await,
                 }} => {
                     let view = terminal.as_mut().unwrap();
                     match command {
+                        terminal::Command::KeepRunning => {
+                            fallback_confirmation = None;
+                            launch = resume_launch.take();
+                        }
                         terminal::Command::InputClosed => {
                             refreshing.shutdown().await;
+                            terminal_interrupt = None;
                             terminal.take().unwrap().input_closed();
                             app.terminal_active.store(false, std::sync::atomic::Ordering::Relaxed);
                         }
@@ -900,6 +1262,18 @@ pub(crate) async fn serve_owned(
                             }
                             let impact = tokio::select! {
                                 _ = &mut stop => break,
+                                _ = async {
+                                    match terminal_interrupt.as_ref() {
+                                        Some(interrupt) => interrupt.notified().await,
+                                        None => std::future::pending().await,
+                                    }
+                                } => break,
+                                _ = async {
+                                    match console_shutdown.as_mut() {
+                                        Some(signal) => signal.await,
+                                        None => std::future::pending().await,
+                                    }
+                                } => break,
                                 _ = closing.changed() => break,
                                 impact = app.quit_impact() => impact,
                             };
@@ -910,7 +1284,7 @@ pub(crate) async fn serve_owned(
                         }
                         terminal::Command::ConfirmQuit { remember } => {
                             if remember {
-                                if let Err(error) = app.registry.lock().await.sites.set_quit_preference(QuitPreference::Quit) {
+                                if let Err(error) = app.sites_io(|sites| sites.set_quit_preference(QuitPreference::Quit)).await {
                                     view.feedback(terminal::Message::QuitPreferenceFailed(format!("{error:#}")));
                                 }
                             }
@@ -934,13 +1308,7 @@ pub(crate) async fn serve_owned(
                                 view.feedback(terminal::Message::ChannelNotReady);
                                 continue;
                             };
-                            match terminal::open_browser(url) {
-                                Ok(request) => {
-                                    view.feedback(message);
-                                    opening = Some(request);
-                                }
-                                Err(error) => view.feedback(terminal::Message::BrowserFailed(error.to_string())),
-                            }
+                            launch = Some((url, message));
                         }
                     }
                 }
@@ -980,7 +1348,7 @@ pub(crate) async fn serve_owned(
     .await;
     shutdown.await;
     result?;
-    console.stopped();
+    console::Console::new(console_language.get().copied()).stopped();
     Ok(())
 }
 
@@ -1187,7 +1555,7 @@ async fn health(State(app): State<Arc<App>>, headers: HeaderMap) -> Json<Value> 
             state["canManageSiteAddress"] = json!(true);
         }
     }
-    if app.config.page_player.is_some() {
+    if app.page_player().is_some() {
         state["pagePlayer"] = json!(true);
     }
     if voice_shortcuts::AVAILABLE {
@@ -1207,19 +1575,30 @@ fn can_start_owned(publication: Option<&hosted::Publication>) -> bool {
     publication.is_some_and(|record| record.request(None).validate().is_ok())
 }
 
-fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
-    let startup = registry.sites.startup()?;
+struct LauncherSitesSnapshot {
+    startup: sites::StartupIntent,
+    publication: Option<hosted::Publication>,
+    default_profile: sites::DefaultProfile,
+    quit_preference: Option<QuitPreference>,
+}
+
+fn launcher_state_from_snapshot(
+    registry: &Registry,
+    snapshot: &LauncherSitesSnapshot,
+    port: u16,
+) -> Result<Value> {
+    let startup = &snapshot.startup;
     // The site holds its own invitation: read once here, and nowhere kept beside it.
     let invitation = registry.local.as_ref().and_then(LocalSite::invitation);
-    let site = match &startup {
+    let site = match startup {
         sites::StartupIntent::External(site) => site.as_str(),
         sites::StartupIntent::Owned => invitation.as_deref().unwrap_or(""),
         sites::StartupIntent::None => "",
     };
     // The running site says how it is published; when none runs, its record does.
-    let publication = registry.sites.publication()?;
+    let publication = &snapshot.publication;
     let running = registry.local.as_ref();
-    let mode = match &startup {
+    let mode = match startup {
         sites::StartupIntent::Owned => running
             .map(|local| &local.mode)
             .or_else(|| publication.as_ref().map(|record| &record.mode)),
@@ -1233,22 +1612,52 @@ fn launcher_state(registry: &Registry, port: u16) -> Result<Value> {
             .and_then(|record| record.public_origin.as_deref()),
         _ => None,
     };
-    let default_profile = registry.sites.default_profile()?;
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
         "canStartOwned":can_start_owned(publication.as_ref()),
         "ownedSites":registry.local.as_ref().map(|local| std::iter::once(local.origin.as_str())
             .chain(invitation.as_deref()).collect::<Vec<_>>()).unwrap_or_default(),
-        "defaultProfile": default_profile,
+        "defaultProfile": &snapshot.default_profile,
         "version":BUILD_VERSION,"revision":BUILD_REVISION,
         "packageTarget":PACKAGE_TARGET,"controlPort":port});
     if let Some(origin) = public_origin {
         state["publicOrigin"] = json!(origin);
     }
-    if let Some(record) = &publication {
+    if let Some(record) = publication {
         state["publication"] = serde_json::to_value(record)?;
     }
     if let Some(local) = &registry.local {
         state["localSite"] = json!(local.origin);
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+fn launcher_state(registry: &Registry, sites: &sites::Sites, port: u16) -> Result<Value> {
+    let snapshot = LauncherSitesSnapshot {
+        startup: sites.startup()?,
+        publication: sites.publication()?,
+        default_profile: sites.default_profile()?,
+        quit_preference: None,
+    };
+    launcher_state_from_snapshot(registry, &snapshot, port)
+}
+
+async fn read_launcher_state(app: &App, include_quit: bool) -> Result<Value> {
+    let snapshot = app
+        .sites_io(move |sites| {
+            Ok(LauncherSitesSnapshot {
+                startup: sites.startup()?,
+                publication: sites.publication()?,
+                default_profile: sites.default_profile()?,
+                quit_preference: include_quit.then(|| sites.quit_preference()).transpose()?,
+            })
+        })
+        .await?;
+    let registry = app.registry.lock().await;
+    let mut state = launcher_state_from_snapshot(&registry, &snapshot, app.port)?;
+    drop(registry);
+    if let Some(choice) = snapshot.quit_preference {
+        state["quitPreference"] = json!(app.normalize_quit_preference(choice));
     }
     Ok(state)
 }
@@ -1266,16 +1675,14 @@ const READ_LAUNCHER: &str = "App launcher state could not be read";
 const READ_BOOKMARKS: &str = "App bookmarks could not be read";
 const SAVE_SETTINGS: &str = "App settings could not be saved";
 async fn launcher_view(app: &App) -> anyhow::Result<Value> {
-    let mut state = {
-        let registry = app.registry.lock().await;
-        let mut state = launcher_state(&registry, app.port)?;
-        if app.quit_settings { state["quitPreference"] = json!(app.effective_quit_preference(&registry.sites)?); }
-        state
-    };
+    let mut state = read_launcher_state(app, app.quit_settings).await?;
     state["windowNavigation"] = json!(app.window_navigation_available());
     state["quitBackgroundSupported"] = json!(app.supports_quit_background());
-    state["websitePermissionReset"] = json!(app.config.website_permission_reset.is_some());
+    state["websitePermissionReset"] = json!(app.website_permission_reset().is_some());
     hosted::describe(app, &mut state).await?;
+    if let Some(tunnel) = app.tunnel.snapshot() {
+        state["tunnel"] = tunnel;
+    }
     Ok(state)
 }
 
@@ -1291,7 +1698,9 @@ async fn set_quit_preference(State(app): State<Arc<App>>, Json(choice): Json<Qui
     if choice == QuitPreference::Background && !app.supports_quit_background() {
         return Err(invalid_request("Background operation unavailable"));
     }
-    app.registry.lock().await.sites.set_quit_preference(choice).map_err(operation_failure(SAVE_SETTINGS))?;
+    app.sites_io(move |sites| sites.set_quit_preference(choice))
+        .await
+        .map_err(operation_failure(SAVE_SETTINGS))?;
     Ok(Json(json!(choice)))
 }
 fn optional_nullable<'de, T: Deserialize<'de>, D: serde::Deserializer<'de>>(
@@ -1310,21 +1719,15 @@ async fn app_profile(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResu
         return Err((StatusCode::FORBIDDEN, Json(json!({"detail":"forbidden"}))));
     }
     let profile = app
-        .registry
-        .lock()
+        .sites_io(|sites| sites.default_profile())
         .await
-        .sites
-        .default_profile()
         .map_err(operation_failure(READ_LAUNCHER))?;
     Ok(Json(serde_json::to_value(profile).map_err(anyhow::Error::from).map_err(operation_failure(READ_LAUNCHER))?))
 }
 async fn launcher_profile(State(app): State<Arc<App>>) -> ApiResult {
     let profile = app
-        .registry
-        .lock()
+        .sites_io(|sites| sites.default_profile())
         .await
-        .sites
-        .default_profile()
         .map_err(operation_failure(READ_LAUNCHER))?;
     Ok(Json(json!({"profile": profile})))
 }
@@ -1347,21 +1750,27 @@ async fn save_launcher_profile(
             return Err((StatusCode::BAD_REQUEST, Json(json!({"reason":"invalid_identity_image","detail":"Invalid identity image"}))));
         }
     }
-    let registry = app.registry.lock().await;
-    let mut current = registry
-        .sites
-        .default_profile()
-        .map_err(operation_failure(READ_LAUNCHER))?;
-    if let Some(next_name) = name {
-        current.name = next_name;
-    }
-    if let Some(next_avatar) = request.avatar {
-        current.avatar = next_avatar;
-    }
-    registry
-        .sites
-        .set_default_profile(&current)
-        .map_err(operation_failure(SAVE_SETTINGS))?;
+    let avatar = request.avatar;
+    let current = app
+        .sites_io(move |sites| -> Result<std::result::Result<sites::DefaultProfile, (&'static str, anyhow::Error)>> {
+            let mut current = match sites.default_profile() {
+                Ok(current) => current,
+                Err(error) => return Ok(Err((READ_LAUNCHER, error))),
+            };
+            if let Some(next_name) = name {
+                current.name = next_name;
+            }
+            if let Some(next_avatar) = avatar {
+                current.avatar = next_avatar;
+            }
+            if let Err(error) = sites.set_default_profile(&current) {
+                return Ok(Err((SAVE_SETTINGS, error)));
+            }
+            Ok(Ok(current))
+        })
+        .await
+        .map_err(operation_failure(SAVE_SETTINGS))?
+        .map_err(|(detail, error)| operation_failure(detail)(error))?;
     Ok(Json(json!({"profile": current})))
 }
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
@@ -1377,69 +1786,91 @@ fn invalid_request(detail: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_REQUEST, Json(json!({"detail":detail})))
 }
 async fn bookmarks(State(app): State<Arc<App>>) -> ApiResult {
-    let registry = app.registry.lock().await;
-    Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
-    ))
+    let bookmarks = app
+        .sites_io(|sites| sites.bookmarks())
+        .await
+        .map_err(operation_failure(READ_BOOKMARKS))?;
+    Ok(Json(json!({"bookmarks": bookmarks})))
 }
+
 async fn save_bookmark(
     State(app): State<Arc<App>>,
     Json(request): Json<SaveBookmark>,
 ) -> ApiResult {
-    let origin =
-        web::origin(&request.origin).map_err(|_| invalid_request("Invalid web address"))?;
-    let name = request.name.trim();
+    let origin = web::origin(&request.origin).map_err(|_| invalid_request("Invalid web address"))?;
+    let name = request.name.trim().to_owned();
     if origin.len() > 4096 || name.encode_utf16().count() > 40 {
         return Err(invalid_request("Invalid bookmark"));
     }
-    let mut registry = app.registry.lock().await;
-    let saved = |registry: &Registry| {
-        request.id.map(|id| {
-            registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?.into_iter()
+    let find_previous = |sites: &sites::Sites, id: Option<Uuid>| -> std::result::Result<Option<sites::Bookmark>, (StatusCode, Json<Value>)> {
+        id.map(|id| {
+            sites
+                .bookmarks()
+                .map_err(operation_failure(READ_BOOKMARKS))?
+                .into_iter()
                 .find(|entry| entry.id == id)
                 .ok_or_else(|| (StatusCode::NOT_FOUND, Json(json!({"detail":"Bookmark not found"}))))
-        }).transpose()
+        })
+        .transpose()
     };
-    let previous = saved(&registry)?;
-    if previous.as_ref().is_none_or(|entry| entry.origin != origin) {
-        if tunnel::quick_tunnel_origin(&origin).is_some() {
+    let target_id = request.id;
+    let previous = app
+        .sites_io(move |sites| Ok(find_previous(sites, target_id)))
+        .await
+        .map_err(operation_failure(READ_BOOKMARKS))??;
+    let origin_changed = previous.as_ref().is_none_or(|entry| entry.origin != origin);
+    if origin_changed {
+        if web::quick_tunnel_origin(&origin).is_some() {
             return Err(invalid_request("temporary_bookmark"));
         }
-        drop(registry);
         verify_launcher_site(&app, &origin, SiteCheck::Bookmark).await?;
-        registry = app.registry.lock().await;
-        if saved(&registry)? != previous {
-            return Err((StatusCode::PRECONDITION_FAILED, Json(json!({"detail":"Bookmark changed"}))));
-        }
     }
     let bookmark = sites::Bookmark {
-        id: request.id.unwrap_or_else(Uuid::new_v4),
+        id: target_id.unwrap_or_else(Uuid::new_v4),
         origin,
-        name: name.into(),
+        name,
     };
-    if !registry
-        .sites
-        .save_bookmark(&bookmark)
-        .map_err(operation_failure(SAVE_SETTINGS))?
-    {
-        return Err((
-            StatusCode::CONFLICT,
-            Json(json!({"detail":"Address already bookmarked"})),
-        ));
-    }
-    Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
-    ))
+    let bookmarks = app
+        .sites_io(move |sites| -> Result<std::result::Result<Vec<sites::Bookmark>, (StatusCode, Json<Value>)>> {
+            if target_id.is_some() {
+                let current = match find_previous(sites, target_id) {
+                    Ok(entry) => entry,
+                    Err(err) => return Ok(Err(err)),
+                };
+                if current != previous {
+                    return Ok(Err((
+                        StatusCode::PRECONDITION_FAILED,
+                        Json(json!({"detail":"Bookmark changed"})),
+                    )));
+                }
+            }
+            match sites.save_bookmark(&bookmark) {
+                Ok(true) => {}
+                Ok(false) => {
+                    return Ok(Err((
+                        StatusCode::CONFLICT,
+                        Json(json!({"detail":"Address already bookmarked"})),
+                    )));
+                }
+                Err(error) => return Ok(Err(operation_failure(SAVE_SETTINGS)(error))),
+            }
+            Ok(sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS)))
+        })
+        .await
+        .map_err(operation_failure(SAVE_SETTINGS))??;
+    Ok(Json(json!({"bookmarks": bookmarks})))
 }
 async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> ApiResult {
-    let registry = app.registry.lock().await;
-    registry
-        .sites
-        .delete_bookmark(id)
-        .map_err(operation_failure(SAVE_SETTINGS))?;
-    Ok(Json(
-        json!({"bookmarks":registry.sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS))?}),
-    ))
+    let bookmarks = app
+        .sites_io(move |sites| -> Result<std::result::Result<Vec<sites::Bookmark>, (StatusCode, Json<Value>)>> {
+            if let Err(error) = sites.delete_bookmark(id) {
+                return Ok(Err(operation_failure(SAVE_SETTINGS)(error)));
+            }
+            Ok(sites.bookmarks().map_err(operation_failure(READ_BOOKMARKS)))
+        })
+        .await
+        .map_err(operation_failure(SAVE_SETTINGS))??;
+    Ok(Json(json!({"bookmarks": bookmarks})))
 }
 enum SiteCheck<'a> {
     Bookmark,
@@ -1454,7 +1885,12 @@ async fn verify_launcher_site(
 ) -> std::result::Result<(), SiteCheckError> {
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
-    let local = app.registry.lock().await.owned_loopback(origin).map(str::to_owned);
+    let (local, external_open) = {
+        let registry = app.registry.lock().await;
+        let external_open = matches!(check, SiteCheck::Open(_))
+            && !local_origin(app, origin) && !is_local_origin(&registry, origin);
+        (registry.owned_loopback(origin).map(str::to_owned), external_open)
+    };
     let origin = local.as_deref().unwrap_or(origin);
     let target = health_target(origin)?;
     let observation = match check {
@@ -1504,7 +1940,11 @@ async fn verify_launcher_site(
         Some(client) => client,
         None => plain_probe_client_for_proxy(proxy).await?,
     };
-    let response = send_probe(client, target, observation).await?;
+    let mut request = client.get(target);
+    if external_open {
+        request = request.timeout(EXTERNAL_OPEN_TIMEOUT);
+    }
+    let response = send_probe(request, observation).await?;
     let certificate = attempt.and_then(|attempt| attempt.take());
     if let Some(cert) = &certificate {
         let peer = response.extensions().get::<reqwest::tls::TlsInfo>()
@@ -1601,15 +2041,14 @@ async fn plain_probe_client_for_proxy(
 }
 
 async fn send_probe(
-    client: reqwest::Client,
-    target: url::Url,
+    request: reqwest::RequestBuilder,
     observation: Option<&LauncherOpenObservation>,
 ) -> std::result::Result<reqwest::Response, SiteCheckError> {
     log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
     if let Some(observation) = observation {
         observation.mark(|milestones| &mut milestones.probe_send_ms);
     }
-    let response = client.get(target).send().await.map_err(probe_failure)?;
+    let response = request.send().await.map_err(probe_failure)?;
     if let Some(observation) = observation {
         observation.mark(|milestones| &mut milestones.probe_headers_ms);
     }
@@ -1640,7 +2079,17 @@ async fn probe_site(
     } else {
         plain_probe_client(&target).await?
     };
-    send_probe(client, target, observation).await
+    let wan_target = match target.host() {
+        Some(url::Host::Domain(host)) => !host.eq_ignore_ascii_case("localhost"),
+        Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
+        Some(url::Host::Ipv6(ip)) => !ip.is_loopback(),
+        None => false,
+    };
+    let mut request = client.get(target);
+    if wan_target {
+        request = request.timeout(EXTERNAL_OPEN_TIMEOUT);
+    }
+    send_probe(request, observation).await
 }
 
 fn probe_failure(error: reqwest::Error) -> SiteCheckError {
@@ -1660,7 +2109,11 @@ fn probe_failure(error: reqwest::Error) -> SiteCheckError {
     }
     log::warn!(target: "piik.app", "{}", json!({"event":"site_probe_failed","timeout":timeout,
         "connect":connect,"causes":causes,"osError":errno,"certificate":certificate}));
-    site_unavailable()
+    if timeout { probe_unavailable("timeout") } else { site_unavailable() }
+}
+
+fn probe_unavailable(reason: &str) -> SiteCheckError {
+    (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"site_unavailable","reason":reason})))
 }
 
 async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
@@ -1678,6 +2131,9 @@ async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(
     }
     if response.status() != StatusCode::OK {
         log::warn!(target: "piik.app", "{}", json!({"event":"site_probe","status":status,"result":"http-failure"}));
+        if response.status() == StatusCode::TOO_MANY_REQUESTS || response.status().is_server_error() {
+            return Err(probe_unavailable("service_unavailable"));
+        }
         return Err(site_unavailable());
     }
     let mut expected = crate::domain::HEALTH_MARKER.as_bytes();
@@ -1725,7 +2181,7 @@ async fn open_window(
     let Some((navigation, intent)) = navigation else {
         verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
         observation.mark(|milestones| &mut milestones.verified_ms);
-        app.registry.lock().await.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
+        app.grant_site(&origin).await.map_err(operation_failure(SAVE_SETTINGS))?;
         return Ok(Json(json!({"opened":false})));
     };
     let unavailable = || {
@@ -1756,14 +2212,24 @@ async fn open_window(
     if let Some(reply) = pending_reply {
         verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
         observation.mark(|milestones| &mut milestones.verified_ms);
-        let mut registry = app.registry.lock().await;
-        let local = is_local_origin(&registry, &origin);
+        // Opening a verified site in the App is the user's approval of that exact origin.
+        // Re-check `navigation.latest` under `sites` before spawning so a superseded open
+        // queued behind `sites` never commits a stale grant.
+        if !app
+            .grant_site_if(&origin, || *navigation.latest.lock().unwrap() == Some(intent))
+            .await
+            .map_err(operation_failure(SAVE_SETTINGS))?
+        {
+            return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
+        }
+        let local = {
+            let registry = app.registry.lock().await;
+            is_local_origin(&registry, &origin)
+        };
         let latest = navigation.latest.lock().unwrap();
         if *latest != Some(intent) {
             return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
         }
-        // Opening a verified site in the App is the user's approval of that exact origin.
-        registry.grant(&origin).map_err(operation_failure(SAVE_SETTINGS))?;
         if !(navigation.dispatch)(request.url, local, reply) {
             return Err(unavailable());
         }
@@ -1782,7 +2248,7 @@ async fn reset_website_permissions(
     Json(request): Json<WebsitePermissions>,
 ) -> ApiResult {
     let site = web::origin(&request.site).map_err(|_| invalid_request("Invalid web address"))?;
-    let Some(reset) = &app.config.website_permission_reset else {
+    let Some(reset) = app.website_permission_reset() else {
         return Err((
             StatusCode::NOT_IMPLEMENTED,
             Json(json!({"detail":"Website permission reset is unavailable"})),
@@ -1799,11 +2265,16 @@ async fn reset_website_permissions(
         .await
         .map_err(|_| (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"Window unavailable"}))))?
         .map_err(|error| operation_failure("Website permissions could not be reset")(anyhow!(error)))?;
-    let registry = app.registry.lock().await;
-    launcher_state(&registry, app.port)
+    read_launcher_state(&app, false)
+        .await
         .map(Json)
         .map_err(operation_failure(READ_LAUNCHER))
 }
+enum RevokeSite {
+    Conflict,
+    Revoked,
+}
+
 #[derive(Deserialize)]
 struct Approval {
     site: String,
@@ -1816,40 +2287,32 @@ async fn approve(State(app): State<Arc<App>>, Json(change): Json<Approval>) -> A
             Json(json!({"detail":"Invalid web address"})),
         )
     })?;
-    let mut registry = app.registry.lock().await;
-    if registry
+    if app
+        .registry
+        .lock()
+        .await
         .local
         .as_ref()
         .is_some_and(|local| local.origin == site)
     {
         return Err((
             StatusCode::CONFLICT,
-            Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
+            Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
         ));
     }
     if change.allowed {
-        registry.grant(&site).map_err(operation_failure(SAVE_SETTINGS))?;
-    } else {
-        let current_invitation = registry
-            .local
-            .as_ref()
-            .is_some_and(|local| local.invitation().as_deref() == Some(site.as_str()));
-        registry.sites.approve(&site, false, current_invitation)
-            .map_err(operation_failure(SAVE_SETTINGS))?;
-        app.trust.forget(&site);
-        log::info!(target: "piik.app", "{}", json!({"event":"site_permission","allowed":false,"origin":site}));
-        if let Some(permission) = registry.approvals.remove(&site) {
-            permission.revoked.send_replace(true);
-        }
-        let stopping = registry.stop_matching_hosts(|(origin, ..)| origin == &site);
-        drop(registry);
-        for (key, task) in stopping {
-            app.join_host(&key, task).await;
-        }
-        registry = app.registry.lock().await;
+        app.grant_site(&site).await.map_err(operation_failure(SAVE_SETTINGS))?;
+    } else if matches!(
+        app.revoke_site(&site).await.map_err(operation_failure(SAVE_SETTINGS))?,
+        RevokeSite::Conflict
+    ) {
+        return Err((
+            StatusCode::CONFLICT,
+            Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
+        ));
     }
     Ok(Json(
-        launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?,
+        read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?,
     ))
 }
 #[derive(Deserialize)]
@@ -1864,30 +2327,72 @@ enum Startup {
     Owned(bool),
 }
 async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> ApiResult {
-    let registry = app.registry.lock().await;
+    if matches!(change, Startup::Owned(false)) {
+        return Err(invalid_request("Expected owned to be true"));
+    }
+    let sites_guard = app.sites.clone().lock_owned().await;
+    if *app.closing.borrow() {
+        drop(sites_guard);
+        return Err(operation_failure(SAVE_SETTINGS)(anyhow!("App is closing")));
+    }
     let intent = match change {
-        Startup::Site(site) if site.is_empty() => sites::StartupIntent::None,
-        Startup::Site(site) if registry.permission(&site).is_some() => {
-            if registry.local.as_ref().is_some_and(|local| local.origin == site || local.invitation().as_deref() == Some(site.as_str())) {
-                sites::StartupIntent::Owned
+        Startup::Site(site) if site.is_empty() => Some(sites::StartupIntent::None),
+        Startup::Site(site) => {
+            let registry = app.registry.lock().await;
+            if registry.permission(&site).is_some() {
+                if registry.local.as_ref().is_some_and(|local| {
+                    local.origin == site || local.invitation().as_deref() == Some(site.as_str())
+                }) {
+                    Some(sites::StartupIntent::Owned)
+                } else {
+                    Some(sites::StartupIntent::External(site))
+                }
             } else {
-                sites::StartupIntent::External(site)
+                None
             }
         }
-        Startup::Owned(false) => return Err(invalid_request("Expected owned to be true")),
-        Startup::Owned(true) if can_start_owned(registry.sites.publication().map_err(operation_failure(READ_LAUNCHER))?.as_ref()) => {
-            sites::StartupIntent::Owned
+        Startup::Owned(true) => {
+            let saved = tokio::task::spawn_blocking(move || {
+                let sites = sites_guard;
+                let publication = sites.publication()?;
+                if !can_start_owned(publication.as_ref()) {
+                    return Ok::<bool, anyhow::Error>(false);
+                }
+                sites.set_startup(&sites::StartupIntent::Owned)?;
+                Ok(true)
+            })
+            .await
+            .map_err(|error| operation_failure(SAVE_SETTINGS)(error.into()))?
+            .map_err(operation_failure(SAVE_SETTINGS))?;
+            if !saved {
+                return Err((
+                    StatusCode::CONFLICT,
+                    Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
+                ));
+            }
+            return read_launcher_state(&app, false)
+                .await
+                .map(Json)
+                .map_err(operation_failure(READ_LAUNCHER));
         }
-        _ => return Err((
-            StatusCode::CONFLICT,
-            Json(launcher_state(&registry, app.port).map_err(operation_failure(READ_LAUNCHER))?),
-        )),
+        Startup::Owned(false) => unreachable!(),
     };
-    registry
-        .sites
-        .set_startup(&intent)
-        .map_err(operation_failure(SAVE_SETTINGS))?;
-    launcher_state(&registry, app.port)
+    let Some(intent) = intent else {
+        drop(sites_guard);
+        return Err((
+            StatusCode::CONFLICT,
+            Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
+        ));
+    };
+    tokio::task::spawn_blocking(move || {
+        let sites = sites_guard;
+        sites.set_startup(&intent)
+    })
+    .await
+    .map_err(|error| operation_failure(SAVE_SETTINGS)(error.into()))?
+    .map_err(operation_failure(SAVE_SETTINGS))?;
+    read_launcher_state(&app, false)
+        .await
         .map(Json)
         .map_err(operation_failure(READ_LAUNCHER))
 }
@@ -1934,7 +2439,7 @@ fn control_request(text: &str) -> Result<std::result::Result<Request, Value>> {
         || !value["type"].is_string()
         || (matches!(
             value["type"].as_str(),
-            Some("temporary_address" | "relay_capacity" | "page_media_resource")
+            Some("temporary_address" | "tunnel_address" | "relay_capacity" | "page_media_resource")
         ) && !value["action"].is_string())
     {
         return Ok(Err(invalid()));
@@ -1951,13 +2456,15 @@ fn control_request(text: &str) -> Result<std::result::Result<Request, Value>> {
     let Ok(mut request) = request else {
         return Ok(Err(invalid()));
     };
-    if matches!(
-        request.operation,
-        Operation::TemporaryAddress { action: hosted::AddressAction::Unknown }
-            | Operation::RelayCapacity(session::RelayCapacityRequest::Unknown)
-            | Operation::Page(page::Operation::Unknown)
-            | Operation::Page(page::Operation::PageMediaResource(page::ResourceRequest::Unknown))
-    ) {
+    if matches!(request.operation, Operation::TunnelAddress(ref req) if req.is_unknown())
+        || matches!(
+            request.operation,
+            Operation::TemporaryAddress { action: hosted::AddressAction::Unknown }
+                | Operation::RelayCapacity(session::RelayCapacityRequest::Unknown)
+                | Operation::Page(page::Operation::Unknown)
+                | Operation::Page(page::Operation::PageMediaResource(page::ResourceRequest::Unknown))
+        )
+    {
         request.operation = Operation::Unknown;
     }
     Ok(Ok(request))
@@ -2001,6 +2508,7 @@ enum Operation {
     },
     LocalEndpoint,
     TemporaryAddress { action: hosted::AddressAction },
+    TunnelAddress(tunnel::Request),
     ReceiverObservation { pair_id: Uuid, flow_id: Uuid, observation: piik_native::diagnostics::PageReceiverObservation },
     RelayCapacity(piik_native::session::RelayCapacityRequest),
     ConnectionMetrics {
@@ -2163,7 +2671,7 @@ fn external_input_event(
 
 async fn connection(
     socket: WebSocket,
-    app: &App,
+    app: &Arc<App>,
     site: &str,
     permission: &Arc<Permission>,
     closing: &mut watch::Receiver<bool>,
@@ -2190,7 +2698,7 @@ async fn connection(
         };
         let (control_events, mut event_queue) = mpsc::channel(64);
         let pages = Arc::new(page::Connection::for_site(
-            app.config.page_player.clone(),
+            app.page_player().cloned(),
             control_events.clone(),
             site.to_owned(),
         ));
@@ -2254,7 +2762,7 @@ async fn connection(
             }
             let mut address = hosted::channel_address(app, site, channel_id).await;
             if let Some(control) = address.as_mut() {
-                let event = ControlEvent::TemporaryAddress { address: control.snapshot() };
+                let event = control.event(false);
                 send_control(&mut writer, event.into_value()).await?;
             }
             let mut voice_shortcuts = app.voice_shortcuts.connect();
@@ -2274,12 +2782,9 @@ async fn connection(
                             None => std::future::pending().await,
                         }
                     } => {
-                        if change.is_err() {
-                            address = None;
-                        }
-                        let event = ControlEvent::TemporaryAddress {
-                            address: address.as_mut().and_then(hosted::AddressControl::snapshot),
-                        };
+                        let Some(control) = address.as_mut() else { continue };
+                        let event = control.event(change.is_err());
+                        if change.is_err() { address = None; }
                         send_control(&mut writer, event.into_value()).await?;
                         continue;
                     }
@@ -2366,11 +2871,24 @@ async fn connection(
                 };
                 let result: Result<Value> = match request.operation {
                     Operation::TemporaryAddress { action } => {
-                        if let Some(control) = address.clone() {
+                        if let Some(hosted::ChannelAddress::Temporary(control)) = &address {
+                            let control = control.clone();
                             operations.push(async move {
                                 let result = control.request(action).await
                                     .map(|Json(value)| value)
                                     .map_err(|_| anyhow!("temporary_address_unavailable"));
+                                control_reply(request.id, result)
+                            }.boxed());
+                            continue;
+                        }
+                        Err(anyhow!("forbidden"))
+                    }
+                    Operation::TunnelAddress(command) => {
+                        if let Some(hosted::ChannelAddress::Tunnel(_)) = &address {
+                            let owner = app.clone();
+                            let permission = permission.clone();
+                            operations.push(async move {
+                                let result = tunnel::from_channel(owner, permission, channel_id, command).await;
                                 control_reply(request.id, result)
                             }.boxed());
                             continue;
@@ -2598,7 +3116,7 @@ async fn connection(
                             Operation::Targets => (CaptureCatalogKind::Targets, &app.capture_targets, &mut targets),
                             _ => (CaptureCatalogKind::Microphones, &app.capture_microphones, &mut microphones),
                         };
-                        if let Some((id, _)) = pending.replace((request.id, reader.read(kind, app.config.page_player.as_ref()).await)) {
+                        if let Some((id, _)) = pending.replace((request.id, reader.read(kind, app.page_player()).await)) {
                             let response = control_reply(id, Err(anyhow!("request_cancelled")));
                             send_control(&mut writer, response).await?;
                         }
@@ -2665,7 +3183,7 @@ async fn connection(
                             options,
                             audio_settings,
                             picker,
-                            app.config.page_player.as_ref(),
+                            app.page_player(),
                         ) {
                             Ok(()) => continue,
                             Err(error) => Err(error),
@@ -3109,7 +3627,7 @@ mod lifecycle_tests {
         assert!(futures_util::poll!(Box::pin(next_reply(&mut preview))).is_pending());
     }
 
-    fn fixture_app(data: &std::path::Path, port: u16, sites: sites::Sites) -> App {
+    pub(super) fn fixture_app(data: &std::path::Path, port: u16, sites: sites::Sites) -> App {
         App::new(Config {
             data_root: data.into(),
             assets: data.into(),
@@ -3273,12 +3791,13 @@ mod lifecycle_tests {
             })),
         };
         let mut other_stopped = stop.subscribe();
+        let other_endpoint = Uuid::new_v4();
         let other_host = Host {
             preparation: watch::channel(Vec::new()).1,
             relay_capacity: watch::channel(None).1,
             credential: "owned".into(),
             commands: commands.clone(),
-            ready: watch::channel(Some(Ok(Uuid::new_v4()))).1,
+            ready: watch::channel(Some(Ok(other_endpoint))).1,
             stop: stop.clone(),
             task: host_task(tokio::spawn(async move {
                 let _ = other_stopped.changed().await;
@@ -3493,7 +4012,7 @@ mod lifecycle_tests {
                     json!({"id":"future","error":"unsupported"})
                 );
             }
-            for kind in ["input_policy", "page_prepare", "temporary_address", "relay_capacity"] {
+            for kind in ["input_policy", "page_prepare", "temporary_address", "tunnel_address", "relay_capacity"] {
                 assert_eq!(
                     exchange(&mut socket, json!({"id":"bad","type":kind})).await,
                     json!({"id":"bad","error":"invalid_request"})
@@ -3530,6 +4049,7 @@ mod lifecycle_tests {
 
                 let mut other_request = request.clone();
                 let other_origin = if revoke { &other_site } else { &site };
+                let expected_endpoint = if revoke { other_endpoint } else { endpoint };
                 other_request.headers_mut().insert("Origin", other_origin.parse().unwrap());
                 let (mut other, _) = connect_async(other_request).await.unwrap();
                 assert_eq!(
@@ -3537,7 +4057,7 @@ mod lifecycle_tests {
                         "id":"hello","type":"hello","channelId":key.1,
                         "userId":key.2,"credential":"owned","name":"Other tab"
                     })).await,
-                    json!({"id":"hello","result":{"sessionId":endpoint}})
+                    json!({"id":"hello","result":{"sessionId":expected_endpoint}})
                 );
                 let initial: Value = serde_json::from_str(other.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
@@ -4105,6 +4625,7 @@ mod lifecycle_tests {
         let assets = directory.path().join("web");
         std::fs::create_dir_all(assets.join("assets")).unwrap();
         std::fs::write(assets.join("index.html"), "launcher document").unwrap();
+        std::fs::write(assets.join("index.external.html"), "__PIIK_IMPORTMAP_JSON__").unwrap();
         std::fs::write(assets.join("assets/view.js"), "0123456789").unwrap();
         let config = Config {
             data_root: directory.path().into(),
@@ -4168,7 +4689,9 @@ mod lifecycle_tests {
             .unwrap();
         assert_eq!(allowed.status(), StatusCode::OK);
         let allowed: Value = serde_json::from_slice(&allowed.bytes().await.unwrap()).unwrap();
-        assert_eq!(allowed, json!({"bookmarks":[]}));
+        let seeded = allowed["bookmarks"].as_array().unwrap();
+        assert_eq!(seeded.len(), 1);
+        assert_eq!(seeded[0]["origin"], "https://demo.piik.tv");
         let forbidden = stale(bookmarks)
             .header(header::ORIGIN, "https://other.example")
             .header("Sec-Fetch-Site", "same-origin")
@@ -4177,6 +4700,12 @@ mod lifecycle_tests {
             .unwrap();
         assert_eq!(forbidden.status(), StatusCode::FORBIDDEN);
         assert_eq!(stale(bookmarks).send().await.unwrap().status(), StatusCode::FORBIDDEN);
+
+        for hidden in ["/index.external.html", "/INDEX.EXTERNAL.HTML", "/%69ndex.external.html"] {
+            let blocked = client.get(format!("{origin}{hidden}")).send().await.unwrap();
+            assert_eq!(blocked.status(), StatusCode::NOT_FOUND, "{hidden}");
+            assert!(blocked.bytes().await.unwrap().is_empty(), "{hidden}");
+        }
 
         stop.send(()).unwrap();
         timeout(deadline, service).await.unwrap().unwrap().unwrap();
@@ -4203,12 +4732,14 @@ mod lifecycle_tests {
             let observation = LauncherOpenObservation::new();
             let url = url::Url::parse(&format!("{origin}/{path}")).unwrap();
             let response = probe_site(url, None, Some(&observation)).await.unwrap();
-            let status = verify_marker(response).await.map_or_else(|error| error.0, |_| StatusCode::OK);
+            let result = verify_marker(response).await;
+            let status = result.as_ref().map_or_else(|error| error.0, |_| StatusCode::OK);
             let milestones = observation.milestones.lock().unwrap();
             let headers_ms = milestones.probe_headers_ms.unwrap();
             assert!(milestones.probe_send_ms.unwrap() <= headers_ms);
             assert_eq!(status, expected_status);
             if path == "partial" {
+                assert_eq!(result.unwrap_err().1.0["reason"], "timeout");
                 assert!(observation.started.elapsed().as_millis() > headers_ms,
                     "the body wait occurs after receipt of the headers");
             }
@@ -4282,9 +4813,50 @@ mod lifecycle_tests {
             .send().await.unwrap();
         assert_eq!(renamed.status(), StatusCode::OK);
         let result: Value = serde_json::from_slice(&renamed.bytes().await.unwrap()).unwrap();
-        assert_eq!(result["bookmarks"][0]["name"], "Offline rename");
+        let renamed = result["bookmarks"].as_array().unwrap().iter()
+            .find(|entry| entry["id"] == json!(bookmark.id)).unwrap();
+        assert_eq!(renamed["name"], "Offline rename");
         stop.send(()).unwrap();
         service.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn offline_rename_does_not_restore_a_deleted_or_replaced_bookmark() {
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39799, sites));
+        for deleted in [false, true] {
+            let id = Uuid::new_v4();
+            let origin = "https://before.example".to_owned();
+            let guard = app.sites.lock().await;
+            assert!(guard.save_bookmark(&sites::Bookmark { id, origin: origin.clone(), name: "Old".into() }).unwrap());
+            let rename = save_bookmark(State(app.clone()), Json(SaveBookmark {
+                id: Some(id), origin, name: "Stale".into(),
+            }));
+            // Queue the rename's read first, then the other edit before the rename can commit.
+            let concurrent = async {
+                drop(guard);
+                let sites = app.sites.lock().await;
+                if deleted {
+                    sites.delete_bookmark(id).unwrap();
+                } else {
+                    assert!(sites.save_bookmark(&sites::Bookmark {
+                        id, origin: "https://after.example".into(), name: "New".into(),
+                    }).unwrap());
+                }
+            };
+            let (result, ()) = tokio::join!(biased; rename, concurrent);
+            let expected = if deleted { StatusCode::NOT_FOUND } else { StatusCode::PRECONDITION_FAILED };
+            assert_eq!(result.unwrap_err().0, expected);
+            let saved = app.sites.lock().await.bookmarks().unwrap().into_iter().find(|entry| entry.id == id);
+            if deleted {
+                assert!(saved.is_none());
+            } else {
+                let saved = saved.unwrap();
+                assert_eq!(saved.origin, "https://after.example");
+                assert_eq!(saved.name, "New");
+            }
+        }
     }
 
     #[tokio::test]
@@ -4304,17 +4876,22 @@ mod lifecycle_tests {
         let lan = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
         let lan_origin = lan.origin().to_owned();
         let lan_tls_leaf = lan.certificate.clone();
-        let lan_tls = lan.config.clone();
+        let lan_address = lan.listener.local_addr().unwrap();
         let domain = crate::domain::Domain::open(
             &directory.path().join("domain"), Some("owner"), site_origin.clone(), Some(lan_origin.clone()), vec![],
         ).unwrap();
-        let serving = domain.clone();
-        let site = tokio::spawn(serving.serve_with_https(
-            site_listener,
-            Some(lan),
-            Router::new(),
-            std::future::pending(),
-        ));
+        let site = tokio::spawn(domain.clone().serve(site_listener, Router::new(), std::future::pending()));
+        let serve_lan = |lan| {
+            let (stop, stopped) = oneshot::channel::<()>();
+            let task = tokio::spawn(web::serve_https(
+                lan,
+                domain.channel_router(Router::new()),
+                web::HttpEntry::Channel,
+                async move { let _ = stopped.await; },
+            ));
+            (stop, task)
+        };
+        let (stop_lan, lan_task) = serve_lan(lan);
         let sites = sites::Sites::open(directory.path()).unwrap();
         let navigations = Arc::new(StdMutex::new(Vec::new()));
         let available = Arc::new(AtomicBool::new(true));
@@ -4337,6 +4914,13 @@ mod lifecycle_tests {
             }
         }));
         let app = Arc::new(app);
+        // Exercise bookmark creation and removal with an empty list.
+        {
+            let sites = app.sites.lock().await;
+            let demo = sites.bookmarks().unwrap().remove(0);
+            assert_eq!(demo.origin, "https://demo.piik.tv");
+            sites.delete_bookmark(demo.id).unwrap();
+        }
         let router = Router::new()
             .route("/health", get(health))
             .route("/connect-discovery", get(discovery))
@@ -4364,10 +4948,10 @@ mod lifecycle_tests {
         let discover = || client.get(format!("{local}/connect-discovery")).header("Origin", remote).send();
         assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
         assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN);
-        assert!(app.registry.lock().await.sites.approved().unwrap().is_empty());
+        assert!(app.sites.lock().await.approved().unwrap().is_empty());
         let old_origin = "https://legacy-site.trycloudflare.com";
         let old_id = Uuid::new_v4();
-        app.registry.lock().await.sites.save_bookmark(&sites::Bookmark {
+        app.sites.lock().await.save_bookmark(&sites::Bookmark {
             id: old_id, name: "Previous link".into(), origin: old_origin.into(),
         }).unwrap();
         let listed = client
@@ -4502,10 +5086,11 @@ mod lifecycle_tests {
         let response: Value = serde_json::from_str(&response.text().await.unwrap()).unwrap();
         assert_eq!(response["token"], app.token, "the first page load can connect without another approval");
         let permission = {
-            let registry = app.registry.lock().await;
-            assert_eq!(registry.sites.approved().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), vec![remote]);
-            registry.sites.set_startup(&sites::StartupIntent::External(remote.into())).unwrap();
-            registry.permission(remote).unwrap().clone()
+            let sites = app.sites.lock().await;
+            assert_eq!(sites.approved().unwrap().keys().map(String::as_str).collect::<Vec<_>>(), vec![remote]);
+            sites.set_startup(&sites::StartupIntent::External(remote.into())).unwrap();
+            drop(sites);
+            app.registry.lock().await.permission(remote).unwrap().clone()
         };
         // A cold-start launcher and a saved-site window can verify targets concurrently.
         let delayed = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4647,11 +5232,14 @@ mod lifecycle_tests {
             StatusCode::OK
         );
         assert_eq!(navigations.lock().unwrap().len(), 2);
+        {
+            let sites = app.sites.lock().await;
+            assert!(sites.bookmarks().unwrap().is_empty());
+            assert!(
+                matches!(sites.startup().unwrap(), sites::StartupIntent::External(origin) if origin == remote)
+            );
+        }
         let registry = app.registry.lock().await;
-        assert!(registry.sites.bookmarks().unwrap().is_empty());
-        assert!(
-            matches!(registry.sites.startup().unwrap(), sites::StartupIntent::External(origin) if origin == remote)
-        );
         assert!(Arc::ptr_eq(
             registry.permission(remote).unwrap(),
             &permission
@@ -4670,8 +5258,8 @@ mod lifecycle_tests {
         assert_eq!(navigations.lock().unwrap().len(), 2);
         assert!(!app.trust.matches(&invite, lan_tls_leaf.as_ref()));
         assert!(app.registry.lock().await.permission(&lan_origin).is_none());
-        let id = app.registry.lock().await.sites.bookmarks().unwrap()[0].id;
-        app.registry.lock().await.sites.delete_bookmark(id).unwrap();
+        let id = app.sites.lock().await.bookmarks().unwrap()[0].id;
+        app.sites.lock().await.delete_bookmark(id).unwrap();
         assert_eq!(check(&open, json!({"url":invite})).await.unwrap().status(), StatusCode::OK);
         assert_eq!(navigations.lock().unwrap().last(), Some(&invite));
         assert!(app.trust.matches(&invite, lan_tls_leaf.as_ref()));
@@ -4694,20 +5282,27 @@ mod lifecycle_tests {
 
         let dns_origin = lan_origin.replace("127.0.0.1", "localhost");
         assert_eq!(check(&open, json!({"url":dns_origin})).await.unwrap().status(), StatusCode::SERVICE_UNAVAILABLE);
-        let rcgen::CertifiedKey { cert, signing_key } =
-            rcgen::generate_simple_self_signed(vec!["127.0.0.1".into(), "localhost".into()]).unwrap();
-        lan_tls.reload_from_der(vec![cert.der().to_vec()], signing_key.serialize_der()).await.unwrap();
-        // Local Piik listeners issue a new certificate on every host restart.
+        // Restart on the same address with a fresh leaf that also covers localhost.
+        stop_lan.send(()).unwrap();
+        lan_task.await.unwrap().unwrap();
+        let restarted = web::LanHttps::bind_with_names(
+            lan_address, vec!["127.0.0.1".into(), "localhost".into()],
+        ).await.unwrap();
+        assert_eq!(restarted.origin(), lan_origin);
+        let new_leaf = restarted.certificate.clone();
+        let (stop_lan, lan_task) = serve_lan(restarted);
         assert_eq!(check(&open, json!({"url":invite})).await.unwrap().status(), StatusCode::OK);
         assert!(!app.trust.matches(&invite, lan_tls_leaf.as_ref()));
-        assert!(app.trust.matches(&invite, cert.der().as_ref()));
+        assert!(app.trust.matches(&invite, new_leaf.as_ref()));
         assert_eq!(check(&open, json!({"url":dns_origin})).await.unwrap().status(), StatusCode::OK);
         let other = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
         let other_origin = other.origin().to_owned();
         let other_cert = other.certificate.clone();
-        let other_server = axum_server::from_tcp_rustls(other.listener.into_std().unwrap(), other.config).unwrap();
-        let other_site = tokio::spawn(other_server.serve(
-            Router::new().route("/healthz", get(|| async { "unexpected marker" })).into_make_service(),
+        let other_site = tokio::spawn(web::serve_https(
+            other,
+            Router::new().route("/healthz", get(|| async { "unexpected marker" })),
+            web::HttpEntry::Channel,
+            std::future::pending(),
         ));
         let rejected = check(&open, json!({"url":other_origin})).await.unwrap();
         assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -4718,7 +5313,7 @@ mod lifecycle_tests {
 
         let revoked = check(&format!("{local}/api/app-launcher/site"), json!({"site":lan_origin,"allowed":false})).await.unwrap();
         assert_eq!(revoked.status(), StatusCode::OK);
-        assert!(!app.trust.matches(&invite, cert.der().as_ref()));
+        assert!(!app.trust.matches(&invite, new_leaf.as_ref()));
 
         let revoked = check(&format!("{local}/api/app-launcher/site"), json!({"site":remote,"allowed":false})).await.unwrap();
         assert_eq!(revoked.status(), StatusCode::OK);
@@ -4726,7 +5321,7 @@ mod lifecycle_tests {
         assert_eq!(discover().await.unwrap().status(), StatusCode::OK);
         assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN,
             "ordinary discovery does not restore revoked permission");
-        assert!(app.registry.lock().await.sites.approved().unwrap().get(remote).is_none());
+        assert!(app.sites.lock().await.approved().unwrap().get(remote).is_none());
         let browser_directory = tempfile::tempdir().unwrap();
         let browser = Arc::new(fixture_app(browser_directory.path(), address.port(), sites::Sites::open(browser_directory.path()).unwrap()));
         let observation = Arc::new(LauncherOpenObservation::new());
@@ -4838,6 +5433,8 @@ mod lifecycle_tests {
         .expect("approved LAN origin admits over the owned listener")
         .unwrap();
         app.shutdown().await;
+        stop_lan.send(()).unwrap();
+        lan_task.await.unwrap().unwrap();
         site.abort();
         let _ = site.await;
         server.abort();
@@ -4927,6 +5524,8 @@ mod lifecycle_tests {
             .await;
             assert_eq!(response.status(), StatusCode::OK);
             let current = state().await;
+            let stop_request = json!({"launchId":current["launchId"]});
+            assert!(current["launchId"].is_string());
             let local = format!("http://127.0.0.1:{port}");
             assert_eq!(current["localSite"], local);
             assert_eq!(current["sites"], json!([]));
@@ -4980,8 +5579,8 @@ mod lifecycle_tests {
                 assert!(!*permission.revoked.borrow());
             }
             {
+                assert!(app.sites.lock().await.approved().unwrap().is_empty());
                 let registry = app.registry.lock().await;
-                assert!(registry.sites.approved().unwrap().is_empty());
                 assert!(registry.approvals.is_empty());
                 assert!(registry.hosts.contains_key(&key));
             }
@@ -4993,11 +5592,24 @@ mod lifecycle_tests {
                     .status(),
                 StatusCode::OK
             );
-            app.launch.lock().await.take().unwrap().close().await;
+            // Even an approved remote site cannot issue a launcher command.
+            let denied = client.post(format!("{control}/api/app-launcher/stop"))
+                .header("Origin", remote).header("Content-Type", "application/json")
+                .body(stop_request.to_string()).send().await.unwrap();
+            assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+            let (first, second) = tokio::join!(
+                post("stop", stop_request.clone()),
+                post("stop", stop_request.clone()),
+            );
+            let (ok, stale) = if first.status() == StatusCode::OK { (first, second) } else { (second, first) };
+            assert_eq!(ok.status(), StatusCode::OK);
+            assert_eq!(serde_json::from_slice::<Value>(&ok.bytes().await.unwrap()).unwrap(), json!({"stopped":true}));
+            assert_eq!(stale.status(), StatusCode::CONFLICT);
             assert!(*permission.revoked.borrow());
             assert_eq!(access_status(&local).await, StatusCode::FORBIDDEN);
             let current = state().await;
             assert!(current.get("localSite").is_none());
+            assert!(current.get("launchId").is_none() && current.get("target").is_none());
             // The stopped site is still known as it was published: the form opens from this.
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
             assert_eq!(current["startupMode"], "external");
@@ -5020,12 +5632,17 @@ mod lifecycle_tests {
             let current = state().await;
             assert_eq!(current["sitePort"], port);
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
-            assert!(app.registry.lock().await.sites.console_language().unwrap().is_none());
+            assert!(app.sites.lock().await.console_language().unwrap().is_none());
             // The App starts the site again from its own record: the page that asks names nothing.
             assert_eq!(post("reopen", json!({})).await.status(), StatusCode::OK);
             let current = state().await;
             assert_eq!(current["localSite"], local);
             assert_eq!(current["publicOrigin"], invitation);
+            assert!(current["launchId"].is_string());
+            assert_ne!(current["launchId"], stop_request["launchId"]);
+            assert_eq!(post("stop", stop_request).await.status(), StatusCode::CONFLICT);
+            assert_eq!(state().await["launchId"], current["launchId"]);
+            assert_eq!(access_status(&local).await, StatusCode::OK);
             assert!(health_for(&local).await.get("canManageSiteAddress").is_none());
             app.launch.lock().await.take().unwrap().close().await;
             assert_eq!(access_status(remote).await, StatusCode::OK);
@@ -5052,8 +5669,8 @@ mod lifecycle_tests {
     #[test]
     fn launcher_origin_uses_live_mode_or_the_owned_publication() {
         let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
         let mut registry = Registry {
-            sites: sites::Sites::open(directory.path()).unwrap(),
             approvals: BTreeMap::new(),
             hosts: BTreeMap::new(),
             local: None,
@@ -5063,14 +5680,14 @@ mod lifecycle_tests {
         let port = 8787;
         for (mode, expected) in [("local", None), ("external", Some(saved))] {
             let record = serde_json::from_value(json!({"mode":mode,"publicOrigin":saved})).unwrap();
-            registry.sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
-            registry.sites.set_startup(&sites::StartupIntent::None).unwrap();
-            let state = launcher_state(&registry, port).unwrap();
+            sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
+            sites.set_startup(&sites::StartupIntent::None).unwrap();
+            let state = launcher_state(&registry, &sites, port).unwrap();
             assert!(state.get("publicOrigin").is_none());
             assert_eq!(state["publication"]["publicOrigin"], saved);
 
-            registry.sites.set_startup(&sites::StartupIntent::Owned).unwrap();
-            let state = launcher_state(&registry, port).unwrap();
+            sites.set_startup(&sites::StartupIntent::Owned).unwrap();
+            let state = launcher_state(&registry, &sites, port).unwrap();
             assert_eq!(state["startupMode"], mode);
             assert_eq!(state.get("publicOrigin").and_then(Value::as_str), expected);
         }
@@ -5083,7 +5700,7 @@ mod lifecycle_tests {
                 permission: Arc::new(Permission::new(Uuid::new_v4())),
                 address: None,
             });
-            let state = launcher_state(&registry, port).unwrap();
+            let state = launcher_state(&registry, &sites, port).unwrap();
             assert_eq!(state["startupSite"], live);
             assert_eq!(state.get("publicOrigin").and_then(Value::as_str), expected);
         }
@@ -5104,7 +5721,7 @@ mod lifecycle_tests {
             (json!({"mode":"external","publicOrigin":"https://saved.example"}), true),
         ] {
             let publication = serde_json::from_value(record).unwrap();
-            app.registry.lock().await.sites.set_started(8787u16.try_into().unwrap(), &publication, None).unwrap();
+            app.sites.lock().await.set_started(8787u16.try_into().unwrap(), &publication, None).unwrap();
             if !valid {
                 let (status, Json(state)) = choose().await.unwrap_err();
                 assert_eq!(status, StatusCode::CONFLICT);
@@ -5116,7 +5733,7 @@ mod lifecycle_tests {
             assert_eq!(state["startupMode"], "external");
             assert_eq!(state["startupSite"], "");
             assert!(app.launch.lock().await.is_none());
-            assert!(matches!(app.registry.lock().await.sites.startup().unwrap(), sites::StartupIntent::Owned));
+            assert!(matches!(app.sites.lock().await.startup().unwrap(), sites::StartupIntent::Owned));
         }
     }
 
@@ -5150,8 +5767,8 @@ mod lifecycle_tests {
         assert_eq!(saved["startupSite"], old);
         assert_eq!(saved["startupMode"], "link");
         {
-            let registry = first.registry.lock().await;
-            let stored = serde_json::to_string(&registry.sites.startup().unwrap()).unwrap();
+            let sites = first.sites.lock().await;
+            let stored = serde_json::to_string(&sites.startup().unwrap()).unwrap();
             assert!(!stored.contains(old));
         }
         drop(first);
@@ -5678,6 +6295,91 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn open_window_waits_for_a_slow_external_marker_before_granting_access() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39799, sites));
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let (arrived, mut checks) = mpsc::unbounded_channel();
+        let site = tokio::spawn(async move {
+            let routes = Router::new().route("/healthz", get(move || {
+                let (release, wait) = oneshot::channel();
+                let (finish, body) = oneshot::channel::<()>();
+                arrived.send((release, finish)).unwrap();
+                async move {
+                    let status = wait.await.unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+                    let marker = futures_util::stream::once(async move {
+                        body.await.map(|()| crate::domain::HEALTH_MARKER)
+                    });
+                    (status, axum::body::Body::from_stream(marker))
+                }
+            }));
+            axum::serve(listener, routes).await.unwrap();
+        });
+        let bookmark = tokio::spawn(save_bookmark(State(app.clone()), Json(SaveBookmark {
+            id: None, origin: origin.clone(), name: "Slow".into(),
+        })));
+        let (_release, _finish) = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
+        tokio::time::pause();
+        tokio::time::advance(IO_TIMEOUT + Duration::from_secs(1)).await;
+        let (status, Json(body)) = timeout(Duration::from_secs(1), bookmark).await.unwrap().unwrap().unwrap_err();
+        tokio::time::resume();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["reason"], "timeout");
+        assert!(!app.sites.lock().await.bookmarks().unwrap().iter().any(|entry| entry.origin == origin));
+
+        let open = |observation| tokio::spawn(open_window(
+            State(app.clone()),
+            Extension(observation),
+            Json(OpenWindow { url: origin.clone() }),
+        ));
+        for (status, reason) in [
+            (Some(StatusCode::TOO_MANY_REQUESTS), "service_unavailable"),
+            (Some(StatusCode::BAD_GATEWAY), "service_unavailable"),
+            (None, "timeout"),
+        ] {
+            let request = open(Arc::new(LauncherOpenObservation::new()));
+            let (release, _finish) = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
+            if let Some(status) = status {
+                release.send(status).unwrap();
+            } else {
+                tokio::time::pause();
+                tokio::time::advance(EXTERNAL_OPEN_TIMEOUT + Duration::from_secs(1)).await;
+                tokio::time::resume();
+            }
+            let (status, Json(body)) = request.await.unwrap().unwrap_err();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body, json!({"detail":"site_unavailable","reason":reason}));
+            assert!(app.registry.lock().await.permission(&origin).is_none());
+        }
+        let observation = Arc::new(LauncherOpenObservation::new());
+        let request = open(observation.clone());
+        let (release, finish) = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
+        tokio::time::pause();
+        tokio::time::advance(IO_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        assert!(app.registry.lock().await.permission(&origin).is_none());
+        release.send(StatusCode::OK).unwrap();
+        timeout(IO_TIMEOUT, async {
+            while observation.milestones.lock().unwrap().probe_headers_ms.is_none() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+        tokio::time::pause();
+        tokio::time::advance(IO_TIMEOUT + Duration::from_secs(1)).await;
+        tokio::time::resume();
+        assert!(!request.is_finished());
+        assert!(app.registry.lock().await.permission(&origin).is_none());
+        finish.send(()).unwrap();
+        assert_eq!(request.await.unwrap().unwrap().0, json!({"opened":false}));
+        assert!(app.registry.lock().await.permission(&origin).is_some());
+        site.abort();
+        let _ = site.await;
+    }
+
+    #[tokio::test]
     async fn open_window_rechecks_the_marker_for_an_approved_external_origin() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         use std::sync::{
@@ -5734,7 +6436,7 @@ mod lifecycle_tests {
             json!({"opened": true})
         );
         assert!(first.milestones.lock().unwrap().verified_ms.is_some());
-        assert!(app.registry.lock().await.sites.approved().unwrap().contains_key(&origin));
+        assert!(app.sites.lock().await.approved().unwrap().contains_key(&origin));
 
         marker_available.store(false, Ordering::Relaxed);
         let second = Arc::new(LauncherOpenObservation::new());
@@ -5749,6 +6451,360 @@ mod lifecycle_tests {
         }
         site.abort();
         let _ = site.await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_approve_still_converges_durable_and_live_permissions_and_hosts() {
+        let directory = tempfile::tempdir().unwrap();
+        let revoked_site = "https://revoked-after-cancel.example";
+        let granted_site = "https://granted-after-cancel.example";
+
+        let mut sites = sites::Sites::open(directory.path()).unwrap();
+        sites.approve(revoked_site, true, false).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39812, sites));
+
+        // Seed trusted TLS leaf and an active host for `revoked_site`.
+        let rcgen::CertifiedKey { cert, .. } =
+            rcgen::generate_simple_self_signed(vec!["revoked-after-cancel.example".into()])
+                .unwrap();
+        let leaf = cert.der().clone();
+        app.trust.remember(revoked_site, leaf.clone());
+        assert!(app.trust.matches(revoked_site, leaf.as_ref()));
+
+        let permission = app
+            .registry
+            .lock()
+            .await
+            .permission(revoked_site)
+            .unwrap()
+            .clone();
+        let (commands, _rx) = mpsc::channel(1);
+        let (_ready_tx, ready_rx) = watch::channel(None);
+        let (stop_tx, mut stop_rx) = watch::channel(false);
+        let (host_exited_tx, host_exited_rx) = oneshot::channel::<()>();
+        let host_join = tokio::spawn(async move {
+            crate::web::wait_flag(&mut stop_rx).await;
+            let _ = host_exited_tx.send(());
+            Ok(())
+        });
+        let host_key = (revoked_site.to_owned(), Uuid::new_v4(), Uuid::new_v4());
+        app.registry.lock().await.hosts.insert(
+            host_key.clone(),
+            Host {
+                preparation: watch::channel(Vec::new()).1,
+                relay_capacity: watch::channel(None).1,
+                credential: "cred".into(),
+                commands,
+                ready: ready_rx,
+                stop: stop_tx,
+                task: host_task(host_join),
+            },
+        );
+
+        // 1. Block app.sqlite with a real SQLite write lock (`BEGIN IMMEDIATE`), start revoke,
+        // cancel the HTTP caller while `spawn_blocking` waits on the write lock, then release.
+        let db_path = directory.path().join("app.sqlite");
+        let blocker = rusqlite::Connection::open(&db_path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let revoke_app = app.clone();
+        let revoke_handler = tokio::spawn(approve(
+            State(revoke_app),
+            Json(Approval {
+                site: revoked_site.into(),
+                allowed: false,
+            }),
+        ));
+        // Wait until the tracked permission task holds `app.sites` and enters `spawn_blocking`.
+        timeout(IO_TIMEOUT, async {
+            while app.sites.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("revoke task must acquire sites lock");
+        revoke_handler.abort();
+        let _ = revoke_handler.await;
+
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        drop(blocker);
+
+        // Acquiring `app.sites` after the tracked task guarantees its full convergence completed.
+        timeout(IO_TIMEOUT, host_exited_rx)
+            .await
+            .expect("host task must be stopped even after caller disconnect")
+            .unwrap();
+        let _guard = timeout(IO_TIMEOUT, app.sites.lock())
+            .await
+            .expect("revoke task must release sites lock after convergence");
+        drop(_guard);
+        timeout(IO_TIMEOUT, async {
+            while app.registry.lock().await.hosts.contains_key(&host_key) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("tracked revoke task must finish joining and removing stopped host");
+
+        assert!(*permission.revoked.borrow(), "permission must be marked revoked");
+        assert!(
+            !app.trust.matches(revoked_site, leaf.as_ref()),
+            "trusted cert must be forgotten after cancelled revoke commits"
+        );
+        {
+            let registry = app.registry.lock().await;
+            assert!(registry.permission(revoked_site).is_none());
+            assert!(!registry.hosts.contains_key(&host_key));
+        }
+        assert!(
+            !sites::Sites::open(directory.path())
+                .unwrap()
+                .approved()
+                .unwrap()
+                .contains_key(revoked_site),
+            "reopened app.sqlite must persist revocation"
+        );
+
+        // 2. Mirror case: cancel caller while `grant_site` waits on a real SQLite write lock.
+        let blocker = rusqlite::Connection::open(&db_path).unwrap();
+        blocker.execute_batch("BEGIN IMMEDIATE;").unwrap();
+
+        let grant_app = app.clone();
+        let grant_handler = tokio::spawn(approve(
+            State(grant_app),
+            Json(Approval {
+                site: granted_site.into(),
+                allowed: true,
+            }),
+        ));
+        timeout(IO_TIMEOUT, async {
+            while app.sites.try_lock().is_ok() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("grant task must acquire sites lock");
+        grant_handler.abort();
+        let _ = grant_handler.await;
+
+        blocker.execute_batch("ROLLBACK;").unwrap();
+        drop(blocker);
+
+        let _guard = timeout(IO_TIMEOUT, app.sites.lock())
+            .await
+            .expect("grant task must release sites lock after convergence");
+        drop(_guard);
+
+        assert!(
+            app.registry.lock().await.permission(granted_site).is_some(),
+            "in-memory registry must converge with durable grant after caller cancel"
+        );
+        assert!(
+            sites::Sites::open(directory.path())
+                .unwrap()
+                .approved()
+                .unwrap()
+                .contains_key(granted_site),
+            "reopened app.sqlite must persist grant"
+        );
+
+        app.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn queued_cancelled_grant_and_shutdown_in_flight_http_request_do_not_commit() {
+        let directory = tempfile::tempdir().unwrap();
+        let site_a = "https://queued-cancel.example";
+        let site_b = "https://shutdown-inflight.example";
+
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39813, sites));
+
+        // 1. Caller A queues on `app.sites`, disconnects before acquiring `sites`, then B
+        // grants and revokes `site_a`. No ghost task from A may re-grant `site_a`.
+        let hold = app.sites.clone().lock_owned().await;
+        let a_app = app.clone();
+        let a_task = tokio::spawn(approve(
+            State(a_app),
+            Json(Approval {
+                site: site_a.into(),
+                allowed: true,
+            }),
+        ));
+        tokio::task::yield_now().await;
+        assert!(app.permission_tasks.is_empty(), "queued caller must not spawn before acquiring sites");
+        a_task.abort();
+        let _ = a_task.await;
+        drop(hold);
+
+        let _ = approve(
+            State(app.clone()),
+            Json(Approval {
+                site: site_a.into(),
+                allowed: true,
+            }),
+        )
+        .await
+        .unwrap();
+        let _ = approve(
+            State(app.clone()),
+            Json(Approval {
+                site: site_a.into(),
+                allowed: false,
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(app.registry.lock().await.permission(site_a).is_none());
+        assert!(
+            !sites::Sites::open(directory.path())
+                .unwrap()
+                .approved()
+                .unwrap()
+                .contains_key(site_a)
+        );
+
+        // 1b. A superseded caller whose `still_valid` turns false while queued on `sites`
+        // must return Ok(false) without spawning or committing a stale grant.
+        let still_current = Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let hold = app.sites.clone().lock_owned().await;
+        let superseded_app = app.clone();
+        let flag = still_current.clone();
+        let superseded_task = tokio::spawn(async move {
+            superseded_app
+                .grant_site_if(site_a, move || flag.load(std::sync::atomic::Ordering::Acquire))
+                .await
+        });
+        tokio::task::yield_now().await;
+        still_current.store(false, std::sync::atomic::Ordering::Release);
+        drop(hold);
+        assert_eq!(timeout(IO_TIMEOUT, superseded_task).await.unwrap().unwrap().unwrap(), false);
+        assert!(app.permission_tasks.is_empty());
+        assert!(app.registry.lock().await.permission(site_a).is_none());
+        assert!(
+            !sites::Sites::open(directory.path())
+                .unwrap()
+                .approved()
+                .unwrap()
+                .contains_key(site_a)
+        );
+
+        // 2. An HTTP `POST /api/app-launcher/site` still in-flight inside `serve_http` when
+        // `App::shutdown` runs must be sealed by the `closing` + `sites` barrier and never
+        // spawn after `permission_tasks` closes.
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (arrived_tx, arrived_rx) = oneshot::channel::<()>();
+        let arrived_tx = Arc::new(std::sync::Mutex::new(Some(arrived_tx)));
+        let router = Router::new()
+            .route(
+                "/api/app-launcher/site",
+                post(move |state: State<Arc<App>>, body: Json<Approval>| {
+                    let arrived_tx = arrived_tx.clone();
+                    async move {
+                        if let Some(tx) = arrived_tx.lock().unwrap().take() {
+                            let _ = tx.send(());
+                        }
+                        approve(state, body).await
+                    }
+                }),
+            )
+            .with_state(app.clone());
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let shutdown_app = app.clone();
+        let server = tokio::spawn(crate::web::serve_http(
+            listener,
+            router,
+            crate::web::HttpEntry::App,
+            async move {
+                let _ = stop_rx.await;
+                shutdown_app.shutdown().await;
+            },
+        ));
+
+        let hold = app.sites.clone().lock_owned().await;
+        let client_task = tokio::spawn(async move {
+            let client = reqwest::Client::builder().timeout(IO_TIMEOUT).build().unwrap();
+            client
+                .post(format!("http://{address}/api/app-launcher/site"))
+                .header("Content-Type", "application/json")
+                .body(json!({"site": site_b, "allowed": true}).to_string())
+                .send()
+                .await
+                .unwrap()
+                .status()
+        });
+        // Wait deterministically for the HTTP handler to enter `approve` before signalling
+        // shutdown, then release `hold` once `shutdown` has raised `closing`.
+        timeout(IO_TIMEOUT, arrived_rx).await.unwrap().unwrap();
+        tokio::task::yield_now().await;
+        let _ = stop_tx.send(());
+        timeout(IO_TIMEOUT, async {
+            while !*app.closing.borrow() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("shutdown must set closing flag");
+        drop(hold);
+
+        let status = timeout(IO_TIMEOUT, client_task).await.unwrap().unwrap();
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        timeout(IO_TIMEOUT, server).await.unwrap().unwrap().unwrap();
+        assert!(app.permission_tasks.is_empty());
+        assert!(app.registry.lock().await.permission(site_b).is_none());
+        assert!(
+            !sites::Sites::open(directory.path())
+                .unwrap()
+                .approved()
+                .unwrap()
+                .contains_key(site_b)
+        );
+    }
+
+    #[tokio::test]
+    async fn startup_serializes_under_sites_lock_so_revoke_cannot_be_overwritten() {
+        let directory = tempfile::tempdir().unwrap();
+        let invitation = "https://owned-invite.example";
+        let mut sites = sites::Sites::open(directory.path()).unwrap();
+        sites.approve(invitation, true, true).unwrap();
+        let mut app = fixture_app(directory.path(), 39814, sites);
+        let permission = Arc::new(Permission::new(Uuid::new_v4()));
+        app.registry
+            .get_mut()
+            .approvals
+            .insert(invitation.into(), permission.clone());
+        app.registry.get_mut().local = Some(LocalSite {
+            origin: "http://127.0.0.1:41234".into(),
+            domain: test_site("http://127.0.0.1:41234", invitation),
+            mode: hosted::Mode::Link,
+            permission,
+            address: None,
+        });
+        let app = Arc::new(app);
+
+        // Hold `sites` to serialize a concurrent `startup(Site(invitation))` (which resolves to
+        // `StartupIntent::Owned`) behind a revoke of `invitation`: once the revoke commits under
+        // `sites -> registry`, the queued `startup` must see `invitation` revoked and return
+        // CONFLICT instead of writing stale `StartupIntent::Owned`.
+        let mut hold = app.sites.clone().lock_owned().await;
+        let startup_app = app.clone();
+        let startup_task = tokio::spawn(startup(
+            State(startup_app),
+            Json(Startup::Site(invitation.into())),
+        ));
+        tokio::task::yield_now().await;
+        hold.approve(invitation, false, true).unwrap();
+        app.registry.lock().await.approvals.remove(invitation);
+        drop(hold);
+
+        let result = timeout(IO_TIMEOUT, startup_task).await.unwrap().unwrap();
+        let err = result.err().expect("revoked owned site must not be written as startup");
+        assert_eq!(err.0, StatusCode::CONFLICT);
+        assert!(matches!(
+            sites::Sites::open(directory.path()).unwrap().startup().unwrap(),
+            sites::StartupIntent::None
+        ));
     }
 }
 
@@ -6027,7 +7083,7 @@ fn control_actions_require_strings() {
     let command = json!({"id":"address", "type":"temporary_address", "action":"replace"});
     let request = control_request(&command.to_string()).unwrap().unwrap();
     assert!(matches!(request.operation, Operation::TemporaryAddress { action: hosted::AddressAction::Replace }));
-    for kind in ["temporary_address", "relay_capacity"] {
+    for kind in ["temporary_address", "tunnel_address", "relay_capacity"] {
         let invalid = json!({"id":"bad", "type":kind, "action":0});
         assert!(matches!(
             control_request(&invalid.to_string()).unwrap(),
@@ -6075,4 +7131,601 @@ fn capture_encoding_reads_unfamiliar_codec_mode_as_unsupported() {
         control_request(&command.to_string()).unwrap(),
         Err(reply) if reply == json!({"id":"live-codec","error":"invalid_request"})
     ));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn browser_handoff_keeps_service_alive_retires_window_capabilities_and_opens_once() {
+    use std::sync::atomic::AtomicUsize;
+
+    let directory = tempfile::tempdir().unwrap();
+    let assets = directory.path().join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "<!doctype html><html><body>Piik</body></html>").unwrap();
+
+    let approved_site = "https://approved.example";
+    let mut sites = sites::Sites::open(directory.path()).unwrap();
+    sites.approve(approved_site, true, false).unwrap();
+    drop(sites);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let expected_launcher = format!("http://127.0.0.1:{port}/app");
+    let local_origin = format!("http://127.0.0.1:{port}");
+
+    let opened_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let open_count = Arc::new(AtomicUsize::new(0));
+    let shutdown_register_count = Arc::new(AtomicUsize::new(0));
+    let (opened_notify_tx, opened_notify_rx) = oneshot::channel::<()>();
+    let opened_notify = Arc::new(std::sync::Mutex::new(Some(opened_notify_tx)));
+    let (console_close_tx, console_close_rx) = oneshot::channel::<()>();
+    let console_close_rx = Arc::new(std::sync::Mutex::new(Some(console_close_rx)));
+
+    let config = Config {
+        data_root: directory.path().to_path_buf(),
+        assets,
+        open_browser: false,
+        terminal_notice: None,
+        page_player: Some(Arc::new(|_| true)),
+        website_permission_reset: Some(Arc::new(|_, reply| {
+            let _ = reply.send(Ok(()));
+            true
+        })),
+        window_navigation: Some(WindowNavigation::new(|_, _, reply| {
+            let _ = reply.send(Ok(()));
+            true
+        })),
+        cloudflared: PathBuf::new(),
+        ice_servers: vec![],
+    };
+
+    let (_stop_tx, stop_rx) = oneshot::channel::<()>();
+    let (ready_tx, ready_rx) = oneshot::channel::<String>();
+    let (handoff_tx, handoff_rx) = oneshot::channel::<BrowserModeRequest>();
+
+    let server = tokio::spawn(serve_owned_with_hooks(
+        listener,
+        config,
+        async move {
+            let _ = stop_rx.await;
+        },
+        Some(ready_tx),
+        Some(QuitCheck::default()),
+        SiteTrust::default(),
+        Some(handoff_rx),
+        {
+            let opened_urls = opened_urls.clone();
+            let open_count = open_count.clone();
+            let opened_notify = opened_notify.clone();
+            move |url| {
+                opened_urls.lock().unwrap().push(url);
+                open_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let (tx, rx) = oneshot::channel();
+                let _ = tx.send(Ok(()));
+                if let Some(notify) = opened_notify.lock().unwrap().take() {
+                    let _ = notify.send(());
+                }
+                Ok(rx)
+            }
+        },
+        {
+            let shutdown_register_count = shutdown_register_count.clone();
+            let console_close_rx = console_close_rx.clone();
+            move || {
+                shutdown_register_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let rx = console_close_rx.lock().unwrap().take();
+                Ok(async move {
+                    if let Some(rx) = rx {
+                        let _ = rx.await;
+                    } else {
+                        std::future::pending::<()>().await;
+                    }
+                }
+                .boxed())
+            }
+        },
+    ));
+
+    let entry = ready_rx.await.unwrap();
+    assert_eq!(entry, expected_launcher);
+    assert_eq!(shutdown_register_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let json_body = |response: reqwest::Response| async move {
+        assert_eq!(response.status(), StatusCode::OK);
+        serde_json::from_slice::<Value>(&response.bytes().await.unwrap()).unwrap()
+    };
+    let before_launcher = json_body(
+        client
+            .get(format!("{local_origin}/api/app-launcher"))
+            .header("Sec-Fetch-Site", "same-origin")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(before_launcher["windowNavigation"], true);
+    assert_eq!(before_launcher["websitePermissionReset"], true);
+    assert_eq!(before_launcher["quitBackgroundSupported"], cfg!(windows));
+
+    let before_health = json_body(
+        client
+            .get(format!("{local_origin}/health"))
+            .header("Origin", approved_site)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(before_health["windowNavigation"], true);
+    assert_eq!(before_health["pagePlayer"], true);
+
+    handoff_tx
+        .send(BrowserModeRequest {
+            notice: Some(TerminalNotice::BrowserMode),
+            target: BrowserTarget::Launcher,
+            open_browser: true,
+            console_attached: true,
+            pending_quit: None,
+            confirm_quit_without_terminal: None,
+        })
+        .ok()
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), opened_notify_rx)
+        .await
+        .unwrap()
+        .unwrap();
+
+    assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(shutdown_register_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(*opened_urls.lock().unwrap(), vec![expected_launcher.clone()]);
+
+    let after_discovery = json_body(
+        client
+            .get(format!("{local_origin}/connect-discovery"))
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(after_discovery["windowNavigation"], false);
+
+    let after_launcher = json_body(
+        client
+            .get(format!("{local_origin}/api/app-launcher"))
+            .header("Sec-Fetch-Site", "same-origin")
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(after_launcher["windowNavigation"], false);
+    assert_eq!(after_launcher["websitePermissionReset"], false);
+    assert_eq!(after_launcher["quitBackgroundSupported"], false);
+
+    let after_health = json_body(
+        client
+            .get(format!("{local_origin}/health"))
+            .header("Origin", approved_site)
+            .send()
+            .await
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(after_health["windowNavigation"], false);
+    assert!(after_health.get("pagePlayer").is_none());
+
+    let reset_status = client
+        .post(format!("{local_origin}/api/app-launcher/website-permissions"))
+        .header("Origin", &local_origin)
+        .header("Content-Type", "application/json")
+        .body(json!({"site": approved_site}).to_string())
+        .send()
+        .await
+        .unwrap()
+        .status();
+    assert_eq!(reset_status, StatusCode::NOT_IMPLEMENTED);
+
+    // Firing the lazily registered console shutdown handler (CTRL_CLOSE / Ctrl+Break) stops the App.
+    let _ = console_close_tx.send(());
+    tokio::time::timeout(Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff() {
+    use std::sync::atomic::AtomicUsize;
+
+    for (target, open_browser, console_attached, expect_start_query) in [
+        (BrowserTarget::InitialEntry, true, true, true),
+        (BrowserTarget::Launcher, true, false, false),
+        (BrowserTarget::Launcher, false, true, false),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("index.html"), "<!doctype html><html><body>Piik</body></html>").unwrap();
+
+        let mut sites = sites::Sites::open(directory.path()).unwrap();
+        sites.approve("https://startup.example", true, false).unwrap();
+        sites
+            .set_startup(&sites::StartupIntent::External("https://startup.example".into()))
+            .unwrap();
+        drop(sites);
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let local_origin = format!("http://127.0.0.1:{port}");
+        let expected_launcher = format!("{local_origin}/app");
+        let expected_entry = format!("{local_origin}/app?start=1");
+
+        let opened_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let shutdown_registers = Arc::new(AtomicUsize::new(0));
+        let (opened_tx, opened_rx) = oneshot::channel::<()>();
+        let opened_notify = Arc::new(std::sync::Mutex::new(Some(opened_tx)));
+        let (registered_tx, registered_rx) = oneshot::channel::<()>();
+        let registered_notify = Arc::new(std::sync::Mutex::new(Some(registered_tx)));
+
+        let config = Config {
+            data_root: directory.path().to_path_buf(),
+            assets,
+            open_browser: false,
+            terminal_notice: None,
+            page_player: Some(Arc::new(|_| true)),
+            website_permission_reset: None,
+            window_navigation: Some(WindowNavigation::new(|_, _, reply| {
+                let _ = reply.send(Ok(()));
+                true
+            })),
+            cloudflared: PathBuf::new(),
+            ice_servers: vec![],
+        };
+
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let (ready_tx, ready_rx) = oneshot::channel::<String>();
+        let (handoff_tx, handoff_rx) = oneshot::channel::<BrowserModeRequest>();
+
+        let server = tokio::spawn(serve_owned_with_hooks(
+            listener,
+            config,
+            async move {
+                let _ = stop_rx.await;
+            },
+            Some(ready_tx),
+            Some(QuitCheck::default()),
+            SiteTrust::default(),
+            Some(handoff_rx),
+            {
+                let opened_urls = opened_urls.clone();
+                let opened_notify = opened_notify.clone();
+                move |url| {
+                    opened_urls.lock().unwrap().push(url);
+                    let (tx, rx) = oneshot::channel();
+                    let _ = tx.send(Ok(()));
+                    if let Some(notify) = opened_notify.lock().unwrap().take() {
+                        let _ = notify.send(());
+                    }
+                    Ok(rx)
+                }
+            },
+            {
+                let shutdown_registers = shutdown_registers.clone();
+                let registered_notify = registered_notify.clone();
+                move || {
+                    shutdown_registers.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    if let Some(notify) = registered_notify.lock().unwrap().take() {
+                        let _ = notify.send(());
+                    }
+                    Ok(std::future::pending().boxed())
+                }
+            },
+        ));
+
+        assert_eq!(ready_rx.await.unwrap(), expected_entry);
+        handoff_tx
+            .send(BrowserModeRequest {
+                notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
+                target,
+                open_browser,
+                console_attached,
+                pending_quit: None,
+                confirm_quit_without_terminal: None,
+            })
+            .ok()
+            .unwrap();
+
+        if open_browser {
+            tokio::time::timeout(Duration::from_secs(5), opened_rx)
+                .await
+                .unwrap()
+                .unwrap();
+            let expected = if expect_start_query { expected_entry } else { expected_launcher };
+            assert_eq!(*opened_urls.lock().unwrap(), vec![expected]);
+        } else {
+            tokio::time::timeout(Duration::from_secs(5), registered_rx)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(opened_urls.lock().unwrap().is_empty());
+        }
+        assert_eq!(
+            shutdown_registers.load(std::sync::atomic::Ordering::SeqCst),
+            usize::from(console_attached)
+        );
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let after_launcher: Value = serde_json::from_slice(
+            &client
+                .get(format!("{local_origin}/api/app-launcher"))
+                .header("Sec-Fetch-Site", "same-origin")
+                .send()
+                .await
+                .unwrap()
+                .bytes()
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(after_launcher["windowNavigation"], false);
+
+        let _ = stop_tx.send(());
+        server.await.unwrap().unwrap();
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn browser_handoff_keeps_service_alive_when_browser_launch_fails() {
+    for async_failure in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("index.html"), "<!doctype html><html><body>Piik</body></html>").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let local_origin = format!("http://127.0.0.1:{port}");
+        let (attempted_tx, attempted_rx) = oneshot::channel::<()>();
+        let attempted = Arc::new(std::sync::Mutex::new(Some(attempted_tx)));
+
+        let config = Config {
+            data_root: directory.path().to_path_buf(),
+            assets,
+            open_browser: false,
+            terminal_notice: None,
+            page_player: Some(Arc::new(|_| true)),
+            website_permission_reset: None,
+            window_navigation: Some(WindowNavigation::new(|_, _, reply| {
+                let _ = reply.send(Ok(()));
+                true
+            })),
+            cloudflared: PathBuf::new(),
+            ice_servers: vec![],
+        };
+
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let (ready_tx, ready_rx) = oneshot::channel::<String>();
+        let (handoff_tx, handoff_rx) = oneshot::channel::<BrowserModeRequest>();
+
+        let server = tokio::spawn(serve_owned_with_hooks(
+            listener,
+            config,
+            async move {
+                let _ = stop_rx.await;
+            },
+            Some(ready_tx),
+            Some(QuitCheck::default()),
+            SiteTrust::default(),
+            Some(handoff_rx),
+            {
+                let attempted = attempted.clone();
+                move |_| {
+                    if let Some(notify) = attempted.lock().unwrap().take() {
+                        let _ = notify.send(());
+                    }
+                    if async_failure {
+                        let (tx, rx) = oneshot::channel();
+                        let _ = tx.send(Err(std::io::Error::other("async browser failure")));
+                        Ok(rx)
+                    } else {
+                        Err(std::io::Error::other("sync browser failure"))
+                    }
+                }
+            },
+            || Ok(std::future::pending().boxed()),
+        ));
+
+        ready_rx.await.unwrap();
+        handoff_tx
+            .send(BrowserModeRequest {
+                notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
+                target: BrowserTarget::Launcher,
+                open_browser: true,
+                console_attached: false,
+                pending_quit: None,
+                confirm_quit_without_terminal: None,
+            })
+            .ok()
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(5), attempted_rx)
+            .await
+            .unwrap()
+            .unwrap();
+
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let response = client
+            .get(format!("{local_origin}/api/app-launcher"))
+            .header("Sec-Fetch-Site", "same-origin")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+        assert_eq!(body["windowNavigation"], false);
+        assert_eq!(body["controlPort"], port);
+
+        let _ = stop_tx.send(());
+        server.await.unwrap().unwrap();
+    }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exits_cleanly() {
+    use std::sync::atomic::AtomicUsize;
+
+    let impact = QuitImpact { rooms: true, sharing: false };
+
+    // 1) Native fallback confirmation returns true (Quit): exits cleanly without opening browser.
+    // 2) Native fallback confirmation returns false (Keep running): stays alive and opens browser once.
+    // 3) No native fallback confirmation available: exits cleanly instead of leaving a headless zombie.
+    for (decision, target) in [
+        (Some(true), BrowserTarget::Launcher),
+        (Some(false), BrowserTarget::Launcher),
+        (Some(false), BrowserTarget::InitialEntry),
+        (None, BrowserTarget::InitialEntry),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let assets = directory.path().join("assets");
+        std::fs::create_dir_all(&assets).unwrap();
+        std::fs::write(assets.join("index.html"), "<!doctype html><html><body>Piik</body></html>").unwrap();
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let local_origin = format!("http://127.0.0.1:{port}");
+        let expected_launcher = format!("{local_origin}/app");
+        let expected_entry = format!("{expected_launcher}?start=1");
+        let mut sites = sites::Sites::open(directory.path()).unwrap();
+        sites.approve("https://startup.example", true, false).unwrap();
+        sites.set_startup(&sites::StartupIntent::External("https://startup.example".into())).unwrap();
+        drop(sites);
+
+        let opened_urls = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen_impact = Arc::new(std::sync::Mutex::new(None::<QuitImpact>));
+        let open_count = Arc::new(AtomicUsize::new(0));
+        let (opened_tx, opened_rx) = oneshot::channel::<()>();
+        let opened_notify = Arc::new(std::sync::Mutex::new(Some(opened_tx)));
+
+        let config = Config {
+            data_root: directory.path().to_path_buf(),
+            assets,
+            open_browser: false,
+            terminal_notice: None,
+            page_player: Some(Arc::new(|_| true)),
+            website_permission_reset: None,
+            window_navigation: Some(WindowNavigation::new(|_, _, reply| {
+                let _ = reply.send(Ok(()));
+                true
+            })),
+            cloudflared: PathBuf::new(),
+            ice_servers: vec![],
+        };
+
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let (ready_tx, ready_rx) = oneshot::channel::<String>();
+        let (handoff_tx, handoff_rx) = oneshot::channel::<BrowserModeRequest>();
+
+        let server = tokio::spawn(serve_owned_with_hooks(
+            listener,
+            config,
+            async move {
+                let _ = stop_rx.await;
+            },
+            Some(ready_tx),
+            Some(QuitCheck::default()),
+            SiteTrust::default(),
+            Some(handoff_rx),
+            {
+                let opened_urls = opened_urls.clone();
+                let open_count = open_count.clone();
+                let opened_notify = opened_notify.clone();
+                move |url| {
+                    opened_urls.lock().unwrap().push(url);
+                    open_count.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let (tx, rx) = oneshot::channel();
+                    let _ = tx.send(Ok(()));
+                    if let Some(notify) = opened_notify.lock().unwrap().take() {
+                        let _ = notify.send(());
+                    }
+                    Ok(rx)
+                }
+            },
+            || Ok(std::future::pending().boxed()),
+        ));
+
+        assert_eq!(ready_rx.await.unwrap(), expected_entry);
+        let confirm = decision.map(|confirmed| -> NativeQuitConfirm {
+            let seen_impact = seen_impact.clone();
+            Box::new(move |received| {
+                *seen_impact.lock().unwrap() = Some(received);
+                let (tx, rx) = oneshot::channel();
+                let _ = tx.send(confirmed);
+                rx
+            })
+        });
+        handoff_tx
+            .send(BrowserModeRequest {
+                notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
+                target,
+                open_browser: false,
+                console_attached: false,
+                pending_quit: Some(impact),
+                confirm_quit_without_terminal: confirm,
+            })
+            .ok()
+            .unwrap();
+
+        match decision {
+            Some(true) => {
+                tokio::time::timeout(Duration::from_secs(5), server)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(*seen_impact.lock().unwrap(), Some(impact));
+                assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+            }
+            Some(false) => {
+                tokio::time::timeout(Duration::from_secs(5), opened_rx)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(*seen_impact.lock().unwrap(), Some(impact));
+                assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 1);
+                let expected = match target {
+                    BrowserTarget::Launcher => expected_launcher,
+                    BrowserTarget::InitialEntry => expected_entry,
+                };
+                assert_eq!(*opened_urls.lock().unwrap(), vec![expected]);
+                let client = reqwest::Client::builder().no_proxy().build().unwrap();
+                let after: Value = serde_json::from_slice(
+                    &client
+                        .get(format!("{local_origin}/api/app-launcher"))
+                        .header("Sec-Fetch-Site", "same-origin")
+                        .send()
+                        .await
+                        .unwrap()
+                        .bytes()
+                        .await
+                        .unwrap(),
+                )
+                .unwrap();
+                assert_eq!(after["windowNavigation"], false);
+                let _ = stop_tx.send(());
+                server.await.unwrap().unwrap();
+            }
+            None => {
+                tokio::time::timeout(Duration::from_secs(5), server)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 0);
+            }
+        }
+    }
 }

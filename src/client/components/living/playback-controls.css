@@ -36,10 +36,11 @@
 .lr-playback-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .lr-playback-actions > * { flex: 1 1 0; min-width: fit-content; }
 .lr-playback-actions .lr-btn { width: 100%; padding: 0 8px; }
-.lr-playback-menu { position: fixed; inset: auto; margin: 0; padding: var(--floating-inset); max-width: calc(100vw - 16px); overflow: auto; overscroll-behavior: contain; }
-.lr-playback-menu:is(:popover-open, .\:popover-open) { display: grid; gap: 6px; animation: lr-menu-open var(--motion-surface) var(--spring); }
-.lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
-.lr-playback-settings:has(> .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }
+/* A player's settings card: its groups 6 px apart inside the 16 px inset. */
+.lr-playback-card .lr-anchored-dialog-content { display: grid; gap: 6px; padding: var(--floating-inset); }
+.lr-playback-card .lr-anchored-dialog-content .lr-comic-tip-wrap { display: block; }
+.lr-anchored-card.lr-playback-settings { width: min(560px, calc(100vw - 16px)); container: playback-settings / inline-size; }
+.lr-anchored-card.lr-playback-settings:has(.lr-anchored-dialog-content > .lr-viewer-settings.is-single) { width: min(360px, calc(100vw - 16px)); }
 /* Sections differ in height, so they fill two columns in reading order. */
 .lr-viewer-settings { --viewer-settings-gap: 18px; columns: 2; column-gap: var(--viewer-settings-gap); width: 100%; }
 .lr-viewer-settings.is-single { columns: auto; }
@@ -57,27 +58,14 @@
 /* A card's group title is quieter than the option names under it, as in the share options. */
 .lr-viewer-settings h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .lr-viewer-settings-heading .lr-btn { width: auto; }
-/* The titled card's header: body-role title and close at the 16 px inset with no rule, 16 px above the first group. */
-.lr-playback-settings-heading { position: sticky; top: calc(-1 * var(--floating-inset)); z-index: 1; margin: calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)) 6px; padding: var(--floating-inset) var(--floating-inset) 4px; background: var(--surface-floating); }
-.lr-playback-settings-heading h3 { margin: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
-/* The way to the wider settings stays in sight while the groups scroll. */
-.lr-playback-settings-more { position: sticky; bottom: calc(-1 * var(--floating-inset)); z-index: 1; margin: 0 calc(-1 * var(--floating-inset)) calc(-1 * var(--floating-inset)); padding: 8px var(--floating-inset); background: var(--surface-floating); border-top: 1px solid var(--line); }
-.lr-playback-settings-more .lr-btn { width: auto; }
-/* A quiet control that starts or ends a row stands its glyph on the card's line. */
-.lr-playback-settings-more > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
-.lr-playback-settings-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 .lr-viewer-settings .lr-row-group { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lr-viewer-settings .lr-row-group > * { min-width: 0; }
 .lr-viewer-settings .lr-row-group:has(.lr-switch-item) { grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .lr-viewer-settings p { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 10px 0 0; text-wrap: balance; }
-.lr-playback-menu .lr-comic-tip-wrap { display: block; }
 @container media-stage (max-width: 440px) {
   .lr-tv-screen > .lr-tv-overlay.has-comic { gap: 4px; padding: 6px; }
   .lr-tv-overlay > .lr-waiting-caption { min-height: 1.4em; }
   .lr-tv-overlay > .lr-waiting-caption > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .lr-playback-menu:is(:popover-open, .\:popover-open), .lr-playback-settings { animation: none; }
 }
 
 @container playback-settings (max-width: 480px) {

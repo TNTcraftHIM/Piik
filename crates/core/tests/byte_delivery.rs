@@ -1,5 +1,4 @@
-//! File keys and the file reader across peers. The engine's rules on watch keys are
-//! exercised beside the engine, in `src/byte_delivery_tests.rs`.
+//! File downloads and HLS watch ranges across peers.
 use piik_core::{
     attachment::sha256_hex,
     byte_delivery::{
@@ -1274,4 +1273,131 @@ fn retired_holder_leaves_readers_for_their_new_room_plan() {
     network.run();
     assert_eq!(network.complete, [id(3), id(4)]);
     assert!(network.failed.is_empty());
+}
+
+mod watch_relay {
+    use super::*;
+    use piik_core::{
+        byte_delivery::ReplyFrames,
+        wire::{WatchBytePlan, WatchByteSource, WatchFormat, WatchKey},
+    };
+
+    // App 1 supplies the sharing page 2, which forwards to viewers 3 and 4.
+    // A new upstream 5 still supplies the same App's segment.
+    fn plan(session: u128, upstream: u128, downstream: &[u128]) -> Vec<BytePlan> {
+        let plan = WatchBytePlan {
+            room_id: "room".into(),
+            activity_id: id(10),
+            source: WatchByteSource {
+                session_id: id(1),
+                resource_id: id(11),
+                format: WatchFormat::Hls,
+            },
+            upstream: Some(id(upstream)),
+            downstream: downstream.iter().copied().map(id).collect(),
+            receiving: session != 2,
+        };
+        vec![BytePlan::watch(&plan, id(session))]
+    }
+
+    fn segment() -> WatchKey {
+        WatchKey { room_id: "room".into(), activity_id: id(10), resource_id: id(12) }
+    }
+
+    fn viewer(session: u128) -> (ByteDelivery, ControlFrame) {
+        let mut viewer = ByteDelivery::new();
+        viewer.update(plan(session, 2, &[]), room_peers());
+        let effects = viewer.read(segment().into(), id(100), 0, RANGE_BYTES);
+        let [pull]: [ControlFrame; 1] = controls(&effects, id(2)).try_into().unwrap();
+        (viewer, pull)
+    }
+
+    fn reply() -> ByteReply {
+        ByteReply {
+            bytes: sized(RANGE_BYTES),
+            media_type: Some("video/mp2t".into()),
+            total_size: Some(EXTENT),
+            eof: true,
+        }
+    }
+
+    fn upstream(effects: &[ByteEffect], peer: u128) -> (Uuid, ReplyFrames) {
+        let sent = controls(effects, id(peer));
+        let [ControlFrame::Watch(ByteControl::Pull {
+            key, request_id, offset: 0, length: Some(RANGE_BYTES),
+        })] = sent.as_slice() else { panic!("expected one HLS segment pull: {effects:?}") };
+        assert_eq!(*key, segment());
+        (*request_id, ReplyFrames::new(*request_id, 0, reply().into()).unwrap())
+    }
+
+    fn feed(node: &mut ByteDelivery, peer: u128, frames: ReplyFrames) -> Vec<ByteEffect> {
+        frames.flat_map(|frame| node.chunk(id(peer), &frame).unwrap()).collect()
+    }
+
+    fn receive(viewer: &mut ByteDelivery, session: u128, effects: Vec<ByteEffect>) {
+        assert_eq!(effects.len(), 1);
+        let ByteEffect::SendReply { peer, frames, .. } = effects.into_iter().next().unwrap()
+            else { panic!("expected a forwarded segment") };
+        assert_eq!(peer, id(session));
+        let completed = feed(viewer, 2, frames);
+        assert!(matches!(completed.as_slice(), [ByteEffect::Received { request_id, result }]
+            if *request_id == id(100) && *result == reply()));
+    }
+
+    #[test]
+    fn joining_and_leaving_preserve_the_first_viewers_partial_hls_range() {
+        let mut relay = ByteDelivery::new();
+        relay.update(plan(2, 1, &[3]), room_peers());
+        let (mut first, pull) = viewer(3);
+        let (_, mut frames) = upstream(&relay.control(id(3), pull), 1);
+        assert!(relay.chunk(id(1), &frames.next().unwrap()).unwrap().is_empty());
+
+        assert!(relay.update(plan(2, 1, &[3, 4]), room_peers()).is_empty());
+        let (_second, same_range) = viewer(4);
+        assert!(relay.control(id(4), same_range).is_empty());
+        let left = relay.update(plan(2, 1, &[3]), room_peers());
+        assert!(matches!(left.as_slice(), [ByteEffect::DropScope { peer, .. }] if *peer == id(4)));
+        receive(&mut first, 3, feed(&mut relay, 1, frames));
+    }
+
+    #[test]
+    fn changing_hls_upstream_repulls_once_and_discards_the_old_partial_reply() {
+        let mut relay = ByteDelivery::new();
+        relay.update(plan(2, 1, &[3]), room_peers());
+        let (mut first, pull) = viewer(3);
+        let (old, mut frames) = upstream(&relay.control(id(3), pull), 1);
+        assert!(relay.chunk(id(1), &frames.next().unwrap()).unwrap().is_empty());
+
+        let changed = relay.update(plan(2, 5, &[3]), room_peers());
+        assert_eq!(changed.len(), 2);
+        assert!(matches!(controls(&changed, id(1)).as_slice(),
+            [ControlFrame::Watch(ByteControl::Cancel { request_id, key })]
+                if *request_id == old && *key == segment()));
+        let (new, replacement) = upstream(&changed, 5);
+        assert_ne!(new, old);
+        assert!(relay.update(plan(2, 5, &[3]), room_peers()).is_empty());
+        assert!(feed(&mut relay, 1, frames).is_empty());
+        receive(&mut first, 3, feed(&mut relay, 5, replacement));
+    }
+
+    #[test]
+    fn staggered_hls_viewers_receive_the_same_segment_while_the_first_send_is_queued() {
+        let mut relay = ByteDelivery::new();
+        relay.update(plan(2, 1, &[3]), room_peers());
+        let (mut first, pull) = viewer(3);
+        let (_, frames) = upstream(&relay.control(id(3), pull), 1);
+        let queued = feed(&mut relay, 1, frames);
+        assert!(relay.update(plan(2, 1, &[3, 4]), room_peers()).is_empty());
+
+        let (mut second, pull) = viewer(4);
+        let mut effects = relay.control(id(4), pull);
+        let extra = controls(&effects, id(1)).len();
+        eprintln!("staggered HLS segment: additional upstream pulls={extra}");
+        if extra != 0 {
+            let (_, frames) = upstream(&effects, 1);
+            effects = feed(&mut relay, 1, frames);
+        }
+        receive(&mut second, 4, effects);
+        receive(&mut first, 3, queued);
+    }
 }

@@ -10,7 +10,7 @@ import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { currentThemePreference, subscribeTheme } from "../../ui/theme";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph, type GlyphName } from "../../ui/icons";
-import { locales } from "../../locales";
+import { localeMeta } from "../../locales/meta";
 import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
@@ -86,7 +86,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?settings=1`, { lang, theme: currentThemePreference() }) : undefined;
   const themeLabel = { light: t("theme.light.short"), dark: t("theme.dark.short"), system: t("theme.system.short") }[theme];
   const parts: { value: PersonalSettingsSection; label: string; icon: GlyphName; summary?: string }[] = [
-    { value: "interface", label: t("personal.interface"), icon: "layout", summary: joinItems(lang, [locales[lang].name, themeLabel]) },
+    { value: "interface", label: t("personal.interface"), icon: "layout", summary: joinItems(lang, [localeMeta[lang].name, themeLabel]) },
     { value: "audio", label: t("personal.audio"), icon: "headphones", summary: playbackDevice && t("personal.audioSummary", { device: playbackDevice }) },
     { value: "playback", label: t("personal.playback"), icon: "branch" },
     { value: "storage", label: t("personal.storage"), icon: "folder" },

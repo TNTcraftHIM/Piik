@@ -3,7 +3,8 @@ import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
 import { observePopover } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
-import { PHONE_WIDTH } from "../../lib/use-element-width";
+import { PHONE_WIDTH } from "../../lib/workspace-metrics";
+import { placeSurface, sheetSlot } from "../../ui/sheet-dock";
 import { observeSheetSwipe, placePhoneSheet } from "./phone-sheet";
 
 const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[data-app-shell][data-layout="living"]');
@@ -13,9 +14,11 @@ const roomWorkspace = (anchor: HTMLElement) => anchor.closest<HTMLElement>('[dat
 export function useAnchoredPopover(
   trigger: RefObject<HTMLElement | null>, panel: RefObject<HTMLElement | null>,
   { side = "below", align = "end", maxHeight = Infinity, preferredHeight, minVisibleHeight = Infinity, enabled = true,
-    phoneSheet = false, closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
+    phoneSheet = false, sheet: settingsSheet = false, closeWhenAnchorClipped = false, returnFocus, scrollContent }: {
     /** On a phone the panel becomes a bottom sheet as tall as its content; `"full"` is a task that takes the whole surface. */
     phoneSheet?: boolean | "full";
+    /** Above a phone the panel is a settings sheet in the place its workspace declares, as a sheet dialog is. */
+    sheet?: boolean;
     side?: "above" | "below" | "viewport"; align?: "start" | "end" | "center";
     maxHeight?: number; preferredHeight?: number; minVisibleHeight?: number; enabled?: boolean; closeWhenAnchorClipped?: boolean;
     returnFocus?: () => HTMLElement | null | undefined;
@@ -52,19 +55,26 @@ export function useAnchoredPopover(
       // A keyboard can cover the anchor while its popover still owns input.
       // Keep that editing surface placed in view; a removed trigger still closes it.
       const sheet = phoneSheet && view.innerWidth <= PHONE_WIDTH;
-      if (!anchor.getClientRects().length || (!sheet && anchorOutside && (closeWhenAnchorClipped || !menu.contains(menu.ownerDocument.activeElement)))) {
+      // A sheet stands apart from its anchor, so an anchor scrolled out of view leaves it open.
+      const docked = settingsSheet && view.innerWidth > PHONE_WIDTH;
+      if (!anchor.getClientRects().length || (!sheet && !docked && anchorOutside && (closeWhenAnchorClipped || !menu.contains(menu.ownerDocument.activeElement)))) {
         menu.hidePopover();
         return;
       }
       if (phoneSheet) {
         menu.classList.toggle("lr-phone-sheet", sheet);
         if (sheet) {
-          menu.style.bottom = menu.style.marginBlock = "";
+          menu.style.bottom = menu.style.marginBlock = menu.style.insetInlineEnd = "";
           placePhoneSheet(menu, maxHeight, phoneSheet === "full");
           return;
         }
         menu.style.width = "";
         menu.style.height = "";
+      }
+      if (docked) {
+        menu.style.left = menu.style.maxWidth = menu.style.maxHeight = "";
+        placeSurface(menu, sheetSlot(menu.ownerDocument));
+        return;
       }
       menu.style.maxWidth = `${right - left}px`;
       if (side === "viewport") {
@@ -154,6 +164,9 @@ export function useAnchoredPopover(
       }
       const parentPopover = anchor?.closest("[popover]");
       if (parentPopover) observer.observe(parentPopover);
+      // A sheet's place moves with its workspace's layout, as when a sidebar opens.
+      const slot = settingsSheet ? sheetSlot(menu.ownerDocument) : null;
+      if (slot) observer.observe(slot);
       place();
     };
     // `toggle` is queued by the browser; position before the first painted frame.
@@ -168,7 +181,7 @@ export function useAnchoredPopover(
       menu.removeEventListener("beforetoggle", beforeToggle);
       menu.removeEventListener("toggle", toggled);
     };
-  }, [trigger, panel, phoneSheet, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
+  }, [trigger, panel, phoneSheet, settingsSheet, side, align, maxHeight, preferredHeight, minVisibleHeight, enabled, closeWhenAnchorClipped, returnFocus, scrollContent, ownerDocument]);
   return useCallback((element: HTMLElement | null) => {
     panel.current = element;
     if (!element) return;

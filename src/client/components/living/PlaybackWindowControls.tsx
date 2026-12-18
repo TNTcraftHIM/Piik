@@ -50,15 +50,15 @@ export function PlaybackWindowControls({ picture, canPlay, theaterMode, onToggle
   const fullscreenTitle = fullscreenFailed ? "playback.fullscreenFailed" : fullscreen.active ? "playback.exitFullscreen"
     : !fullscreen.ready ? "playback.fullscreenWaiting" : "playback.fullscreen";
   const compact = slots < count;
-  const pictureButton = <Btn icon={picture.active ? "pipExit" : "pip"} draw="playback-pip" title={pipTitle} quiet={quiet}
+  const pictureButton = <Btn icon={picture.active ? "pipExit" : "pip"} title={pipTitle} quiet={quiet}
     hintTone={picture.failed ? "bad" : !picture.supported || (!picture.active && !canPlay) ? "warn" : undefined}
     textTooltip cap={compact ? picture.active ? "playback.exitPip" : "playback.pip" : undefined}
     pressed={picture.active} disabled={!picture.supported || (!picture.active && !canPlay)}
     onClick={() => { void picture.toggle(); }} />;
-  const theaterButton = !fullscreen.active && <Btn icon={theaterMode ? "theaterExit" : "theater"} draw="playback-theater" quiet={quiet}
+  const theaterButton = !fullscreen.active && <Btn icon={theaterMode ? "theaterExit" : "theater"} quiet={quiet}
     title={theaterTitle} cap={compact ? theaterTitle : undefined} textTooltip
     pressed={theaterMode} onClick={onToggleTheater} />;
-  const fullscreenButton = fullscreen.supported && <Btn icon={fullscreen.active ? "contract" : "expand"} draw="playback-fullscreen" quiet={quiet}
+  const fullscreenButton = fullscreen.supported && <Btn icon={fullscreen.active ? "contract" : "expand"} quiet={quiet}
     title={fullscreenTitle} cap={compact && slots === 1 ? fullscreen.active ? "playback.exitFullscreen" : "playback.fullscreen" : undefined}
     textTooltip hintTone={fullscreenFailed ? "bad" : !fullscreen.ready ? "warn" : undefined}
     disabled={!fullscreen.active && !fullscreen.ready} pressed={fullscreen.active} onClick={toggleFullscreen} />;

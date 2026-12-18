@@ -2,7 +2,7 @@ import { useEffect, useId, useState } from "react";
 import majorVersion from "semver/functions/major";
 import type { ReleaseUpdateNotice } from "../../lib/release-update";
 import { isDeferredModuleFailure } from "../../lib/deferred-module-failure";
-import { chineseOrEnglish } from "../../locales";
+import { chineseOrEnglish } from "../../locales/meta";
 import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";

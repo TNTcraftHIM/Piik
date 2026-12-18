@@ -1,46 +1,31 @@
 import { en, enPlayful } from "./en";
-import { zh, zhPlayful } from "./zh";
-import { zhHant, zhHantPlayful } from "./zh-Hant";
 import { ja, jaPlayful } from "./ja";
 import { ko, koPlayful } from "./ko";
+import { localeMeta } from "./meta";
+import { zh, zhPlayful } from "./zh";
+import { zhHant, zhHantPlayful } from "./zh-Hant";
 
-export type { CopyKey, WelcomeEntry } from "./zh";
+export {
+  chineseOrEnglish,
+  extraLanguages,
+  isLang,
+  localeMeta,
+  primaryLanguages,
+  resolveLang,
+  type CopyKey,
+  type Lang,
+  type LocaleData,
+  type LocaleMeta,
+  type PlayfulCatalog,
+  type WelcomeEntry,
+} from "./meta";
 
-// One registration supplies the menu, browser-language matching and copy.
+// Full static registry for Node build scripts and catalog-completeness tests.
+// Browser bundles import metadata from ./meta and load active chunks via ./loader.
 export const locales = {
-  zh: { name: "简体中文", short: "中", tag: "zh-CN", copy: zh, playful: zhPlayful },
-  en: { name: "English", short: "EN", tag: "en", copy: en, playful: enPlayful },
-  "zh-Hant": { name: "繁體中文", short: "繁", tag: "zh-Hant", copy: zhHant, playful: zhHantPlayful },
-  ja: { name: "日本語", short: "日", tag: "ja", copy: ja, playful: jaPlayful },
-  ko: { name: "한국어", short: "한", tag: "ko", copy: ko, playful: koPlayful },
+  zh: { ...localeMeta.zh, copy: zh, playful: zhPlayful },
+  en: { ...localeMeta.en, copy: en, playful: enPlayful },
+  "zh-Hant": { ...localeMeta["zh-Hant"], copy: zhHant, playful: zhHantPlayful },
+  ja: { ...localeMeta.ja, copy: ja, playful: jaPlayful },
+  ko: { ...localeMeta.ko, copy: ko, playful: koPlayful },
 };
-export type Lang = keyof typeof locales;
-export const primaryLanguages = ["zh", "en"] as const;
-export const extraLanguages = (Object.keys(locales) as Lang[])
-  .filter(key => !primaryLanguages.some(primary => primary === key));
-
-export function isLang(value: unknown): value is Lang {
-  return typeof value === "string" && Object.prototype.hasOwnProperty.call(locales, value);
-}
-
-export function resolveLang(language?: string): Lang {
-  if (!language) return "en";
-  try {
-    const requested = new Intl.Locale(language);
-    const keys = Object.keys(locales) as Lang[];
-    const exact = keys.find((key) => key.toLowerCase() === requested.baseName.toLowerCase()
-      || locales[key].tag.toLowerCase() === requested.baseName.toLowerCase());
-    if (exact) return exact;
-    const candidates = keys.filter((key) => new Intl.Locale(locales[key].tag).language === requested.language);
-    const script = requested.maximize().script;
-    return candidates.find((key) => new Intl.Locale(locales[key].tag).maximize().script === script)
-      ?? candidates[0] ?? "en";
-  } catch {
-    return "en";
-  }
-}
-
-// Shared fallback for content available only in Chinese and English.
-export function chineseOrEnglish(lang: Lang): "zh" | "en" {
-  return lang === "zh" || lang === "zh-Hant" ? "zh" : "en";
-}

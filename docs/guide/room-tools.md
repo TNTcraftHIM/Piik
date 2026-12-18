@@ -214,7 +214,7 @@ Open **Personal settings** (the sliders icon beside your name at the bottom-left
 <details>
 <summary>Change channel settings</summary>
 
-If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms and remove rooms from the channel. Opening a private room still requires access to that room.
+If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms, switch **Where are rooms hosted?** on a standalone Piik Server when existing rooms and presence settings permit, and remove rooms from the channel. Opening a private room still requires access to that room.
 
 Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.
 
@@ -224,11 +224,11 @@ Turn on **Ask members without a nickname to choose one** if you want visitors to
 
 In **Room settings → Records**, do one of the following:
 
-- **Back up your room:** Select **Export room backup** and save the ZIP. It contains the room's information, access settings and full chat history, including images in messages. Turn on **Include file originals from this device** to add file originals available here.
-- **Restore the room** by selecting **Restore room backup**, choosing the ZIP and confirming. On a new browser, use **Create room → Restore original room from backup** if the channel allows room creation. Piik verifies the creator's credentials in the ZIP. This route works for offline rooms still listed on the server. In a lightweight channel, a creator can also restore a room they removed if the channel still allows it.
+- **Back up your room:** Select **Export room backup** and save the ZIP. It contains the room's information, access settings and full chat history, including images in messages. Turn on **Include file originals from this device** to add file originals available here. When exported by a room creator other than the channel owner, the file also includes that creator’s sign-in credential, so keep room backups private and use **Export room copy** to share.
+- **Restore the room** by selecting **Restore room backup**, choosing the ZIP and confirming. Replacing an existing room keeps its current access permissions and updates its settings and history from the backup. On a new browser or host with no existing copy of the room, use **Create room → Restore original room from backup** if the channel allows room creation; Piik verifies the creator's credentials in the ZIP (or the channel owner's identity) and initializes access settings from the backup. This route works for offline rooms still listed on the server. In a lightweight channel, a creator can also restore a room they removed if the channel still allows it.
 - **Give someone a copy:** Select **Export room copy**. They open **Create room → Create from a room copy**, choose the ZIP, then create a room with their own name and access settings.
 
-**Note:** Restoring a backup replaces the room's current records with the backup's contents and may restore the saved account that owns it. Export a backup before replacing data you want to keep. A room copy creates a separate room managed by its recipient.
+**Note:** Restoring a backup onto an existing room keeps its current access permissions while replacing its settings and chat records; only importing onto a fresh host with no local copy initializes access settings from the backup. Restoring from another browser or account may also switch to the creator account saved in the file. Export a backup before replacing data you want to keep. A room copy creates a separate room managed by its recipient.
 
 A channel backup keeps the channel identity, accounts, settings and room directory. Back up each room separately to keep its history. A server-hosted room stays available while its server runs, even when its creator is offline.
 

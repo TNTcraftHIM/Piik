@@ -727,6 +727,174 @@ test("periodic correction waits for its target to be buffered; explicit host see
   } finally { player.close(); }
 });
 
+test("pausing a continuous room clock does not restart an unbuffered viewer's reads", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const state: WatchMediaState = { position: 5, paused: false, rate: 1, duration: 90, readyState: 4,
+    ended: false, buffered: [[0, 5.25]] };
+  const patch = vi.fn(async (value: object) => { Object.assign(state, value); });
+  const viewer = new WatchPlayer("room", false, { read: async () => ({ ...state }), patch, ready: async () => {},
+    listen: () => () => {}, close() {} }, vi.fn());
+  const anchor = async (position: number, paused: boolean) => {
+    viewer.update({ timeline: "media", position, paused, rate: 1, anchorTime: now });
+    await viewer.serialize(async () => {});
+  };
+  try {
+    viewer.calibrate(0, 0, 0);
+    await anchor(5, false);
+    await viewer.ready();
+    state.readyState = 2;
+    now = 22_000;
+    for (const position of [27, 34, 41]) {
+      // The sharer waits and then resumes, with a little sample jitter.
+      await anchor(position - 0.01, true);
+      expect(state.paused).toBe(true);
+      now += 1000;
+      await anchor(position, false);
+      expect(state.paused).toBe(false);
+      now += 7000;
+    }
+    expect(patch.mock.calls.map(([value]) => value)).toEqual([
+      { paused: true }, { paused: false }, { paused: true }, { paused: false }, { paused: true }, { paused: false },
+    ]);
+    await anchor(70, true);
+    expect(patch).toHaveBeenLastCalledWith({ position: 70, paused: true });
+    await anchor(70.05, true);
+    expect(patch).toHaveBeenLastCalledWith({ position: 70.05 });
+  } finally { viewer.close(); }
+});
+
+test("a sustained shared pause offers sync outside the buffer and reaching the end still shows the last frame", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const video = Object.assign(new Video(), { readyState: 4, paused: false, duration: 90 });
+  video.ranges = [[0, 5]];
+  vi.stubGlobal("document", { createElement: () => video });
+  const viewer = new WatchPlayer("room", false, new HTMLVideoMedia("https://media.test/video.mp4", "file"), vi.fn());
+  const anchor = async (position: number, paused: boolean) => {
+    viewer.update({ timeline: "media", position, paused, rate: 1, anchorTime: now });
+    await viewer.serialize(async () => {});
+  };
+  try {
+    viewer.calibrate(0, 0, 0);
+    await anchor(0, false);
+    await viewer.ready();
+    now = 22_000;
+    await anchor(22, true);
+    expect(video.currentTime).toBe(0);
+    expect(video.paused).toBe(true);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(viewer.resyncAvailable).toBe(true);
+    await viewer.resume();
+    expect(video.currentTime).toBe(22);
+    expect(video.paused).toBe(true);
+    expect(viewer.resyncAvailable).toBe(false);
+    video.ranges = [[0, 90]];
+    await anchor(22, false);
+    expect(video.paused).toBe(false);
+    now += 68_000;
+    video.currentTime = 68;
+    await anchor(90, true);
+    expect(video.currentTime).toBe(90);
+    expect(video.paused).toBe(true);
+  } finally { viewer.close(); }
+});
+
+test("a buffering viewer leaves the room clock alone and distinguishes a later shared pause", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const activityId = crypto.randomUUID();
+  const video = Object.assign(new Video(), { videoWidth: 640, readyState: 4, paused: false });
+  vi.stubGlobal("document", { createElement: () => video });
+  const media = new HTMLVideoMedia("https://media.test/private.mp4", "file");
+  const viewer = new WatchPlayer("room", false, media, vi.fn(), undefined, { activityId, sourceKind: "website", route: "peer" });
+  const send = vi.fn();
+  try {
+    viewer.calibrate(0, 0, 0);
+    const playback = { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 };
+    viewer.update(playback);
+    await viewer.ready();
+    viewer.presentFrame();
+    viewer.activate(send);
+    video.readyState = 2;
+    video.dispatchEvent(new Event("waiting"));
+    video.dispatchEvent(new Event("waiting"));
+    now = 3000;
+    video.readyState = 4;
+    video.dispatchEvent(new Event("playing"));
+    viewer.update({ ...playback });
+    viewer.update({ ...playback, paused: true });
+    await viewer.serialize(async () => {});
+    expect(send).not.toHaveBeenCalled();
+    const report = await exportBrowserDebug();
+    const events = JSON.parse(report).events.filter((e: { details: { activityId?: string } }) => e.details.activityId === activityId);
+    expect(events.filter((e: { event: string }) => e.event.startsWith("buffer-"))).toMatchObject([
+      { event: "buffer-wait", details: { player: { owner: false, bufferedAhead: 120, targetBuffered: true } } },
+      { event: "buffer-wait-ended", details: { event: "playing", durationMs: 3000 } },
+    ]);
+    expect(events.filter((e: { event: string }) => e.event === "room-clock-changed")).toMatchObject([{ details: { paused: true } }]);
+    expect(report).not.toContain("private.mp4");
+  } finally { viewer.close(); }
+});
+
+test("a viewer whose buffer falls behind the host can catch up once by choice", async () => {
+  vi.useFakeTimers();
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const video = Object.assign(new Video(), { videoWidth: 640, readyState: 4, paused: false });
+  video.ranges = [[0, 5]];
+  vi.stubGlobal("document", { createElement: () => video });
+  const media = new HTMLVideoMedia("https://media.test/video.mp4", "file");
+  const patch = vi.spyOn(media, "patch");
+  const viewer = new WatchPlayer("room", false, media, vi.fn());
+  const playback = { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 };
+  const seeks = () => patch.mock.calls.flatMap(([value]) => value.position === undefined ? [] : [value.position]);
+  try {
+    viewer.calibrate(0, 0, 0);
+    viewer.update(playback);
+    await viewer.ready();
+    viewer.presentFrame();
+    video.readyState = 2;
+    video.dispatchEvent(new Event("waiting"));
+    now = 22_000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(viewer.resyncAvailable).toBe(false);
+
+    video.readyState = 4;
+    video.dispatchEvent(new Event("playing"));
+    for (const position of [1, 2, 3]) {
+      // Audience changes deliver a fresh activity with the same playback anchor.
+      viewer.update({ ...playback });
+      now += 1000;
+      video.currentTime = position;
+      video.ranges = [[position, position + 5]];
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(viewer.resyncAvailable).toBe(true);
+    }
+    expect(seeks()).toEqual([]);
+    await viewer.resume();
+    expect(video.currentTime).toBe(25);
+    expect(viewer.resyncAvailable).toBe(false);
+    video.readyState = 1;
+    video.dispatchEvent(new Event("waiting"));
+    viewer.update({ ...playback });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seeks()).toEqual([25]);
+    video.readyState = 4;
+    video.dispatchEvent(new Event("playing"));
+    viewer.update({ ...playback });
+    video.ranges = [[25, 30]];
+    video.currentTime = 26;
+    now += 1000;
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(seeks()).toEqual([25]);
+    expect(viewer.resyncAvailable).toBe(false);
+  } finally { viewer.close(); }
+});
+
 test.each([true, false])("after a wait, rejoin respects known buffer ranges (%s)", async knownRanges => {
   vi.useFakeTimers();
   let now = 0;

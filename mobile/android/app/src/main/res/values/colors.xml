@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="ic_launcher_background">#F4F7FC</color>
+    <color name="piik_wall_light">#EFF3FA</color>
+    <color name="piik_wall_dark">#171E2B</color>
+    <color name="piik_wall">@color/piik_wall_light</color>
 </resources>

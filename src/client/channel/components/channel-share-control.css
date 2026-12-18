@@ -122,8 +122,6 @@
 .c3-watch-source-dialog .c3-external-input > .lr-btn { align-self: start; }
 .c3-watch-source-dialog :is(.c3-external-input, .c3-private-watch-content) > [tabindex="-1"]:focus { outline: none; }
 .c3-watch-source-list { gap: 12px; }
-/* A share's settings are one column, as wide as a single-column playback settings card. */
-.lr-anchored-card.c3-quality-picker { width: min(360px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); }
 /* While OBS sends no picture, the tile renders one steps/values/status composition and scales detail by its actual
    available width and height: roomy screens keep the full three-step guide, tighter tiles drop the step chrome to keep
    both copyable values (and any error) readable without pushing surrounding phone chrome. The television is dark in both

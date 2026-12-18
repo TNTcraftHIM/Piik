@@ -352,7 +352,7 @@ describe("App-default visible profile", () => {
     const saved = vi.fn(async () => {});
     try {
       await act(() => root.render(createElement(LauncherWorkspace, {
-        header: { appVersion: "3.0", appControl: null, diagnosticControl: null },
+        header: { appVersion: "3.0", appControl: null, diagnostics: false },
         directory: () => null,
         onAddBookmark: () => {}, onSettings: () => {},
         ready: false,

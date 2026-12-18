@@ -1151,7 +1151,10 @@ impl Plan {
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
     ) -> Option<BTreeMap<Uuid, Uuid>> {
-        if !connected.contains(&viewer)
+        // The source's own page can carry other viewers. Once it receives from
+        // its helper, moving its children is a separate switch rooted at each child.
+        if self.parents.get(&viewer) == Some(&helper)
+            || !connected.contains(&viewer)
             || !connected.contains(&helper)
             || self
                 .failed_parents

@@ -1,32 +1,109 @@
 //! Frontend assets and the domain's bound network entries.
 use axum::{
-    extract::Request,
+    extract::{ConnectInfo, Request},
     http::{header, HeaderValue, StatusCode},
     middleware::{self, Next},
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get_service, MethodRouter},
     Router,
 };
-use axum_server::tls_rustls::RustlsConfig;
+use hyper_util::{
+    rt::{TokioIo, TokioTimer},
+    service::TowerToHyperService,
+};
 use rustls::pki_types::CertificateDer;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{future::Future, time::Duration};
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::watch};
+use tokio_util::task::TaskTracker;
 use tower_http::{
     services::{ServeDir, ServeFile},
     set_header::SetResponseHeader,
 };
 
-// One HTTP drain budget for both bound entries, using the existing server owner.
+// One HTTP drain budget for bound entries, using the existing server owner.
 pub(crate) const HTTP_DRAIN_TIMEOUT: Duration = Duration::from_secs(5);
+// RFC 9112 §9.8: matches hyper's default header read timeout, which requires an explicit Timer
+// to activate. Hyper arms this before byte 1 and between keep-alive requests, closing silent,
+// partial-header, and idle HTTP/1 connections without an untimed ReadVersion probe.
+pub(crate) const HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
+// Bound TLS handshake before handing the stream to HTTP/1 header timeout.
+pub(crate) const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
 pub(crate) enum HttpEntry {
     App,
     Channel,
+}
+
+pub(crate) async fn wait_flag(rx: &mut watch::Receiver<bool>) {
+    if *rx.borrow() {
+        return;
+    }
+    while rx.changed().await.is_ok() {
+        if *rx.borrow() {
+            return;
+        }
+    }
+}
+
+#[derive(Clone)]
+struct PeerService {
+    inner: TowerToHyperService<Router>,
+    peer: SocketAddr,
+}
+
+impl hyper::service::Service<hyper::Request<hyper::body::Incoming>> for PeerService {
+    type Response = Response;
+    type Error = std::convert::Infallible;
+    type Future = <TowerToHyperService<Router> as hyper::service::Service<
+        hyper::Request<hyper::body::Incoming>,
+    >>::Future;
+
+    fn call(&self, mut req: hyper::Request<hyper::body::Incoming>) -> Self::Future {
+        req.extensions_mut().insert(ConnectInfo(self.peer));
+        self.inner.call(req)
+    }
+}
+
+async fn drive_http1_connection<I>(
+    io: I,
+    service: PeerService,
+    half_close: bool,
+    header_read_timeout: Duration,
+    graceful: &mut watch::Receiver<bool>,
+    abort: &mut watch::Receiver<bool>,
+) where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    // An HTTP forwarder can finish its request before the asset is read.
+    // On the App control socket, disconnecting still cancels the request.
+    let mut builder = hyper::server::conn::http1::Builder::new();
+    builder
+        .timer(TokioTimer::new())
+        .header_read_timeout(header_read_timeout)
+        .half_close(half_close);
+    let conn = builder
+        .serve_connection(TokioIo::new(io), service)
+        .with_upgrades();
+    tokio::pin!(conn);
+    tokio::select! {
+        biased;
+        _ = wait_flag(abort) => {}
+        _ = wait_flag(graceful) => {
+            conn.as_mut().graceful_shutdown();
+            tokio::select! {
+                biased;
+                _ = wait_flag(abort) => {}
+                _ = &mut conn => {}
+            }
+        }
+        _ = &mut conn => {}
+    }
 }
 
 pub(crate) async fn serve_http(
@@ -35,22 +112,130 @@ pub(crate) async fn serve_http(
     entry: HttpEntry,
     stop: impl Future<Output = ()>,
 ) -> std::io::Result<()> {
-    let handle = axum_server::Handle::new();
-    let mut server = axum_server::from_tcp(listener.into_std()?)?
-        .acceptor(axum_server::accept::NoDelayAcceptor::new())
-        .handle(handle.clone());
-    // An HTTP forwarder can finish its request before the asset is read.
-    // On the App control socket, disconnecting still cancels the request.
-    server.http_builder().http1().half_close(matches!(entry, HttpEntry::Channel));
-    let server = server.serve(routes.into_make_service());
-    tokio::pin!(server, stop);
-    tokio::select! {
-        result = &mut server => result,
-        _ = &mut stop => {
-            handle.graceful_shutdown(Some(HTTP_DRAIN_TIMEOUT));
-            server.await
-        }
+    serve_with_timeouts(
+        listener,
+        None,
+        routes,
+        matches!(entry, HttpEntry::Channel),
+        TLS_HANDSHAKE_TIMEOUT,
+        HTTP_HEADER_READ_TIMEOUT,
+        stop,
+    )
+    .await
+}
+
+pub(crate) async fn serve_https(
+    https: LanHttps,
+    routes: Router,
+    entry: HttpEntry,
+    stop: impl Future<Output = ()>,
+) -> std::io::Result<()> {
+    serve_with_timeouts(
+        https.listener,
+        Some(https.acceptor),
+        routes,
+        matches!(entry, HttpEntry::Channel),
+        TLS_HANDSHAKE_TIMEOUT,
+        HTTP_HEADER_READ_TIMEOUT,
+        stop,
+    )
+    .await
+}
+
+async fn serve_with_timeouts(
+    listener: TcpListener,
+    tls: Option<tokio_rustls::TlsAcceptor>,
+    routes: Router,
+    half_close: bool,
+    tls_handshake_timeout: Duration,
+    header_read_timeout: Duration,
+    stop: impl Future<Output = ()>,
+) -> std::io::Result<()> {
+    let (graceful_tx, graceful_rx) = watch::channel(false);
+    let (abort_tx, abort_rx) = watch::channel(false);
+    let tasks = TaskTracker::new();
+    let hyper_routes = TowerToHyperService::new(routes);
+    tokio::pin!(stop);
+
+    loop {
+        let accepted = tokio::select! {
+            biased;
+            _ = &mut stop => break,
+            result = listener.accept() => result,
+        };
+        let (stream, peer) = match accepted {
+            Ok(pair) => pair,
+            Err(error) => {
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                        | std::io::ErrorKind::Interrupted
+                        | std::io::ErrorKind::WouldBlock
+                ) {
+                    continue;
+                }
+                tokio::select! {
+                    biased;
+                    _ = &mut stop => break,
+                    _ = tokio::time::sleep(ACCEPT_ERROR_BACKOFF) => continue,
+                }
+            }
+        };
+        let _ = stream.set_nodelay(true);
+        let service = PeerService {
+            inner: hyper_routes.clone(),
+            peer,
+        };
+        let acceptor = tls.clone();
+        let mut graceful = graceful_rx.clone();
+        let mut abort = abort_rx.clone();
+        tasks.spawn(async move {
+            if let Some(acceptor) = acceptor {
+                let accepted = tokio::select! {
+                    biased;
+                    _ = wait_flag(&mut abort) => return,
+                    _ = wait_flag(&mut graceful) => return,
+                    result = tokio::time::timeout(tls_handshake_timeout, acceptor.accept(stream)) => result,
+                };
+                let Ok(Ok(tls_stream)) = accepted else {
+                    return;
+                };
+                drive_http1_connection(
+                    tls_stream,
+                    service,
+                    half_close,
+                    header_read_timeout,
+                    &mut graceful,
+                    &mut abort,
+                )
+                .await;
+            } else {
+                drive_http1_connection(
+                    stream,
+                    service,
+                    half_close,
+                    header_read_timeout,
+                    &mut graceful,
+                    &mut abort,
+                )
+                .await;
+            }
+        });
     }
+
+    drop(listener);
+    let _ = graceful_tx.send(true);
+    tasks.close();
+    if tokio::time::timeout(HTTP_DRAIN_TIMEOUT, tasks.wait())
+        .await
+        .is_err()
+    {
+        let _ = abort_tx.send(true);
+        tasks.wait().await;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -84,26 +269,45 @@ pub fn lan_addresses() -> anyhow::Result<Vec<LanAddress>> {
     Ok(addresses)
 }
 
+fn build_http1_tls_config(
+    certificate: CertificateDer<'static>,
+    signing_key_der: Vec<u8>,
+) -> anyhow::Result<Arc<rustls::ServerConfig>> {
+    let key = rustls::pki_types::PrivateKeyDer::try_from(signing_key_der)
+        .map_err(|error| anyhow::anyhow!("invalid TLS private key: {error}"))?;
+    let mut config = rustls::ServerConfig::builder_with_provider(Arc::new(
+        rustls::crypto::ring::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()?
+    .with_no_client_auth()
+    .with_single_cert(vec![certificate], key)?;
+    // LanHttps serves HTTP/1.1 only (matching hyper::server::conn::http1::Builder and RFC 6455 WS).
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(Arc::new(config))
+}
+
 /// A bound HTTPS entry. Its key and certificate live only with this runtime.
 pub struct LanHttps {
     pub(crate) listener: TcpListener,
-    pub(crate) config: RustlsConfig,
+    acceptor: tokio_rustls::TlsAcceptor,
     pub(crate) certificate: CertificateDer<'static>,
     origin: String,
 }
 
 impl LanHttps {
     pub async fn bind(address: IpAddr, port: u16) -> anyhow::Result<Self> {
-        let listener = TcpListener::bind(SocketAddr::new(address, port)).await?;
+        Self::bind_with_names(SocketAddr::new(address, port), vec![address.to_string()]).await
+    }
+
+    pub(crate) async fn bind_with_names(address: SocketAddr, names: Vec<String>) -> anyhow::Result<Self> {
+        let listener = TcpListener::bind(address).await?;
         let origin = format!("https://{}", listener.local_addr()?);
-        let rcgen::CertifiedKey { cert, signing_key } =
-            rcgen::generate_simple_self_signed(vec![address.to_string()])?;
+        let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(names)?;
         let certificate = cert.der().clone();
-        let config =
-            RustlsConfig::from_der(vec![certificate.to_vec()], signing_key.serialize_der()).await?;
+        let config = build_http1_tls_config(certificate.clone(), signing_key.serialize_der())?;
         Ok(Self {
             listener,
-            config,
+            acceptor: tokio_rustls::TlsAcceptor::from(config),
             certificate,
             origin,
         })
@@ -119,6 +323,28 @@ impl LanHttps {
     }
 }
 
+/// The cloudflared helper, launcher and tunnel server share one Quick Tunnel origin check.
+pub(crate) fn quick_tunnel_origin(address: &str) -> Option<String> {
+    let url = url::Url::parse(address).ok()?;
+    let label = url.host_str()?.strip_suffix(".trycloudflare.com")?;
+    if url.scheme() != "https"
+        || label.is_empty()
+        || label.len() > 63
+        || label.starts_with('-')
+        || label.ends_with('-')
+        || !label.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
 pub(crate) fn origin(value: &str) -> anyhow::Result<String> {
     let url = url::Url::parse(value)?;
     if !matches!(url.scheme(), "http" | "https") || url.origin().ascii_serialization() != value {
@@ -127,22 +353,401 @@ pub(crate) fn origin(value: &str) -> anyhow::Result<String> {
     Ok(value.to_owned())
 }
 
+const PIIK_ASSET_MIRROR_PREFIX: &str = "https://assets.piik.tv";
+const EXTERNAL_SHELL_TEMPLATE: &str = "index.external.html";
+const IMPORTMAP_PLACEHOLDER: &str = "__PIIK_IMPORTMAP_JSON__";
+const ASSET_CONFIG_PLACEHOLDER: &str = "__PIIK_ASSET_CONFIG_JSON__";
+const IMPORTMAP_PROBE_GOOD_SPECIFIER: &str = "data:text/javascript,export default 1";
+const IMPORTMAP_PROBE_GOOD_HASH: &str =
+    "sha384-0DeSvYsDquR15dA3vw6sdT+tE32nJCBO6Aklkh06a82PqZy0X9FKOJD+lF0u7oz4";
+const IMPORTMAP_PROBE_BAD_SPECIFIER: &str = "data:text/javascript,export default 2";
+const IMPORTMAP_PROBE_BAD_HASH: &str =
+    "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AssetBase {
+    /// Use the official assets.piik.tv mirror for stable release versions (`vMAJOR.MINOR.PATCH`).
+    Piik,
+    /// Use an explicit canonical HTTPS (or loopback HTTP for local testing) mirror base URL.
+    Url(String),
+}
+
+pub fn parse_asset_base(value: &str) -> anyhow::Result<Option<AssetBase>> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("self") {
+        return Ok(None);
+    }
+    if trimmed.eq_ignore_ascii_case("piik") {
+        return Ok(Some(AssetBase::Piik));
+    }
+    let url = url::Url::parse(trimmed)
+        .map_err(|_| anyhow::anyhow!("PIIK_ASSET_BASE must be self, piik, or an https URL"))?;
+    let host = url
+        .host()
+        .ok_or_else(|| anyhow::anyhow!("PIIK_ASSET_BASE must include a host"))?;
+    let loopback = match host {
+        url::Host::Domain(domain) => domain.eq_ignore_ascii_case("localhost"),
+        url::Host::Ipv4(ip) => ip.is_loopback(),
+        url::Host::Ipv6(ip) => ip.is_loopback(),
+    };
+    match url.scheme() {
+        "https" => {}
+        "http" if loopback => {}
+        _ => anyhow::bail!("PIIK_ASSET_BASE must use https (http is allowed only for loopback)"),
+    }
+    anyhow::ensure!(
+        url.username().is_empty() && url.password().is_none(),
+        "PIIK_ASSET_BASE must not include credentials"
+    );
+    anyhow::ensure!(
+        url.query().is_none() && url.fragment().is_none(),
+        "PIIK_ASSET_BASE must not include query parameters or a fragment"
+    );
+    Ok(Some(AssetBase::Url(
+        url.as_str().trim_end_matches('/').to_owned(),
+    )))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AssetIntegrity {
+    version: String,
+    entry_script: String,
+    entry_style: String,
+    #[serde(default)]
+    preloads: Vec<String>,
+    integrity: BTreeMap<String, String>,
+    #[serde(default)]
+    wasm_sizes: BTreeMap<String, u64>,
+}
+
+#[derive(Clone)]
+enum DocumentSource {
+    File(PathBuf),
+    Inline(Arc<String>),
+}
+
+fn is_stable_release_tag(version: &str) -> bool {
+    version
+        .strip_prefix('v')
+        .and_then(|rest| semver::Version::parse(rest).ok())
+        .is_some_and(|parsed| parsed.pre.is_empty() && parsed.build.is_empty())
+}
+
+fn validate_asset_path(path: &str, expected_suffix: Option<&str>) -> anyhow::Result<()> {
+    let file = path.strip_prefix("/assets/").unwrap_or_default();
+    anyhow::ensure!(
+        !file.starts_with('.') && !file.contains("..")
+            && file.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+            && matches!(file.rsplit_once('.'), Some((_, "js" | "css" | "wasm"))),
+        "invalid asset integrity path: {path}"
+    );
+    if let Some(suffix) = expected_suffix {
+        anyhow::ensure!(
+            path.ends_with(suffix),
+            "unexpected asset extension for {path}"
+        );
+    }
+    Ok(())
+}
+
+fn validate_integrity_manifest(manifest: &AssetIntegrity) -> anyhow::Result<()> {
+    validate_asset_path(&manifest.entry_script, Some(".js"))?;
+    validate_asset_path(&manifest.entry_style, Some(".css"))?;
+    anyhow::ensure!(
+        manifest.integrity.contains_key(&manifest.entry_script),
+        "asset-integrity.json is missing entryScript digest"
+    );
+    anyhow::ensure!(
+        manifest.integrity.contains_key(&manifest.entry_style),
+        "asset-integrity.json is missing entryStyle digest"
+    );
+    for preload in &manifest.preloads {
+        validate_asset_path(preload, Some(".js"))?;
+        anyhow::ensure!(
+            manifest.integrity.contains_key(preload),
+            "asset-integrity.json is missing preload digest for {preload}"
+        );
+    }
+    for (path, digest) in &manifest.integrity {
+        validate_asset_path(path, None)?;
+        use base64ct::{Base64, Encoding};
+        anyhow::ensure!(
+            digest.strip_prefix("sha384-").is_some_and(|value| {
+                Base64::decode(value, &mut [0; 48]).is_ok_and(|hash| hash.len() == 48)
+            }),
+            "asset-integrity.json contains invalid SRI digest for {path}"
+        );
+        if path.ends_with(".wasm") {
+            let size = manifest.wasm_sizes.get(path).copied().unwrap_or(0);
+            anyhow::ensure!(
+                size > 0,
+                "asset-integrity.json is missing positive wasmSizes entry for {path}"
+            );
+        }
+    }
+    for (path, &size) in &manifest.wasm_sizes {
+        validate_asset_path(path, Some(".wasm"))?;
+        anyhow::ensure!(
+            size > 0 && manifest.integrity.contains_key(path),
+            "asset-integrity.json contains invalid wasmSizes entry for {path}"
+        );
+    }
+    Ok(())
+}
+
+fn json_for_script<T: Serialize>(value: &T) -> anyhow::Result<String> {
+    let raw = serde_json::to_string(value)?;
+    Ok(raw
+        .replace('<', "\\u003c")
+        .replace('>', "\\u003e")
+        .replace('&', "\\u0026")
+        .replace('\u{2028}', "\\u2028")
+        .replace('\u{2029}', "\\u2029"))
+}
+
+fn render_external_shell(
+    template: &str,
+    base_url: &str,
+    manifest: &AssetIntegrity,
+) -> anyhow::Result<String> {
+    anyhow::ensure!(
+        template.matches(IMPORTMAP_PLACEHOLDER).count() == 1,
+        "{EXTERNAL_SHELL_TEMPLATE} must contain {IMPORTMAP_PLACEHOLDER} exactly once"
+    );
+    anyhow::ensure!(
+        template.matches(ASSET_CONFIG_PLACEHOLDER).count() == 1,
+        "{EXTERNAL_SHELL_TEMPLATE} must contain {ASSET_CONFIG_PLACEHOLDER} exactly once"
+    );
+
+    let mut importmap_integrity = BTreeMap::new();
+    importmap_integrity.insert(
+        IMPORTMAP_PROBE_GOOD_SPECIFIER.to_owned(),
+        IMPORTMAP_PROBE_GOOD_HASH.to_owned(),
+    );
+    importmap_integrity.insert(
+        IMPORTMAP_PROBE_BAD_SPECIFIER.to_owned(),
+        IMPORTMAP_PROBE_BAD_HASH.to_owned(),
+    );
+    for (path, digest) in &manifest.integrity {
+        if path.ends_with(".js") {
+            importmap_integrity.insert(format!("{base_url}{path}"), digest.clone());
+        }
+    }
+    let importmap_json = json_for_script(&serde_json::json!({
+        "integrity": importmap_integrity,
+    }))?;
+    let config_json = json_for_script(&serde_json::json!({
+        "base": base_url,
+        "entryScript": manifest.entry_script,
+        "entryStyle": manifest.entry_style,
+        "preloads": manifest.preloads,
+        "integrity": manifest.integrity,
+        "wasmSizes": manifest.wasm_sizes,
+        "probe": {
+            "good": IMPORTMAP_PROBE_GOOD_SPECIFIER,
+            "bad": IMPORTMAP_PROBE_BAD_SPECIFIER,
+        },
+    }))?;
+
+    let imp_pos = template
+        .find(IMPORTMAP_PLACEHOLDER)
+        .expect("verified single importmap placeholder");
+    let cfg_pos = template
+        .find(ASSET_CONFIG_PLACEHOLDER)
+        .expect("verified single asset config placeholder");
+    let mut slots = [
+        (imp_pos, IMPORTMAP_PLACEHOLDER.len(), importmap_json.as_str()),
+        (cfg_pos, ASSET_CONFIG_PLACEHOLDER.len(), config_json.as_str()),
+    ];
+    slots.sort_by_key(|(pos, _, _)| *pos);
+
+    let mut rendered =
+        String::with_capacity(template.len() + importmap_json.len() + config_json.len());
+    let mut cursor = 0;
+    for (pos, len, replacement) in slots {
+        rendered.push_str(&template[cursor..pos]);
+        rendered.push_str(replacement);
+        cursor = pos + len;
+    }
+    rendered.push_str(&template[cursor..]);
+    Ok(rendered)
+}
+
+fn hex_nibble(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_utf8(input: &str) -> String {
+    let bytes = input.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            if let (Some(hi), Some(lo)) = (hex_nibble(bytes[index + 1]), hex_nibble(bytes[index + 2]))
+            {
+                out.push((hi << 4) | lo);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn is_hidden_build_template(raw_path: &str) -> bool {
+    percent_decode_utf8(raw_path).split(['/', '\\']).any(|segment| {
+        let base = segment.split(':').next().unwrap_or(segment);
+        base.trim_end_matches(['.', ' '])
+            .eq_ignore_ascii_case(EXTERNAL_SHELL_TEMPLATE)
+    })
+}
+
+pub(crate) async fn block_build_templates(request: Request, next: Next) -> Response {
+    if is_hidden_build_template(request.uri().path()) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    next.run(request).await
+}
+
+pub(crate) fn escape_html_attr(value: &str) -> String {
+    let mut escaped = String::with_capacity(value.len());
+    for ch in value.chars() {
+        match ch {
+            '&' => escaped.push_str("&amp;"),
+            '"' => escaped.push_str("&quot;"),
+            '\'' => escaped.push_str("&#39;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            _ => escaped.push(ch),
+        }
+    }
+    escaped
+}
+
+fn prepare_document_source(
+    directory: &Path,
+    index: &Path,
+    asset_base: Option<&AssetBase>,
+) -> anyhow::Result<DocumentSource> {
+    let Some(asset_base) = asset_base else {
+        return Ok(DocumentSource::File(index.to_path_buf()));
+    };
+    let manifest_bytes = match std::fs::read(directory.join("asset-integrity.json")) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok(DocumentSource::File(index.to_path_buf()));
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let manifest: AssetIntegrity = serde_json::from_slice(&manifest_bytes)?;
+    validate_integrity_manifest(&manifest)?;
+    let resolved_base = match asset_base {
+        AssetBase::Piik => {
+            if !is_stable_release_tag(&manifest.version) {
+                return Ok(DocumentSource::File(index.to_path_buf()));
+            }
+            format!("{PIIK_ASSET_MIRROR_PREFIX}/{}", manifest.version)
+        }
+        AssetBase::Url(url) => url.clone(),
+    };
+    let template = std::fs::read_to_string(directory.join(EXTERNAL_SHELL_TEMPLATE))?;
+    let rendered = render_external_shell(&template, &resolved_base, &manifest)?;
+    Ok(DocumentSource::Inline(Arc::new(rendered)))
+}
+
+fn inject_page_data<T: Serialize>(
+    source: DocumentSource,
+    data: Option<(&str, &T)>,
+) -> anyhow::Result<DocumentSource> {
+    let Some((id, value)) = data else {
+        return Ok(source);
+    };
+    let html = match source {
+        DocumentSource::File(path) => std::fs::read_to_string(path)?,
+        DocumentSource::Inline(html) => html.as_str().to_owned(),
+    };
+    anyhow::ensure!(
+        html.contains("</head>"),
+        "frontend index document must contain </head>"
+    );
+    let id = escape_html_attr(id);
+    let json = json_for_script(value)?;
+    let tag = format!(
+        "<script type=\"application/json\" id=\"{id}\">{json}</script></head>"
+    );
+    Ok(DocumentSource::Inline(Arc::new(
+        html.replacen("</head>", &tag, 1),
+    )))
+}
+
 pub fn frontend(directory: &Path) -> anyhow::Result<Router> {
+    frontend_with_assets(directory, None)
+}
+
+pub fn frontend_with_assets(
+    directory: &Path,
+    asset_base: Option<&AssetBase>,
+) -> anyhow::Result<Router> {
+    frontend_with_page_data::<()>(directory, asset_base, None)
+}
+
+pub(crate) fn frontend_with_page_data<T: Serialize>(
+    directory: &Path,
+    asset_base: Option<&AssetBase>,
+    data: Option<(&str, &T)>,
+) -> anyhow::Result<Router> {
     let index = directory.join("index.html");
     anyhow::ensure!(
         index.is_file(),
         "frontend directory must contain index.html"
     );
+    let base = prepare_document_source(directory, &index, asset_base)?;
+    let source = inject_page_data(base, data)?;
     Ok(Router::new()
         .merge(bundle_routes(directory)?)
         .nest_service("/docs", static_files(ServeDir::new(directory.join("docs"))))
-        .route("/", document(index.clone()))
-        .route("/index.html", document(index.clone()))
+        .route("/", document_source(source.clone()))
+        .route("/index.html", document_source(source.clone()))
         .fallback_service(static_files(
             ServeDir::new(directory).append_index_html_on_directories(false),
         ))
+        .layer(middleware::from_fn(block_build_templates))
         .layer(middleware::map_request(static_range))
-        .layer(middleware::map_response_with_state(index, missing_document)))
+        .layer(middleware::map_response_with_state(source, missing_document)))
+}
+
+fn document_source<S: Clone + Send + Sync + 'static>(source: DocumentSource) -> MethodRouter<S> {
+    match source {
+        DocumentSource::File(index) => document(index),
+        DocumentSource::Inline(html) => axum::routing::get(move || {
+            let html = html.clone();
+            async move {
+                (
+                    StatusCode::OK,
+                    [
+                        (
+                            header::CONTENT_TYPE,
+                            HeaderValue::from_static("text/html; charset=utf-8"),
+                        ),
+                        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                        (
+                            header::REFERRER_POLICY,
+                            HeaderValue::from_static("no-referrer"),
+                        ),
+                    ],
+                    html.as_str().to_owned(),
+                )
+            }
+        }),
+    }
 }
 
 // ServeDir handles ranges but does not validate If-Range. Piik has no strong
@@ -155,7 +760,7 @@ pub(crate) async fn static_range(mut request: Request) -> Request {
 }
 
 async fn missing_document(
-    axum::extract::State(index): axum::extract::State<PathBuf>,
+    axum::extract::State(source): axum::extract::State<DocumentSource>,
     method: axum::http::Method,
     headers: axum::http::HeaderMap,
     mut response: Response,
@@ -197,7 +802,12 @@ async fn missing_document(
         && accepts_html
         && matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
     {
-        if let Ok(shell) = tokio::fs::read_to_string(index).await {
+        let is_inline = matches!(source, DocumentSource::Inline(_));
+        let shell = match source {
+            DocumentSource::File(index) => tokio::fs::read_to_string(index).await.ok(),
+            DocumentSource::Inline(html) => Some(html.as_str().to_owned()),
+        };
+        if let Some(shell) = shell {
             // Only the Site router knows whether the original document exists.
             let html = shell.replacen(
                 "<head>",
@@ -208,6 +818,12 @@ async fn missing_document(
                 header::CONTENT_TYPE,
                 HeaderValue::from_static("text/html; charset=utf-8"),
             );
+            if is_inline {
+                response.headers_mut().insert(
+                    header::REFERRER_POLICY,
+                    HeaderValue::from_static("no-referrer"),
+                );
+            }
             response
                 .headers_mut()
                 .insert(header::CONTENT_LENGTH, html.len().into());
@@ -632,6 +1248,292 @@ mod tests {
         assert!(shell.contains("content=\"not-found\"") && shell.contains("/assets/old.js"));
         assert_eq!(unknown_api.0, 404);
     }
+
+    #[test]
+    fn parse_asset_base_validates_modes_schemes_and_canonical_urls() {
+        for disabled in ["", "   ", "self", "SELF", " self "] {
+            assert_eq!(parse_asset_base(disabled).unwrap(), None, "{disabled:?}");
+        }
+        for official in ["piik", "PIIK", " piik "] {
+            assert_eq!(
+                parse_asset_base(official).unwrap(),
+                Some(AssetBase::Piik),
+                "{official:?}"
+            );
+        }
+        for base in ["https://mirror.example", "https://mirror.example/piik/v3.2.0"] {
+            assert_eq!(
+                parse_asset_base(&format!("{base}/")).unwrap(),
+                Some(AssetBase::Url(base.to_owned()))
+            );
+        }
+        assert_eq!(
+            parse_asset_base("http://127.0.0.1:9999/cdn/").unwrap(),
+            Some(AssetBase::Url("http://127.0.0.1:9999/cdn".to_owned()))
+        );
+        assert_eq!(
+            parse_asset_base("http://localhost:8080/").unwrap(),
+            Some(AssetBase::Url("http://localhost:8080".to_owned()))
+        );
+        assert_eq!(
+            parse_asset_base("http://[::1]:8080/assets/").unwrap(),
+            Some(AssetBase::Url("http://[::1]:8080/assets".to_owned()))
+        );
+        for invalid in [
+            "http://assets.piik.tv/v3.2.0",
+            "https://user:pass@assets.piik.tv/v3.2.0",
+            "https://assets.piik.tv/v3.2.0?v=1",
+            "https://assets.piik.tv/v3.2.0#frag",
+            "ftp://assets.piik.tv/v3.2.0",
+            "not-a-url",
+        ] {
+            assert!(
+                parse_asset_base(invalid).is_err(),
+                "expected invalid asset base: {invalid}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn frontend_with_assets_injects_external_shell_and_hides_template() {
+        let directory =
+            std::env::temp_dir().join(format!("piik-web-assets-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(directory.join("assets")).unwrap();
+        let raw_html = concat!(
+            "<!doctype html><html><head><title>Piik</title>",
+            "<script type=\"module\" crossorigin src=\"/assets/index-aaa.js\"></script>",
+            "<link rel=\"modulepreload\" crossorigin href=\"/assets/chunk-bbb.js\">",
+            "<link rel=\"stylesheet\" crossorigin href=\"/assets/index-ccc.css\">",
+            "</head><body><div id=\"root\"></div></body></html>"
+        );
+        let template_html = concat!(
+            "<!doctype html><html><head><title>Piik</title>",
+            "<script type=\"importmap\">__PIIK_IMPORTMAP_JSON__</script>",
+            "<script type=\"application/json\" id=\"piik-asset-config\">__PIIK_ASSET_CONFIG_JSON__</script>",
+            "<script>/* compiled loader */</script>",
+            "</head><body><div id=\"root\"></div></body></html>"
+        );
+        fs::write(directory.join("index.html"), raw_html).unwrap();
+        fs::write(directory.join(EXTERNAL_SHELL_TEMPLATE), template_html).unwrap();
+        fs::write(directory.join("assets/index-aaa.js"), "console.log('ok');").unwrap();
+        let integrity = |version: &str| {
+            serde_json::json!({
+                "version": version,
+                "entryScript": "/assets/index-aaa.js",
+                "entryStyle": "/assets/index-ccc.css",
+                "preloads": ["/assets/chunk-bbb.js"],
+                "integrity": {
+                    "/assets/index-aaa.js": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    "/assets/chunk-bbb.js": "sha384-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                    "/assets/index-ccc.css": "sha384-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+                    "/assets/mod-ddd.wasm": "sha384-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+                },
+                "wasmSizes": {
+                    "/assets/mod-ddd.wasm": 4096
+                }
+            })
+            .to_string()
+        };
+
+        let valid = integrity("v3.2.0");
+        for path in ["/assets/deeper/mod.js", "/assets/mod?x=.js", "/assets/.mod.js", "/assets/mod.txt"] {
+            assert!(validate_asset_path(path, None).is_err(), "{path}");
+        }
+        for sri in ["sha384-?", "sha384-AA==", "sha256-AAAA"] {
+            let mut invalid: AssetIntegrity = serde_json::from_str(&valid).unwrap();
+            invalid.integrity.insert(invalid.entry_script.clone(), sri.to_owned());
+            assert!(validate_integrity_manifest(&invalid).is_err(), "{sri}");
+        }
+        // Missing asset-integrity.json falls back cleanly to raw index.html and still hides template.
+        let routes_missing = frontend_with_assets(&directory, Some(&AssetBase::Piik)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, routes_missing)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        let missing_res = request(address, "/", None).await;
+        let hidden_self = request_bytes(address, "/index.external.html", "Accept: */*\r\n").await;
+        let hidden_upper = request_bytes(address, "/INDEX.EXTERNAL.HTML", "Accept: */*\r\n").await;
+        let hidden_pct = request_bytes(address, "/%69ndex.external.html", "Accept: */*\r\n").await;
+        let hidden_dot = request_bytes(address, "/index.external.html.", "Accept: */*\r\n").await;
+        stop.send(()).unwrap();
+        server.await.unwrap();
+        assert_eq!(missing_res.0, 200);
+        assert_eq!(missing_res.2, raw_html);
+        for blocked in [hidden_self, hidden_upper, hidden_pct, hidden_dot] {
+            assert_eq!(blocked.0, 404);
+            assert!(blocked.2.is_empty());
+        }
+
+        // Development version with AssetBase::Piik stays local (no external requests).
+        fs::write(directory.join("asset-integrity.json"), integrity("development")).unwrap();
+        let dev_source =
+            prepare_document_source(&directory, &directory.join("index.html"), Some(&AssetBase::Piik))
+                .unwrap();
+        assert!(matches!(dev_source, DocumentSource::File(_)));
+
+        // Stable release version with AssetBase::Piik injects both JSON blobs into index.external.html.
+        fs::write(directory.join("asset-integrity.json"), integrity("v3.2.0")).unwrap();
+        let routes = frontend_with_assets(&directory, Some(&AssetBase::Piik)).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, routes)
+                .with_graceful_shutdown(async {
+                    let _ = stopped.await;
+                })
+                .await
+                .unwrap();
+        });
+        let doc = request(address, "/", None).await;
+        let head = request_with_method(address, "HEAD", "/", "").await;
+        let not_found = request_bytes(
+            address,
+            "/missing-room",
+            "Accept: text/html,*/*\r\nSec-Fetch-Mode: navigate\r\n",
+        )
+        .await;
+        let hidden_nav = request_bytes(
+            address,
+            "/index.external.html",
+            "Accept: text/html,*/*\r\nSec-Fetch-Mode: navigate\r\n",
+        )
+        .await;
+        let hidden_raw = request_bytes(address, "/index.external.html", "Accept: */*\r\n").await;
+        stop.send(()).unwrap();
+        server.await.unwrap();
+
+        assert_eq!(doc.0, 200);
+        assert_eq!(doc.1["cache-control"], "no-store");
+        assert_eq!(doc.1["content-type"], "text/html; charset=utf-8");
+        assert_eq!(doc.1["referrer-policy"], "no-referrer");
+        assert_eq!(head.0, 200);
+        assert!(head.2.is_empty());
+        assert!(!doc.2.contains(IMPORTMAP_PLACEHOLDER));
+        assert!(!doc.2.contains(ASSET_CONFIG_PLACEHOLDER));
+
+        let importmap_start = doc.2.find("<script type=\"importmap\">").unwrap()
+            + "<script type=\"importmap\">".len();
+        let importmap_end = importmap_start + doc.2[importmap_start..].find("</script>").unwrap();
+        let importmap: serde_json::Value =
+            serde_json::from_str(&doc.2[importmap_start..importmap_end]).unwrap();
+        assert_eq!(
+            importmap["integrity"][IMPORTMAP_PROBE_GOOD_SPECIFIER],
+            IMPORTMAP_PROBE_GOOD_HASH
+        );
+        assert_eq!(
+            importmap["integrity"][IMPORTMAP_PROBE_BAD_SPECIFIER],
+            IMPORTMAP_PROBE_BAD_HASH
+        );
+        assert_eq!(
+            importmap["integrity"]["https://assets.piik.tv/v3.2.0/assets/index-aaa.js"],
+            "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        );
+        assert_eq!(
+            importmap["integrity"]["https://assets.piik.tv/v3.2.0/assets/chunk-bbb.js"],
+            "sha384-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        );
+        assert!(importmap["integrity"]
+            .get("https://assets.piik.tv/v3.2.0/assets/index-ccc.css")
+            .is_none());
+
+        let config_marker = "<script type=\"application/json\" id=\"piik-asset-config\">";
+        let config_start = doc.2.find(config_marker).unwrap() + config_marker.len();
+        let config_end = config_start + doc.2[config_start..].find("</script>").unwrap();
+        let config: serde_json::Value =
+            serde_json::from_str(&doc.2[config_start..config_end]).unwrap();
+        assert_eq!(config["base"], "https://assets.piik.tv/v3.2.0");
+        assert_eq!(config["entryScript"], "/assets/index-aaa.js");
+        assert_eq!(config["entryStyle"], "/assets/index-ccc.css");
+        assert_eq!(config["preloads"], serde_json::json!(["/assets/chunk-bbb.js"]));
+        assert_eq!(
+            config["integrity"]["/assets/mod-ddd.wasm"],
+            "sha384-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+        );
+        assert_eq!(config["wasmSizes"]["/assets/mod-ddd.wasm"], 4096);
+        assert_eq!(config["probe"]["good"], IMPORTMAP_PROBE_GOOD_SPECIFIER);
+        assert_eq!(config["probe"]["bad"], IMPORTMAP_PROBE_BAD_SPECIFIER);
+
+        // Verify the positive probe SRI constant matches exact SHA-384 of "export default 1".
+        use base64ct::{Base64, Encoding};
+        let expected_good = format!(
+            "sha384-{}",
+            Base64::encode_string(ring::digest::digest(&ring::digest::SHA384, b"export default 1").as_ref())
+        );
+        assert_eq!(IMPORTMAP_PROBE_GOOD_HASH, expected_good);
+
+        assert_eq!(not_found.0, 404);
+        assert_eq!(not_found.1["referrer-policy"], "no-referrer");
+        let nf_html = String::from_utf8(not_found.2).unwrap();
+        assert!(nf_html.contains("content=\"not-found\""));
+        assert!(nf_html.contains("https://assets.piik.tv/v3.2.0/assets/index-aaa.js"));
+        assert!(!nf_html.contains(IMPORTMAP_PLACEHOLDER));
+
+        assert_eq!(hidden_raw.0, 404);
+        assert!(hidden_raw.2.is_empty());
+        assert_eq!(hidden_nav.0, 404);
+        let hidden_nav_html = String::from_utf8(hidden_nav.2).unwrap();
+        assert!(hidden_nav_html.contains("content=\"not-found\""));
+        assert!(!hidden_nav_html.contains(IMPORTMAP_PLACEHOLDER));
+        assert!(!hidden_nav_html.contains(ASSET_CONFIG_PLACEHOLDER));
+
+        // Base URL containing the second placeholder string cannot cause double-substitution.
+        let rendered = render_external_shell(
+            template_html,
+            "https://mirror.example/__PIIK_ASSET_CONFIG_JSON__",
+            &serde_json::from_str(&integrity("v3.2.0")).unwrap(),
+        )
+        .unwrap();
+        assert!(rendered.contains("https://mirror.example/__PIIK_ASSET_CONFIG_JSON__/assets/index-aaa.js"));
+
+        // Missing or zero wasmSizes fails manifest validation fast.
+        fs::write(
+            directory.join("asset-integrity.json"),
+            serde_json::json!({
+                "version": "v3.2.0",
+                "entryScript": "/assets/index-aaa.js",
+                "entryStyle": "/assets/index-ccc.css",
+                "preloads": ["/assets/chunk-bbb.js"],
+                "integrity": {
+                    "/assets/index-aaa.js": "sha384-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+                    "/assets/chunk-bbb.js": "sha384-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+                    "/assets/index-ccc.css": "sha384-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+                    "/assets/mod-ddd.wasm": "sha384-DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
+                }
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert!(frontend_with_assets(&directory, Some(&AssetBase::Piik)).is_err());
+
+        fs::write(directory.join("asset-integrity.json"), integrity("v3.2.0")).unwrap();
+        // Malformed template (missing or duplicate placeholders) or missing template fails fast.
+        fs::write(
+            directory.join(EXTERNAL_SHELL_TEMPLATE),
+            "<html><head>__PIIK_IMPORTMAP_JSON__</head><body></body></html>",
+        )
+        .unwrap();
+        assert!(frontend_with_assets(&directory, Some(&AssetBase::Piik)).is_err());
+
+        fs::write(
+            directory.join(EXTERNAL_SHELL_TEMPLATE),
+            "<html><head>__PIIK_IMPORTMAP_JSON____PIIK_IMPORTMAP_JSON____PIIK_ASSET_CONFIG_JSON__</head></html>",
+        )
+        .unwrap();
+        assert!(frontend_with_assets(&directory, Some(&AssetBase::Piik)).is_err());
+
+        fs::remove_file(directory.join(EXTERNAL_SHELL_TEMPLATE)).unwrap();
+        assert!(frontend_with_assets(&directory, Some(&AssetBase::Piik)).is_err());
+
+        fs::remove_dir_all(&directory).unwrap();
+    }
 }
 
 #[cfg(test)]
@@ -756,5 +1658,173 @@ mod shutdown_tests {
                     0
                 });
         }
+    }
+
+    #[tokio::test]
+    async fn header_read_timeout_closes_silent_and_partial_http_clients() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let routes = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let (stop, stopped) = oneshot::channel();
+        let header_timeout = Duration::from_millis(150);
+        let server = tokio::spawn(serve_with_timeouts(
+            listener,
+            None,
+            routes,
+            true,
+            TLS_HANDSHAKE_TIMEOUT,
+            header_timeout,
+            async {
+                let _ = stopped.await;
+            },
+        ));
+        let silent = TcpStream::connect(address).await.unwrap();
+        let mut partial = TcpStream::connect(address).await.unwrap();
+        partial.write_all(b"GET / HTTP/1.1\r\n").await.unwrap();
+        for mut socket in [silent, partial] {
+            let mut bytes = Vec::new();
+            timeout(Duration::from_secs(2), socket.read_to_end(&mut bytes))
+                .await
+                .expect("slowloris connection must close on header_read_timeout")
+                .unwrap_or_else(|error| {
+                    assert!(
+                        matches!(
+                            error.kind(),
+                            std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof
+                        ),
+                        "unexpected header timeout close error: {error}"
+                    );
+                    0
+                });
+        }
+        assert!(request(address, "/").await.starts_with("HTTP/1.1 200"));
+        stop.send(()).unwrap();
+        timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn https_alpn_is_http1_only_and_timeouts_close_stalled_tls_and_post_tls_clients() {
+        let https = LanHttps::bind(std::net::Ipv4Addr::LOCALHOST.into(), 0)
+            .await
+            .unwrap();
+        let address = https.listener.local_addr().unwrap();
+        let cert = https.certificate.clone();
+        let routes = Router::new().route("/", axum::routing::get(|| async { "ok" }));
+        let (stop, stopped) = oneshot::channel();
+        let short = Duration::from_millis(150);
+        let server = tokio::spawn(serve_with_timeouts(
+            https.listener,
+            Some(https.acceptor),
+            routes,
+            true,
+            short,
+            short,
+            async {
+                let _ = stopped.await;
+            },
+        ));
+
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert).unwrap();
+        let mut client_cfg = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::ring::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+        client_cfg.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
+        let connector = tokio_rustls::TlsConnector::from(Arc::new(client_cfg));
+        let server_name = rustls::pki_types::ServerName::IpAddress(
+            std::net::IpAddr::V4(std::net::Ipv4Addr::LOCALHOST).into(),
+        );
+
+        // 1. Pre-TLS silent TCP client must close on tls_handshake_timeout.
+        let mut stalled_tcp = TcpStream::connect(address).await.unwrap();
+        let mut bytes = Vec::new();
+        timeout(Duration::from_secs(2), stalled_tcp.read_to_end(&mut bytes))
+            .await
+            .expect("stalled pre-TLS connection must close on tls_handshake_timeout")
+            .unwrap_or_else(|error| {
+                assert!(matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof
+                ));
+                0
+            });
+
+        // 2. Post-TLS silent client must negotiate HTTP/1.1 (not h2) and close on header_read_timeout.
+        let silent_tls = connector
+            .connect(server_name.clone(), TcpStream::connect(address).await.unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            silent_tls.get_ref().1.alpn_protocol(),
+            Some(b"http/1.1".as_slice()),
+            "LanHttps must advertise HTTP/1.1 ALPN only"
+        );
+        let mut silent_tls = silent_tls;
+        let mut bytes = Vec::new();
+        timeout(Duration::from_secs(2), silent_tls.read_to_end(&mut bytes))
+            .await
+            .expect("silent post-TLS connection must close on header_read_timeout")
+            .unwrap_or_else(|error| {
+                assert!(matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof
+                ));
+                0
+            });
+
+        // 3. Post-TLS partial HTTP header client must also close on header_read_timeout.
+        let mut partial_tls = connector
+            .connect(server_name.clone(), TcpStream::connect(address).await.unwrap())
+            .await
+            .unwrap();
+        partial_tls
+            .write_all(b"GET / HTTP/1.1\r\n")
+            .await
+            .unwrap();
+        let mut bytes = Vec::new();
+        timeout(Duration::from_secs(2), partial_tls.read_to_end(&mut bytes))
+            .await
+            .expect("partial-header post-TLS connection must close on header_read_timeout")
+            .unwrap_or_else(|error| {
+                assert!(matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::UnexpectedEof
+                ));
+                0
+            });
+
+        // 4. Healthy HTTPS HTTP/1.1 request still completes normally.
+        let mut healthy_tls = connector
+            .connect(server_name, TcpStream::connect(address).await.unwrap())
+            .await
+            .unwrap();
+        healthy_tls
+            .write_all(
+                format!("GET / HTTP/1.1\r\nHost: {address}\r\nConnection: close\r\n\r\n")
+                    .as_bytes(),
+            )
+            .await
+            .unwrap();
+        let mut reply = String::new();
+        timeout(Duration::from_secs(2), healthy_tls.read_to_string(&mut reply))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(reply.starts_with("HTTP/1.1 200") && reply.ends_with("ok"));
+
+        stop.send(()).unwrap();
+        timeout(Duration::from_secs(2), server)
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
     }
 }

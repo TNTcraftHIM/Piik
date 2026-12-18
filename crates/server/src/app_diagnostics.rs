@@ -24,29 +24,42 @@ struct ReportRequest {
 
 async fn app_snapshot(app: &App, scope: Option<&str>) -> diagnostics::Snapshot {
     let launch = super::hosted::diagnostic_state(app).await;
-    let registry = app.registry.lock().await;
-    let local = registry.local.as_ref().filter(|site| scope.is_none_or(|origin| site.domain.allows_origin(origin)));
-    let settings_store = match registry.sites.schema_version() {
+    let settings_store = match app.sites_io(|sites| sites.schema_version()).await {
         Ok(version) => json!({"backend":"sqlite","pathRole":"app-settings","schemaVersion":version,"supportedSchemaVersion":super::sites::FORMAT_VERSION}),
         Err(error) => json!({"backend":"sqlite","pathRole":"app-settings","supportedSchemaVersion":super::sites::FORMAT_VERSION,
             "collectorError":piik_core::storage::storage_error_details(error.as_ref())}),
     };
-    let domain = local.map(|site| json!({
-        "channelId":site.domain.identity().0, "origin":site.origin, "publicationMode":site.mode,
-        "hasOnlineRooms":site.domain.has_online_rooms(),"storage":site.domain.diagnostic_storage()
-    }));
-    let hosts: Vec<_> = registry.hosts.iter().filter(|((site, ..), _)| scope.is_none_or(|origin| origin == site))
-        .map(|((site, channel, user), host)| {
-            let ready = host.ready.borrow();
-            let retiring = *host.stop.borrow();
-            let finished = host.finished();
-            let state = json!({"origin":site,"channelId":channel,"userId":user,
-                "retiring":retiring,"finished":finished,
-                "admission":match ready.as_ref() { None => "pending", Some(Ok(_)) => "ready", Some(Err(_)) => "failed" },
-                "error":ready.as_ref().and_then(|r| r.as_ref().err())});
-            (state, (!retiring && !finished).then(|| host.commands.clone()))
-        }).collect();
-    drop(registry);
+    let (local_site, hosts) = {
+        let registry = app.registry.lock().await;
+        let local_site = registry
+            .local
+            .as_ref()
+            .filter(|site| scope.is_none_or(|origin| site.domain.allows_origin(origin)))
+            .map(|site| (site.domain.clone(), site.origin.clone(), site.mode.clone()));
+        let hosts: Vec<_> = registry
+            .hosts
+            .iter()
+            .filter(|((site, ..), _)| scope.is_none_or(|origin| origin == site))
+            .map(|((site, channel, user), host)| {
+                let ready = host.ready.borrow();
+                let retiring = *host.stop.borrow();
+                let finished = host.finished();
+                let state = json!({"origin":site,"channelId":channel,"userId":user,
+                    "retiring":retiring,"finished":finished,
+                    "admission":match ready.as_ref() { None => "pending", Some(Ok(_)) => "ready", Some(Err(_)) => "failed" },
+                    "error":ready.as_ref().and_then(|r| r.as_ref().err())});
+                (state, (!retiring && !finished).then(|| host.commands.clone()))
+            })
+            .collect();
+        (local_site, hosts)
+    };
+    let domain = match local_site {
+        Some((domain, origin, mode)) => Some(json!({
+            "channelId":domain.identity().0, "origin":origin, "publicationMode":mode,
+            "hasOnlineRooms":domain.has_online_rooms(),"storage":domain.diagnostic_storage().await
+        })),
+        None => None,
+    };
     let writers = futures_util::future::join_all(hosts.into_iter().map(|(mut state, commands)| async move {
         if let Some(commands) = commands {
             let deadline = tokio::time::Instant::now() + super::IO_TIMEOUT;
@@ -99,6 +112,7 @@ pub(super) async fn export(State(app): State<Arc<App>>, body: axum::body::Bytes)
     // The snapshot releases the recorder lock before ZIP serialization begins.
     Ok(report_response(crate::backup::archive(
         "piik-app-diagnostics.zip",
+        None,
         move |writer| snapshot.write_archive(writer, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, options),
     ), partial))
 }

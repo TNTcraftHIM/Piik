@@ -2,7 +2,6 @@ import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode 
 import { useCopy } from "../../ui/copy";
 import { ChannelAction } from "./ChannelAction";
 import { downloadBlob } from "../../lib/download";
-import { DisclosureSummary } from "../../components/living/primitives";
 import "./channel-invite-qr-code.css";
 
 const QRCodeSVG = lazy(() => import("qrcode.react").then(module => ({ default: module.QRCodeSVG })));
@@ -16,19 +15,14 @@ class InvitationCode extends Component<{ value: string; label: string; failure: 
   }
 }
 
-/** Each invitation owner supplies its exact URL, including the complete fragment. */
-export function ChannelInviteQrCode({ url, group, disabled = false, label }: {
-  url: string; group: string; disabled?: boolean; label: string;
-}) {
+/** The invitation's link as a code to scan, which can be saved as a picture. Each invitation owner supplies its exact
+ *  URL, including the complete fragment. */
+export function ChannelInviteQrCode({ url, label }: { url: string; label: string }) {
   const { t } = useCopy();
-  const panel = useRef<HTMLDivElement>(null);
-  const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLElement>(null);
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
-  useEffect(() => {
-    setSaveFailed(false);
-    if (!url || disabled) setOpen(false);
-  }, [url, disabled]);
+  useEffect(() => { setSaveFailed(false); }, [url]);
   const save = async () => {
     const svg = panel.current?.querySelector("svg[data-invitation-code]");
     if (!(svg instanceof SVGSVGElement)) return;
@@ -52,16 +46,11 @@ export function ChannelInviteQrCode({ url, group, disabled = false, label }: {
       if (panel.current?.querySelector("svg[data-invitation-code]") === svg) setSaveFailed(true);
     } finally { URL.revokeObjectURL(imageURL); setSaving(false); }
   };
-  const content = open && url && <>
+  return <figure ref={panel} className="c3-invite-qr">
+    <figcaption>{label}</figcaption>
     <InvitationCode key={url} value={url} label={label} failure={t("channel.inviteQrCode.generationFailed")}>
       <footer><ChannelAction icon="save" label={t("channel.inviteQrCode.saveImage")} busy={saving} onClick={() => { void save(); }} /></footer>
     </InvitationCode>
     {saveFailed && <p className="c3-settings-error" role="alert">{t("channel.inviteQrCode.saveFailed")}</p>}
-  </>;
-  return <details name={group} className="c3-invite-qr-details" open={open}
-    onToggle={event => setOpen(event.currentTarget.open)}>
-    <DisclosureSummary aria-label={label} aria-disabled={!url || disabled || undefined}
-      onClick={event => { if (!url || disabled) event.preventDefault(); }}>{label}</DisclosureSummary>
-    <div ref={panel} className="c3-invite-qr-content">{content}</div>
-  </details>;
+  </figure>;
 }

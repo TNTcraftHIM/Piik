@@ -30,7 +30,7 @@ Try searching for “can’t join”, “no sound”, or “remote control”.
 - [Share with Piik App](./getting-started.md#share-with-piik-app)<br>
   Open Piik App and share a window or screen with friends.
 - [Invite friends](./getting-started.md#invite-friends)<br>
-  Copy a room link or code, or show a friend the QR code.
+  Copy a room link, or expand **More ways to invite** for a QR code or room code.
 
 </section>
 

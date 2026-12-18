@@ -164,6 +164,33 @@ fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
 }
 
 #[test]
+fn app_rejects_a_hosted_channel_before_the_directory_upgrade() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("channel.sqlite");
+    let mut authority = Authority::new("saved-owner".into(), vec![]).unwrap();
+    authority.set_hosting_mode(HostingMode::Hosted);
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch("CREATE TABLE checkpoint(id INTEGER PRIMARY KEY CHECK(id=1), body TEXT NOT NULL);
+        CREATE TABLE domain_user(body TEXT NOT NULL, id TEXT AS (json_extract(body,'$.id')) UNIQUE NOT NULL);
+        PRAGMA user_version=2;").unwrap();
+    db.execute("INSERT INTO checkpoint VALUES(1,?1)", [serde_json::to_string(&authority.export_backup()).unwrap()]).unwrap();
+    drop(db);
+    let original = std::fs::read(&path).unwrap();
+    let app = || Domain::open(folder.path(), Some("other-owner"), "http://localhost".into(), None, vec![]);
+    assert_eq!(app().err().unwrap().to_string(), "hosted_channel_requires_server");
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let server = Domain::open_with_options(
+        folder.path(), Some("other-owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Lightweight),
+    ).unwrap();
+    assert_eq!(server.identity(), authority.identity());
+    assert_eq!(server.owner_key(), "saved-owner");
+    assert_eq!(server.hub.lock().unwrap().storage.schema_version().unwrap(), storage::DomainStorage::SCHEMA_VERSION);
+    drop(server);
+    assert_eq!(app().err().unwrap().to_string(), "hosted_channel_requires_server");
+}
+
+#[test]
 fn previous_domain_sqlite_format_is_rejected_without_modification() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("channel.sqlite");
@@ -209,9 +236,9 @@ fn failed_admission_publishes_neither_a_user_nor_a_room_binding() {
     assert!(prior["state"]["hostedRooms"].get(id).is_none());
     let mut registration = json!({"type":"host_register","requestId":"register","room":room,"installation":Uuid::new_v4()});
     let mut sync: Option<Value> = None;
-    for name in ["Studio", "Renamed"] {
+    for (name, operation) in [("Studio", "INSERT"), ("Renamed", "UPDATE")] {
         registration["room"]["name"] = json!(name);
-        db.execute_batch("CREATE TRIGGER reject_registration BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        db.execute_batch(&format!("CREATE TRIGGER reject_registration AFTER {operation} ON domain_room BEGIN SELECT RAISE(ABORT,'held'); END;")).unwrap();
         guest.request(&mut hub, registration.clone());
         assert_eq!(guest.drain(), [json!({"type":"reply","requestId":"register",
             "result":{"type":"error","code":"storage_failed"}})]);
@@ -248,7 +275,7 @@ fn failed_relisting_and_owner_credential_refresh_preserve_the_live_session() {
     owner.request(&mut hub, json!({"type":"hide_offline_member","userId":guest.user}));
 
     // Restore with a new bootstrap key while the saved personal credential still works.
-    let mut saved = hub.authority.export_backup();
+    let mut saved = hub.storage.load().unwrap().unwrap();
     saved.owner_key = "new-owner".into();
     hub.clients.clear();
     hub.authority = saved.into_authority(vec![]).unwrap();
@@ -262,7 +289,7 @@ fn failed_relisting_and_owner_credential_refresh_preserve_the_live_session() {
         json!({"type":"join","name":"Friend","credential":guest.credential}),
         json!({"type":"join","name":"Friend","ownerKey":"new-owner","sessionId":session}),
     ] {
-        let prior = serde_json::to_value(hub.authority.export_backup()).unwrap();
+        let prior = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
         let mut next = Endpoint::connect(&mut hub);
         db.execute_batch("CREATE TRIGGER reject_update BEFORE UPDATE ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
         next.request(&mut hub, join.clone());
@@ -271,8 +298,8 @@ fn failed_relisting_and_owner_credential_refresh_preserve_the_live_session() {
         assert_eq!(hub.authority.session_for_connection(next.id), None);
         assert_eq!(json!(hub.authority.session_for_connection(live.id)), session);
         assert!(hub.clients.contains_key(&live.id));
-        assert!(hub.authority.is_owner_credential(&owner.credential));
-        assert_eq!(serde_json::to_value(hub.authority.export_backup()).unwrap(), prior);
+        assert!(hub.is_owner_credential(&owner.credential));
+        assert_eq!(hub.authority.owner_name(), Some("Friend"));
         assert_eq!(serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(), prior);
         db.execute_batch("DROP TRIGGER reject_update").unwrap();
         next.request(&mut hub, join.clone());
@@ -389,8 +416,8 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
     let mut owner = Endpoint::join(&mut hub, "owner");
     assert_eq!(owner.user, user);
     assert_eq!(read_profile(&mut hub, &mut owner, user), committed_profile);
-    let saved = serde_json::to_value(hub.authority.export_state()).unwrap();
-    assert!(saved["users"]
+    let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
+    assert!(saved["state"]["users"]
         .as_array()
         .unwrap()
         .iter()
@@ -402,13 +429,16 @@ fn profile_storage_failure_preserves_the_shared_user_until_commit_and_reopen() {
 #[test]
 fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let path = std::env::temp_dir().join(format!("piik-domain-metadata-{}.sqlite", Uuid::new_v4()));
+    let authority = Authority::new("owner".into(), vec![]).unwrap();
+    let identity = authority.identity();
     let mut hub = Hub {
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
-        authority: Authority::new("owner".into(), vec![]).unwrap(),
+        authority,
         clients: BTreeMap::new(),
         invitation: watch::channel(super::Invitation::None).0,
+        identity: watch::channel(identity).0,
         room_commands: None,
         storage: storage::DomainStorage::open(&path).unwrap(),
     };
@@ -486,13 +516,16 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
 
 #[test]
 fn retired_or_closing_connections_cannot_execute_queued_requests() {
+    let authority = Authority::new("owner".into(), vec![]).unwrap();
+    let identity = authority.identity();
     let mut hub = Hub {
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
-        authority: Authority::new("owner".into(), vec![]).unwrap(),
+        authority,
         clients: BTreeMap::new(),
         invitation: watch::channel(super::Invitation::None).0,
+        identity: watch::channel(identity).0,
         room_commands: None,
         storage: storage::DomainStorage::open(Path::new(":memory:")).unwrap(),
     };
@@ -505,10 +538,10 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
         .drain()
         .iter()
         .any(|event| event["type"] == "reply" && event["result"]["type"] == "done" && event["requestId"] == "leaving"));
-    let saved = serde_json::to_value(hub.authority.export_state()).unwrap();
+    let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
     retired.request(&mut hub, json!({"type":"join","name":"Late join"}));
     assert_eq!(
-        serde_json::to_value(hub.authority.export_state()).unwrap(),
+        serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(),
         saved
     );
     active.drain();
@@ -532,13 +565,13 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
     let close = hub.clients[&closing.id].close.subscribe();
     hub.clients[&closing.id].close.send(true).unwrap();
     assert!(*close.borrow());
-    let saved = serde_json::to_value(hub.authority.export_state()).unwrap();
+    let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
     closing.request(
         &mut hub,
         json!({"type":"set_profile","avatar":null,"name":"Closing command"}),
     );
     assert_eq!(
-        serde_json::to_value(hub.authority.export_state()).unwrap(),
+        serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap(),
         saved
     );
     assert!(closing.drain().is_empty());
@@ -594,14 +627,17 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
         std::env::temp_dir().join(format!("piik-host-policy-{}.sqlite", Uuid::new_v4()));
     let directory_store = storage::DomainStorage::open(&directory_path).unwrap();
     let mut room_store = storage::Storage::open(&room_path).unwrap();
+    let authority = Authority::new("owner".into(), vec![]).unwrap();
+    let identity = authority.identity();
     let mut hub = Hub {
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
-        authority: Authority::new("owner".into(), vec![]).unwrap(),
+        authority,
         clients: BTreeMap::new(),
         storage: directory_store,
         invitation: watch::channel(super::Invitation::None).0,
+        identity: watch::channel(identity).0,
         room_commands: None,
     };
     hub.storage.save_header(&hub.authority).unwrap();
@@ -678,7 +714,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
                 .any(|flow| flow["publicationId"] == publication.to_string()))));
     operator.drain();
     let database = rusqlite::Connection::open(&directory_path).unwrap();
-    database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
+    database.execute_batch("CREATE TRIGGER reject_room BEFORE UPDATE ON domain_room BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     operator.request(&mut hub, json!({"type":"update_room","icon":"couch","roomId":"hosted","name":"Private","access":"private","hidden":false,"requestId":"make-private"}));
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
     assert!(
@@ -770,9 +806,9 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
             .len(),
         admitted_users
     );
-    // If the header write now succeeds but the member write fails, neither
+    // If the room update now succeeds but the member write fails, neither
     // may commit. The next admission must still repair the stale directory.
-    database.execute_batch("DROP TRIGGER reject_checkpoint;
+    database.execute_batch("DROP TRIGGER reject_room;
         CREATE TRIGGER reject_member BEFORE INSERT ON domain_user
         BEGIN SELECT RAISE(ABORT,'member unavailable'); END;").unwrap();
     failed.request(&mut hub, json!({"type":"join","name":"New visitor"}));
@@ -784,7 +820,8 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     let recovered = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
     assert_eq!(recovered["state"]["hostedRooms"]["hosted"]["summary"]["access"], "private");
     complete_host_turn(&mut hub, &mut operator, &mut host, &mut room_store);
-    database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
+    database.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;
+        CREATE TRIGGER reject_room BEFORE UPDATE ON domain_room BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     invited.request(
         &mut hub,
         json!({"type":"enter_room","roomId":"hosted","inviteKey":invitation,"requestId":"entry"}),
@@ -1055,7 +1092,8 @@ fn room_peer_commit_owns_confirmation_retry_without_domain_checkpoint() {
     assert_eq!(original.message.message.seq, 1);
     assert_eq!(rooms[0].0.current_readers(), vec![reader.session]);
     let domain_db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
-    domain_db.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
+    domain_db.execute_batch("CREATE TRIGGER reject_checkpoint BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;
+        CREATE TRIGGER reject_room BEFORE UPDATE ON domain_room BEGIN SELECT RAISE(ABORT,'metadata unavailable'); END;").unwrap();
     let HistoryResult::Sent(retry) = peer(&mut rooms[0].0, binding, chat("Changed retry")).unwrap()
     else {
         panic!("room retry")
@@ -1197,13 +1235,7 @@ async fn join_with_credential(
 }
 
 async fn send_join(address: std::net::SocketAddr, key: &str, name: &str, credential: Option<&str>) -> Socket {
-    let mut request = format!("ws://{address}/channel")
-        .into_client_request()
-        .unwrap();
-    request
-        .headers_mut()
-        .insert("Origin", "http://localhost".parse().unwrap());
-    let (mut socket, _) = connect_async(request).await.unwrap();
+    let mut socket = open_socket(address).await;
     send_request(
         &mut socket,
         json!({"type":"join", "ownerKey":(key!="invite").then_some(key), "name":name, "credential":credential}),
@@ -1212,18 +1244,104 @@ async fn send_join(address: std::net::SocketAddr, key: &str, name: &str, credent
     socket
 }
 
+async fn open_socket(address: std::net::SocketAddr) -> Socket {
+    let mut request = format!("ws://{address}/channel")
+        .into_client_request()
+        .unwrap();
+    request
+        .headers_mut()
+        .insert("Origin", "http://localhost".parse().unwrap());
+    connect_async(request).await.unwrap().0
+}
+
+#[tokio::test]
+async fn snapshot_encoding_follows_the_physical_socket_across_resume() {
+    async fn packet(socket: &mut Socket, kind: &str) -> Value {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                match socket.next().await.unwrap().unwrap() {
+                    Message::Text(text) => {
+                        let frame: Value = serde_json::from_str(&text).unwrap();
+                        assert_ne!(frame["type"], "error");
+                        if frame["type"] == kind { return frame; }
+                    }
+                    Message::Ping(bytes) => socket.send(Message::Pong(bytes)).await.unwrap(),
+                    _ => panic!("connection closed before {kind}"),
+                }
+            }
+        }).await.expect("expected socket frame")
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let domain = Domain::open(dir.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    domain.set_standby_scope(piik_core::StandbyScope::Activity);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(domain.serve(listener, Router::new(), async { let _ = stopped.await; }));
+    let (mut legacy, _, _) = connect(address, "invite", "Reader").await;
+    let mut browser = open_socket(address).await;
+    send_request(&mut browser, json!({"type":"join","name":"Owner","ownerKey":"owner","canReuseMembers":true})).await;
+    let first = packet(&mut browser, "welcome").await;
+    assert!(first["state"]["sessions"].is_array() && first["state"]["users"].is_array());
+    let _ = packet(&mut legacy, "state").await;
+    send_request(&mut browser, json!({"type":"update_domain","name":"New name"})).await;
+    let full = packet(&mut browser, "state").await;
+    assert!(full.get("reuseMembers").is_none());
+    assert_eq!(full["state"]["channel"]["name"], "New name");
+    assert_eq!(full["state"]["users"], first["state"]["users"]);
+    assert_eq!(full["state"]["sessions"], first["state"]["sessions"]);
+    let old = packet(&mut legacy, "state").await;
+    assert!(old["state"]["users"].is_array() && old["state"]["sessions"].is_array());
+    assert_eq!(old["state"]["channel"]["name"], "New name");
+    send_request(&mut browser, json!({"type":"set_profile","name":"Renamed"})).await;
+    let edited = packet(&mut browser, "state").await;
+    assert!(edited["state"]["sessions"].is_array());
+    assert!(edited["state"]["users"].as_array().unwrap().iter().any(|u| u["name"] == "Renamed"));
+
+    let mut resumed = open_socket(address).await;
+    send_request(&mut resumed, json!({"type":"join","name":"Owner","credential":first["credential"],
+        "sessionId":first["sessionId"]})).await;
+    let welcome = packet(&mut resumed, "welcome").await;
+    assert_eq!(welcome["sessionId"], first["sessionId"]);
+    assert_eq!(welcome["state"]["users"], edited["state"]["users"]);
+    send_request(&mut resumed, json!({"type":"update_domain","name":"Another name"})).await;
+    let changed = packet(&mut resumed, "state").await;
+    assert_eq!(changed["state"]["channel"]["name"], "Another name");
+    assert_eq!(changed["state"]["sessions"], welcome["state"]["sessions"]);
+    // The next physical connection opts into patches despite the previous
+    // generation using ordinary full frames. A reply must follow its change.
+    let mut patch = open_socket(address).await;
+    send_request(&mut patch, json!({"type":"join","name":"Owner","credential":first["credential"],
+        "sessionId":first["sessionId"],"canPatchState":true})).await;
+    let initial = packet(&mut patch, "welcome").await;
+    assert_eq!(initial["state"]["channel"]["name"], "Another name");
+    assert!(initial["state"]["users"].is_array() && initial["state"]["sessions"].is_array());
+    send_request(&mut patch, json!({"type":"update_domain","name":"Final name","requestId":"rename"})).await;
+    let change = packet(&mut patch, "state_patch").await;
+    assert_eq!(change["patch"], json!([{"op":"replace","path":"/channel/name","value":"Final name"}]));
+    assert_eq!(packet(&mut patch, "reply").await["requestId"], "rename");
+    drop((legacy, browser, resumed, patch));
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(5), service).await.unwrap().unwrap().unwrap();
+}
+
+fn loopback_client() -> reqwest::Client {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .no_proxy()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .unwrap()
+}
+
 async fn room_backup_http(
     address: std::net::SocketAddr,
     path: &str,
     credential: &str,
     upload: Option<Vec<u8>>,
 ) -> (u16, Vec<u8>) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap();
-    let response = client
+    let response = loopback_client()
         .request(
             if upload.is_some() {
                 reqwest::Method::PUT
@@ -1557,6 +1675,48 @@ async fn http_and_https_share_a_domain_and_release_both_listeners_on_stop() {
     let _http = TcpListener::bind(http_address).await.unwrap();
     let _https = TcpListener::bind(https_address).await.unwrap();
     folder.close().unwrap();
+}
+
+#[tokio::test]
+async fn joined_transport_notices_ignore_only_unknown_states_without_a_request_id() {
+    async fn outcome(socket: &mut Socket) -> Event {
+        loop {
+            let frame = event(socket).await;
+            if matches!(frame, Event::Error { .. } | Event::Reply { .. }) { return frame; }
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let (address, stop, task, _) = start_server(folder.path()).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let (mut socket, _, _) = connect(address, "owner", "Owner").await;
+        for kind in ["link_state", "flow_state"] {
+            let mut report = json!({
+                "type": kind, "pairId": Uuid::new_v4(), "flowId": Uuid::new_v4(), "state": "future_state",
+            });
+            let frame = Message::Text(report.to_string().into());
+            let mut first = open_socket(address).await;
+            first.send(frame.clone()).await.unwrap();
+            assert!(matches!(event(&mut first).await, Event::Error { code, .. } if code == "unsupported"));
+
+            // The next correlated reply must be the first outcome on the joined socket.
+            socket.send(frame).await.unwrap();
+            let mut correlated = report.clone();
+            correlated["requestId"] = json!(kind);
+            send_request(&mut socket, correlated).await;
+            assert!(matches!(outcome(&mut socket).await, Event::Reply {
+                request_id, result: ReplyResult::Error { code }, ..
+            } if request_id == kind && code == "unsupported"));
+
+            report["pairId"] = json!("invalid");
+            socket.send(Message::Text(report.to_string().into())).await.unwrap();
+            assert!(matches!(outcome(&mut socket).await, Event::Error { code, .. } if code == "invalid_request"));
+        }
+        socket.send(Message::Text(json!({"type":"future_command"}).to_string().into())).await.unwrap();
+        assert!(matches!(outcome(&mut socket).await, Event::Error { code, .. } if code == "unsupported"));
+    }).await.unwrap();
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -2366,6 +2526,15 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     let (status, archive) =
         room_backup_http(address, &room_backup_path, &creator_credential, None).await;
     assert_eq!(status, 200, "{:?}", String::from_utf8_lossy(&archive));
+    {
+        let download = tempfile::tempdir().unwrap();
+        let piik_native::backup::StagedBackup::Room { snapshot } =
+            piik_native::backup::stage(std::io::Cursor::new(&archive), download.path()).unwrap()
+        else {
+            panic!("room");
+        };
+        assert_eq!(snapshot.metadata().own_credential.as_ref().unwrap().credential, creator_credential);
+    }
     for unauthorized in [&credential, &operator_credential] {
         assert_eq!(
             room_backup_http(address, &room_backup_path, unauthorized, None)
@@ -2513,12 +2682,12 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
     )
     .await;
     assert!(matches!(&sent[0], ConversationRecord::Confirmed { message, .. } if message.message.seq == 1));
-    let client = reqwest::Client::new();
+    let client = loopback_client();
     let clear = |credential: &str| client.post(format!("http://{address}/channel/rooms/media/clear")).bearer_auth(credential);
     assert_eq!(clear(&creator_credential).send().await.unwrap().status(), 403);
     let db = crate::room_directory(folder.path(), (state.channel.id, state.channel.owner_id.unwrap()))
         .join(format!("{}.sqlite", room.id));
-    let storage = rusqlite::Connection::open(db).unwrap();
+    let storage = storage::sqlite::open_canonical(&db, Default::default()).unwrap();
     storage.execute_batch("CREATE TRIGGER keep_image BEFORE UPDATE OF inline_images ON message BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
     let partial = clear(&operator_credential).send().await.unwrap();
     assert_eq!(partial.status(), 200);
@@ -2596,7 +2765,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
         (state.channel.id, state.channel.owner_id.unwrap()),
     )
     .join(format!("{}.sqlite", room.id));
-    let failure = rusqlite::Connection::open(&database).unwrap();
+    let failure = storage::sqlite::open_canonical(&database, Default::default()).unwrap();
     failure.execute_batch("CREATE TRIGGER refuse_delete BEFORE DELETE ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
     let remove = json!({"type":"delete_room","roomId":room.id,"deleteData":false,"requestId":"remove-private"});
     operator
@@ -2827,7 +2996,7 @@ async fn invalid_room_storage_keeps_sibling_chat_and_http_available_and_recovers
         } else if damage == "corrupt" {
             std::fs::write(&damaged, b"not a SQLite database").unwrap();
         } else {
-            let db = rusqlite::Connection::open(&damaged).unwrap();
+            let db = storage::sqlite::open_canonical(&damaged, Default::default()).unwrap();
             match damage {
                 "unsupported" => db.execute_batch("PRAGMA user_version=7;").unwrap(),
                 "invalid_json" => {
@@ -2884,7 +3053,7 @@ async fn invalid_room_storage_keeps_sibling_chat_and_http_available_and_recovers
                     .creator_id,
                 identity.1
             );
-            let health = reqwest::get(format!("http://{address}/healthz")).await.unwrap();
+            let health = loopback_client().get(format!("http://{address}/healthz")).send().await.unwrap();
             assert_eq!(health.status(), 200);
             assert_eq!(health.headers().get(axum::http::header::CACHE_CONTROL).and_then(|v| v.to_str().ok()), Some("no-store"));
             assert_eq!(health.text().await.unwrap(), HEALTH_MARKER);
@@ -3296,16 +3465,13 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         panic!("room");
     };
     assert!(snapshot.metadata().retained_files.is_empty());
-    assert_eq!(
-        snapshot
-            .metadata()
-            .own_credential
-            .as_ref()
-            .unwrap()
-            .credential,
-        credential
-    );
+    assert!(snapshot.metadata().own_credential.is_none());
     let mut metadata = snapshot.metadata().clone();
+    // Older room archives included the channel owner's personal credential.
+    metadata.own_credential = Some(piik_core::backup::OwnCredential {
+        user_id: metadata.policy.creator_id,
+        credential: credential.clone(),
+    });
     metadata.policy.name = "Restored living".into();
     let rows = (1..=55)
         .map(|seq| {
@@ -3478,6 +3644,45 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
     stop.send(()).unwrap();
     task.await.unwrap().unwrap();
     drop((owner, hub, snapshot, restored_room));
+}
+
+#[tokio::test]
+async fn offline_member_credential_survives_server_restart_and_channel_export() {
+    use piik_native::backup::{self, StagedBackup};
+    let folder = tempfile::tempdir().unwrap();
+    let (address, stop, task, _) = start_server(folder.path()).await;
+    let (owner, _, _, owner_credential) = connect_with_credential(address, "owner", "Owner").await;
+    let (member, session, state, credential) =
+        connect_with_credential(address, "invite", "Member").await;
+    let user = state.sessions.iter().find(|s| s.id == session).unwrap().user_id;
+    assert_ne!(Some(user), state.channel.owner_id);
+    drop((member, owner));
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
+
+    let (address, stop, task, _) = start_server(folder.path()).await;
+    let (status, bytes) = room_backup_http(address, "/channel/backup", &owner_credential, None).await;
+    assert_eq!(status, 200);
+    let staging = tempfile::tempdir().unwrap();
+    let StagedBackup::Domain(metadata) =
+        backup::stage(std::io::Cursor::new(bytes), staging.path()).unwrap()
+    else {
+        panic!("domain backup")
+    };
+    let restored = metadata.into_authority(vec![]).unwrap();
+    assert_eq!(restored.user_for_credential(&credential).unwrap().id, user);
+
+    let (status, bytes) = room_backup_http(address, "/channel/identity", &credential, None).await;
+    assert_eq!(status, 200);
+    let identified: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(identified["user"]["id"], user.to_string());
+
+    let (member, session, state, _) =
+        join_with_credential(address, "invite", "Member", Some(&credential)).await;
+    assert!(state.sessions.iter().any(|s| s.id == session && s.user_id == user));
+    drop(member);
+    stop.send(()).unwrap();
+    task.await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -3657,11 +3862,7 @@ async fn room_copy_http(
     session: Uuid,
     archive: &[u8],
 ) -> (u16, Value) {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let response = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .build()
-        .unwrap()
+    let response = loopback_client()
         .post(format!("http://{address}/channel/rooms/copy"))
         .bearer_auth(credential)
         .header("X-Piik-Session", session.to_string())
@@ -3717,7 +3918,7 @@ async fn hosted_room_copy_installs_history_under_fresh_authority() {
         connect_with_credential(address, "invite", "Creator").await;
     let identity = hub.lock().unwrap().authority.identity();
     let path = crate::room_directory(folder.path(), identity).join("unrelated.sqlite");
-    let locked = rusqlite::Connection::open(path).unwrap();
+    let locked = storage::sqlite::open_canonical(&path, Default::default()).unwrap();
     locked.execute_batch("BEGIN EXCLUSIVE; CREATE TABLE hold(value)").unwrap();
     send_request(
         &mut operator,
@@ -4172,6 +4373,69 @@ async fn hosted_creation_waits_for_the_room_writer() {
     assert_eq!(reply, json!({"type":"error","code":"room_busy"}));
 }
 
+#[tokio::test(start_paused = true)]
+async fn hosted_request_deadline_releases_the_reader_but_keeps_the_commit() {
+    use piik_native::session::HostCommand;
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer.clone()));
+    let create = |id| Request::parse(&json!({
+        "type":"create_room", "requestId":id, "room":{
+            "name":"Waiting", "icon":"couch","access":"public","hidden":false
+        }
+    }).to_string()).unwrap();
+    // Before handoff, a full queue owns neither a room nor a future commit.
+    let occupied = writer.reserve().await.unwrap();
+    create_room(&domain, owner.id, create("queued")).await;
+    drop(occupied);
+    let events = owner.drain();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0]["result"]["code"], "room_busy");
+    assert!(matches!(commands.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+
+    create_room(&domain, owner.id, create("handed")).await;
+    let HostCommand::Open(open) = commands.try_recv().unwrap() else { panic!("missing open") };
+    let events = owner.drain();
+    assert_eq!(events.last().unwrap()["result"]["type"], "unknown_outcome");
+    assert_eq!(events.last().unwrap()["requestId"], "handed");
+    owner.request(&mut domain.hub.lock().unwrap(), json!({"type":"set_profile","name":"Next","requestId":"next"}));
+    assert_eq!(owner.drain().last().unwrap()["requestId"], "next");
+    assert!(open.result.send(Err("room_busy".into())).is_ok());
+    let batch = owner.events.recv().await.unwrap();
+    let events = batch.decode(&mut owner.images);
+    assert!(matches!(events.as_slice(), [Event::State { .. }]));
+
+    let id = "late-delete";
+    seed_offline_hosted_room(&domain, id);
+    owner.drain();
+    let request = Request::parse(&json!({"type":"delete_room","roomId":id,"deleteData":true,"requestId":"delete"}).to_string()).unwrap();
+    let lost = Request::parse(&json!({"type":"delete_room","roomId":id,"deleteData":true,"requestId":"lost"}).to_string()).unwrap();
+    let writer = async {
+        let HostCommand::DeleteRetired { result, .. } = commands.recv().await.unwrap() else { panic!("missing delete") };
+        drop(result);
+    };
+    tokio::join!(delete_room(&domain, owner.id, lost, id.into()), writer);
+    let events = owner.drain();
+    assert_eq!(events.last().unwrap()["requestId"], "lost");
+    assert_eq!(events.last().unwrap()["result"]["type"], "unknown_outcome");
+    delete_room(&domain, owner.id, request, id.into()).await;
+    let HostCommand::DeleteRetired { result, .. } = commands.try_recv().unwrap() else { panic!("missing delete") };
+    let events = owner.drain();
+    assert_eq!(events.last().unwrap()["requestId"], "delete");
+    assert_eq!(events.last().unwrap()["result"]["type"], "unknown_outcome");
+    result.send(true).unwrap();
+    domain.tasks.close();
+    domain.tasks.wait().await;
+    assert!(owner.drain().iter().all(|event| event["type"] != "reply"));
+    let saved = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert!(serde_json::to_value(saved).unwrap()["state"].get("pendingRoomDeletions").is_none());
+}
+
 fn seed_offline_hosted_room(domain: &Domain, id: &str) {
     let mut hub = domain.hub.lock().unwrap();
     let writer = Endpoint::join(&mut hub, "owner");
@@ -4185,6 +4449,54 @@ fn seed_offline_hosted_room(domain: &Domain, id: &str) {
     let effects = hub.authority.disconnect(writer.id, now());
     hub.apply(effects);
     hub.clients.remove(&writer.id);
+}
+
+#[tokio::test]
+async fn hosting_mode_change_rechecks_queued_creation_and_rolls_back_on_storage_failure() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer.clone()));
+    let (mut owner, mut service) = {
+        let mut hub = domain.hub.lock().unwrap();
+        let service = Endpoint::join(&mut hub, "owner");
+        let owner = Endpoint::join(&mut hub, "owner");
+        hub.authority.set_room_writer(piik_core::host::ServiceEndpoint {
+            session_id: service.session, connection_id: service.id,
+        }).unwrap();
+        (owner, service)
+    };
+    service.drain();
+    let switch = json!({"type":"set_hosting_mode","mode":"lightweight","requestId":"switch"});
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_header BEFORE INSERT ON checkpoint BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), switch.clone());
+    assert_eq!(owner.drain().last().unwrap()["result"]["code"], "storage_failed");
+    assert!(service.drain().is_empty());
+    assert_eq!(domain.channel_settings().1, HostingMode::Hosted);
+    db.execute_batch("DROP TRIGGER reject_header").unwrap();
+
+    let occupied = writer.reserve().await.unwrap();
+    let request = Request::parse(&json!({
+        "type":"create_room", "requestId":"create",
+        "room":{"name":"Queued","icon":"couch","access":"public","hidden":false}
+    }).to_string()).unwrap();
+    let mut creation = Box::pin(create_room(&domain, owner.id, request));
+    assert!(futures_util::poll!(&mut creation).is_pending());
+    // The first turn selected Hosted. The writer slot is still occupied.
+    let turn = domain.turns.acquire().await.unwrap();
+    owner.request(&mut domain.hub.lock().unwrap(), switch);
+    assert_eq!(domain.channel_settings().1, HostingMode::Lightweight);
+    drop(turn);
+    drop(occupied);
+    tokio::time::timeout(Duration::from_secs(5), creation).await.unwrap();
+    assert!(commands.try_recv().is_err());
+    let replies = owner.drain();
+    assert_eq!(replies.iter().find(|e| e["requestId"] == "create").unwrap()["result"]["code"], "hosting_mode_unavailable");
+    assert!(replies.iter().all(|e| e["state"]["channel"].get("managedRoomIds").is_none()));
 }
 
 #[tokio::test]
@@ -4401,6 +4713,60 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
 
 }
 
+#[test]
+fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
+    let mut pending = ReadAhead::default();
+    for ordered in [
+        json!({"type":"profiles","ids":[]}),
+        json!({"type":"profiles","requestId":"all"}),
+        json!({"type":"profiles","requestId":"all","ids":null}),
+        json!({"type":"profiles","requestId":"search","ids":[],"query":""}),
+        json!({"type":"profiles","requestId":"page","ids":[],"after":Uuid::new_v4()}),
+        json!({"type":"profiles","requestId":"named","ids":[Uuid::new_v4()]}),
+    ] {
+        let text = ordered.to_string();
+        assert!(pending.queue_or_probe(text.clone().into()).is_none());
+        assert_eq!(pending.pop().unwrap().as_str(), text);
+    }
+    // The queued frame must not retain the socket's backing allocation.
+    let mut backing = String::with_capacity(piik_core::wire::CHANNEL_MESSAGE_BYTES);
+    backing.push_str("{}");
+    assert!(pending.queue_or_probe(backing.into()).is_none());
+    assert_eq!(pending.frames[0].capacity(), pending.bytes);
+    for _ in 1..ReadAhead::MAX_FRAMES {
+        assert!(pending.can_read());
+        assert!(pending.queue_or_probe("{}".into()).is_none());
+    }
+    assert!(!pending.can_read());
+    pending.pop().unwrap();
+    assert!(pending.can_read());
+    assert!(pending.queue_or_probe(" ".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES).into()).is_none());
+    pending.pop().unwrap();
+    assert!(!pending.can_read(), "large frames are limited by bytes as well as count");
+    while pending.pop().is_some() {}
+    assert_eq!(pending.bytes, 0);
+    assert!(pending.can_read());
+    assert!(pending.queue_or_probe(r#"{"type":"leave"}"#.into()).is_none());
+    assert!(!pending.can_read());
+}
+
+// This is the same request the page sends when it regains visibility. It
+// must finish before the writer is released, even behind an ordered edit.
+async fn probe_during_room_work(socket: &mut Socket) {
+    send_request(socket, json!({"type":"profiles","requestId":"wake","ids":[]})).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            if let Event::Reply { request_id, room_id, result } = event(socket).await {
+                assert_eq!(request_id, "wake", "only the liveness check may bypass room work");
+                assert!(room_id.is_none());
+                assert!(matches!(result, ReplyResult::Profiles { profiles, total: 0, next_cursor: None }
+                    if profiles.is_empty()));
+                break;
+            }
+        }
+    }).await.expect("a pending room writer blocked the connection check");
+}
+
 #[tokio::test]
 async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     use piik_native::session::HostCommand;
@@ -4427,6 +4793,12 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     socket.send(Message::Text(json!({
         "type":"set_profile", "requestId":"profile", "name":"After creation"
     }).to_string().into())).await.unwrap();
+    let HostCommand::Open(open) = tokio::time::timeout(Duration::from_secs(5), commands.recv())
+        .await.unwrap().unwrap() else { panic!("expected room create"); };
+    send_request(&mut socket, json!({"type":"profiles","requestId":"malformed","ids":false})).await;
+    send_request(&mut socket, json!({"type":"profiles","requestId":"search","ids":[],"query":""})).await;
+    send_request(&mut socket, json!({"type":"profiles","requestId":"named","ids":[Uuid::new_v4()]})).await;
+    probe_during_room_work(&mut socket).await;
     let client = tokio::spawn(async move {
         let mut pings = 0;
         let mut outcomes = Vec::new();
@@ -4441,11 +4813,19 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
                 Some(Ok(Message::Text(text))) => {
                     let event: Event = serde_json::from_str(&text).unwrap();
                     match event {
-                        Event::Reply { request_id: id, room_id: None, result: ReplyResult::Error { code } } if id == "create" => {
-                            assert_eq!(code, "room_busy");
-                            outcomes.push(id);
+                        Event::Reply { request_id, room_id: None, result: ReplyResult::Error { code } } => {
+                            assert_eq!(code, match request_id.as_str() {
+                                "create" => "room_busy",
+                                "malformed" => "invalid_request",
+                                "search" => "invalid_profile_query",
+                                _ => panic!("unexpected failure: {request_id}"),
+                            });
+                            outcomes.push(request_id);
                         }
                         Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "profile" => {
+                            outcomes.push(request_id);
+                        }
+                        Event::Reply { request_id, result: ReplyResult::Profiles { .. }, .. } => {
                             outcomes.push(request_id);
                             let _ = socket.close(None).await;
                             return (true, pings, outcomes);
@@ -4458,11 +4838,9 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
             }
         }
     });
-    let HostCommand::Open(open) = tokio::time::timeout(Duration::from_secs(5), commands.recv())
-        .await.unwrap().unwrap() else { panic!("expected room create"); };
-    // The server's own writer takes longer than the 20-second socket read timeout.
+    // The server's own writer takes longer than the socket read timeout.
     // The single client keeps answering Ping while its next command waits in order.
-    tokio::time::sleep(Duration::from_secs(21)).await;
+    tokio::time::sleep(crate::domain::WS_READ_TIMEOUT + Duration::from_secs(1)).await;
     assert_eq!(domain.hub.lock().unwrap().authority.owner_name().as_deref(), Some("Owner"));
     assert!(open.result.send(Err("room_busy".into())).is_ok());
     let outcome = tokio::time::timeout(Duration::from_secs(5), client).await;
@@ -4472,7 +4850,7 @@ async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     eprintln!("delayed writer: alive={alive}, answered_pings={pings}, outcomes={outcomes:?}");
     assert!(pings >= 4, "client answered the server's heartbeats during the writer wait");
     assert!(alive, "server work must not make the responsive client idle");
-    assert_eq!(outcomes, ["create", "profile"], "commands remain ordered");
+    assert_eq!(outcomes, ["create", "profile", "malformed", "search", "named"], "commands remain ordered");
 }
 
 #[tokio::test]
@@ -4561,9 +4939,7 @@ async fn buffered_room_registrations_drain_with_one_runtime_worker() {
     }
     socket.flush().await.unwrap();
     let health = async {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let response = client.get(format!("http://{address}/healthz")).send().await.unwrap();
+        let response = loopback_client().get(format!("http://{address}/healthz")).send().await.unwrap();
         assert_eq!(response.status(), 200);
         assert_eq!(response.text().await.unwrap(), HEALTH_MARKER);
     };
@@ -4716,7 +5092,7 @@ fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
     assert_eq!(a.frames[0].0, b.frames[0].0);
     assert!(std::ptr::eq(a.frames[0].0.as_str(), b.frames[0].0.as_str()));
     let remaining = |id| hub.clients[&id].budget.available_permits();
-    let charged = PENDING_BYTES - a.frames[0].0.len();
+    let charged = PENDING_BYTES - frame_budget_cost(a.frames[0].0.len());
     assert_eq!((remaining(first.id), remaining(second.id)), (charged, charged));
     drop(a);
     assert_eq!((remaining(first.id), remaining(second.id)), (PENDING_BYTES, charged));
@@ -4741,9 +5117,41 @@ fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
 }
 
 #[test]
+fn two_equal_removals_are_distinct_transitions_even_in_one_batch() {
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    let join = Request::parse(&json!({"type":"join","name":"Owner","ownerKey":"owner",
+        "major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"canPatchState":true}).to_string()).unwrap();
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let mut client = Client::new(events, watch::channel(false).0);
+    client.encoder = piik_core::wire_images::SocketEncoder::for_join(&join.command);
+    let mut greeting = core.handle(Uuid::new_v4(), join, 0).events.into_iter()
+        .find_map(|(_, event)| matches!(event, Event::Welcome { .. }).then_some(event)).unwrap();
+    let Event::Welcome { state, .. } = &mut greeting else { panic!() };
+    state.subscriptions = vec![Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let mut state = state.clone();
+    client.enqueue(vec![greeting], None, None);
+    drop(queue.try_recv().unwrap());
+    let same = Event::State { state: state.clone() };
+    state.subscriptions.remove(0);
+    let once = Event::State { state: state.clone() };
+    state.subscriptions.remove(0);
+    client.enqueue(vec![same, once, Event::State { state: state.clone() }], None, None);
+    let batch = queue.try_recv().unwrap();
+    assert_eq!(batch.frames.len(), 2);
+    assert_eq!(batch.frames[0].0, batch.frames[1].0);
+    assert_eq!(serde_json::from_str::<Value>(&batch.frames[0].0).unwrap(),
+        json!({"type":"state_patch","patch":[{"op":"remove","path":"/subscriptions/0"}]}));
+    client.budget = Arc::new(Semaphore::new(0));
+    state.subscriptions.clear();
+    client.enqueue(vec![Event::State { state }], None, None);
+    assert!(*client.close.borrow());
+    assert!(queue.try_recv().is_err());
+}
+
+#[test]
 fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let event = || Event::Error { code: "test".into(), room_id: None };
-    let size = serde_json::to_vec(&event()).unwrap().len();
+    let size = frame_budget_cost(serde_json::to_vec(&event()).unwrap().len());
     let client = || {
         let (events, queue) = mpsc::unbounded_channel();
         let mut client = Client::new(events, watch::channel(false).0);
@@ -4764,6 +5172,278 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     assert_eq!(slow.budget.available_permits(), 0);
     drop(in_flight);
     assert_eq!(slow.budget.available_permits(), 2 * size);
+}
+
+#[test]
+fn pending_payload_budget_fits_two_max_size_frames_and_closes_on_third() {
+    let overhead = serde_json::to_vec(&Event::Error { code: String::new(), room_id: None })
+        .unwrap()
+        .len();
+    let max_frame = || Event::Error {
+        code: "x".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES - overhead),
+        room_id: None,
+    };
+    assert_eq!(
+        serde_json::to_vec(&max_frame()).unwrap().len(),
+        piik_core::wire::CHANNEL_MESSAGE_BYTES
+    );
+
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let (close, _closing) = watch::channel(false);
+    let mut client = Client::new(events, close);
+
+    client.enqueue(vec![max_frame(), max_frame()], None, None);
+    assert!(!*client.close.borrow(), "exactly two full-size frames must fit within PENDING_BYTES");
+    let batch = queue.try_recv().unwrap();
+    assert_eq!(batch.frames.len(), 2);
+    assert_eq!(client.budget.available_permits(), 0);
+
+    client.enqueue(vec![Event::Error { code: "third".into(), room_id: None }], None, None);
+    assert!(*client.close.borrow(), "a third frame beyond two full-size frames must close the slow peer");
+    assert!(client.budget.is_closed());
+    drop(batch);
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_interrupts_in_flight_write_and_shares_one_drain_deadline() {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct GatedSink {
+        sent: Vec<String>,
+        flush_gates: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
+        current_gate: Option<tokio::sync::oneshot::Receiver<()>>,
+    }
+
+    impl Sink<axum::extract::ws::Message> for GatedSink {
+        type Error = axum::Error;
+
+        fn poll_ready(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, item: axum::extract::ws::Message) -> Result<(), Self::Error> {
+            if let axum::extract::ws::Message::Text(text) = item {
+                self.sent.push(text.to_string());
+            }
+            self.current_gate = self.flush_gates.pop_front();
+            Ok(())
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            if let Some(gate) = self.current_gate.as_mut() {
+                match Pin::new(gate).poll(cx) {
+                    Poll::Ready(_) => {
+                        self.current_gate = None;
+                        Poll::Ready(Ok(()))
+                    }
+                    Poll::Pending => Poll::Pending,
+                }
+            } else {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            self.poll_flush(cx)
+        }
+    }
+
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let (close_tx, mut close_rx) = watch::channel(false);
+    let mut client = Client::new(events, close_tx.clone());
+    let budget = client.budget.clone();
+    client.enqueue(
+        vec![
+            Event::Error { code: "first".into(), room_id: None },
+            Event::Error { code: "second".into(), room_id: None },
+        ],
+        None,
+        None,
+    );
+    let batch = queue.try_recv().unwrap();
+
+    let (release_first, first_gate) = tokio::sync::oneshot::channel();
+    let (_hold_second, second_gate) = tokio::sync::oneshot::channel();
+    let mut sink = GatedSink {
+        sent: Vec::new(),
+        flush_gates: [first_gate, second_gate].into(),
+        current_gate: None,
+    };
+    let mut close_deadline = None;
+    let start = tokio::time::Instant::now();
+    let mut next_ping = start + WS_PING_INTERVAL;
+
+    let task = tokio::spawn(async move {
+        let ok = send_batch(
+            &mut sink,
+            batch,
+            &mut close_rx,
+            &budget,
+            &mut close_deadline,
+            &mut next_ping,
+        )
+        .await;
+        (ok, sink.sent, close_deadline, tokio::time::Instant::now())
+    });
+
+    // Let frame 1 enter its in-flight flush, then trigger shutdown at t = 1s (well before 15s write timeout).
+    tokio::time::advance(Duration::from_secs(1)).await;
+    tokio::task::yield_now().await;
+    close_tx.send_replace(true);
+    tokio::task::yield_now().await;
+
+    // Release frame 1 at t = 3s: it must finish the SAME in-flight send without resending,
+    // and frame 2 must expire at the shared t = 6s (1s + WS_SHUTDOWN_DRAIN) deadline.
+    tokio::time::advance(Duration::from_secs(2)).await;
+    let _ = release_first.send(());
+    tokio::task::yield_now().await;
+
+    let (ok, sent, deadline, finished_at) = task.await.unwrap();
+    assert!(!ok, "stalled second frame must abort at the shared shutdown drain deadline");
+    assert_eq!(sent.len(), 2, "in-flight frame 1 must not be resent when shutdown begins");
+    assert!(sent[0].contains("first") && sent[1].contains("second"));
+    let expected_deadline = start + Duration::from_secs(1) + WS_SHUTDOWN_DRAIN;
+    assert_eq!(deadline, Some(expected_deadline));
+    assert!(
+        finished_at >= expected_deadline && finished_at < start + WS_WRITE_TIMEOUT,
+        "shutdown drain must finish at the shared 5s deadline, not after WS_WRITE_TIMEOUT"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pinging_during_shutdown() {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    struct RecordingGatedSink {
+        frames: Arc<Mutex<Vec<(&'static str, Duration)>>>,
+        start: tokio::time::Instant,
+        flush_gates: std::collections::VecDeque<tokio::sync::oneshot::Receiver<()>>,
+        current_gate: Option<tokio::sync::oneshot::Receiver<()>>,
+    }
+
+    impl Sink<axum::extract::ws::Message> for RecordingGatedSink {
+        type Error = axum::Error;
+
+        fn poll_ready(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+
+        fn start_send(mut self: Pin<&mut Self>, item: axum::extract::ws::Message) -> Result<(), Self::Error> {
+            let tag = match &item {
+                axum::extract::ws::Message::Text(_) => "text",
+                axum::extract::ws::Message::Ping(_) => "ping",
+                axum::extract::ws::Message::Close(_) => "close",
+                _ => "other",
+            };
+            self.frames.lock().unwrap().push((tag, self.start.elapsed()));
+            if matches!(item, axum::extract::ws::Message::Text(_)) {
+                self.current_gate = self.flush_gates.pop_front();
+            }
+            Ok(())
+        }
+
+        fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            if let Some(gate) = self.current_gate.as_mut() {
+                match Pin::new(gate).poll(cx) {
+                    Poll::Ready(_) => {
+                        self.current_gate = None;
+                        Poll::Ready(Ok(()))
+                    }
+                    Poll::Pending => Poll::Pending,
+                }
+            } else {
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            self.poll_flush(cx)
+        }
+    }
+
+    let start = tokio::time::Instant::now();
+    let frames = Arc::new(Mutex::new(Vec::new()));
+    let (events, queue) = mpsc::unbounded_channel();
+    let (close_tx, close_rx) = watch::channel(false);
+    let mut client = Client::new(events, close_tx.clone());
+    let budget = client.budget.clone();
+
+    // Batch 1: two slow 14s frames in the SAME batch.
+    client.enqueue(
+        vec![
+            Event::Error { code: "b1-f1".into(), room_id: None },
+            Event::Error { code: "b1-f2".into(), room_id: None },
+        ],
+        None,
+        None,
+    );
+    // Batch 2 & 3: already queued behind Batch 1 (cross-batch continuous traffic).
+    client.enqueue(vec![Event::Error { code: "b2-f1".into(), room_id: None }], None, None);
+    client.enqueue(vec![Event::Error { code: "b3-f1".into(), room_id: None }], None, None);
+
+    let (r1, g1) = tokio::sync::oneshot::channel();
+    let (r2, g2) = tokio::sync::oneshot::channel();
+    let (r3, g3) = tokio::sync::oneshot::channel();
+    let (r4, g4) = tokio::sync::oneshot::channel();
+    let sink = RecordingGatedSink {
+        frames: frames.clone(),
+        start,
+        flush_gates: [g1, g2, g3, g4].into(),
+        current_gate: None,
+    };
+
+    let writer_task = tokio::spawn(drive_ws_writer(sink, queue, close_rx, budget));
+    tokio::task::yield_now().await;
+
+    // Frame 1 takes 14s (< 16s write timeout, > 5s ping interval).
+    tokio::time::advance(Duration::from_secs(14)).await;
+    let _ = r1.send(());
+    tokio::task::yield_now().await;
+
+    // Between Frame 1 and Frame 2 in the SAME batch, Ping MUST fire immediately at t=14s
+    // (well before WS_READ_TIMEOUT = 26s) before Frame 2 starts.
+    {
+        let recorded = frames.lock().unwrap();
+        assert_eq!(recorded.len(), 3, "expected text1, interleaved ping, text2; got {recorded:?}");
+        assert_eq!(recorded[0].0, "text");
+        assert_eq!(recorded[1], ("ping", Duration::from_secs(14)));
+        assert_eq!(recorded[2], ("text", Duration::from_secs(14)));
+    }
+
+    // Frame 2 takes another 14s (t=28s > next_ping=19s). Even with Batch 2 & Batch 3 already
+    // queued, outer select must send Ping BEFORE popping Batch 2 (no cross-batch starvation).
+    tokio::time::advance(Duration::from_secs(14)).await;
+    let _ = r2.send(());
+    tokio::task::yield_now().await;
+    {
+        let recorded = frames.lock().unwrap();
+        assert_eq!(recorded.len(), 5, "expected ping before batch 2; got {recorded:?}");
+        assert_eq!(recorded[3], ("ping", Duration::from_secs(28)));
+        assert_eq!(recorded[4], ("text", Duration::from_secs(28)));
+    }
+
+    // Now advance 6s past next_ping (t=34s > 33s) while Batch 2 is flushing, trigger graceful
+    // shutdown BEFORE releasing Batch 2, and confirm shutdown drain sends Batch 3 + Close
+    // WITHOUT injecting a redundant Ping during shutdown.
+    tokio::time::advance(Duration::from_secs(6)).await;
+    let _ = close_tx.send_replace(true);
+    tokio::task::yield_now().await;
+    let _ = r3.send(());
+    let _ = r4.send(());
+    tokio::time::timeout(Duration::from_secs(5), writer_task)
+        .await
+        .unwrap()
+        .unwrap();
+
+    let recorded = frames.lock().unwrap();
+    let tags: Vec<&str> = recorded.iter().map(|(tag, _)| *tag).collect();
+    assert_eq!(
+        tags,
+        vec!["text", "ping", "text", "ping", "text", "text", "close"],
+        "unexpected WS frame sequence: {recorded:?}"
+    );
 }
 
 #[test]
@@ -4794,7 +5474,7 @@ fn creator_installation_is_confirmed_after_checkpoint_and_reopens() {
         assert_ne!(current, old);
 
         let db = rusqlite::Connection::open(dir.path().join("channel.sqlite")).unwrap();
-        db.execute_batch("CREATE TRIGGER reject_install BEFORE UPDATE ON checkpoint BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
+        db.execute_batch("CREATE TRIGGER reject_install BEFORE UPDATE ON domain_room BEGIN SELECT RAISE(ABORT,'fixture'); END;").unwrap();
         let acceptance = json!({"type":"accept_room_installation","roomId":summary.id,"installation":current,"requestId":"accept"});
         owner.request(&mut hub, acceptance.clone());
         let rejected = owner.drain();
@@ -5110,6 +5790,7 @@ async fn serve_drains_upgraded_sessions_and_hosted_settlements_before_releasing_
     };
     assert_eq!((id.as_str(), creator), (room_id, owner_user));
 
+    probe_during_room_work(&mut socket).await;
     // Close the requesting socket so the hosted deletion settlement is detached from the session,
     // then stop the server while the writer command is still held open.
     let _ = socket.close(None).await;

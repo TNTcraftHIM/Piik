@@ -4,14 +4,18 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.graphics.Color;
 import android.graphics.Insets;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.DisplayCutout;
 import android.view.Gravity;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -27,7 +31,9 @@ public final class WebViewActivity extends Activity {
   private boolean savePending;
   private WebViewDownloads saveOwner;
   private Runnable unregisterBack = () -> {};
+  private FrameLayout root;
   private FrameLayout content;
+  private FrameLayout fullscreenHost;
   private AppWebView browser;
   private NativeRuntime loadedRuntime;
   private RetainedHistory history;
@@ -46,7 +52,13 @@ public final class WebViewActivity extends Activity {
       dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, back);
       unregisterBack = () -> dispatcher.unregisterOnBackInvokedCallback(back);
     }
+    WindowManager.LayoutParams layout = getWindow().getAttributes();
+    layout.layoutInDisplayCutoutMode = Build.VERSION.SDK_INT >= 30
+        ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+    getWindow().setAttributes(layout);
     if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+    root = new FrameLayout(this);
     content = new FrameLayout(this);
     content.setOnApplyWindowInsetsListener((view, insets) -> {
       if (Build.VERSION.SDK_INT >= 30) {
@@ -55,11 +67,20 @@ public final class WebViewActivity extends Activity {
         view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
         return WindowInsets.CONSUMED;
       }
-      view.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
-          insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+      DisplayCutout cutout = insets.getDisplayCutout();
+      int left = Math.max(insets.getSystemWindowInsetLeft(), cutout == null ? 0 : cutout.getSafeInsetLeft());
+      int top = Math.max(insets.getSystemWindowInsetTop(), cutout == null ? 0 : cutout.getSafeInsetTop());
+      int right = Math.max(insets.getSystemWindowInsetRight(), cutout == null ? 0 : cutout.getSafeInsetRight());
+      int bottom = Math.max(insets.getSystemWindowInsetBottom(), cutout == null ? 0 : cutout.getSafeInsetBottom());
+      view.setPadding(left, top, right, bottom);
       return insets.consumeSystemWindowInsets();
     });
-    setContentView(content);
+    fullscreenHost = new FrameLayout(this);
+    fullscreenHost.setBackgroundColor(Color.BLACK);
+    fullscreenHost.setVisibility(View.GONE);
+    root.addView(content, new FrameLayout.LayoutParams(-1, -1));
+    root.addView(fullscreenHost, new FrameLayout.LayoutParams(-1, -1));
+    setContentView(root);
     showStatus(R.string.preparing, 0, null);
 
     if (state != null) {
@@ -91,6 +112,35 @@ public final class WebViewActivity extends Activity {
   protected void onResume() {
     super.onResume();
     if (browser != null) browser.resume();
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean hasFocus) {
+    super.onWindowFocusChanged(hasFocus);
+    if (hasFocus && browser != null) browser.onWindowFocusChanged(true);
+  }
+
+  @SuppressWarnings("deprecation")
+  void applyAppearance(boolean dark) {
+    int wall = getColor(dark ? R.color.piik_wall_dark : R.color.piik_wall_light);
+    root.setBackgroundColor(wall);
+    Window window = getWindow();
+    window.setStatusBarColor(wall);
+    window.setNavigationBarColor(wall);
+    if (Build.VERSION.SDK_INT >= 30) {
+      WindowInsetsController controller = window.getInsetsController();
+      if (controller == null) controller = content.getWindowInsetsController();
+      if (controller != null) {
+        int lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        controller.setSystemBarsAppearance(dark ? 0 : lightBars, lightBars);
+      }
+    } else {
+      View decor = window.getDecorView();
+      int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+      int flags = decor.getSystemUiVisibility();
+      decor.setSystemUiVisibility(dark ? (flags & ~lightBars) : (flags | lightBars));
+    }
   }
 
   @Override
@@ -133,7 +183,7 @@ public final class WebViewActivity extends Activity {
     if (runtime == null || loadedRuntime == runtime) return;
     closeBrowser();
     try {
-      browser = new AppWebView(this, content, runtime, this::webViewFailed);
+      browser = new AppWebView(this, content, fullscreenHost, runtime, this::webViewFailed);
       browser.open(runtime.entryURL(), history != null && history.runtime() == runtime ? history.state() : null);
       history = null;
       loadedRuntime = runtime;

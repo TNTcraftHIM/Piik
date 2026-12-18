@@ -33,6 +33,9 @@
 .lr-site-form-actions { justify-content: space-between; flex-wrap: wrap; }
 .lr-site-form-actions > :last-child { margin-left: auto; }
 .lr-site-consent { justify-content: space-between; flex-wrap: wrap; }
+/* The access a section grants is a line of the section: its glyph stands in the sections' glyph column, so its words
+   start where the heading's do. */
+.lr-site-consent > .lr-site-status { gap: 8px; }
 .lr-site-consent > .c3-inline-confirm:has(.c3-inline-confirm-panel) { flex-basis: 100%; }
 .lr-site-empty { padding: 20px 0; }
 .lr-site-empty.is-slot { display: flex; align-items: start; padding-block: 8px; }

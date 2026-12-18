@@ -84,6 +84,8 @@ Server 与 App 共用构建身份和前端构建器。
 
 要在匹配目标之间复用同一份前端构建，请在干净源码和目标 `PIIK_BUILD_VERSION` 下运行一次 `npm run build:web`。构建器会在 Web 目录旁生成 `build/channel-web.build.json` 回执，记录版本、源码提交以及每个文件的路径、大小和 SHA-256。请将前端目录与相邻回执一并复制。App 组装、App 候选打包、Server 打包与 `build-android.mjs` 均支持 `--web /path/to/channel-web`，并使用同一套完整目录树与引用资源校验。每个打包入口在开始原生编译前都会对照回执校验自己的副本并直接使用；若输入不匹配或不完整则直接失败，不会悄悄重建。与该入口待清理构建目录重叠的输入路径（含经由符号链接到达的路径）也会在清理前被拒绝。不传 `--web` 时各入口沿用常规构建路径。脏工作区的开发构建仍可在本地使用，但不会生成可复用回执。复用 Web 字节不能替代各自的 Native 或程序包运行时检查。
 
+构建出的前端目录还包含 `asset-integrity.json`（全量 SHA-384 摘要与 `.wasm` 原始字节上限）以及供服务端注入的模板 `index.external.html`（Rust 服务端会拒绝直接静态访问该模板）。独立 Server 与 Piik App 默认使用 `PIIK_ASSET_BASE=self`，从自身源站提供全部资源；可选镜像配置见[服务端公网源站与 UDP 参考](../crates/server/README.md#public-origin-and-udp)。
+
 App 组装需在对应目标平台上运行，并开启采集特性编译 Rust 运行时。使用 `--with-tunnel` 或制作桌面发布包时，请安装 [`.go-version`](../.go-version) 指定的 Go 版本。两种方式都使用[共用的 cloudflared 构建脚本](../mobile/cloudflared/README.md)。
 
 ```sh
@@ -183,7 +185,9 @@ sudo env PIIK_WEB_ORIGIN=https://share.example.com \
 
 ## 持久状态
 
-`PIIK_DATA_DIR` 存放 Server 的域目录与房间数据库，其内部结构见[房间数据模型](./research/channel-storage-and-identity.md)。该目录及其权限归 systemd 服务所有，位于不可变运行时发布目录之外。服务重启后会恢复已保存的身份、房间策略和已确认历史；在线参与者、路由与媒体连接会自动重建。
+`PIIK_DATA_DIR` 存放 Server 的域目录与房间数据库，其内部结构见[房间数据模型](./research/channel-storage-and-identity.md)。该目录及其权限归 systemd 服务所有，位于不可变运行时发布目录之外。`channel.sqlite` 与 `rooms/` 下的房间数据库均启用 SQLite `WAL` 与 `synchronous = FULL`；持有活跃读快照期间，旧 WAL 帧的截断回收可能顺延至快照退出后生效。服务重启后会恢复已保存的身份、房间策略和已确认历史；在线参与者、路由与媒体连接会自动重建。
+
+可选的自建 Piik 隧道服务（`piik-server tunnel`）须使用独立的 `PIIK_DATA_DIR`（内含 `WAL + synchronous=FULL` 模式的 `relay.sqlite` 与 `relay.lock`，为保持存储兼容沿用该文件名）和监听端口，在控制域提供 `/healthz`（`piik-tunnel`），默认分配 6 位随机字符起步、冲突时自动延长的子域名（既有 16 位历史记录继续保留），按源 IP 实施 `10/min` 注册限流，支持在本机通过 `piik-server tunnel revoke <channel-id-or-origin>` 作废频道，并将已作废的频道 ID 与密钥摘要（`key_digest`）永久写入 `retired_channel` 墓碑表以确保永不重分。公开运营的隧道服务也可通过 `--web-dir` / `PIIK_TUNNEL_WEB_DIR` 优先向访客直接提供自身配置的静态网页并只经隧道转发数据接口（默认使用 `PIIK_ASSET_BASE=self`，除非运营者显式指定外部镜像），以及通过可重复的 `--tunnel-url` / `PIIK_TUNNEL_URLS` 配置最多 5 条运营方菜单入口与可选的自定义 `404` 离线页（支持远程 HTTPS 网页或本地 `.html`/`.htm` 静态文件）。切勿将 `relay.sqlite` 回退到旧副本以免令已作废地址或密钥复活（如恢复备份须保留墓碑并集）；若与频道服务共用 Caddy 或 Nginx 反向代理，重载配置前须配置 `stream_close_delay` 或安排在低峰并留意 WebSocket 断连影响。详见[Piik 隧道参考](../crates/server/README.md#piik-tunnel)。
 
 ## 发布后验收
 
@@ -202,6 +206,8 @@ sudo env PIIK_WEB_ORIGIN=https://share.example.com \
 ## 恢复与回滚
 
 在尝试启动新 Server 之前，更新脚本可以撤销切换：将符号链接恢复至原发布路径、重启服务并校验健康状态。一旦尝试启动新 Server，它可能已经写入了持久状态；此时启动失败或验收失败会以非零状态码退出，并将选中的新版本与数据保留在原地供运维人员处置。若出现公网主脚本摘要不匹配，先比对报错资源、源站与发布清单中的摘要，再选择与存储兼容的恢复方案。
+
+[频道目录升级](./research/channel-storage-and-identity.md)会在首次打开时将频道数据库（`PIIK_DATA_DIR` 下的 `channel.sqlite`，或本机托管 Piik App 应用数据目录下的 `domain/channel.sqlite`）从 SQLite schema 2 升级到 3；`rooms/` 下的房间数据库与 `app.sqlite` 格式不变。升级前请先在服务停止后，单独备份并核验数据目录与配置文件快照。用 Piik 3.0.x 或 3.1.x 打开升级后的数据库会报错 `unsupported_storage_version`。切勿手工修改 SQLite `PRAGMA user_version`。优先使用能够读取当前格式的新版软件处理故障；如确需退回旧程序，只能在隔离环境中成套恢复升级前快照，并在重新开放访问前逐一核对之后发生过的成员授权、撤权和邀请重置，无法核实则继续保持离线。
 
 基础设施或持久状态的恢复需单独进行，且仅限于该任务实际改动过的范围。不要因纯应用层故障去回滚整台服务器、旧防火墙规则或旧密钥集。
 

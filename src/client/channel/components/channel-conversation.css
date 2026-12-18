@@ -31,7 +31,13 @@
 }
 .c3-message { display: flex; align-items: flex-start; gap: var(--chat-author-gap); margin: 16px 0 0; width: fit-content; max-width: 100%; }
 .c3-message:first-child { margin-top: 8px; }
-.c3-message > .lr-person { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; margin-block-start: calc(var(--type-body-line) - var(--chat-avatar-width) / 2); }
+.c3-message > :is(.lr-person, .c3-message-avatar) { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; margin-block-start: calc(var(--type-body-line) - var(--chat-avatar-width) / 2); }
+/* An author's name and picture, and a mention, open the person's card without changing the row's look; under a
+   pointer the name underlines, as a voice room's name does. */
+.c3-message-avatar { padding: 0; border: 0; background: none; color: inherit; cursor: pointer; }
+.c3-message-avatar > .lr-person { display: block; width: 100%; height: 100%; }
+.c3-message-author { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+:is(.c3-message-author, button.c3-message-mention):hover { text-decoration: underline; text-underline-offset: 3px; }
 .c3-message-content-body { display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-message-body { flex: 0 1 auto; width: fit-content; max-width: 100%; min-width: 0; }
 .c3-message-content-body { --message-action-size: max(24px, var(--type-body-line)); max-width: 80ch; }
@@ -112,6 +118,8 @@
 .c3-message-reference > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-message-mention { padding: 0 2px; border-radius: 3px; color: var(--action); background: var(--control-hover); }
 .c3-message-mention.is-self { font-weight: var(--type-weight-strong); background: color-mix(in srgb, var(--action) 22%, var(--paper)); }
+/* A button is laid out as an inline block: its own line height keeps the tint on the glyphs, as the mark's is. */
+button.c3-message-mention { border: 0; font: inherit; line-height: normal; cursor: pointer; }
 .c3-unread-divider { color: var(--action); }
 .c3-unread-divider::before, .c3-unread-divider::after { border-color: var(--action); }
 .c3-message { border-radius: 4px; }
@@ -159,12 +167,29 @@
 }
 .c3-attachment small { display: block; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin-top: 3px; }
 .c3-attachment > .lr-btn { justify-self: start; }
-.c3-attachment img { display: block; max-width: 100%; max-height: 260px; border-radius: max(0px, calc(var(--c3-inset-radius) - 10px)); object-fit: contain; }
+/* With its rendition an image is the message: the picture alone at no more than its own size, within 400 by 300 px
+   and the column. Chat columns without bubbles run from 324 to 700 px, and 300 px keeps the messages around it in view. */
+.c3-attachment.is-image { width: fit-content; max-width: 100%; padding: 0; border: 0; background: none; }
+.c3-attachment.is-image > .c3-attachment-preview, .c3-attachment.is-image img { border-radius: inherit; }
+/* A transfer row below a small picture widens the attachment, never the picture's button. */
+.c3-attachment.is-image > .c3-attachment-preview { justify-self: start; }
+/* A ratio beyond Signal's 4:9 and 6:1 is cropped to it, so a long screenshot or a panorama never becomes a sliver; the
+   viewer shows the whole picture. */
+.c3-attachment.is-image img { --box-ratio: clamp(4 / 9, var(--image-ratio), 6); display: block;
+  width: min(var(--image-width), 400px, 300px * var(--box-ratio)); max-width: 100%; max-height: var(--image-height);
+  aspect-ratio: var(--box-ratio); object-fit: cover; }
 .c3-composer textarea { flex: 1; min-width: 0; width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--type-body-size); line-height: var(--type-body-line); padding: calc((var(--control-compact-size, 44px) - 1lh) / 2) 4px; min-height: var(--control-compact-size, 44px); max-height: min(160px, 30dvh); overflow-y: auto; resize: none; field-sizing: content; }
 .c3-composer textarea:focus { outline: 0; }
 
 .c3-attachment-progress { display: grid; gap: 5px; min-width: 0; }
 .c3-attachment-progress > div { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
 .c3-attachment-progress small { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.c3-attachment-progress [role="status"], .c3-attachment .c3-attachment-saved { color: var(--ink); font-weight: var(--type-weight-strong); }
+.c3-attachment-progress [role="status"], .c3-attachment-saved { color: var(--ink); font-weight: var(--type-weight-strong); }
 .c3-attachment-progress > progress { display: block; width: 100%; height: 12px; accent-color: var(--busy); }
+.c3-shell .c3-message-log { padding: 4px var(--room-inset) 0; }
+.c3-shell .c3-composer .lr-btn.is-primary[aria-disabled="true"] { border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
+.c3-shell .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
+.c3-shell .c3-message.is-continuation { margin-top: 0; }
+.c3-shell .c3-message-date + .c3-message { margin-top: 10px; }
+.c3-shell .c3-message-body { flex: 1; width: auto; }
+.c3-chat-history-layout, .c3-chat-compose-layout { display: contents; }

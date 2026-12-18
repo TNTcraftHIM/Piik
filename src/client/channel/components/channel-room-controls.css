@@ -54,3 +54,25 @@
 .c3-settings-panels .c3-backup-controls { margin-top: 0; }
 /* Its host aligns it: centred on the entry page, from the start in the room's connection notice. */
 .c3-connection-help { max-width: 42ch; }
+.c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
+/* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
+   usable field, the actions move to a row of their own. */
+.c3-room-link-form .c3-input { flex: 1 1 8em; min-width: 0; text-overflow: ellipsis; }
+@container channel-living (width < 360px) {
+  .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
+}
+.c3-room-link-form > :is([role="alert"], .c3-settings-error) {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--danger-ink);
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+}
+/* A message with a guide keeps the link on its line when both fit. */
+.c3-room-link-form > div.c3-settings-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  & > p { margin: 0; }
+}

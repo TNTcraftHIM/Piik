@@ -367,8 +367,10 @@ impl Prompt {
                 let _ = events.send_event(event);
             })
             .build(&window)?;
-        super::on_process_exit(&webview, "permission", move || {
-            let _ = failures.send_event(ServiceEvent::PermissionDecision(id, Decision::Deny, false));
+        super::on_process_failure(&webview, "permission", move |failure| {
+            if let Some(detail) = failure.workspace_fallback_detail() {
+                let _ = failures.send_event(ServiceEvent::PermissionProcessExited(id, detail));
+            }
         })?;
         super::disable_drag_regions(&webview);
         webview.load_html(
@@ -401,6 +403,13 @@ impl Prompt {
     }
 
     pub(super) fn is_quit(&self) -> bool { matches!(&self.request, Action::Quit(_)) }
+
+    pub(super) fn quit_impact(&self) -> Option<crate::app::QuitImpact> {
+        match &self.request {
+            Action::Quit(impact) => Some(*impact),
+            _ => None,
+        }
+    }
 
     pub(super) fn show(&self) {
         self.owner.set_enable(false);

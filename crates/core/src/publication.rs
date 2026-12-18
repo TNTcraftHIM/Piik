@@ -1188,6 +1188,45 @@ mod tests {
     }
 
     #[test]
+    fn switching_a_viewer_off_the_sources_page_keeps_the_page_input() {
+        let [app, page, viewer] = [1, 2, 3].map(Uuid::from_u128);
+        let all = [app, page, viewer].into();
+        let requested = [page, viewer].into();
+        let helpers = [(page, app)].into();
+        let limits = RelayLimits::default().for_activity(&helpers, &requested);
+        let mut neighbors = BTreeMap::from([
+            (app, BTreeSet::from([page])),
+            (page, BTreeSet::from([app, viewer])),
+            (viewer, BTreeSet::from([page])),
+        ]);
+        let mut publication = screen(app, None);
+        publication.watch_order = vec![page, viewer];
+        let down = BTreeSet::new();
+        for now in 0..3 {
+            publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, now);
+            for flow in publication.flows().collect::<Vec<_>>() {
+                publication.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, now, &down);
+            }
+        }
+        let original = publication.leases[&page].id;
+        assert_eq!(publication.leases[&viewer].sender, page);
+        neighbors.get_mut(&app).unwrap().insert(viewer);
+        neighbors.get_mut(&viewer).unwrap().insert(app);
+        for now in 3..5 {
+            publication.reconcile(&down, &requested, &all, &all, &helpers, &limits, &neighbors, &neighbors, now);
+            assert_eq!(publication.leases[&page].id, original);
+        }
+        let trial = publication.flows()
+            .find(|flow| !flow.selected && flow.receiver == viewer && flow.sender == app)
+            .unwrap();
+        assert!(!publication.flow_state(trial.id, viewer, app, FlowState::Decoded, 5, &down));
+        assert_eq!(publication.leases[&viewer].sender, page);
+        assert!(publication.flow_state(trial.id, viewer, app, FlowState::SwitchReady, 6, &down));
+        assert_eq!(publication.leases[&page].id, original);
+        assert_eq!(publication.leases[&viewer].sender, app);
+    }
+
+    #[test]
     fn optional_shortcut_does_not_spend_auto_service_for_a_served_participant() {
         let [s,a,b,v,f,x] = [1,2,3,4,5,6].map(Uuid::from_u128);
         let all = [s,a,b,v,f,x].into();

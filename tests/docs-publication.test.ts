@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import MarkdownIt from "markdown-it";
+import { collapseCjkSoftbreaks } from "../site/docs/cjk-softbreaks.mjs";
 import { documentBody, documentLink, pages } from "../site/docs/pages.mjs";
 import { githubSlug } from "../scripts/markdown-slug.mjs";
 import { readFileSync } from "node:fs";
@@ -120,5 +122,33 @@ describe("reader documentation publication", () => {
     for (const href of ["?lang=en", "https://demo.piik.tv", "mailto:example@example.com"]) {
       expect(documentLink(href, guide)).toBe(href);
     }
+  });
+
+  it("collapses wrapped CJK soft breaks while preserving spaces beside Latin text and middle dots", () => {
+    const md = new MarkdownIt({ html: true });
+    collapseCjkSoftbreaks(md);
+
+    expect(md.render("打开**更多选项**。\n已连接的 App 会响应。\n")).toBe(
+      "<p>打开<strong>更多选项</strong>。已连接的 App 会响应。</p>\n",
+    );
+    expect(md.render("安装适合本机的\n显卡驱动，并在\n[反馈报告](#report)中说明。\n")).toBe(
+      '<p>安装适合本机的显卡驱动，并在<a href="#report">反馈报告</a>中说明。</p>\n',
+    );
+    expect(md.render("使用“这个名称”\n或汉字时保持紧邻。\n")).toBe(
+      "<p>使用“这个名称”或汉字时保持紧邻。</p>\n",
+    );
+    expect(md.render("安卓 Chrome 或\niPhone Safari ·\n[游戏黑屏](#black)\n")).toBe(
+      '<p>安卓 Chrome 或\niPhone Safari ·\n<a href="#black">游戏黑屏</a></p>\n',
+    );
+    expect(md.render("Keep spaces around “Watch”\nwhen wrapping English lines.\n")).toBe(
+      "<p>Keep spaces around “Watch”\nwhen wrapping English lines.</p>\n",
+    );
+    expect(md.render("第一行  \n第二行\n")).toBe(
+      "<p>第一行<br>\n第二行</p>\n",
+    );
+    expect(md.render("한국어 문장을\n이어 씁니다.")).toBe("<p>한국어 문장을\n이어 씁니다.</p>\n");
+    expect(md.render("中文。\n· 游戏黑屏")).toBe("<p>中文。\n· 游戏黑屏</p>\n");
+    expect(md.render("画面を\n共有します。")).toBe("<p>画面を共有します。</p>\n");
+    expect(md.render("输入\n`Piik`\n后确认。")).toBe("<p>输入\n<code>Piik</code>\n后确认。</p>\n");
   });
 });

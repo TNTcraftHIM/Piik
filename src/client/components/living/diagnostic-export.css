@@ -1,4 +1,22 @@
-.lr-diagnostic-export { display: grid; gap: 6px; min-width: 0; }
+.lr-diagnostic-export { display: grid; gap: 8px; min-width: 0; }
 .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.lr-report-fields { display: grid; gap: 12px; margin-bottom: 10px; }
+.lr-report-fields { display: grid; gap: 12px; margin-bottom: 12px; }
 .lr-report-fields p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+/* The check is a step of its own before the report, so a rule closes it as the dialog's sections are closed. */
+.lr-report-check { display: grid; justify-items: start; gap: 12px; padding-block-end: 16px; border-block-end: 1px solid var(--line); }
+/* The button belongs to the title's line; the description takes the full width below so it does not wrap beside it. */
+.lr-report-check-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; width: 100%; }
+.lr-report-check-head p { grid-column: 1 / -1; }
+/* What each stage found reads across as label and value, like OBS's options. */
+.lr-report-check dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.lr-report-check-row { display: contents; }
+.lr-report-check :is(dt, dd) { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lr-report-check dt { color: var(--muted); }
+.lr-report-check dd { display: flex; align-items: center; gap: 6px; color: var(--ink); overflow-wrap: anywhere; }
+/* Every finding keeps room for a mark, so one without a conclusion stays unmarked yet lines up with the others. The mark
+   is the size of the guide link's glyph below it. */
+.lr-report-check-mark { display: inline-flex; flex: none; inline-size: 15px; }
+.lr-report-check-mark > .lr-glyph { inline-size: 100%; block-size: auto; }
+.lr-report-check-row[data-tone="live"] .lr-glyph { color: var(--live); }
+.lr-report-check-row[data-tone="warn"] .lr-glyph { color: var(--warn); }
+.lr-report-issue { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }

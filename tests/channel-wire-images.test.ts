@@ -224,6 +224,78 @@ it("only a reply can carry a result, with a validated request ID and known paylo
   expect(() => decode(decoder, { ...reply, result: { type: "topology", topology: { address: "private" } } })).toThrow();
 });
 
+it("reads a room's offline reason as an open set", () => {
+  const state = snapshot();
+  const rooms = [{ ...state.channel.rooms[0], available: false, offlineReason: "future_reason" }];
+  const event = decode(new ChannelEventDecoder(), { type: "state", state: { ...state, channel: { ...state.channel, rooms } } });
+  if (event?.type !== "state") throw new Error("Unexpected event");
+  expect(event.state.channel.rooms[0].offlineReason).toBe("future_reason");
+});
+
+describe("physical socket state patches", () => {
+  const patch = (...operations: unknown[]) => ({ type: "state_patch", patch: operations });
+  const stateOf = (event: ReturnType<ChannelEventDecoder["decode"]>) => {
+    if (event?.type !== "welcome" && event?.type !== "state") throw new Error("Unexpected event");
+    return event.state;
+  };
+
+  it("rebuilds each state from the one the server sent, including the pictures this page leaves out", () => {
+    const decoder = new ChannelEventDecoder(), state = snapshot();
+    state.channel.rooms[0].reading = false;
+    expect(stateOf(decode(decoder, welcome(state))).channel.rooms[0]).not.toHaveProperty("picture");
+    const reading = stateOf(decode(decoder, patch({ op: "replace", path: "/channel/rooms/0/reading", value: true })));
+    expect(reading.channel.rooms[0]).toMatchObject({ reading: true, picture });
+    const other = "data:image/png;base64,ZGVm";
+    const next = stateOf(decode(decoder, patch(
+      { op: "replace", path: "/channel/rooms/0/picture", value: other },
+      { op: "add", path: "/users/-", value: { id: "second", name: "Second", version } },
+    )));
+    expect(next.channel.rooms[0].picture).toBe(other);
+    expect(next.users.map(user => user.id)).toEqual(["user", "second"]);
+  });
+
+  it("takes an absent room picture as removed rather than unchanged", () => {
+    const decoder = new ChannelEventDecoder();
+    decode(decoder, welcome());
+    const state = stateOf(decode(decoder, patch({ op: "remove", path: "/channel/rooms/0/picture" })));
+    expect(state.channel.rooms[0]).not.toHaveProperty("picture");
+  });
+
+  it("starts over at a replaced root, which may name another site", () => {
+    const decoder = new ChannelEventDecoder(), other = snapshot();
+    decode(decoder, welcome());
+    other.channel.id = "other"; other.channel.icon = "star"; delete (other.channel.rooms[0] as { picture?: string | null }).picture;
+    const state = stateOf(decode(decoder, patch({ op: "replace", path: "", value: other })));
+    expect(state.channel).toMatchObject({ id: "other", icon: "star" });
+    expect(state.channel.rooms[0]).not.toHaveProperty("picture");
+  });
+
+  it("refuses a patch with no base, a failed patch and a state the patch breaks", () => {
+    const decoder = new ChannelEventDecoder();
+    expect(() => decode(decoder, patch())).toThrow(/without a base/);
+    decode(decoder, welcome());
+    expect(() => decode(decoder, patch({ op: "remove", path: "/channel/missing" }))).toThrow("missing_patch_target");
+    expect(() => decode(decoder, patch({ op: "replace", path: "", value: [] }))).toThrow(/Invalid channel state patch/);
+    expect(() => decode(decoder, patch({ op: "replace", path: "/channel/id", value: 5 }))).toThrow();
+    decode(decoder, { type: "state", state: snapshot() });
+    expect(() => decode(decoder, patch())).toThrow(/without a base/);
+  });
+
+  it("keeps members this page does not know, so the next patch still finds them", () => {
+    const decoder = new ChannelEventDecoder();
+    decode(decoder, welcome({ ...snapshot(), future: { parts: [1] } } as ReturnType<typeof snapshot>));
+    expect(() => decode(decoder, patch({ op: "add", path: "/future/parts/-", value: 2 }))).not.toThrow();
+    expect(() => decode(decoder, patch({ op: "remove", path: "/future/parts/1" }))).not.toThrow();
+  });
+
+  it("bounds the rebuilt state like an expanded frame", () => {
+    const decoder = new ChannelEventDecoder();
+    decode(decoder, welcome());
+    const large = patch({ op: "add", path: "/future", value: "x".repeat(CHANNEL_EVENT_BYTES) });
+    expect(() => decoder.decode(large, 64)).toThrow(/Expanded/);
+  });
+});
+
 describe("physical socket site and room pictures", () => {
   it("hydrates omissions and retains every other state's authoritative fields", () => {
     const decoder = new ChannelEventDecoder();

@@ -27,8 +27,13 @@
 .lr-launcher-address p[role="status"] > svg,
 .lr-launcher-address p[role="alert"] > svg { flex: none; margin-top: 1px; }
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
-.lr-launcher-address p[role="alert"] > svg { color: var(--warn); }
-.lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 6px 8px; }
+.lr-launcher-address p:is([role="alert"], [data-check]) > svg { color: var(--warn); }
+.lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; }
+.lr-launcher-address-actions > .lr-btn.is-quiet:first-child { margin-inline-start: calc(-1 * var(--button-edge)); }
+/* A second address, the tunnel node's after the temporary one, is a group of its own: twice the gap between the lines of one. */
+.lr-launcher-address + .lr-launcher-address { padding-top: 16px; }
+/* The block takes focus only when its focused control goes away: a place to continue from, not a control. */
+.lr-launcher-address:focus { outline: none; }
 /* Let the status wrap beside its actions. Stop stays last, even when Retry appears. */
 .lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
 .lr-launcher-address-request > :first-child { min-width: 0; overflow-wrap: anywhere; margin: 0; }

@@ -288,6 +288,6 @@ test("returning overview with existing rooms but no lastRoom keeps welcome and C
 test("collapsed minimal sidebar rail reserves header height for overview notices too", async () => {
   const { readFileSync } = await import("node:fs");
   const css = readFileSync(new URL("../src/client/pages/channel-living.css", import.meta.url), "utf8");
-  expect(css).toContain('.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }');
+  expect(css).toContain('.c3-shell[data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }');
   expect(css).not.toContain(':not([data-room-list-open], [data-overview]) .c3-main-body');
 });

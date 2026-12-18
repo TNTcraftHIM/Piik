@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, type RefObject } from "react";
-import { motionDuration } from "../../ui/animation";
+import { motionDuration, standardEasing } from "../../ui/animation";
 
 function pageMotion(element: HTMLElement) {
   const duration = motionDuration(element, "surface");
-  return duration ? { duration, easing: "ease-in-out" } : null;
+  return duration ? { duration, easing: standardEasing(element) } : null;
 }
 
 /** A page slides in from the side it lies on: from ahead of the page it replaces when `forward`, else from behind. */

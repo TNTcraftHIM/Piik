@@ -64,6 +64,31 @@ test("prepending history keeps one divider per local day", () => {
   expect(historyMarkup([earlier, first, first + 30_000]).match(/class="c3-message-date"/g)).toHaveLength(2);
 });
 
+test("a known author's name and picture open their card, and on any confirmed row a known person's mention does", () => {
+  const first = new Date(2020, 0, 1, 20).getTime();
+  const props = conversationProps([first, first + 30_000, first + 60_000, first + 90_000]);
+  for (const message of props.messages) Object.assign(message, { text: "@Ada look", mentions: [{ userId: "author", start: 0, end: 4 }] });
+  props.messages[2] = { ...props.messages[2], userId: "copied", archivedAuthorName: "Old name" };
+  props.messages[3] = { ...props.messages[3], userId: "loading" };
+  const users = [{ id: "author", name: "Ada", version: "0".repeat(64) }, { id: "self", name: "Me", version: "0".repeat(64) }];
+  const sendingMessage = { text: "@Ada look", mentions: [{ userId: "author", start: 0, end: 4 }], attachments: [], submittedAt: first + 120_000 };
+  const html = renderToStaticMarkup(createElement(ConversationView, { ...props, users, sendingMessage, onOpenMember() {} }));
+  const [author, continuation, archived, loading, sending] = html.split('data-message-id="').slice(1);
+  const mention = '<button type="button" aria-haspopup="dialog" class="c3-message-mention" title="Ada">@Ada</button>';
+  for (const row of [author, continuation, loading]) expect(row).toContain(mention);
+  expect(archived).toContain('<mark class="c3-message-mention">@Ada</mark>');
+  expect(sending).toContain('<mark class="c3-message-mention" title="Ada">@Ada</mark>');
+  expect(author).toContain('class="c3-message-avatar" tabindex="-1" aria-hidden="true"');
+  expect(author).toContain('<strong><button type="button" class="c3-message-author" aria-haspopup="dialog">Ada</button></strong>');
+  expect(continuation).not.toMatch(/c3-message-(author|avatar)/);
+  expect(archived).not.toMatch(/c3-message-(author|avatar)/);
+  expect(archived).toContain("<strong>Old name</strong>");
+  expect(loading).not.toMatch(/c3-message-(author|avatar)/);
+  expect(sending).toMatch(/^sending"/);
+  expect(sending).toContain("<strong>Me</strong>");
+  expect(sending).not.toMatch(/c3-message-(author|avatar)/);
+});
+
 function mountComposer() {
   const { container, root, dispatch } = mountReactDOM();
   const button = (label: string) => Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label);
@@ -173,6 +198,25 @@ test("returning a detached conversation to collapsed chat preserves its message 
     await render(null, false, "replacement");
     expect(composer().getAttribute("aria-label")).toBe("Message");
     expect(composer().value).toBe("");
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("a mention asked for from a person's card lands in the composer once it shows, and once", async () => {
+  const { container, root } = mountReactDOM();
+  const handled = vi.fn();
+  const props = conversationProps([1]);
+  const render = (hidden: boolean, mentionRequest?: { id: string; name: string }) => act(() =>
+    root.render(createElement(ConversationView, { ...props, hidden, mentionRequest, onMentionRequestHandled: handled })));
+  const composer = () => container.getElementsByTagName("textarea")[0] as unknown as HTMLTextAreaElement;
+  try {
+    const ada = { id: "ada", name: "Ada" };
+    await render(true, ada);
+    expect(handled).not.toHaveBeenCalled();
+    await render(false, ada);
+    expect(handled).toHaveBeenCalledTimes(1);
+    expect(composer().value).toBe("@Ada ");
+    await render(false);
+    expect(composer().value).toBe("@Ada ");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
@@ -361,7 +405,7 @@ test("profile pages retry the failed cursor and retire a pending read when the q
     await render({}, [{ id: "live" }]);
     await load();
     await act(() => reject(new Error("request_timeout")));
-    expect(directory).toMatchObject({ failed: true, loading: false, next: undefined, ids: ["live"] });
+    expect(directory).toMatchObject({ failed: true, settled: true, loading: false, next: undefined, ids: ["live"] });
     await load();
     await act(() => reply(page("b", "live", "b")));
     await load();
@@ -376,6 +420,8 @@ test("profile pages retry the failed cursor and retire a pending read when the q
     expect(directory).toMatchObject({ loading: false, failed: false, next: null, ids: ["live", "b", "c"] });
 
     await render({ query: "a" });
+    // Before its first read starts, a new query has no answer yet.
+    expect(directory).toMatchObject({ ids: [], loading: false, settled: false });
     await load();
     const late = reply, signal = read.mock.lastCall![1]!;
     await render({ query: "ab" });
@@ -383,18 +429,18 @@ test("profile pages retry the failed cursor and retire a pending read when the q
     await load();
     const replacement = read.mock.lastCall!;
     await act(() => late(page("old", "a")));
-    expect(directory).toMatchObject({ ids: [], next: undefined, loading: true, failed: false });
+    expect(directory).toMatchObject({ ids: [], next: undefined, loading: true, failed: false, settled: false });
     await load();
     expect(read.mock.lastCall).toBe(replacement);
     expect(replacement[0]).toStrictEqual({ query: "ab" });
     await act(() => reply(page("ab", "ab")));
-    expect(directory).toMatchObject({ ids: ["ab"], next: "ab", loading: false });
+    expect(directory).toMatchObject({ ids: ["ab"], next: "ab", loading: false, settled: true });
     await load();
     const closing = read.mock.lastCall!;
     expect(closing[0]).toStrictEqual({ query: "ab", after: "ab" });
     committed.mockClear();
     await render(null);
-    expect(committed.mock.calls[0]?.[0]).toMatchObject({ ids: [], next: undefined, loading: false, failed: false });
+    expect(committed.mock.calls[0]?.[0]).toMatchObject({ ids: [], next: undefined, loading: false, failed: false, settled: true });
     expect(closing[1]?.aborted).toBe(true);
     await act(() => reject(new Error("aborted")));
     await load();

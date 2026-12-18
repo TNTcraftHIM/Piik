@@ -88,7 +88,7 @@ separate from foreground activity.
 ## Public Invitation Startup
 
 The App starts cloudflared Quick Tunnel for a public invitation
-([`app_tunnel.rs`](../../crates/server/src/app_tunnel.rs)). The
+([`app_cloudflared.rs`](../../crates/server/src/app_cloudflared.rs)). The
 upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.

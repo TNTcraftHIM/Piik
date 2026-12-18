@@ -21,15 +21,17 @@ On Piik 3.x, use frp to give a desktop Piik App or a privately hosted Piik Serve
 
 ### Self-hosted frps
 
-1. Run frps on your public server. The [frpc example](../../deploy/frp/frpc.toml.example) assumes frps accepts connections on TCP 7000 and allows remote port 8787. Set the same nonempty `FRP_TOKEN` in both processes and use it for `auth.token` on both sides.
-2. Run frpc on the Piik machine. Replace `serverAddr` with your frps hostname and set `localPort` to Piik's web port. Keep the remote HTTP port private.
-3. Point your public domain at the frps server. On that server, configure a [reverse proxy](../../deploy/nginx/piik.conf.example) with a trusted certificate for your domain. Terminate HTTPS there and forward HTTP and WebSocket traffic to `127.0.0.1:8787` (the frps remote port). The TCP tunnel alone does not provide public HTTPS.
+Use the same [frp version](https://github.com/fatedier/frp/releases/tag/v0.72.1) on both machines. These examples were tested with 0.72.1. Set the same private, randomly generated `FRP_TOKEN` in both process environments **before** checking or starting either service. An empty or missing token makes the examples fail validation.
+
+1. **Public server.** Save the [frps example](../../deploy/frp/frps.toml.example) as `frps.toml`. Run `frps verify -c frps.toml`, then `frps -c frps.toml`. Allow the Piik machine to reach TCP 7000. The example requires TLS and exposes the forwarded port only on `127.0.0.1:8787`.
+2. **Piik machine.** Save the [frpc example](../../deploy/frp/frpc.toml.example) as `frpc.toml`. Replace `relay.example.com` with the frps hostname. Set `localPort` to Piik's web port. Keep `remotePort` at `8787` to match frps. Run `frpc verify -c frpc.toml`, then `frpc -c frpc.toml`.
+3. **Public HTTPS address.** Point your domain at the public server. Replace `share.example.com` in the [nginx example](../../deploy/nginx/piik.conf.example) and install a trusted certificate for that domain. nginx accepts HTTPS on 443 and forwards HTTP and WebSocket traffic to `127.0.0.1:8787`. Keep port 8787 closed to the Internet.
 
 ## Set the public address in Piik
 
 ### Desktop App
 
-In the launcher, select **Change settings → Public address → Your own address** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
+In the launcher, select **Change settings → Public access → Your own** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
 
 ### Existing Server
 

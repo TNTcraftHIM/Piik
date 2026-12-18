@@ -1,0 +1,42 @@
+name: Upload a static Pages project
+description: Publish one of the two independent production trees.
+inputs:
+  directory:
+    description: Prepared static files
+    required: true
+  project:
+    description: Destination project
+    required: true
+  other-project:
+    description: Project reserved for the other site, if configured
+    required: false
+  account:
+    description: Cloudflare account ID
+    required: true
+  token:
+    description: Cloudflare Pages Edit token
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install the Cloudflare Pages client
+      shell: bash
+      run: npm install --prefix "$RUNNER_TEMP/pages-client" --ignore-scripts --no-audit --no-fund --no-package-lock --no-save wrangler@4.175.0
+    - name: Upload the verified tree
+      shell: bash
+      env:
+        SITE_DIR: ${{ inputs.directory }}
+        PROJECT: ${{ inputs.project }}
+        OTHER_PROJECT: ${{ inputs.other-project }}
+        CLOUDFLARE_ACCOUNT_ID: ${{ inputs.account }}
+        CLOUDFLARE_API_TOKEN: ${{ inputs.token }}
+        WRANGLER_SEND_METRICS: 'false'
+      run: |
+        : "${CLOUDFLARE_ACCOUNT_ID:?Set the Cloudflare account ID}"
+        : "${CLOUDFLARE_API_TOKEN:?Set the Cloudflare Pages token}"
+        if [[ ! "$PROJECT" =~ ^[a-z0-9-]+$ || "$PROJECT" == "$OTHER_PROJECT" ]]; then
+          echo "::error::Choose separate Cloudflare Pages projects for the website and App assets."
+          exit 1
+        fi
+        "$RUNNER_TEMP/pages-client/node_modules/.bin/wrangler" pages deploy "$SITE_DIR" \
+          --project-name "$PROJECT" --branch main --commit-hash "$(git rev-parse HEAD)"

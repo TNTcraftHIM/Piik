@@ -50,7 +50,7 @@ test("room navigation and private entry use host availability, not the creator's
     state: { channel: { rooms: [room] }, users: [], sessions: [
       { id: "owner-browser", userId: "owner", online: false }, { id: "owner-app", userId: "owner", online: false },
     ], publications: [], voice: [], watchActivities: [], subscriptions: [], watchSubscriptions: [] } } as unknown as ChannelController;
-  const list = () => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: true, settingsOpen: false, onSelect() {}, onManage() {} }));
+  const list = () => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: true, settingsOpen: false, onOpenRoom() {}, onManage() {} }));
   const entry = () => renderToStaticMarkup(createElement(ChannelRoomEntry, { channel, room }));
   expect(list()).not.toContain('data-offline');
   expect(entry().match(/<input\b[^>]*>/)?.[0]).not.toContain('disabled');
@@ -59,7 +59,7 @@ test("room navigation and private entry use host availability, not the creator's
   room.available = false;
   expect(list()).toContain('data-offline="true"');
   expect(list()).toContain('aria-label="Retained room"');
-  expect(entry()).toContain(t("en", "room.offline.empty"));
+  expect(entry()).toContain(t("en", "room.offline.wait"));
   expect(entry().match(/<input\b[^>]*>/)?.[0]).toContain('disabled');
 });
 
@@ -70,7 +70,7 @@ test("a room this device could not open says so instead of offline, and only whi
     hidden: false, voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, reading: false, capabilities: { attachments: true } } as ChannelRoom;
   const channel = { connection: "connected", pending: new Set(), readByRoom: {}, ownedScreens: new Set(), profiles: new Map(),
     state: { channel: { rooms: [room] }, users: [], sessions: [], publications: [], voice: [], watchActivities: [], subscriptions: [], watchSubscriptions: [] } } as unknown as ChannelController;
-  const list = (unopened: boolean) => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: false, settingsOpen: false, unopened, onSelect() {}, onManage() {} }));
+  const list = (unopened: boolean) => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: false, settingsOpen: false, unopened, onOpenRoom() {}, onManage() {} }));
   expect(list(false)).toContain(t("en", "room.item.offline"));
   expect(list(true)).toContain(t("en", "room.item.unopened"));
   expect(list(true)).not.toContain(`>${t("en", "room.item.offline")}<`);

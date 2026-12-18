@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, 
 import { PawnSvg } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
-import { motionDuration } from "../../ui/animation";
+import { motionDuration, standardEasing } from "../../ui/animation";
 import { settingsActionFailure, useKeyedSettingsAction } from "../../ui/use-settings-action";
 import { channelErrorPresentation } from "../../ui/error-presentation";
 import { joinItems, useCopy } from "../../ui/copy";
@@ -40,7 +40,7 @@ type AttachmentAddError = "conversation.filesUnavailable" | "conversation.filesN
   | { oversized: string[]; longNames: string[]; maxFileBytes: number };
 
 /** Browsing owns the conversation; drafts and reading position belong to this pane. */
-export function ChannelConversation({ domainId, directoryVersion, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, loadProfiles, selfUserId, authorized, canSend, sending, sendingMessage, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges }: {
+export function ChannelConversation({ domainId, directoryVersion, roomId, bindingId, roomName, entry, messages, users, profiles, queryProfiles, loadProfiles, selfUserId, authorized, canSend, sending, sendingMessage, onSend, onDiscardSend, hidden, floating = false, attachments, attachmentsAvailable = true, available, history, loadingHistory, onHistory, onLatest, onMessage, findUnreadMessage, unreadAfter, lastMessageSeq, onRead, interaction, onBack, onDeleteMessage, onEditMessage, canModerate, pending, historyChanges, onOpenMember, mentionRequest, onMentionRequestHandled }: {
   domainId: string | undefined; directoryVersion?: number; roomId: string; bindingId?: string; roomName: string; messages: ChannelMessage[]; users: ChannelUserSummary[];
   profiles: ReadonlyMap<string, ChannelUser>; queryProfiles: ChannelController["queryProfiles"]; loadProfiles: ChannelController["loadProfiles"];
   entry?: ChannelEntry;
@@ -63,6 +63,11 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
   unreadAfter?: number; lastMessageSeq?: number; onRead?: (roomId: string, seq: number) => void;
   interaction: RoomInteractionSession | null;
   onBack?: () => void;
+  /** Opens a person's card from a message: its author's name, placed at their picture when that was pressed, or a mention. */
+  onOpenMember?(id: string, trigger: HTMLElement, anchor?: HTMLElement): void;
+  /** A person to mention, asked for from outside the conversation, such as from their card. */
+  mentionRequest?: Pick<ChannelUser, "id" | "name">;
+  onMentionRequestHandled?(): void;
 }) {
   const { lang, t } = useCopy();
   const hasRoom = !!roomId;
@@ -176,6 +181,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
       || !reading.current.following || !log.current) return;
     const duration = motionDuration(log.current, "surface");
     if (!duration) return;
+    const easing = standardEasing(log.current);
     // An own message arrives once, as its sending row; its confirmation takes that row's place.
     const confirmed = previous.sending && !shownSending
       ? messages.find(message => message.seq > previous.seq && message.userId === selfUserId)?.seq : undefined;
@@ -183,7 +189,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
       const seq = row.dataset.messageSeq === undefined ? undefined : Number(row.dataset.messageSeq);
       if (seq === undefined ? sent : seq > previous.seq && seq !== confirmed) {
         row.animate([{ opacity: 0, transform: "translateY(8px)" }, { opacity: 1, transform: "translateY(0)" }],
-          { duration, easing: "cubic-bezier(.2, 0, 0, 1)" });
+          { duration, easing });
       }
     }
   }, [messages, shownSending, selfUserId, conversationScope, hidden, loadingHistory, history?.atLatest]);
@@ -232,12 +238,13 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
     if (queryText === null) return [];
     const localCandidates = matchingMentionUsers(users, queryText);
     const matchingIds = new Set([...localCandidates.map(user => user.id), ...mentionPage.ids]);
+    // A member a manager hid is not offered again until they return; mentions already made still resolve.
     return matchingMentionUsers([...matchingIds].flatMap(id => {
       const user = displayProfile(displayUsers.get(id), profiles.get(id));
-      return user ? [user] : [];
+      return user && !user.unlisted ? [user] : [];
     }), queryText);
   }, [users, displayUsers, profiles, queryText, mentionPage.ids, lang]);
-  useProfileAvatars(queryText !== null && available && (mentionPage.next !== undefined || mentionPage.failed)
+  useProfileAvatars(queryText !== null && available && mentionPage.settled
     ? candidates.map(user => user.id) : undefined, profiles, loadProfiles);
   const activeMention = Math.min(mentionIndex, candidates.length - 1);
   const textLength = Array.from(text).length;
@@ -280,6 +287,12 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
     field.focus();
     surfaceDocument?.defaultView?.requestAnimationFrame(() => input.current?.setSelectionRange(caret, caret));
   }, [surfaceDocument, updateComposer]);
+  // A mention asked for from outside lands where the caret was once the composer shows.
+  useEffect(() => {
+    if (!mentionRequest || hidden) return;
+    onMentionRequestHandled?.();
+    selectMention(mentionRequest);
+  }, [mentionRequest, hidden, selectMention]);
   function readVisible() {
     const node = log.current, doc = node?.ownerDocument;
     if (!hidden && !unreadLookup.current && !unreadLookupBusy && !jump?.id && roomId && available && !loadingHistory && history?.atLatest && node?.getClientRects().length
@@ -601,7 +614,8 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
           interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
           canModerate={canModerate} pending={pending} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
-          onMessage={loadingHistory ? undefined : showMessage} onEdit={onEditMessage && !edit ? beginEdit : undefined} onDelete={onDeleteMessage ? setDeleteTarget : undefined} />
+          onMessage={loadingHistory ? undefined : showMessage} onEdit={onEditMessage && !edit ? beginEdit : undefined} onDelete={onDeleteMessage ? setDeleteTarget : undefined}
+          onOpenMember={onOpenMember} />
       </div>
     </div>
     {!hidden && deleteTarget && onDeleteMessage && <ChannelConfirmDialog key={conversationScope}
@@ -631,7 +645,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
     </div>
     <div className="c3-chat-compose-layout">
     {!edit && files.length > 0 && <div className="c3-draft-files">{files.map(entry => <div key={entry.id}>
-      <Glyph name="save" size={15} />
+      <Glyph name="fileUp" size={16} />
       <Tooltip overflow={{ text: entry.file.name, selector: ".c3-draft-file-name" }}>
         <span className="c3-draft-file-name">{entry.file.name}</span>
       </Tooltip>
@@ -691,7 +705,7 @@ export function ChannelConversation({ domainId, directoryVersion, roomId, bindin
         <ChannelAction icon="x" quiet iconOnly textTooltip label={t("conversation.cancelReply")} onClick={cancelReply} />
       </div>}
       {query && <ChannelMentionSuggestions id={mentionId} anchor={composer} users={candidates} activeIndex={activeMention} onActiveIndex={setMentionIndex} onSelect={user => selectMention(user, query)}
-        loading={mentionPage.loading} error={mentionPage.failed} hasMore={!!mentionPage.next} onMore={() => {
+        loading={mentionPage.loading || !mentionPage.settled} error={mentionPage.failed} hasMore={!!mentionPage.next} onMore={() => {
           if (mentionPage.failed && mentionPage.next === undefined) setMentionIndex(0);
           void mentionPage.load();
         }} />}
@@ -764,7 +778,7 @@ const sendingRowId = "sending";
 
 const MessageHistory = memo(function MessageHistory({ roomId, messages, sending, displayUsers, profiles, selfUserId,
   today, timeZone, unreadMessage, attachments, available, interaction, effectsEnabled, canMention,
-  canModerate, pending, onReply, onMention, onMessage, onEdit, onDelete }: {
+  canModerate, pending, onReply, onMention, onMessage, onEdit, onDelete, onOpenMember }: {
   roomId: string; messages: ChannelMessage[]; sending?: SendingMessage; displayUsers: ReadonlyMap<string, ChannelUserSummary>; profiles: ReadonlyMap<string, ChannelUser>;
   selfUserId?: string | null; today: Date; timeZone: string; unreadMessage?: string;
   attachments: ChannelAttachments; available: boolean; interaction: RoomInteractionSession | null;
@@ -774,6 +788,7 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, sending,
   onMessage?(seq: number): void;
   onEdit?(message: ChannelMessage): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLElement }): void;
+  onOpenMember?(id: string, trigger: HTMLElement, anchor?: HTMLElement): void;
 }) {
   const { lang } = useCopy();
   const formats = useMemo(() => messageDateFormats(lang, timeZone), [lang, timeZone]);
@@ -812,6 +827,7 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, sending,
       onDelete={canModerate || message.userId === selfUserId ? onDelete : undefined}
       deleting={pending?.has(`delete-message:${roomId}:${message.id}`)}
       mentionName={sent ? undefined : mentionName} onMention={onMention}
+      authorKnown={!!author} onOpenMember={sent ? undefined : onOpenMember}
       newDay={newDay} formats={formats} today={today}
       attachments={attachments} available={available && !sent} interaction={interaction} effectsEnabled={effectsEnabled} />;
   });
@@ -819,7 +835,7 @@ const MessageHistory = memo(function MessageHistory({ roomId, messages, sending,
 
 const noMentionUsers = new Map<string, ChannelUserSummary>();
 
-const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting }: {
+const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped, name, avatar, newDay, formats, today, attachments, available, interaction, authorMessageId, effectsEnabled, mentionUsers = noMentionUsers, replyName, selfUserId, unread, onReply, onMessage, mentionName, onMention, onEdit, onDelete, deleting, authorKnown, onOpenMember }: {
   roomId: string; message: ChannelMessage; grouped: boolean; name: string; avatar?: string;
   /** This page's own send, drawn before its room writer confirms it; nothing in the row acts on it. */
   sending?: SendingMessage;
@@ -833,6 +849,10 @@ const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped,
   onEdit?(message: ChannelMessage): void;
   onDelete?(target: { message: ChannelMessage; trigger: HTMLElement }): void;
   deleting?: boolean;
+  /** The author is a person the channel knows now: an archived name, or a profile still on its way, has no card to show. */
+  authorKnown: boolean;
+  /** Given for a confirmed row: opens the card of its author or of a person it mentions. */
+  onOpenMember?(id: string, trigger: HTMLElement, anchor?: HTMLElement): void;
 }) {
   const { t } = useCopy();
   const mentioned = message.mentions?.some(mention => mention.userId === selfUserId)
@@ -846,13 +866,16 @@ const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped,
     panel?.focus({ preventScroll: true });
   }
   const effectAnchor = useCallback(() => row.current?.closest(".c3-message-content")
-    ?.querySelector(`[data-message-id="${CSS.escape(authorMessageId)}"] > .lr-person`) ?? null, [authorMessageId]);
+    ?.querySelector(`[data-message-id="${CSS.escape(authorMessageId)}"] > :is(.lr-person, .c3-message-avatar)`) ?? null, [authorMessageId]);
   const date = new Date(message.time);
   const mentionLabel = t("conversation.mention", { name });
   const iso = date.toISOString(), tooltip = formats.tooltip(date);
   // The writer's time replaces this mark; a continuation row shows it in the avatar column.
   const sendingStatus = sending && <span className="c3-message-sending">
     <Glyph name="clock" size={14} /><span className="visually-hidden">{t("conversation.sending")}</span></span>;
+  const author = useRef<HTMLButtonElement>(null);
+  const openMember = !grouped && authorKnown && onOpenMember ? (anchor?: HTMLElement) => onOpenMember(message.userId, author.current!, anchor) : undefined;
+  const pawn = <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />;
   return <>
     {newDay && <div className="c3-message-date"><time dateTime={iso}>{formats.divider(date)}</time></div>}
     {unread && <div className="c3-message-date c3-unread-divider">{t("conversation.newMessages")}</div>}
@@ -878,8 +901,12 @@ const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped,
       }}
       className={`c3-message c3-reaction-message${grouped ? " is-continuation" : ""}${mentioned ? " is-mentioned" : ""}${sending ? " is-sending" : ""}`}
       data-message-id={message.id} data-message-seq={sending ? undefined : message.seq}>
-    {grouped ? sendingStatus : <PawnSvg portrait color={participantColor(message.userId)} identity={message.userId} avatar={avatar} />}
-    <div className="c3-message-body"><div className={grouped ? "visually-hidden" : "c3-message-meta"}><strong>{name}</strong>
+    {/* The name is the author's control for keyboards and screen readers. The picture repeats it for a pointer: the card
+        opens there, while focus, the card's source and the larger picture's return stay with the name. */}
+    {grouped ? sendingStatus : openMember ? <button type="button" className="c3-message-avatar" tabIndex={-1} aria-hidden="true"
+      onClick={event => { author.current!.focus({ preventScroll: true }); openMember(event.currentTarget); }}>{pawn}</button> : pawn}
+    <div className="c3-message-body"><div className={grouped ? "visually-hidden" : "c3-message-meta"}>
+      <strong>{openMember ? <button ref={author} type="button" className="c3-message-author" aria-haspopup="dialog" onClick={() => openMember()}>{name}</button> : name}</strong>
       {sending ? !grouped && sendingStatus : <time dateTime={iso} title={grouped ? undefined : tooltip} aria-label={tooltip}>{formats.clock(date, today)}</time>}
     </div><div className="c3-message-content-body">
     {message.reply && ("userId" in message.reply
@@ -887,7 +914,7 @@ const MessageRow = memo(function MessageRow({ roomId, message, sending, grouped,
         <Glyph name="reply" size={14} /><strong>{replyName ?? t("conversation.user")}</strong>
         <span>{message.reply.text || t("conversation.attachment")}</span></button>
       : <div className="c3-message-reference is-deleted"><Glyph name="reply" size={14} />{t("conversation.replyDeleted")}</div>)}
-    {message.text && <ChannelMessageContent message={message} users={mentionUsers} selfUserId={selfUserId} />}
+    {message.text && <ChannelMessageContent message={message} users={mentionUsers} selfUserId={selfUserId} onOpenMember={onOpenMember} />}
     {sending ? sending.attachments.map(file => <div key={file.id} className="c3-attachment"><div className="c3-attachment-file">
       <Glyph name="fileDown" size={21} /><div><strong>{file.name}</strong><small>{fileSize(file.size)}</small></div></div></div>)
       : message.attachments.map(file => <ChannelAttachment key={file.id} roomId={roomId} messageSeq={message.seq} file={file} client={attachments}

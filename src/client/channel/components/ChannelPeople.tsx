@@ -1,17 +1,19 @@
 import { memberName, duplicateMemberNames } from "../member-name";
 import { Btn } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
+import { Glyph } from "../../ui/icons";
 import type { ChannelController } from "../types";
 import { useProfileAvatars, useProfileDirectory } from "../use-channel";
-import { can, type ChannelUser as User, type ChannelUserSummary } from "../protocol";
-import { displayProfile, onlineUserIds, roomPresentUserIds } from "../presentation";
-import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
+import type { ChannelUser as User, ChannelUserSummary } from "../protocol";
+import { canHideFromPeople, displayProfile, onlineUserIds, roomPresentUserIds } from "../presentation";
 import "./channel-people.css";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelUser } from "./ChannelUser";
-import { ChannelImageDialog } from "./ChannelImageDialog";
-import { ChannelIdentityMark } from "./ChannelIdentity";
+import { MemberCardHost, type MemberCardTarget } from "./MemberCard";
+import { matchingMentionUsers } from "./ChannelMentionSuggestions";
+import { isDismissKey } from "../../ui/shortcut-key";
+import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
@@ -60,8 +62,7 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   </div>;
 }
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, onOpenRoom }: {
-  onOpenRoom?(id: string): void;
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert }: {
   channel: ChannelController; roomId: string; active: boolean; inert?: boolean;
 }) {
   const { state, self } = channel;
@@ -71,6 +72,11 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
     setConnectionState({ connected, epoch: connected ? connectionState.epoch + 1 : connectionState.epoch });
   }
   const query = useMemo(() => ({}), [state?.channel.id, self?.id, channel.sessionId, state?.channel.directoryVersion, connectionState.epoch]);
+  const { t } = useCopy();
+  const scope = `${state?.channel.id}:${self?.id}:${channel.sessionId}`;
+  const [search, setSearch] = useState({ scope, text: "" });
+  if (search.scope !== scope) setSearch({ scope, text: "" });
+  const searchText = search.scope === scope ? search.text.trim() : "";
   const panel = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(0);
@@ -99,33 +105,51 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const listedUsers = useMemo(() => users?.filter(user => !user.unlisted), [users]);
   // Scoped presence already includes every listed member, including offline grants.
   const lookup = listedUsers && listedUsers.length === state?.channel.userCount ? null : query;
-  const directory = useProfileDirectory(channel.queryProfiles, lookup, active && lookup ? listedUsers : undefined);
-  const loadAvatars = active && connected && (!lookup || directory.next !== undefined || directory.failed);
+  // A directory that is all here is searched here; a larger one asks the server, page by page as the list does.
+  // A search longer than any name matches no one, so it is not sent.
+  const searchQuery = useMemo(() => searchText && lookup && searchText.normalize("NFC").length <= MAX_USER_NAME_UNITS
+    ? { query: searchText } : null, [searchText, lookup]);
+  const directoryQuery = searchText ? searchQuery : lookup;
+  const directory = useProfileDirectory(channel.queryProfiles, directoryQuery, active && !searchText && lookup ? listedUsers : undefined);
+  const loadAvatars = active && connected && directory.settled;
   useEffect(() => {
-    if (active && connected && lookup && directory.next === undefined) void directory.load();
-  }, [active, lookup, connected]);
+    if (active && connected && directoryQuery && directory.next === undefined) void directory.load();
+  }, [active, directoryQuery, connected]);
+  const listed = useMemo(() => searchText && listedUsers ? matchingMentionUsers(listedUsers, searchText) : listedUsers,
+    [listedUsers, searchText]);
   return <aside ref={panel} id="c3-people" className="c3-people-panel" role="tabpanel" aria-labelledby="c3-people-tab" tabIndex={0} hidden={!active} inert={!active || inert || undefined}>
+    <div role="search" className="c3-people-search">
+      <label className="lr-input"><Glyph name="search" size={18} />
+        <input type="search" value={search.text} placeholder={t("channel.people.search")} aria-label={t("channel.people.search")}
+          autoComplete="off" spellCheck={false} enterKeyHint="search"
+          onChange={event => setSearch({ scope, text: event.currentTarget.value })}
+          onKeyDown={event => {
+            // Escape clears a search before it reaches the pane; while an input method composes, the key is its own.
+            if (!isDismissKey(event.nativeEvent) || !search.text) return;
+            event.preventDefault(); event.stopPropagation();
+            setSearch({ scope, text: "" });
+          }} />
+      </label>
+    </div>
     <div ref={body} className="c3-people-body" onScroll={event => {
       if (active) scrollTop.current = event.currentTarget.scrollTop;
     }}>
-      {listedUsers && <PeopleRows channel={channel} roomId={roomId} active={active && !inert} onOpenRoom={onOpenRoom}
-        loadAvatars={loadAvatars} listed={listedUsers} directory={directory} />}
+      {listed && <PeopleRows channel={channel} roomId={roomId} active={active && !inert}
+        loadAvatars={loadAvatars} listed={listed} directory={directory} searching={!!searchText} />}
     </div>
   </aside>;
 });
 
-function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, onOpenRoom }: {
-  onOpenRoom?(id: string): void;
-  active: boolean;
+function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, searching }: {
+  active: boolean; searching: boolean;
   channel: ChannelController; roomId: string; loadAvatars: boolean;
   listed: readonly ChannelUserSummary[]; directory: ReturnType<typeof useProfileDirectory>;
 }) {
   const { t } = useCopy();
   const { state, self } = channel;
   const connected = channel.connection === "connected";
-  const { loading, failed } = directory;
+  const { loading, failed, settled } = directory;
   const online = onlineUserIds(state);
-  const sessionUsers = new Set(state?.sessions.map(session => session.userId) ?? []);
   const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
   const groups: { label: string; users: User[] }[] = [
     { label: t("channel.people.thisRoom"), users: [] },
@@ -136,26 +160,21 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
   const ids = useMemo(() => [...new Set([...listed.map(user => user.id), ...directory.ids])], [listed, directory.ids]);
   useProfileAvatars(loadAvatars ? ids : undefined, channel.profiles, channel.loadProfiles);
   // A new identity can sort before the last cursor while the panel is closed.
-  const missingAfterLastPage = directory.next === null && ids.length < (state?.channel.userCount ?? 0);
+  const missingAfterLastPage = !searching && directory.next === null && ids.length < (state?.channel.userCount ?? 0);
   for (const id of ids) {
     const user = displayProfile(summaries.get(id), channel.profiles.get(id));
     if (user && !user.unlisted) groups[inRoom.has(id) ? 0 : online.has(id) ? 1 : 2].users.push(user);
   }
   const room = state?.channel.rooms.find(room => room.id === roomId);
-  const [target, setTarget] = useState<{ id: string; trigger: HTMLButtonElement; preview?: boolean } | null>(null);
-  const openMember = useCallback((id: string, trigger: HTMLButtonElement) => setTarget({ id, trigger }), []);
+  const [target, setTarget] = useState<MemberCardTarget | null>(null);
+  if (target && !active) setTarget(null);
+  const openMember = useCallback((id: string, trigger: HTMLElement) => setTarget({ id, trigger }), []);
   const members = groups.flatMap(group => group.users);
-  const selected = active && target ? members.find(user => user.id === target.id) : undefined;
-  useLayoutEffect(() => {
-    if (target && (!selected || !target.trigger.isConnected || target.preview && !selected.avatar)) setTarget(null);
-  }, [target, selected]);
-  const canHideOffline = can(state?.channel, "manage_site");
   const duplicates = duplicateMemberNames(members);
   const row = (user: User) => {
     const isOnline = online.has(user.id);
     const displayName = memberName(user.id, user.name, duplicates.has(user.name));
-    const hideAction = canHideOffline && !sessionUsers.has(user.id) && !inRoom.has(user.id)
-      && user.id !== state?.channel.ownerId && user.id !== self?.id
+    const hideAction = canHideFromPeople(state, self?.id, user)
       ? <OfflineMemberHideControl name={displayName}
         busy={channel.pending.has(`hide-offline:${user.id}`)}
         disabled={!connected}
@@ -168,16 +187,11 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
   };
   return <>
     {groups.filter(group => group.users.length).map(group => <section className="c3-people-group" key={group.label} aria-label={group.label}>
-      <h3 className="c3-section-label">{group.label}<span>{group === groups[2] ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
+      <h3 className="c3-section-label">{group.label}<span>{group === groups[2] && !searching ? Math.max(0, (state?.channel.userCount ?? 0) - new Set([...inRoom, ...online]).size) : group.users.length}</span></h3>
       <div className="c3-users">{group.users.map(row)}</div>
     </section>)}
-    {/* A modal closes the popover. Keep the image with the member row that opened it. */}
-    {selected && target && state && (target.preview ? selected.avatar && <ChannelImageDialog
-      src={selected.avatar} name={t("channel.user.avatar", { name: memberName(selected.id, selected.name, true) })}
-      onClose={() => setTarget(null)} /> : <MemberCard key={selected.id} user={selected} trigger={target.trigger}
-      state={state} self={self?.id === selected.id} online={online.has(selected.id)} owner={room?.creatorId === selected.id}
-      onPreviewAvatar={() => { target.trigger.focus({ preventScroll: true }); setTarget({ ...target, preview: true }); }}
-      onOpenRoom={onOpenRoom} onClose={() => setTarget(null)} />)}
+    {target && <MemberCardHost channel={channel} roomId={roomId} target={target} onClose={() => setTarget(null)} />}
+    {searching && settled && !members.length && !loading && !failed && <p className="c3-people-empty" role="status">{t("channel.people.noMatches")}</p>}
     {loading && <p role="status">{t("channel.people.loadingPeople")}</p>}
     {failed && <p role="status">{t("channel.people.loadFailed")}</p>}
     {(failed || directory.next || missingAfterLastPage) && <Btn icon={failed ? "refresh" : "arrowDown"} quiet size="compact" busy={loading}
@@ -186,30 +200,4 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, o
       cap={{ text: failed ? t("common.retry") : t("channel.people.morePeople") }}
       onClick={directory.load} />}
   </>;
-}
-
-function MemberCard({ user, trigger, state, self, online, owner, onPreviewAvatar, onClose, onOpenRoom }: {
-  user: User; trigger: HTMLButtonElement; state: NonNullable<ChannelController["state"]>;
-  self: boolean; online: boolean; owner: boolean; onPreviewAvatar(): void; onClose(): void; onOpenRoom?(id: string): void;
-}) {
-  const { t } = useCopy();
-  const anchor = useMemo(() => ({ current: trigger }), [trigger]);
-  const panel = useRef<HTMLDivElement>(null);
-  const panelRef = useAnchoredPopover(anchor, panel, { side: "below", align: "end", closeWhenAnchorClipped: true });
-  useLayoutEffect(() => { panel.current!.showPopover({ source: trigger }); }, [trigger]);
-  const name = memberName(user.id, user.name, true);
-  const sessions = new Set(state.sessions.filter(session => session.userId === user.id && session.online).map(session => session.id));
-  const rooms = state.channel.rooms.filter(room => can(room, "read") && room.available
-    && room.participantSessionIds.some(id => sessions.has(id)));
-  return <div ref={panelRef} popover="auto" role="dialog" aria-label={name} className="lr-floating-surface c3-member-card"
-    onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.matches(":popover-open")) onClose(); }}>
-    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner} onPreviewAvatar={onPreviewAvatar}
-      description={t(online ? "channel.people.online" : "channel.people.offline")} />
-    {rooms.map(room => {
-      const label = <><ChannelIdentityMark icon={room.icon} size={18} /><span>{room.name}</span></>;
-      return onOpenRoom
-        ? <button key={room.id} type="button" className="lr-btn is-compact is-quiet" onClick={() => { onClose(); onOpenRoom(room.id); }}>{label}</button>
-        : <span key={room.id}>{label}</span>;
-    })}
-  </div>;
 }

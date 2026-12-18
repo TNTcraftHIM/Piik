@@ -41,8 +41,9 @@ fn fixture_with_diagnostic_hosts(sites: &[&str]) -> (
         port: 39721,
         token: "fixture".into(),
         host_creation: Default::default(),
+        sites: Arc::new(Mutex::new(sites::Sites::open(directory.path()).unwrap())),
+        permission_tasks: Default::default(),
         registry: Mutex::new(Registry {
-            sites: sites::Sites::open(directory.path()).unwrap(),
             approvals: BTreeMap::from([(ORIGIN.into(), Arc::new(Permission::new(Uuid::new_v4())))]),
             hosts: sites.iter().map(|&site| {
                 ((site.to_owned(), Uuid::new_v4(), Uuid::new_v4()), Host {
@@ -57,6 +58,7 @@ fn fixture_with_diagnostic_hosts(sites: &[&str]) -> (
             }).collect(),
             local: None,
         }),
+        tunnel: Default::default(),
         closing: watch::channel(false).0,
         launch: Mutex::new(None),
         desktop: Desktop::new(),

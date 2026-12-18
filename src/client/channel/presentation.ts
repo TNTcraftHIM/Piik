@@ -4,6 +4,34 @@ import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ChannelUserSummary, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
+import { roomCreationPolicyFor } from "./room-creation";
+import type { ChannelView } from "./types";
+
+/** How a channel connection that is not up reads: the tone, words and picture each surface states it with. */
+export function connectionPresentation(connection: "connecting" | "reconnecting" | "closed") {
+  return connection === "closed" ? { tone: "bad", label: "channel.previewPage.disconnected", comic: "signal-failed" } as const
+    : connection === "reconnecting" ? { tone: "warn", label: "channel.previewPage.reconnecting", comic: "signal-recovering" } as const
+    : { tone: "busy", label: "channel.siteEntry.connecting", comic: "signal-connecting" } as const;
+}
+
+/** What a person reads about an offline room, and where this page could host it again. Each line names what its
+ *  reader can do: the creator of a lightweight room reopens it, here from a saved copy or on the device that hosted
+ *  it; the operator of a hosted channel checks what hosts it; everyone else waits for it. Why the room went offline
+ *  changes none of these and stays in the room's state for diagnostics. */
+export function offlineRoomStatus({ state, self }: Pick<ChannelView, "state" | "self">,
+  room: ChannelRoom): { message: CopyKey; localHost?: { channelId: string; userId: string } } {
+  const site = state?.channel;
+  if (site?.hostingMode === "lightweight" && self?.id === room.creatorId) {
+    // A room the creation policy paused is one it no longer permits, which the check below says in the creator's
+    // terms. A replaced room may have its accepted copy here, waiting to register, so the channel decides a reopen.
+    const policy = roomCreationPolicyFor(site, self.id);
+    if (policy === "owner_only" || (policy === "invite_only" && (room.access !== "private" || !room.hidden || room.hasPassword))) {
+      return { message: "channel.error.roomCreationRestricted" };
+    }
+    return { message: "room.offline.owner", localHost: { channelId: site.id, userId: self.id } };
+  }
+  return { message: site?.hostingMode === "hosted" && can(site, "manage_site") ? "room.offline.operator" : "room.offline.wait" };
+}
 
 /** The payloads this room can deliver only through the site's service. */
 export function requiredForwarding(room: ChannelRoom | undefined, lang: string, t: Copy["t"]): string {
@@ -57,6 +85,12 @@ export function roomHasUnread(room: Pick<ChannelRoom, "can" | "lastMessageSeq">,
 /** Room settings serve a reader's own records and Leave as well as a manager's form, so reading is enough to open them. */
 export function roomSettingsAvailable(room: Pick<ChannelRoom, "can"> | null | undefined): boolean {
   return can(room, "read") || can(room, "manage") || can(room, "remove");
+}
+
+/** A room's name as the channel last confirmed it: its row's, or while a fresh session recovers the room, the one its row
+    had. A room known only by its id says so instead of showing a bare id. */
+export function roomName(id: string, state: Pick<ChannelSnapshot, "channel"> | null | undefined, recovering?: ReadonlyMap<string, string>): string {
+  return state?.channel.rooms.find(room => room.id === id)?.name ?? recovering?.get(id) ?? say("channel.siteSettings.roomId", { id });
 }
 
 /** A visit's unread divider starts at another person's message, never our own send. */
@@ -383,6 +417,14 @@ export function onlineUserIds(state: ChannelSnapshot | null) {
   return new Set(state?.sessions.filter(session => session.online).map(session => session.userId));
 }
 
+/** A site manager may hide a member with no session from the people list until they return. The site's owner and
+ *  the viewer stay listed. */
+export function canHideFromPeople(state: ChannelSnapshot | null, viewerId: string | undefined,
+  user: Pick<ChannelUser, "id" | "unlisted">): boolean {
+  return !!state && can(state.channel, "manage_site") && !user.unlisted && user.id !== state.channel.ownerId
+    && user.id !== viewerId && !state.sessions.some(session => session.userId === user.id);
+}
+
 /** The room list shows participants across rooms. Media can outlive the writer's presence list. */
 export function roomProfileIds(state: ChannelSnapshot, selfSession: string) {
   const participants = new Set([selfSession]);
@@ -417,17 +459,4 @@ export function roomPeople(state: ChannelSnapshot, roomId: string, profiles: Rea
     online: online.has(user.id),
     ...(activity.get(user.id) ?? idleActivity()),
   }));
-}
-
-/** Each row is explained by the room activity the person is participating in. */
-export function roomActivityPeople(state: ChannelSnapshot, roomId: string, profiles: ReadonlyMap<string, ChannelUser> = new Map(), local?: LocalWatchPresentation) {
-  const room = state.channel.rooms.find(value => value.id === roomId);
-  if (!room || !can(room, "read") || !room.available) return [];
-  const activity = roomActivities(state, roomId, local);
-  if (!activity.size) return [];
-  return state.users.flatMap(user => {
-    const row = activity.get(user.id);
-    if (!row) return [];
-    return [{ ...user, avatar: profileAvatar(user, profiles.get(user.id)), ...row }];
-  });
 }

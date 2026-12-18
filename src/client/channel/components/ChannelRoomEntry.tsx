@@ -7,6 +7,7 @@ import { useCopy } from "../../ui/copy";
 import { clientNavigationURL, clientRuntimePort } from "../../lib/app-launch";
 import { normalizeRoomInviteCode } from "../room-invite-code";
 import { parseRoomLink } from "../navigation";
+import { offlineRoomStatus } from "../presentation";
 import type { ChannelRoom } from "../protocol";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
@@ -129,7 +130,8 @@ function RoomPasswordForm({ channel, roomId, available, hidden = false }: {
 
 function RoomEntryHint({ channel, roomId, note }: { channel: ChannelController; roomId: string; note: string }) {
   const { t } = useCopy();
-  if (channel.pending.has(`enter:${roomId}`)) return <p role="status">{t("room.entry.opening")}</p>;
+  if (channel.pending.has(`enter:${roomId}`) || channel.recoveringRooms?.has(roomId))
+    return <p role="status">{t("room.entry.opening")}</p>;
   if (channel.retryInvitation?.current(roomId) && channel.connection === "connected") {
     return <ChannelAction icon="refresh" label={t("room.entry.retryInvitation")} onClick={channel.retryInvitation.retry} />;
   }
@@ -141,7 +143,7 @@ export function ChannelRoomEntry({ channel, room }: { channel: ChannelController
   return <section className="c3-locked-room"><Glyph name="lock" size={46} />
     <h3>{t("room.entry.privateTitle")}</h3>
     {room.available ? <RoomEntryHint channel={channel} roomId={room.id}
-      note={t(room.hasPassword ? "room.entry.passwordNote" : "room.entry.invitationNote")} /> : <p>{t("room.offline.empty")}</p>}
+      note={t(room.hasPassword ? "room.entry.passwordNote" : "room.entry.invitationNote")} /> : <p>{t(offlineRoomStatus(channel, room).message)}</p>}
     {room.hasPassword && <RoomPasswordForm channel={channel} roomId={room.id} available={channel.connection === "connected" && room.available}
       hidden={!room.available} />}
   </section>;
@@ -152,11 +154,12 @@ export function ChannelUnlistedRoomEntry({ channel, roomId, onBack }: {
   channel: ChannelController; roomId: string; onBack(): void;
 }) {
   const { t } = useCopy();
-  const pending = channel.pending.has(`enter:${roomId}`);
+  const recovering = channel.recoveringRooms?.has(roomId);
   return <section className="c3-locked-room"><Glyph name="lock" size={46} />
     <h3>{t("room.entry.open")}</h3>
     <RoomEntryHint channel={channel} roomId={roomId} note={t("room.entry.unlistedNote")} />
-    <RoomPasswordForm channel={channel} roomId={roomId} available={channel.connection === "connected"} hidden={pending} />
+    <RoomPasswordForm channel={channel} roomId={roomId} available={channel.connection === "connected" && !recovering}
+      hidden={recovering || channel.pending.has(`enter:${roomId}`)} />
     <ChannelAction icon="arrowLeft" quiet label={t("room.entry.back")} onClick={onBack} />
   </section>;
 }

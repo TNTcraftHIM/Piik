@@ -1,0 +1,18 @@
+/* A fitted grid keeps its tiles' height, a lone focused tile's too: a stage too short for them scrolls instead of a tile
+   covering the shares offered below. Discard the old horizontal footprint while the tiles take their new width. */
+.c3-shell .c3-monitor-grid[data-fitted] { flex: 1 0 auto; overflow-x: clip; }
+.c3-shell .c3-workspace .c3-monitor { --stage-padding: var(--room-inset); gap: 0; padding-bottom: 4px; }
+.c3-shell .c3-monitor:not(.is-theater) .c3-monitor-heading { display: none; }
+.c3-shell .c3-monitor-grid { --stage-tile-min: 200px; gap: 12px; }
+/* The caption strip is the tile's content, so it stands 16 px inside the tile as a card's content does and its last
+   quiet action reaches into the margin. Compact captions keep their own tighter inset. */
+.c3-shell .c3-monitor-source-row { flex-wrap: nowrap; padding: 2px var(--room-inset); }
+.c3-shell .c3-monitor-tile:not([data-compact-caption], .is-thumbnail) {
+  & > footer > .c3-settings-error { padding-inline: var(--room-inset); }
+  & .c3-monitor-tile-actions > .c3-monitor-close:last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+}
+.c3-shell :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
+.c3-shell[data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
+/* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
+.c3-shell[data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
+.c3-shell[data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }

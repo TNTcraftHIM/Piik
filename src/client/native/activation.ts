@@ -1,8 +1,11 @@
+import type { Theme } from "../ui/theme";
+
 declare global {
   interface Window {
     piikAndroidPickerHandoff?: object;
     piikAndroidLauncher?: object;
     piikAndroidLauncherSettings?: object;
+    piikAndroidAppearance?: { setTheme(theme: Theme): void };
     piikReturnToLauncher?: boolean;
   }
 }

@@ -16,7 +16,6 @@
 .c3-speaking-overlay-people [data-speaking] .lr-person-status[data-microphone] .lr-person-mic-position { color: var(--live); }
 .c3-room-slot { display: contents; }
 .c3-room-tool-entry { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
-.c3-room-tool-entry > small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 11px; }
 .c3-room-tool-settings { display: inline-flex; margin-inline-start: auto; }
 .c3-room-tool-settings > .lr-anchored-card { width: min(254px, calc(100vw - 16px)); overflow-y: auto; }
 .c3-room-tool-settings > .lr-anchored-card:popover-open { display: grid; gap: 12px; }
@@ -54,3 +53,18 @@
 .c3-room-tool.is-room-pinned :is(.c3-chat-compose-layout, .c3-history-more, .c3-content-actions, .c3-couch-browse, .c3-chat-empty, .c3-message-date, .c3-unread-divider) { display: none; }
 .c3-room-tool.is-room-pinned .lr-floating-body, .c3-room-tool.is-room-pinned .c3-message-log { scrollbar-width: none; }
 .c3-room-tool.is-room-pinned .c3-room-company { border: 0; }
+/* A pinned window the App composes per pixel shows the desktop: the window and its surface paint nothing, and each
+   person and message keeps a backing at the chosen opacity. Text and glyphs keep a one-pixel outline and a soft glow in
+   the page colour, the outline subtitles use, so they stay readable on any desktop when that backing is fully clear. */
+.lr-panel-window:has(.c3-room-tool.is-see-through) { background: transparent; }
+.c3-room-tool.is-see-through {
+  border-color: transparent; background: transparent; box-shadow: none;
+  text-shadow: -1px -1px 0 var(--paper), 1px -1px 0 var(--paper), -1px 1px 0 var(--paper), 1px 1px 0 var(--paper), 0 0 3px var(--paper);
+}
+.c3-room-tool.is-see-through :is(.c3-message, .c3-speaking-overlay-people > div, .c3-speaking-overlay-people > p) {
+  padding-inline: 6px; border-radius: var(--c3-inset-radius); background: rgb(from var(--paper) r g b / var(--room-backing));
+}
+.c3-room-tool.is-see-through .lr-glyph { filter: drop-shadow(0 0 1px var(--paper)) drop-shadow(0 0 1px var(--paper)); }
+/* A failure takes its own line under the entry. */
+.c3-room-tool-entry:has(> .c3-settings-error) { flex-wrap: wrap; }
+.c3-room-tool-entry > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }

@@ -8,7 +8,7 @@ import { createRoot } from "react-dom/client";
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
 import { roomHostingNoteKey } from "../src/client/channel/components/ChannelRoomControls";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { useWatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
+import { useWatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
 import { ChannelForwardingSettingsForm } from "../src/client/channel/components/ChannelForwardingSettings";
 import { useChannelVoiceShortcuts } from "../src/client/channel/use-voice-shortcuts";
@@ -35,6 +35,11 @@ import * as indexedSource from "../src/client/channel/watch-indexed-source";
 import { HTMLVideoMedia, AppPageMedia } from "../src/client/channel/watch-media";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { Stage } from "../src/client/channel/stage";
+import type { RoomStages } from "../src/client/channel/room-stages";
+import type { ScreenSharing } from "../src/client/channel/screen-sharing";
+import type { WatchSharing } from "../src/client/channel/watch-sharing";
+import type { AppSession } from "../src/client/channel/app-session";
+import type { RoomConversation } from "../src/client/channel/room-conversation";
 import { HostAudio } from "../src/client/media/host-audio";
 import * as watchMedia from "../src/client/channel/watch-media";
 import * as watchResource from "../src/client/channel/watch-resource";
@@ -42,7 +47,7 @@ import { WatchDashMedia } from "../src/client/channel/watch-dash-media";
 import { PageSuppliedMedia } from "../src/client/channel/watch-page-media";
 import * as nativeActivation from "../src/client/native/activation";
 import * as cameraPreviews from "../src/client/media/camera-previews";
-import { ChannelMedia } from "../src/client/channel/media";
+import { ChannelMedia, MAX_PENDING_SIGNALS } from "../src/client/channel/media";
 import { RTC_STATS_SAMPLE_MS } from "../src/client/webrtc/stats";
 import { MicrophoneInput } from "../src/client/media/microphone-input";
 import { ChannelTransport } from "../src/client/channel/transport";
@@ -61,7 +66,8 @@ import type { InputTransport } from "../src/client/remote-control/input-route";
 import { BrowserEncodingPool, type BrowserPooledSender } from "../src/client/media/browser-encoding-pool";
 import * as encodingOutput from "../src/client/media/browser-encoding-output";
 import * as browserDiagnostics from "../src/client/lib/debug";
-import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+import { CHANNEL_EVENT_BYTES, DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 
 test.each(["resumed", "fresh", "left", "denied", "new identity"] as const)("confirmed listen-only voice follows current admission after a carrier outage (%s)", async mode => {
   const { session, socket } = await setup(1000, false);
@@ -114,12 +120,23 @@ test.each(["resumed", "fresh", "left", "denied", "new identity"] as const)("conf
   } finally { session.close(); }
 });
 
-test.each(["join", "leave"] as const)("listen-only recovery waits for its room writer and can %s without acquiring a microphone", async outcome => {
+test.each([
+  ["unavailable", "join"], ["unavailable", "leave"],
+  ["missing", "join"], ["missing", "leave"], ["missing", "revoked"], ["missing", "timeout"], ["missing", "resume"],
+  ["missing", "lost reply"], ["missing", "unknown outcome"],
+] as const)("listen-only recovery waits for the room writer when the room is %s at welcome (%s)", async (roomState, outcome) => {
   const { session, socket } = await setup(1000, false);
   const getUserMedia = vi.fn();
   vi.stubGlobal("navigator", { mediaDevices: { getUserMedia } });
   try {
     const original = structuredClone(session.getSnapshot().state!);
+    if (roomState === "missing") {
+      const room = original.channel.rooms[0];
+      room.access = "private";
+      room.creatorId = "host";
+      room.can = ["read"];
+      socket.receive({ type: "state", state: original });
+    }
     const joining = session.joinVoice("first", true, false);
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "voice")).toBe(true));
     const request = socket.sent.findLast(command => command.type === "voice")!;
@@ -134,18 +151,72 @@ test.each(["join", "leave"] as const)("listen-only recovery waits for its room w
     await deafening;
     socket.close();
     session.reconnect();
-    const recovered = ChannelSocket.current;
+    let recovered = ChannelSocket.current;
     await recovered.onopen?.();
     const pending = { ...original, sessions: original.sessions.map(endpoint => ({ ...endpoint, id: "fresh" })), voice: [],
-      channel: { ...original.channel, rooms: original.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined })) } };
+      channel: { ...original.channel, rooms: roomState === "missing"
+        ? original.channel.rooms.filter(room => room.id !== "first")
+        : original.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined })) } };
+    vi.useFakeTimers();
     recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh", state: pending });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(!!session.getSnapshot().recoveringRooms?.has("first")).toBe(roomState === "missing");
     expect(session.pendingVoiceReadmission()).toEqual(["first"]);
     expect(session.getSnapshot().state?.voice).toEqual([]);
-    expect(recovered.sent.some(command => command.type === "voice")).toBe(false);
+    expect(recovered.sent.filter(command => command.type !== "join")).toEqual([]);
+    if (outcome === "timeout") {
+      await vi.advanceTimersByTimeAsync(9_999);
+      recovered.receive({ type: "state", state: pending });
+      expect(session.pendingVoiceReadmission()).toEqual(["first"]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(session.pendingVoiceReadmission()).toEqual([]);
+      expect(session.getSnapshot().recoveringRooms).toBeUndefined();
+      expect(session.getSnapshot().error).toBeNull();
+    }
+    if (outcome === "resume") {
+      recovered.close();
+      session.reconnect();
+      recovered = ChannelSocket.current;
+      await recovered.onopen?.();
+      recovered.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "fresh",
+        state: { ...pending, channel: original.channel } });
+    }
+    if (outcome === "lost reply" || outcome === "unknown outcome") {
+      const restored = { ...pending, channel: original.channel };
+      recovered.receive({ type: "state", state: restored });
+      await vi.advanceTimersByTimeAsync(0);
+      const join = recovered.sent.findLast(c => c.type === "voice" && c.joined)!;
+      expect(join).toBeDefined();
+      if (outcome === "lost reply") await vi.advanceTimersByTimeAsync(10_001);
+      else recovered.receive({ type: "reply", requestId: join.requestId, result: { type: "unknown_outcome" } });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.pendingVoiceReadmission()).toEqual([]);
+      expect(recovered.sent.filter(c => c.type === "voice")).toMatchObject([
+        { roomId: "first", joined: true }, { roomId: "first", joined: false },
+      ]);
+      recovered.receive({ type: "reply", requestId: join.requestId, result: { type: "done" } });
+      recovered.receive({ type: "state", state: { ...restored,
+        voice: [{ roomId: "first", sessionId: "fresh", muted: true, deafened: true }] } });
+      expect(session.getSnapshot().state?.voice).toEqual([]);
+      expect(recovered.sent.filter(c => c.type === "voice" && c.joined)).toHaveLength(1);
+      expect(getUserMedia).not.toHaveBeenCalled();
+      return;
+    }
+    vi.useRealTimers();
     if (outcome === "leave") await session.leaveVoice("first");
+    if (outcome === "revoked") {
+      const denied = structuredClone(original.channel);
+      denied.rooms[0].can = [];
+      denied.rooms[0].reading = false;
+      denied.rooms[0].participantSessionIds = [];
+      recovered.receive({ type: "state", state: { ...pending, channel: denied } });
+      await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
+    }
     recovered.receive({ type: "state", state: { ...pending, channel: original.channel } });
-    if (outcome === "join") {
+    expect(session.getSnapshot().recoveringRooms).toBeUndefined();
+    if (outcome === "join" || outcome === "resume") {
       await vi.waitFor(() => expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(true));
+      expect(recovered.sent.filter(command => command.type === "voice" && command.joined)).toHaveLength(1);
       const request = recovered.sent.findLast(command => command.type === "voice")!;
       expect(request).toMatchObject({ roomId: "first", joined: true, muted: true, deafened: true });
       recovered.receive({ type: "state", state: { ...pending, channel: original.channel,
@@ -153,11 +224,42 @@ test.each(["join", "leave"] as const)("listen-only recovery waits for its room w
       recovered.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
       await vi.waitFor(() => expect(session.pendingVoiceReadmission()).toEqual([]));
     } else {
+      await new Promise(resolve => setTimeout(resolve, 0));
       expect(session.pendingVoiceReadmission()).toEqual([]);
       expect(recovered.sent.some(command => command.type === "voice" && command.joined === true)).toBe(false);
     }
     expect(getUserMedia).not.toHaveBeenCalled();
-  } finally { session.close(); }
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test.each([true, false])("room recovery expires from each room's first missing Welcome (first room returns: %s)", async returns => {
+  const { session, socket } = await setup(1000, false, "");
+  const state = session.getSnapshot().state!;
+  socket.receive({ type: "state", state: { ...state, channel: { ...state.channel,
+    rooms: state.channel.rooms.map(room => ({ ...room, name: room.id === "first" ? "Lounge" : "Studio" })) } } });
+  vi.useFakeTimers();
+  try {
+    const reconnect = async (id: string, show: string) => {
+      session.reconnect();
+      const socket = ChannelSocket.current;
+      await socket.onopen?.();
+      socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: id, state: {
+        ...state, sessions: state.sessions.map(s => ({ ...s, id })),
+        channel: { ...state.channel, rooms: state.channel.rooms.filter(r => r.id === show).map(room => ({ ...room, name: "Garden" })) },
+      } });
+    };
+    await reconnect("fresh", "second");
+    expect(session.getSnapshot().recoveringRooms).toEqual(new Map([["first", "Lounge"]]));
+    await vi.advanceTimersByTimeAsync(9_900);
+    await reconnect("newer", returns ? "first" : "");
+    expect(session.getSnapshot().recoveringRooms).toEqual(new Map(returns
+      ? [["second", "Garden"]]
+      : [["first", "Lounge"], ["second", "Garden"]]));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(session.getSnapshot().recoveringRooms).toEqual(new Map([["second", "Garden"]]));
+    await vi.advanceTimersByTimeAsync(9_900);
+    expect(session.getSnapshot().recoveringRooms).toBeUndefined();
+  } finally { session.close(); vi.useRealTimers(); }
 });
 
 test("an unconfirmed listen-only join does not become fresh-session participation", async () => {
@@ -187,7 +289,7 @@ const fixtureWatch = { kind: "watch", id: fixtureAdd.id } as const;
 const roomDefaults = { voiceBitrate: DEFAULT_ROOM_VOICE_BITRATE, relayCapacity: DEFAULT_RELAY_CAPACITY };
 
 function installWatchPlayer(session: ChannelSession, id: string, player: WatchPlayer): void {
-  (session as unknown as { stage(roomId: string): Stage }).stage(player.roomId).useWatch(id, player);
+  (session as unknown as { stages: RoomStages }).stages.stage(player.roomId).useWatch(id, player);
 }
 
 class ChannelSocket {
@@ -289,7 +391,7 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
     const request = { ...command, requestId };
     sent.push(request); pending.push(request);
   });
-  const deliver = (reply: ReceivedRecord) => (session as unknown as { receiveConversation(value: ReceivedRecord): void }).receiveConversation(reply);
+  const deliver = (reply: ReceivedRecord) => (session as unknown as { chat: RoomConversation }).chat.receive(reply);
   const peer = {
     sent, interactions, deliver,
     async next() { await vi.waitFor(() => expect(pending.length).toBeGreaterThan(0)); return pending.shift()!; },
@@ -341,6 +443,125 @@ async function setup(window = 1000, read = true, hash = "room=first", readyInter
   return { session, socket, peer };
 }
 
+test("Browser applies patched room permissions and requires a new Welcome after reconnect", async () => {
+  const { session, socket } = await setup();
+  try {
+    const { users, sessions } = session.getSnapshot().state!;
+    const data = JSON.stringify({ type: "state_patch", patch: [{ op: "replace", path: "/channel/rooms/0/can", value: [] }] });
+    socket.onmessage?.({ data });
+    expect(session.getSnapshot().state).toMatchObject({ users, sessions });
+    expect(session.getSnapshot().state!.channel.rooms[0].can).toEqual([]);
+    session.reconnect();
+    const fresh = ChannelSocket.current;
+    await fresh.onopen?.();
+    expect(fresh.sent[0]).toMatchObject({ type: "join", canPatchState: true });
+    fresh.onmessage?.({ data });
+    expect(fresh.readyState).not.toBe(ChannelSocket.OPEN);
+  } finally { session.close(); }
+});
+
+test("Browser applies state patches per socket and starts over from a Welcome when one fails", async () => {
+  const { session, socket } = await setup();
+  try {
+    expect(socket.sent[0]).toMatchObject({ type: "join", canPatchState: true });
+    socket.onmessage?.({ data: JSON.stringify({ type: "state_patch", patch: [{ op: "replace", path: "/channel/name", value: "Renamed" }] }) });
+    expect(session.getSnapshot().state!.channel.name).toBe("Renamed");
+    socket.onmessage?.({ data: JSON.stringify({ type: "state_patch", patch: [{ op: "remove", path: "/channel/missing" }] }) });
+    expect(session.getSnapshot().error).toBe("invalid_response");
+    expect(socket.readyState).not.toBe(ChannelSocket.OPEN);
+  } finally { session.close(); }
+});
+
+test("waking starts a waiting reconnect at once and checks an open connection with one read that changes nothing", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  try {
+    vi.useFakeTimers();
+    const sent = socket.sent.length, profiles = session.getSnapshot().profiles;
+    session.wake();
+    session.wake();
+    expect(socket.sent.slice(sent)).toEqual([expect.objectContaining({ type: "profiles", ids: [] })]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.getSnapshot().profiles).toBe(profiles);
+    expect(session.getSnapshot().connection).toBe("connected");
+    session.wake();
+    expect(socket.sent.slice(sent)).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(0);
+    socket.close();
+    expect(ChannelSocket.current).toBe(socket);
+    session.wake();
+    expect(ChannelSocket.current).not.toBe(socket);
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+  } finally { session.close(); }
+});
+
+test("a server that answers every request leaves its requests without a deadline, and the liveness read keeps its own", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  socket.autoProfiles = false;
+  try {
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", answersEveryRequest: true,
+      state: structuredClone(session.getSnapshot().state!) });
+    vi.useFakeTimers();
+    let settled = false;
+    void session.loadProfiles(["late"]).catch(() => {}).finally(() => { settled = true; });
+    const request = socket.sent.findLast(command => command.type === "profiles")!;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(settled).toBe(false);
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "profiles", profiles: [], total: 0, nextCursor: null } });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(settled).toBe(true);
+    session.checkLiveness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ChannelSocket.current).not.toBe(socket);
+  } finally { session.close(); }
+});
+
+test("a liveness check replaces only its own unanswered socket, and only while the page is shown", async () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal("document", page);
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const show = (shown: boolean) => { page.hidden = !shown; page.dispatchEvent(new Event("visibilitychange")); };
+  const checks = (target: ChannelSocket) => target.sent.filter(command => command.type === "profiles" && (command.ids as string[]).length === 0);
+  socket.autoProfiles = false;
+  try {
+    vi.useFakeTimers();
+    session.wake();
+    show(false);
+    await vi.advanceTimersByTimeAsync(0);
+    session.wake();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ChannelSocket.current).toBe(socket);
+    expect(checks(socket)).toHaveLength(1);
+    show(true);
+    // A reply that waited behind the server's large frames still clears the connection.
+    session.wake();
+    await vi.advanceTimersByTimeAsync(14_000);
+    socket.receive({ type: "reply", requestId: checks(socket).at(-1)!.requestId, result: { type: "profiles", profiles: [], total: 0, nextCursor: null } });
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ChannelSocket.current).toBe(socket);
+    session.wake();
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(ChannelSocket.current).toBe(socket);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(socket.readyState).toBe(3);
+    const fresh = ChannelSocket.current;
+    expect(fresh).not.toBe(socket);
+    await fresh.onopen?.();
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(session.getSnapshot().connection).toBe("connected");
+    fresh.autoProfiles = false;
+    session.wake();
+    expect(checks(fresh)).toHaveLength(1);
+    session.reconnect();
+    const newest = ChannelSocket.current;
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(ChannelSocket.current).toBe(newest);
+    expect(newest.readyState).toBe(ChannelSocket.OPEN);
+  } finally { session.close(); }
+});
+
 test("media cleanup reaches dormant Native rooms, merges host aliases and skips unavailable hosts", async () => {
   const { session, socket } = await setup();
   const result = { clearedRooms: 2, failedRooms: 1, compactionFailures: 1, cacheFailures: 0 };
@@ -359,7 +580,7 @@ test("media cleanup reaches dormant Native rooms, merges host aliases and skips 
 
     const state = session.getSnapshot().state!;
     const app = { connected: true, describeHosting: async () => description, clearHostMedia: vi.fn(async () => result), close: vi.fn() };
-    (session as unknown as { app: typeof app }).app = app;
+    (session as unknown as { appLink: { current: typeof app } }).appLink.current = app;
     await expect(session.hostMediaTargets()).resolves.toEqual(["app"]);
     await expect(session.clearHostMedia("app")).resolves.toEqual(result);
     expect(app.clearHostMedia).toHaveBeenCalledOnce();
@@ -373,7 +594,7 @@ test("media cleanup reaches dormant Native rooms, merges host aliases and skips 
     const clearing = session.clearHostMedia("domain");
     expect(waitingApp).not.toHaveBeenCalled();
     await expect(clearing).resolves.toEqual(result);
-    (session as unknown as { app?: typeof app }).app = undefined;
+    (session as unknown as { appLink: { current?: typeof app } }).appLink.current = undefined;
     socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
     await expect(session.hostMediaTargets()).resolves.toEqual(["domain"]);
     await expect(session.clearHostMedia("domain")).resolves.toEqual(result);
@@ -693,7 +914,7 @@ test("a history clear waiting for browse cannot apply its previous range to a ne
   } finally { session.close(); }
 });
 
-test("the owner submits room creation policy and reads the authoritative update", async () => {
+test("the owner submits room creation policy and hosting and reads the authoritative update", async () => {
   const { session, socket } = await setup(1000, false);
   try {
     const state = session.getSnapshot().state!;
@@ -705,6 +926,15 @@ test("the owner submits room creation policy and reads the authoritative update"
     socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
     await pending;
     expect(session.getSnapshot().state?.channel.roomCreationPolicy).toBe("invite_only");
+
+    const switching = session.setHostingMode("hosted");
+    const hosting = socket.sent.findLast(command => command.type === "set_hosting_mode")!;
+    expect(hosting).toMatchObject({ type: "set_hosting_mode", mode: "hosted" });
+    expect(session.getSnapshot().state?.channel.hostingMode).toBe("lightweight");
+    socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, roomCreationPolicy: "invite_only", hostingMode: "hosted" } } });
+    socket.receive({ type: "reply", requestId: hosting.requestId, result: { type: "done" } });
+    await switching;
+    expect(session.getSnapshot().state?.channel.hostingMode).toBe("hosted");
   } finally { session.close(); }
 });
 
@@ -1662,10 +1892,10 @@ test("room invite codes require both capabilities to issue and preserve leading 
     await expect(issuing).resolves.toBe("012345");
     room.access = "public";
     socket.receive({ type: "state", state });
-    const legacy = session.issueRoomCode(room.id, false);
+    const leadingZeros = session.issueRoomCode(room.id, false);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, roomId: room.id,
-      result: { type: "room_code", code: "001234", validForMs: 300_000 } });
-    await expect(legacy).resolves.toBe("001234");
+      result: { type: "room_code", code: "001234" } });
+    await expect(leadingZeros).resolves.toBe("001234");
     const missing = session.issueRoomCode(room.id, false);
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result });
     await expect(missing).rejects.toThrow("invalid_response");
@@ -2062,6 +2292,53 @@ test.each(["reply", "state", "replacement", "reconnect"] as const)("retire only 
     }
     expect(retired).toHaveBeenCalledExactlyOnceWith("first", "old");
   } finally { session.close(); }
+});
+
+test.each(["returns", "denied", "timeout"] as const)("a fresh Welcome does not retry or reject an admitted invitation while its room is absent (%s)", async outcome => {
+  const retired = vi.fn();
+  const { session, socket } = await setup(1000, false, "room=first&invite=old", true, ["first"], "throws",
+    class extends ChannelSession { constructor() { super(undefined, retired); } });
+  try {
+    const initial = session.getSnapshot().state!;
+    const entry = socket.sent.find(command => command.type === "enter_room")!;
+    socket.receive({ type: "reply", requestId: entry.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(session.getSnapshot().pending.has("enter:first")).toBe(false));
+    vi.useFakeTimers();
+    socket.close();
+    session.reconnect();
+    const next = ChannelSocket.current;
+    await next.onopen?.();
+    const state = { ...initial, sessions: initial.sessions.map(s => ({ ...s, id: "new" })) };
+    const empty = { ...state, channel: { ...state.channel, rooms: [] } };
+    next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "new", state: empty });
+    next.receive({ type: "state", state: empty });
+    expect(session.getSnapshot().recoveringRooms?.has("first")).toBe(true);
+    expect(retired).not.toHaveBeenCalled();
+    expect(location.hash).toBe("#room=first&invite=old");
+    expect(next.sent.some(c => c.type === "browse" || c.type === "enter_room")).toBe(false);
+    if (outcome === "timeout") {
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(retired).not.toHaveBeenCalled();
+      expect(location.hash).toBe("#room=first&invite=old");
+      next.receive({ type: "state", state: empty });
+      expect(retired).not.toHaveBeenCalled();
+      const denied = { ...initial.channel.rooms[0], available: true, can: [], reading: false };
+      next.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms: [denied] } } });
+      expect(retired).toHaveBeenCalledExactlyOnceWith("first", "old");
+      expect(location.hash).toBe("#room=first");
+    } else {
+      const room = { ...initial.channel.rooms[0], can: outcome === "denied" ? [] : ["read"] };
+      next.receive({ type: "state", state: { ...state, channel: { ...state.channel, rooms: [room] } } });
+      if (outcome === "returns") {
+        expect(retired).not.toHaveBeenCalled();
+        expect(next.sent.some(c => c.type === "browse" && c.active)).toBe(true);
+        next.receive({ type: "state", state: empty });
+      }
+      expect(retired).toHaveBeenCalledExactlyOnceWith("first", "old");
+      expect(location.hash).toBe("#room=first");
+    }
+    expect(session.getSnapshot().recoveringRooms).toBeUndefined();
+  } finally { session.close(); vi.useRealTimers(); }
 });
 
 test("room admission succeeds when History rejects invitation cleanup", async () => {
@@ -3041,7 +3318,7 @@ test("unfamiliar screen audience readiness preserves the Domain connection and t
   } finally { session.close(); }
 });
 
-test.each([true, false])("temporary address controls follow the local App's address capability (%s)", async canManageSiteAddress => {
+test.each([true, false])("public address controls follow the local App's address capability (%s)", async canManageSiteAddress => {
   const { session, socket } = await setup();
   try {
     const connecting = session.activateApp({
@@ -3053,15 +3330,19 @@ test.each([true, false])("temporary address controls follow the local App's addr
     app.receive({ id: app.sent.at(-1)!.id, result: { sessionId: crypto.randomUUID() } });
     await connecting;
     const notify = (address: unknown) => app.receive({ type: "temporary_address", address });
+    const tunnel = { server: "https://tunnel.example", state: "unavailable", url: "https://k7qmvxrw3nfpld5s.tunnel.example", reason: "transport" };
     notify({ state: "acquiring", attempt: 1 });
+    app.receive({ type: "tunnel_address", address: tunnel });
     if (!canManageSiteAddress) {
       expect(session.getSnapshot().temporaryAddress).toBeUndefined();
+      expect(session.getSnapshot().tunnelAddress).toBeUndefined();
       await expect(session.temporaryAddressAction("cancel")).rejects.toThrow("temporary_address_unavailable");
       expect(app.sent.some(command => command.type === "temporary_address")).toBe(false);
       return;
     }
 
     expect(session.getSnapshot().temporaryAddress).toEqual({ state: "acquiring", attempt: 1 });
+    expect(session.getSnapshot().tunnelAddress).toEqual(tunnel);
     for (const result of [{ asked: false }, { type: "future_outcome" }, null]) {
       const unconfirmed = session.temporaryAddressAction("cancel");
       app.receive({ id: app.sent.at(-1)!.id, result });
@@ -3093,8 +3374,17 @@ test.each([true, false])("temporary address controls follow the local App's addr
     expect(session.getSnapshot().temporaryAddress).toEqual({
       state: "unavailable", reason: "tunnel-stopped", status: null,
     });
+    // A request about the tunnel node's address names the node and the address it was made for.
+    const retry = session.tunnelAddressAction(session.getSnapshot().tunnelAddress!, "retry", "k3y");
+    expect(app.sent.at(-1)).toMatchObject({ type: "tunnel_address", action: "retry", tunnelServer: tunnel.server, url: tunnel.url, tunnelJoinKey: "k3y" });
+    app.receive({ id: app.sent.at(-1)!.id, result: { asked: true } });
+    await retry;
+    app.receive({ type: "tunnel_address", address: null });
+    expect(session.getSnapshot().tunnelAddress).toBeUndefined();
+    app.receive({ type: "tunnel_address", address: tunnel });
     app.close();
     expect(session.getSnapshot().temporaryAddress).toBeUndefined();
+    expect(session.getSnapshot().tunnelAddress).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -4682,14 +4972,14 @@ test("local stop does not retire another capture acknowledged before its authori
   const { session, socket } = await setup();
   const first = remoteTrack("video"), second = remoteTrack("video");
   try {
-    const publishingFirst = session.publish("screen", "first", remoteStream("first-capture", [first]));
+    const publishingFirst = (session as unknown as { screens: ScreenSharing }).screens.publish("first", remoteStream("first-capture", [first]));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     const firstId = await publishingFirst;
     const state = structuredClone(session.getSnapshot().state!);
     state.publications = [{ audience: [], id: firstId, roomId: "first", kind: "screen", source: { kind: "screen", name: null }, title: null, videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]), paused: false, sessionId: "endpoint", userId: "self" }];
     socket.receive({ type: "state", state });
 
-    const publishingSecond = session.publish("screen", "second", remoteStream("second-capture", [second]));
+    const publishingSecond = (session as unknown as { screens: ScreenSharing }).screens.publish("second", remoteStream("second-capture", [second]));
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     const secondId = await publishingSecond;
     const stopping = session.stopScreen(firstId);
@@ -5378,7 +5668,7 @@ test.each(["applied", "rejected"])("a replaced Browser source retires its pendin
   const first = remoteStream("first", [remoteTrack("video")]), next = remoteStream("next", [remoteTrack("video")]);
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => next } });
   try {
-    const publishing = session.publish("screen", "first", first, { profile: QUALITY_PROFILES["720p30"] });
+    const publishing = (session as unknown as { screens: ScreenSharing }).screens.publish("first", first, { profile: QUALITY_PROFILES["720p30"] });
     const request = socket.sent.at(-1)!;
     const publication = request.publication as { id: string };
     socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
@@ -5416,7 +5706,7 @@ test("Browser source replacement keeps its publication, rejects only the candida
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
   try {
     const profile = { ...QUALITY_PROFILES["720p30"], maxAudioBitrate: 96_000 };
-    const initial = session.publish("screen", "first", oldStream, { profile });
+    const initial = (session as unknown as { screens: ScreenSharing }).screens.publish("first", oldStream, { profile });
     const publication = socket.sent.at(-1)!.publication as { id: string; roomId: string; kind: "screen"; source: ScreenSource; videoSettings: VideoSettings };
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await initial;
@@ -7170,7 +7460,7 @@ test.each(["accepted", "rejected", "replaced"] as const)("successor stop follows
     });
     const first = await capture();
     const successor = crypto.randomUUID();
-    const stopping = session["retireOwnedScreen"](first.id, successor);
+    const stopping = (session as unknown as { screens: ScreenSharing }).screens.retireOwned(first.id, successor);
     const request = app.sent.at(-1)!;
     expect(request).toMatchObject({ type: "stop_capture", captureId: first.captureId, publicationId: first.id, successorWatchId: successor });
     expect(session.getSnapshot().ownedScreens.has(first.id)).toBe(true);
@@ -8337,6 +8627,51 @@ test("a delayed Browser room open from the previous socket closes after same-ses
   } finally { session.close(); }
 });
 
+test.each(["online", "timeout", "withdrawn"])("manual entry during the first host sync waits for the room (%s)", async outcome => {
+  const room = { ...roomDefaults, id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false, hasPassword: false };
+  const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}), onInvalidated: undefined as undefined | (() => void) };
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => [room.id], openExisting: async () => host,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const { session, socket } = await setup(1000, false, "");
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms = state.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined }));
+    socket.receive({ type: "state", state });
+    const registrations = () => socket.sent.filter(command => command.type === "host_register");
+    await vi.waitFor(() => expect(registrations()).toHaveLength(1));
+    vi.useFakeTimers();
+    socket.receive({ type: "host_bound", roomId: room.id, bindingId: "binding-1" });
+    socket.receive({ type: "reply", requestId: registrations()[0].requestId, result: { type: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    const opening = session.reopenRoom(room.id);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(registrations()).toHaveLength(1);
+    expect(session.getSnapshot().pending.has("reopen:first")).toBe(true);
+    if (outcome === "timeout") {
+      const rejected = expect(opening).rejects.toThrow("request_timeout");
+      await vi.advanceTimersByTimeAsync(10_000);
+      await rejected;
+      const retry = session.reopenRoom(room.id);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(registrations()).toHaveLength(2);
+      expect(registrations()[1].resumeBinding).toBe("binding-1");
+      socket.receive({ type: "reply", requestId: registrations()[1].requestId, result: { type: "done" } });
+      await retry;
+    } else {
+      if (outcome === "withdrawn") host.onInvalidated!();
+      else {
+        state.channel.rooms[0] = { ...state.channel.rooms[0], available: true, delivery: { hostSessionId: "endpoint", bindingId: "binding-1" } };
+        socket.receive({ type: "state", state });
+      }
+      await opening;
+      expect(registrations()).toHaveLength(1);
+    }
+    expect(session.getSnapshot().pending.has("reopen:first")).toBe(false);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
 test("explicit offline room entry reopens only that Browser copy without reconnecting", async () => {
   const room = { ...roomDefaults, id: "first", creatorId: "self", name: "Retained room", icon: "couch", access: "public", hidden: false, hasPassword: false };
   const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
@@ -8574,6 +8909,7 @@ test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s
     const creating = session.createRoom({ name: "Late room", icon: "couch", access: "public", hidden: false }).catch(error => error);
     await vi.advanceTimersByTimeAsync(30_001);
     const failure = await creating;
+    expect(socket.sent.findLast(command => command.type === "create_room")).toMatchObject({ hostingMode });
     expect(failure).toBeInstanceOf(hostingMode === "hosted" ? RoomCreationInterrupted : Error);
     expect(failure.message).toBe(hostingMode === "hosted" ? "room_creation_unconfirmed" : "request_timeout");
     acceptCreatedRoom(socket);
@@ -8583,7 +8919,7 @@ test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s
   } finally { session.close(); vi.useRealTimers(); }
 });
 
-test.each(["room_created_connection_failed", "room_creation_unconfirmed", "disconnected", "invalid_room_password"])(
+test.each(["room_created_connection_failed", "room_creation_unconfirmed", "disconnected", "invalid_room_password", "hosting_mode_unavailable"])(
   "hosted room allocation preserves a %s outcome", async outcome => {
     const { session, socket } = await setup(1000, false, "");
     const state = session.getSnapshot().state!;
@@ -8595,7 +8931,7 @@ test.each(["room_created_connection_failed", "room_creation_unconfirmed", "disco
       if (outcome === "disconnected") socket.close();
       else socket.receive({ type: "reply", requestId: request.requestId, result: { type: "error", code: outcome } });
       const failure = await creating;
-      if (outcome === "invalid_room_password") {
+      if (outcome === "invalid_room_password" || outcome === "hosting_mode_unavailable") {
         expect(failure).not.toBeInstanceOf(RoomCreationInterrupted);
         expect(failure.message).toBe(outcome);
       } else {
@@ -9790,7 +10126,7 @@ test.each(["revoked access", "changed binding", "closed session"] as const)("%s 
   const file = new File(["synthetic note"], "note.txt"), id = crypto.randomUUID();
   let finish!: (files: Awaited<ReturnType<ChannelAttachments["describe"]>>) => void;
   const describe = vi.spyOn(session.attachments, "describe").mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  const attempts = (session as unknown as { outgoingMessages: Map<string, unknown> }).outgoingMessages;
+  const attempts = (session as unknown as { chat: { outgoing: Map<string, unknown> } }).chat.outgoing;
   try {
     const sending = session.sendMessage("first", "synthetic note", [{ id, file }]);
     const code = changed === "closed session" ? "disconnected" : "room_unavailable";
@@ -9922,7 +10258,7 @@ test("edited drafts replace one pending send and cancelled preparation never ins
     peer.reply(request, { type: "error", code: "request_timeout" });
     await expect(retry).rejects.toThrow("request_timeout");
     session.close();
-    expect((session as unknown as { outgoingMessages: Map<string, unknown> }).outgoingMessages.size).toBe(0);
+    expect((session as unknown as { chat: { outgoing: Map<string, unknown> } }).chat.outgoing.size).toBe(0);
   } finally { session.close(); }
 });
 
@@ -13691,6 +14027,197 @@ test("source replacement releases unmapped streams and ignores their late track 
   } finally { transport.close(); }
 });
 
+async function firstStandby() {
+  let ready!: () => void;
+  let reject!: () => void;
+  const query = new Promise<void>((resolve, fail) => { ready = resolve; reject = () => fail(new TypeError()); });
+  const encodingInfo = vi.fn(() => query);
+  vi.stubGlobal("navigator", { mediaCapabilities: { encodingInfo } });
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  const before = RoomPeerConnection.instances.length;
+  const { session, socket, peer } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const pair = { id: "probe", peerId: "a", rooms: [], incoming: [], outgoing: [], canReceiveVideoLayers: false };
+  const update = (pairs: typeof state.pairs) => socket.receive({ type: "state", state: { ...state, pairs } });
+  const offer = (sdp: string) => socket.receive({ type: "signal", pairId: pair.id,
+    payload: { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp } } });
+  return { session, socket, peer, state, pair, update, offer, ready, reject, encodingInfo,
+    connections: () => RoomPeerConnection.instances.slice(before) };
+}
+
+test.each(["ready", "reject"] as const)("initial standby preserves early ICE and offers when the query ends with %s", async outcome => {
+  const t = await firstStandby();
+  try {
+    const receive = vi.spyOn(ChannelTransport.prototype, "signal");
+    expect(t.session.getSnapshot().connection).toBe("connected");
+    t.update([t.pair]);
+    const candidate = { candidate: "candidate:1 1 udp 123 192.0.2.1 40000 typ host", sdpMid: "0" };
+    t.socket.receive({ type: "signal", pairId: t.pair.id, payload: { candidate } });
+    t.offer("early");
+    t.update([t.pair, { ...t.pair, id: "second", peerId: "z" }]);
+    expect(t.encodingInfo).toHaveBeenCalledTimes(1);
+    expect(t.connections()).toHaveLength(0);
+    t[outcome]();
+    await vi.waitFor(() => expect(t.connections()[0]?.remoteDescription?.sdp).toBe("early"));
+    expect(receive.mock.calls.map(([payload]) => payload.description?.sdp ?? payload.candidate?.candidate))
+      .toEqual([candidate.candidate, "early"]);
+    expect(t.connections()).toHaveLength(2);
+    expect(t.connections()[0].addIceCandidate).toHaveBeenCalledWith(candidate);
+    expect(t.connections()[1].remoteDescription).toBeNull();
+  } finally { t.session.close(); }
+});
+
+test.each(["withdraw", "replace", "close", "disconnect"] as const)(
+  "initial standby retires signals on %s", async reason => {
+    const t = await firstStandby();
+    try {
+      const receive = vi.spyOn(ChannelTransport.prototype, "signal");
+      t.update([t.pair]);
+      t.offer("retired");
+      if (reason === "withdraw") { t.update([]); t.update([t.pair]); }
+      if (reason === "replace") t.update([{ ...t.pair, peerId: "another" }]);
+      if (reason === "close") t.session.close();
+      if (reason === "disconnect") t.socket.close();
+      t.ready();
+      if (reason === "withdraw" || reason === "replace") {
+        await vi.waitFor(() => expect(t.connections()).toHaveLength(1));
+      } else {
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(t.connections()).toHaveLength(0);
+      }
+      expect(receive).not.toHaveBeenCalled();
+      expect(t.connections()[0]?.remoteDescription).toBeFalsy();
+      expect(t.socket.sent.some(c => c.type === "link_state")).toBe(false);
+    } finally { t.session.close(); }
+  });
+
+test.each([true, false])("initial standby needs a current plan after offline edits (resumed pair %s)", async kept => {
+  const t = await firstStandby();
+  try {
+    const receive = vi.spyOn(ChannelTransport.prototype, "signal");
+    t.update([t.pair]);
+    t.offer("expired");
+    const old = t.socket.onmessage!;
+    t.socket.close();
+    t.session.setForwardingLimit(0);
+    t.ready();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(t.connections()).toHaveLength(0);
+    t.session.reconnect();
+    const socket = ChannelSocket.current;
+    await socket.onopen?.();
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint",
+      state: { ...t.state, pairs: kept ? [t.pair] : [] } });
+    old({ data: JSON.stringify({ type: "signal", pairId: "probe",
+      payload: { exchangeId: crypto.randomUUID(), description: { type: "offer", sdp: "late" } } }) });
+    expect(t.connections()).toHaveLength(kept ? 1 : 0);
+    expect(receive).not.toHaveBeenCalled();
+  } finally { t.session.close(); }
+});
+
+test("initial standby yields to a data lease, even when the browser query never finishes", async () => {
+  const t = await firstStandby();
+  try {
+    t.update([t.pair]);
+    t.offer("first");
+    t.update([{ ...t.pair, rooms: ["first"] }]);
+    expect(t.connections()).toHaveLength(1);
+    await vi.waitFor(() => expect(t.connections()[0].remoteDescription?.sdp).toBe("first"));
+    t.ready();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(t.connections()).toHaveLength(1);
+  } finally { t.session.close(); }
+});
+
+test("initial standby never delays a media plan", async () => {
+  const t = await firstStandby();
+  try {
+    t.update([t.pair]);
+    const publicationId = crypto.randomUUID();
+    t.state.publications = [{ kind: "voice", id: publicationId, sessionId: t.pair.peerId,
+      userId: "listener", roomId: "first", paused: false, audience: [] }];
+    t.update([{ ...t.pair, incoming: [{ id: "flow", publicationId, selected: true, inputFlowId: null }] }]);
+    expect(t.connections()).toHaveLength(1);
+  } finally { t.session.close(); }
+});
+
+test("initial standby stays bounded if the browser never answers", async () => {
+  vi.useFakeTimers();
+  const t = await firstStandby();
+  try {
+    t.update([t.pair]);
+    expect(t.connections()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(t.connections()).toHaveLength(1);
+    t.ready();
+    await Promise.resolve();
+    expect(t.connections()).toHaveLength(1);
+  } finally { t.session.close(); }
+});
+
+test.each(["bytes", "count"])("initial standby flushes at the %s limit without dropping the next signal", async limit => {
+  const t = await firstStandby();
+  const media = (t.session as unknown as { media: ChannelMedia }).media;
+  try {
+    t.update([t.pair]);
+    const receive = vi.spyOn(ChannelTransport.prototype, "signal").mockImplementation(() => {});
+    const first = { resync: true };
+    const count = limit === "bytes" ? 1 : MAX_PENDING_SIGNALS;
+    for (let i = 0; i < count; i++) media.signal(t.pair.id, first, limit === "bytes" ? CHANNEL_EVENT_BYTES : 64);
+    expect(t.connections()).toHaveLength(0);
+    t.offer("overflow");
+    expect(t.connections()).toHaveLength(1);
+    expect(receive).toHaveBeenCalledTimes(count + 1);
+    expect(receive.mock.calls[0][0]).toEqual(first);
+    expect(receive.mock.calls[count][0].description?.sdp).toBe("overflow");
+    t.ready();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(receive).toHaveBeenCalledTimes(count + 1);
+  } finally { t.session.close(); }
+});
+
+test.each(["absent", "disabled", "throw", "reject"] as const)("initial standby ignores an unsupported query (%s)", async mode => {
+  vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
+  vi.stubGlobal("navigator", mode === "absent" ? {} : { get mediaCapabilities() {
+    if (mode === "disabled") throw new DOMException("Unavailable", "NotAllowedError");
+    return { encodingInfo() {
+      if (mode === "throw") throw new TypeError();
+      return Promise.reject(new TypeError());
+    } };
+  } });
+  const before = RoomPeerConnection.instances.length;
+  const { session, socket } = await setup();
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    state.pairs = [{ id: "probe", peerId: "a", rooms: [], incoming: [], outgoing: [], canReceiveVideoLayers: false }];
+    socket.receive({ type: "state", state });
+    expect(RoomPeerConnection.instances).toHaveLength(before + 1);
+  } finally { session.close(); }
+});
+
+test("initial standby leaves chat usable when construction fails after an early offer", async () => {
+  const t = await firstStandby();
+  try {
+    const construct = vi.fn(() => { throw new DOMException("Unavailable", "NotSupportedError"); });
+    vi.stubGlobal("RTCPeerConnection", class { constructor() { construct(); } });
+    t.update([t.pair]);
+    t.offer("unavailable");
+    t.ready();
+    await vi.waitFor(() => expect(construct).toHaveBeenCalledOnce());
+    const failed = () => t.socket.sent.filter(command => command.type === "link_state" && command.pairId === t.pair.id);
+    expect(failed()).toMatchObject([{ state: "failed" }]);
+    t.update([t.pair]);
+    expect(construct).toHaveBeenCalledOnce();
+    expect(failed()).toHaveLength(1);
+    expect(t.session.getSnapshot().connection).toBe("connected");
+    const sent = t.session.sendMessage("first", "still here", []);
+    const request = await t.peer.next();
+    expect(request.type).toBe("chat");
+    t.peer.reply(request, { type: "confirmed", inserted: true, message: message(1) });
+    await sent;
+  } finally { t.session.close(); }
+});
+
 test.each(["audio", "video"])("an empty pair negotiates send time on inactive %s without enabling a room or input", async kind => {
   const { session } = await setup();
   const base = session.getSnapshot().state!;
@@ -14946,7 +15473,8 @@ test("an uncertain browse keeps the selected room, ignores unrelated updates and
     const commands = () => socket.sent.filter(c => c.type === "browse" && c.roomId === "second").map(c => c.active);
     const state = structuredClone(session.getSnapshot().state!);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(session.getSnapshot().error).toBe("request_timeout");
+    // The read is tried again on its own, so its timeout is not reported.
+    expect(session.getSnapshot().error).toBeNull();
     for (let i = 0; i < 12; i++) {
       state.channel.name = "New name " + i;
       socket.receive({ type: "state", state });
@@ -14969,7 +15497,7 @@ test("manual history retry takes over a timed out browse without a second read o
   try {
     session.browse("second");
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(session.getSnapshot().error).toBe("request_timeout");
+    expect(session.getSnapshot().error).toBeNull();
     const start = socket.sent.length;
     const loading = session.loadLatestHistory("second");
     const next = socket.sent.at(-1)!;
@@ -15234,7 +15762,7 @@ test("browse admission gates Domain history and reconnect cancels the old socket
   } finally { session.close(); }
 });
 
-async function setupRoomBackup(portable = false) {
+async function setupRoomBackup(portable = false, channelOwner: string | null = "self") {
   const policy = JSON.stringify({ ...roomDefaults, id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false });
   const row = { ...message(1), nonce: "sent-once" };
   const rows = () => (async function* () { yield row; })();
@@ -15250,13 +15778,14 @@ async function setupRoomBackup(portable = false) {
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
     initializeRuntime: async () => {},
     attachment_limits: () => JSON.stringify({ maxFileBytes: 1024, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280, maxRetainedBytes: 1024, maxRetainedFiles: 8 }),
-    BrowserRoomHost: { storedRoomIds: async () => ["first"], openExisting: open, open, stage: vi.fn(async () => stage) },
+    BrowserRoomHost: { storedRoomIds: async () => ["first"], openExisting: open, open, stage: vi.fn(async (_db: string, stagedPolicy: string) => { stage.policy = stagedPolicy; return stage; }) },
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const context = await setup();
   await vi.waitFor(() => expect(context.socket.sent.some(command => command.type === "host_register")).toBe(true));
   const register = context.socket.sent.find(command => command.type === "host_register")!;
   const state = structuredClone(context.session.getSnapshot().state!);
   state.channel.rooms[0].delivery = { hostSessionId: "endpoint", bindingId: "binding" };
+  state.channel.ownerId = channelOwner;
   context.socket.receive({ type: "state", state });
   context.socket.receive({ type: "host_bound", roomId: "first", bindingId: "binding" });
   context.socket.receive({ type: "reply", requestId: register.requestId, result: { type: "done" } });
@@ -15301,7 +15830,7 @@ async function startBackupActivities({ session, socket, state }: Awaited<ReturnT
   for (const roomId of rooms) {
     const screen = remoteTrack("video"), voice = remoteTrack("audio");
     clones.push(new RoomMediaStream([voice]) as unknown as MediaStream);
-    const screenId = await publish(session.publish("screen", roomId, new RoomMediaStream([screen]) as unknown as MediaStream));
+    const screenId = await publish((session as unknown as { screens: ScreenSharing }).screens.publish(roomId, new RoomMediaStream([screen]) as unknown as MediaStream));
     const joining = session.joinVoice(roomId);
     const join = await next("voice");
     state.voice.push({ roomId, sessionId: "endpoint", muted: false, deafened: false });
@@ -15528,20 +16057,45 @@ test("invalid domain user preflight preserves the current connection and never u
   } finally { await page.close(); }
 });
 
-test("a rejected domain replacement restarts the unchanged personal identity without importing its keys", async () => {
+test.each(["restore_rejected", "domain_restore_local_required"])("%s resumes the unchanged personal identity without importing backup keys", async error => {
   const { session, socket } = await setup();
   const page = await mountRestorePage(session);
   const state = structuredClone(page.current().getSnapshot().state!);
   const metadata = { kind: "domain" as const, version: 4 as const, state: { id: crypto.randomUUID(), ownerId: crypto.randomUUID(), name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "not-committed" };
   vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
-  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "restore_rejected" }), { status: 409 })));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error }), { status: 409 })));
   try {
-    await expect(page.channel.restoreDomainBackup(new Blob())).rejects.toThrow("restore_rejected");
+    await expect(page.channel.restoreDomainBackup(new Blob())).rejects.toThrow(error);
     const resumed = ChannelSocket.current; expect(resumed).not.toBe(socket); await resumed.onopen?.();
     expect(resumed.sent.find(command => command.type === "join")).toMatchObject({ credential: "credential" });
     expect(resumed.sent.some(command => command.ownerKey === metadata.ownerKey)).toBe(false);
     resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
     await vi.waitFor(() => expect(page.channel.self?.id).toBe("self"));
+    expect(page.current().getSnapshot().pending.has("domain-backup")).toBe(false);
+  } finally { await page.close(); }
+});
+
+test("a restore's new session can be connected again while it waits for its Welcome, without sending the restore again", async () => {
+  const { session, socket } = await setup();
+  const page = await mountRestorePage(session);
+  const domainId = crypto.randomUUID(), metadata = { kind: "domain" as const, version: 4 as const,
+    state: { id: domainId, ownerId: "self", name: "Restored", icon: "couch", hostedRooms: {} }, ownerKey: "restored-owner" };
+  vi.spyOn(backupArchive, "readBackup").mockImplementation(async (_blob, visitor) => { await visitor?.metadata(metadata); return metadata; });
+  const fetch = vi.fn(async () => new Response(JSON.stringify({ domainId }))); vi.stubGlobal("fetch", fetch);
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: vi.fn() });
+  const state = structuredClone(page.current().getSnapshot().state!); state.channel.id = domainId; state.channel.ownerId = "self";
+  try {
+    const restoring = page.channel.restoreDomainBackup(new Blob());
+    await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(socket));
+    const stuck = ChannelSocket.current; await stuck.onopen?.();
+    // The person starts the attempt again from the waiting page: only the socket is replaced.
+    act(() => page.channel.reconnect());
+    await vi.waitFor(() => expect(ChannelSocket.current).not.toBe(stuck));
+    const again = ChannelSocket.current; await again.onopen?.();
+    again.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "restored", sessionId: "endpoint", state });
+    await restoring;
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(page.current().getSnapshot()).toMatchObject({ connection: "connected", sessionId: "endpoint" });
     expect(page.current().getSnapshot().pending.has("domain-backup")).toBe(false);
   } finally { await page.close(); }
 });
@@ -15628,10 +16182,23 @@ test("a committed domain restore with unavailable hosting keeps the restored ide
   } finally { await page.close(); }
 });
 
+test("a room backup carries its creator's sign-in, except the channel owner's, which the channel key replaces", async () => {
+  for (const [channelOwner, signsIn] of [["owner", true], ["self", false], [null, false]] as const) {
+    const { session } = await setupRoomBackup(false, channelOwner);
+    const write = vi.spyOn(backupArchive, "writeBackup").mockResolvedValue(new Blob(["archive"]));
+    try {
+      await session.exportRoomBackup("first", false);
+      const [metadata] = write.mock.calls[0]!;
+      if (signsIn) expect(metadata).toMatchObject({ ownCredential: { userId: "self", credential: "credential" } });
+      else expect(metadata).not.toHaveProperty("ownCredential");
+    } finally { write.mockRestore(); session.close(); }
+  }
+});
+
 test("room backup exports its actual Browser host snapshot, full nonce/reactions and only matching retained copies", async () => {
   const list = vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
   const retain = vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("quota"));
-  const { session, host, snapshot, row } = await setupRoomBackup();
+  const { session, host, snapshot, row } = await setupRoomBackup(false, "owner");
   const attachment = { id: "file", name: "pixel.png", size: 3, mediaType: "image/png" as const, sha256: "a".repeat(64) };
   row.attachments.push(attachment as never);
   row.reactions = { revision: 2, counts: { wave: 2 } };
@@ -16236,6 +16803,61 @@ test("a refused backup room ID keeps existing storage and never allocates a repl
     await failure;
     expect(stage.replace).not.toHaveBeenCalled();
     expect(socket.sent.some(request => request.type === "create_room")).toBe(false);
+  } finally { await page.close(); }
+});
+
+test("Browser room restore admits using the stage's preserved authority in both directions under InviteOnly", async () => {
+  const { session, socket, stage, metadata, state } = await setupRoomBackup(true);
+  const page = await mountRestorePage(session);
+  state.channel.ownerId = "channel-owner";
+  state.channel.can = (state.channel.can ?? []).filter(permission => permission !== "manage_site");
+  state.channel.roomCreationPolicy = "invite_only";
+  state.channel.rooms[0].available = false;
+  delete state.channel.rooms[0].delivery;
+  socket.receive({ type: "state", state });
+  const runtime = await hosting.loadRoomHosting();
+  const baseSend = socket.send.bind(socket);
+  socket.send = data => {
+    const request = JSON.parse(data);
+    if (request.type === "admit_room") {
+      socket.sent.push(request);
+      const ok = request.room.access === "private" && request.room.hidden === true && request.room.hasPassword === false;
+      queueMicrotask(() => socket.receive({
+        type: "reply",
+        requestId: request.requestId,
+        result: ok ? { type: "done" } : { type: "error", code: "room_creation_restricted" },
+      }));
+      return;
+    }
+    baseSend(data);
+  };
+  try {
+    // 1. Non-owner restores a hidden-private backup over an offline Public room: stage preserves Public -> rejected BEFORE replace().
+    metadata.policy = { ...metadata.policy, id: "first", name: "Old Hidden", access: "private", hidden: true, passwordHash: null };
+    vi.mocked(runtime.BrowserRoomHost.stage).mockImplementationOnce(async () => {
+      stage.policy = JSON.stringify({ ...metadata.policy, access: "public", hidden: false, passwordHash: null });
+      return stage;
+    });
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("room_creation_restricted");
+    expect(socket.sent.findLast(c => c.type === "admit_room")).toMatchObject({
+      type: "admit_room",
+      room: { id: "first", name: "Old Hidden", access: "public", hidden: false, hasPassword: false },
+    });
+    expect(stage.replace).not.toHaveBeenCalled();
+
+    // 2. Non-owner restores a Public backup over a Private+hidden+no-password room: stage preserves Private+hidden -> admitted.
+    metadata.policy = { ...metadata.policy, id: "first", name: "Old Public", access: "public", hidden: false, passwordHash: null };
+    vi.mocked(runtime.BrowserRoomHost.stage).mockImplementationOnce(async () => {
+      stage.policy = JSON.stringify({ ...metadata.policy, access: "private", hidden: true, passwordHash: null });
+      return stage;
+    });
+    stage.replace.mockRejectedValueOnce(new Error("stop_after_admit"));
+    await expect(page.channel.restoreRoomBackup(new Blob())).rejects.toThrow("stop_after_admit");
+    expect(socket.sent.findLast(c => c.type === "admit_room")).toMatchObject({
+      type: "admit_room",
+      room: { id: "first", name: "Old Public", access: "private", hidden: true, hasPassword: false },
+    });
+    expect(stage.replace).toHaveBeenCalledTimes(1);
   } finally { await page.close(); }
 });
 
@@ -17043,7 +17665,7 @@ test.each([
   const track = remoteTrack("video");
   Object.defineProperty(track, "label", { value: label });
   try {
-    const publishing = session.publish("screen", "first", remoteStream("source", [track]));
+    const publishing = (session as unknown as { screens: ScreenSharing }).screens.publish("first", remoteStream("source", [track]));
     expect(socket.sent.at(-1)).toMatchObject({ publication: { source: { kind: "screen", name } } });
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } }); await publishing;
   } finally { session.close(); }
@@ -17258,7 +17880,7 @@ test.each(["known file", "opaque file", "known file initially unseekable"])('wat
     await rejected;
     expect(session.getSnapshot().error).toBeNull();
     expect(session.getSnapshot().watchPlayers.size).toBe(0);
-    await session['stopWatchResource'](start.id as string, 'media-closed');
+    await (session as unknown as { watchSharing: WatchSharing }).watchSharing.stopResource(start.id as string, 'media-closed');
     expect(socket.sent.filter(command => command.type === 'stop_watch')).toHaveLength(1);
     const retrying = session.stopWatch(start.id as string);
     const retry = socket.sent.findLast(command => command.type === 'stop_watch')!;
@@ -17402,7 +18024,7 @@ test.each(["only grant", "left", "revoked", "App page", "direct failure"] as con
     }
     if (route === "left") { const leaving = session.leaveWatch(next.id); reply(); await leaving; }
     if (route === "revoked") socket.receive({ type: "state", state: { ...base, watchActivities: [] } });
-    if (route === "App page") Object.assign(session, { app: { pagePlayer: true, connected: true, close() {}, stopCaptures() {} } });
+    if (route === "App page") Object.assign((session as unknown as { appLink: AppSession }).appLink, { current: { pagePlayer: true, connected: true, close() {}, stopCaptures() {} } });
     const grant = { ...joined, watchActivities: [{ ...next, byteSource: { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "file" } }] };
     const receiver = vi.spyOn(watchMedia, "createResourceWatchMedia").mockImplementation(() => new HTMLVideoMedia("https://media.test/fixture.mp4"));
     socket.receive({ type: "state", state: grant });
@@ -17558,7 +18180,7 @@ test("two waiting successors retain a viewer's peer choice when the App can open
       socket.receive({ type: "state", state: { ...base, watchActivities: [successor], watchSubscriptions: [{ id: successor.id, mode: "direct" }] } });
       expect(session.getSnapshot().waitingWatchPages?.has(successor.id)).toBe(true);
     }
-    Object.assign(session, { app: { pagePlayer: true, connected: true, close() {}, stopCaptures() {} } });
+    Object.assign((session as unknown as { appLink: AppSession }).appLink, { current: { pagePlayer: true, connected: true, close() {}, stopCaptures() {} } });
     const fresh = grant();
     socket.receive({ type: "state", state: { ...base, watchActivities: [{ ...second, byteSource: fresh }], watchSubscriptions: [{ id: second.id, mode: "direct" }] } });
     expect(session.getSnapshot().pagePlayer).toBe(true);
@@ -17802,9 +18424,9 @@ test('watch short recovery keeps its player, samples domain time again, and resp
 
 test("local unwatch removes only this endpoint's audience entry through recovery", async () => {
   const { session, socket } = await setup(1000, false);
-  const { roomActivityPeople, screenAudience } = await import("../src/client/channel/presentation");
+  const { roomPeople, screenAudience } = await import("../src/client/channel/presentation");
   const state = structuredClone(session.getSnapshot().state!);
-  const viewing = (snapshot: typeof state, roomId: string) => roomActivityPeople(snapshot, roomId).find(person => person.id === "self")?.viewing;
+  const viewing = (snapshot: typeof state, roomId: string) => roomPeople(snapshot, roomId).find(person => person.userId === "self")?.viewing;
   state.users.push({ id: "source-user", name: "Source", version: profileVersion });
   state.sessions.push({ id: "source", userId: "source-user", online: true, ...PRODUCT_VERSION },
     { id: "self-other", userId: "self", online: true, ...PRODUCT_VERSION });
@@ -17846,7 +18468,7 @@ test("local unwatch removes only this endpoint's audience entry through recovery
 
 test.each(["channel", "writer"])("local video leave clears its audience membership through %s recovery without removing remote viewers", async recovery => {
   const { session, socket } = await setup(1000, false);
-  const { roomActivityPeople, watchAudience } = await import("../src/client/channel/presentation");
+  const { roomPeople, watchAudience } = await import("../src/client/channel/presentation");
   const video = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: () => video });
   const state = structuredClone(session.getSnapshot().state!);
@@ -17880,7 +18502,7 @@ test.each(["channel", "writer"])("local video leave clears its audience membersh
     const stopped = session.getSnapshot().state!;
     expect(stopped.watchSubscriptions).toEqual([]); expect(session.getSnapshot().watchPlayers.size).toBe(0);
     expect(stopped.watchActivities[0].viewers.map(viewer => viewer.sessionId)).toEqual(["other-endpoint"]);
-    expect(roomActivityPeople(stopped, "first").find(person => person.id === "self")?.viewing).toBeUndefined();
+    expect(roomPeople(stopped, "first").find(person => person.userId === "self")?.viewing).toBeUndefined();
     expect(watchAudience(stopped, stopped.watchActivities[0]).map(person => [person.userId, person.state])).toEqual([["other-viewer", "joined"], ["self", "notWatching"]]);
     expect(activity.viewers.map(viewer => viewer.sessionId)).toEqual(["endpoint", "other-endpoint"]);
     let resumed = socket;
@@ -18063,6 +18685,95 @@ test.each(['withdrawn', 'replaced', 'activity', 'direct viewer'] as const)('watc
   } finally { session.close(); }
 });
 
+test.each(['confirmed', 'lost'] as const)('a watch replacement the room confirmed survives an armed App input whose cancel is %s', async reply => {
+  vi.spyOn(appLink, 'discoverChannelAppHealth').mockResolvedValue({ service: 'piik-app', ...PRODUCT_VERSION, port: 8793, token: 'approved' });
+  const { session, socket } = await setup(1000, false);
+  const first = new WatchTestVideo(), replacement = new WatchTestVideo();
+  vi.stubGlobal('document', { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(replacement) });
+  const acknowledge = (command: Record<string, unknown>, result = { type: 'done' } as Record<string, unknown>) =>
+    socket.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result });
+  const authority = (command: Record<string, unknown>) => socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
+    id: command.id, roomId: 'first', viewers: [], sessionId: 'endpoint', userId: 'self', source: command.source, playback: command.playback,
+  }] } });
+  try {
+    const initial = session.startWatch('first', fixtureAdd, 'https://media.test/first.mp4');
+    await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(1));
+    const a = socket.sent.findLast(command => command.type === 'start_watch')!;
+    authority(a); acknowledge(a, { type: 'watch_ready', serverTime: 100000 });
+    await initial;
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === 'update_watch')).toBe(true));
+    acknowledge(socket.sent.findLast(command => command.type === 'update_watch')!);
+    const app = await startFixtureApp(session);
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    // OBS is armed to replace A and has not started streaming.
+    const preparing = nextSocketCommand(app, 'prepare_external_input');
+    const arming = session.startExternalScreen('first', fixtureWatch);
+    const permit = await preparing;
+    app.receive({ id: permit.id, result: { endpoint: 'http://127.0.0.1:8793/whip/fixture', token: 'synthetic' } });
+    await arming;
+    const opening = session.startWatch('first', fixtureWatch, 'https://media.test/replacement.mp4');
+    const settled = opening.then(() => 'complete', (error: Error) => error.message);
+    await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(2));
+    const b = socket.sent.findLast(command => command.type === 'start_watch')!;
+    expect(b.replaceId).toBe(a.id);
+    const playing = () => session.getSnapshot().watchPlayers.get(b.id as string)?.video === (replacement as unknown as HTMLVideoElement);
+    authority(b); acknowledge(b, { type: 'watch_ready', serverTime: 100100 });
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: 'cancel_external_input', publicationId: permit.publicationId }));
+    if (reply === 'confirmed') app.receive({ id: app.sent.at(-1)!.id, result: null });
+    else app.close();
+    await vi.waitFor(() => expect(socket.sent.some(command => command.id === b.id && (command.type === 'stop_watch' || command.type === 'update_watch'))
+      || playing()).toBe(true));
+    const update = socket.sent.findLast(command => command.type === 'update_watch' && command.id === b.id);
+    if (update) acknowledge(update);
+    expect({ result: await settled, active: playing(),
+      stopped: socket.sent.some(command => command.type === 'stop_watch' && command.id === b.id), connection: session.getSnapshot().connection })
+      .toEqual({ result: 'complete', active: true, stopped: false, connection: 'connected' });
+  } finally { session.close(); }
+});
+
+test.each(['confirmed', 'lost'] as const)('a watch that replaces an OBS screen still waiting for its stream survives a cancel that is %s', async reply => {
+  vi.spyOn(appLink, 'discoverChannelAppHealth').mockResolvedValue({ service: 'piik-app', ...PRODUCT_VERSION, port: 8793, token: 'approved' });
+  const { session, socket } = await setup(1000, false);
+  const video = new WatchTestVideo();
+  vi.stubGlobal('document', { createElement: () => video });
+  const acknowledge = (command: Record<string, unknown>, result = { type: 'done' } as Record<string, unknown>) =>
+    socket.receive({ type: 'reply', roomId: 'first', requestId: command.requestId, result });
+  const authority = (command: Record<string, unknown>) => socket.receive({ type: 'state', state: { ...session.getSnapshot().state!, watchActivities: [{
+    id: command.id, roomId: 'first', viewers: [], sessionId: 'endpoint', userId: 'self', source: command.source, playback: command.playback,
+  }] } });
+  try {
+    const app = await startFixtureApp(session);
+    await app.onopen?.();
+    app.receive({ id: app.sent.at(-1)!.id, result: null });
+    await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
+    // An OBS screen of its own, armed and not streaming yet, so the room has no publication for it.
+    const preparing = nextSocketCommand(app, 'prepare_external_input');
+    const arming = session.startExternalScreen('first', fixtureAdd);
+    const permit = await preparing;
+    app.receive({ id: permit.id, result: { endpoint: 'http://127.0.0.1:8793/whip/fixture', token: 'synthetic' } });
+    await arming;
+    const screen = { kind: 'screen', id: permit.publicationId as string } as const;
+    const opening = session.startWatch('first', screen, 'https://media.test/replacement.mp4');
+    const settled = opening.then(() => 'complete', (error: Error) => error.message);
+    await vi.waitFor(() => expect(socket.sent.filter(command => command.type === 'start_watch')).toHaveLength(1));
+    const b = socket.sent.findLast(command => command.type === 'start_watch')!;
+    const playing = () => session.getSnapshot().watchPlayers.get(b.id as string)?.video === (video as unknown as HTMLVideoElement);
+    authority(b); acknowledge(b, { type: 'watch_ready', serverTime: 100100 });
+    await vi.waitFor(() => expect(app.sent.at(-1)).toMatchObject({ type: 'cancel_external_input', publicationId: permit.publicationId }));
+    if (reply === 'confirmed') app.receive({ id: app.sent.at(-1)!.id, result: null });
+    else app.close();
+    await vi.waitFor(() => expect(socket.sent.some(command => command.id === b.id && (command.type === 'stop_watch' || command.type === 'update_watch'))
+      || playing()).toBe(true));
+    const update = socket.sent.findLast(command => command.type === 'update_watch' && command.id === b.id);
+    if (update) acknowledge(update);
+    expect({ result: await settled, active: playing(),
+      stopped: socket.sent.some(command => command.type === 'stop_watch' && command.id === b.id), connection: session.getSnapshot().connection })
+      .toEqual({ result: 'complete', active: true, stopped: false, connection: 'connected' });
+  } finally { session.close(); }
+});
+
 test.each(['cancel', 'stop'] as const)('watch replacement commit ignores %s cancellation or honors explicit activity stop without resurrection', async operation => {
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), replacement = new WatchTestVideo();
@@ -18154,7 +18865,7 @@ test('webpage sharing commits the current top-level URL delivered before selecti
   }, () => {}, () => {});
   const app = { preparePage: vi.fn(async () => page), stopCaptures: vi.fn(), close: () => page.close() } as unknown as appLink.ChannelApp;
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockResolvedValue(app);
-  (session as unknown as { app: appLink.ChannelApp }).app = app;
+  (session as unknown as { appLink: AppSession }).appLink.current = app;
   try {
     await session.prepareWatchPage('first', fixtureAdd, 'https://video.test/landing');
     page.receive({ type: 'page_candidates', pageId, url: 'https://video.test/film', candidates: [
@@ -18194,8 +18905,8 @@ test.each(['original-page', 'choose-source'] as const)('selecting a child webpag
   }, dispose, () => {});
   const app = { preparePage: vi.fn(async () => page), stopCaptures: vi.fn(), close: () => page.close() } as unknown as appLink.ChannelApp;
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockResolvedValue(app);
-  (session as unknown as { app: appLink.ChannelApp }).app = app;
-  const commit = vi.spyOn(session as unknown as { commitWatch(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> }, 'commitWatch').mockResolvedValue();
+  (session as unknown as { appLink: AppSession }).appLink.current = app;
+  const commit = vi.spyOn((session as unknown as { watchSharing: { commit(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> } }).watchSharing, 'commit').mockResolvedValue();
   try {
     await session.prepareWatchPage('first', fixtureAdd, page.url);
     const candidates = [
@@ -18242,8 +18953,8 @@ async function websiteSourceSelection(discover: () => Promise<unknown>) {
   const page = new appLink.AppPage(pageId, 'https://video.test/film', request, dispose, () => {});
   const app = { preparePage: vi.fn(async () => page), stopCaptures: vi.fn(), close: () => page.close() } as unknown as appLink.ChannelApp;
   vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp').mockResolvedValue(app);
-  (session as unknown as { app: appLink.ChannelApp }).app = app;
-  const commit = vi.spyOn(session as unknown as { commitWatch(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> }, 'commitWatch').mockResolvedValue();
+  (session as unknown as { appLink: AppSession }).appLink.current = app;
+  const commit = vi.spyOn((session as unknown as { watchSharing: { commit(roomId: string, source: unknown, media: unknown, selection: unknown): Promise<void> } }).watchSharing, 'commit').mockResolvedValue();
   await session.prepareWatchPage('first', fixtureAdd, page.url);
   page.receive({ type: 'page_candidates', pageId, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, title: 'Film', url: null, duration: 60 }] });
   return { ...setupResult, page, candidateId, commit, request, dispose };
@@ -18257,7 +18968,7 @@ test("two original-page shares retain separate windows, players and stop targets
   const secondClosed = vi.fn();
   const secondPage = new appLink.AppPage(crypto.randomUUID(), "https://video.test/second", request, secondClosed, () => {});
   const secondCandidate = crypto.randomUUID();
-  const app = session["app"]!;
+  const app = (session as unknown as { appLink: AppSession }).appLink.current!;
   const send = socket.send.bind(socket);
   vi.spyOn(socket, "send").mockImplementation(data => {
     send(data);
@@ -18314,7 +19025,7 @@ test("two original-page shares retain separate windows, players and stop targets
 test("releasing an old owner registration cannot clear the same page's successor", async () => {
   const { session, page, candidateId } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   const usage = vi.spyOn(page, "setShareUsage");
-  const owner = session as unknown as { activateWatchOwner(id: string, player: WatchPlayer): void };
+  const owner = (session as unknown as { watchSharing: WatchSharing }).watchSharing;
   await page.select(candidateId, true);
   const make = async () => {
     const media = new AppPageMedia(page, candidateId, page.hold());
@@ -18323,8 +19034,8 @@ test("releasing an old owner registration cannot clear the same page's successor
   };
   const old = await make(), next = await make();
   try {
-    owner.activateWatchOwner("old", old);
-    owner.activateWatchOwner("next", next);
+    owner.activate("old", old);
+    owner.activate("next", next);
     old.close();
     expect(usage.mock.calls).toEqual([[true]]);
     next.close();
@@ -19264,7 +19975,7 @@ test.each(["before activation", "before publication", "after publication", "afte
   const media = new AppPageMedia(page);
   await media.opening;
   const player = new WatchPlayer("first", true, media, () => {});
-  const owner = session as unknown as { activateWatchOwner(id: string, player: WatchPlayer): void };
+  const owner = (session as unknown as { watchSharing: WatchSharing }).watchSharing;
   installWatchPlayer(session, "owned", player);
   const state = session.getSnapshot().state!;
   const activity = {
@@ -19281,7 +19992,7 @@ test.each(["before activation", "before publication", "after publication", "afte
     active = reader = activity.byteSource;
     if (timing !== "before publication") publish();
     if (timing === "before activation") revoke();
-    owner.activateWatchOwner("owned", player);
+    owner.activate("owned", player);
     if (timing === "after provider loss") {
       const { byteSource: _source, ...unregistered } = activity;
       const reads = request.mock.calls.length;
@@ -19820,7 +20531,7 @@ test.each(['select', 'select-ack-first', 'first-ack-before-state', 'cancel'] as 
       if (outcome === "select") resumed.receive({ type: "state", state: confirmed });
       resumed.receive({ type: 'reply', roomId: 'first', requestId: join.requestId, result: { type: 'watch_ready', serverTime: 1000 } });
       await selected;
-      const following = (session as unknown as { following: import("../src/client/channel/source-following").SourceFollowing }).following;
+      const following = (session as unknown as { viewing: { following: import("../src/client/channel/source-following").SourceFollowing } }).viewing.following;
       expect(following.current(id)?.preference).toBe("direct");
       if (outcome === "select-ack-first" || outcome === "first-ack-before-state") {
         expect(session.getSnapshot().state!.watchSubscriptions).toEqual([]);
@@ -19859,7 +20570,7 @@ test.each(['creator', 'viewer'] as const)('the %s focuses and retires its acquir
       await session.prepareWatchPage('first', activityId ?? fixtureAdd, page.url);
     }
     expect(session.watchPage('first', activityId ?? fixtureAdd)?.pageId).toBe(pageId);
-    (session as unknown as { app: appLink.ChannelApp }).app = { stopCaptures: vi.fn(), close: vi.fn() } as unknown as appLink.ChannelApp;
+    (session as unknown as { appLink: AppSession }).appLink.current = { stopCaptures: vi.fn(), close: vi.fn() } as unknown as appLink.ChannelApp;
     await session.focusWatchPage('first', activityId ?? fixtureAdd);
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: 'page_focus' }), expect.any(AbortSignal));
     if (activityId) session.cancelWatchPage(activityId); else await session.cancelScreenSelection('first', fixtureAdd);
@@ -19902,7 +20613,7 @@ test('committing a portable webpage source retires its original page only after 
       id: start.id, roomId: 'first', sessionId: 'endpoint', userId: 'self', viewers: [], source: start.source, playback: start.playback,
     }] } });
     const reopened = new appLink.AppPage(crypto.randomUUID(), page.url, request, vi.fn(), () => {});
-    const preparePage = vi.mocked(session["app"]!.preparePage).mockResolvedValueOnce(reopened);
+    const preparePage = vi.mocked((session as unknown as { appLink: AppSession }).appLink.current!.preparePage).mockResolvedValueOnce(reopened);
     await session.chooseCurrentWatchPage('first', String(start.id));
     expect(preparePage).toHaveBeenLastCalledWith(page.url, expect.any(Function), expect.any(AbortSignal));
     expect(session.watchPage('first', fixtureWatch)?.pageId).toBe(reopened.id);
@@ -20567,6 +21278,13 @@ test("discovering the App clears a watched publication's remote playback error w
     expect(session.screenPlaybackError("one")).toBeUndefined();
     session.screenPresentation("two-flow", streams[1], "failed", 4);
     expect(session.screenPlaybackError("two")).toBeUndefined();
+
+    // The App's endpoint leaves the state one snapshot before its publication does.
+    state.sessions = state.sessions.filter(endpoint => endpoint.id !== localEndpoint);
+    socket.receive({ type: "state", state });
+    expect(session.getSnapshot().localScreens.has("one")).toBe(false);
+    expect(session.getSnapshot().state?.subscriptions).toContain("one");
+    expect(session.screenPlaybackError("one")).toBeUndefined();
   } finally { session.close(); }
 });
 
@@ -21407,9 +22125,9 @@ test("cancelling an armed OBS B retains the exact active Native capture A", asyn
     expect(session.getSnapshot().ownedScreens.has(publicationId)).toBe(true);
     const linked = (
       session as unknown as {
-        app: appLink.ChannelApp;
+        appLink: AppSession;
       }
-    ).app;
+    ).appLink.current!;
     const controls = linked.setCapturePaused(publicationId, true);
     expect(app.sent.at(-1)).toMatchObject({ type: "capture_paused", publicationId, captureId, paused: true });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -21495,9 +22213,9 @@ test("committing OBS B rejects user cancellation and a failed Native commit reta
     expect(session.getSnapshot().error).toBeNull();
     const linked = (
       session as unknown as {
-        app: appLink.ChannelApp;
+        appLink: AppSession;
       }
-    ).app;
+    ).appLink.current!;
     const controls = linked.setCapturePaused(publicationId, true);
     expect(app.sent.at(-1)).toMatchObject({ type: "capture_paused", captureId: a });
     app.receive({ id: app.sent.at(-1)!.id, result: null });
@@ -22634,7 +23352,7 @@ test.each(['direct', 'fallback'] as const)('late original-page confirmation afte
   const { session, page, candidateId, commit, dispose } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: null }));
   const disposeNext = vi.fn();
   const next = new appLink.AppPage(crypto.randomUUID(), 'https://video.test/new', async () => ({}), disposeNext, () => {});
-  const app = (session as unknown as { app: appLink.ChannelApp }).app;
+  const app = (session as unknown as { appLink: AppSession }).appLink.current!;
   try {
     if (mode === 'fallback') await session.selectWatchPage('first', fixtureAdd, candidateId);
     let confirm!: () => void;
@@ -22721,7 +23439,7 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "page_patch_candidate", patch: { position: 5 } }), expect.any(AbortSignal));
     expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "page_media_stop", candidateId: otherId }), expect.any(AbortSignal));
     expect(request.mock.calls.some(([cmd]) => cmd.type === "page_media_stop" && !("candidateId" in cmd))).toBe(false);
-    const stage = (session as unknown as { stage(roomId: string): Stage }).stage("first");
+    const stage = (session as unknown as { stages: RoomStages }).stages.stage("first");
     const stale = stage.sourceSelection(fixtureWatch)!;
     await session.selectWatchPage("first", fixtureWatch, otherId, "choose-source");
     await session.cancelScreenSelection("first", fixtureWatch);
@@ -22760,7 +23478,7 @@ test.each(["forward", "original"] as const)("caption Host replaces %s through ex
       source: start.source, playback: start.playback, ...(start.byteSource ? { byteSource: start.byteSource } : {}),
     }] } });
     next.receive({ type: "page_share_requested", pageId: next.id });
-    const stopping = session["stopWatchResource"](start.id as string, "media-closed");
+    const stopping = (session as unknown as { watchSharing: WatchSharing }).watchSharing.stopResource(start.id as string, "media-closed");
     const stop = socket.sent.findLast(command => command.type === "stop_watch")!;
     socket.receive({ type: "reply", roomId: "first", requestId: stop.requestId, result: { type: "done" } });
     await stopping;
@@ -22982,7 +23700,7 @@ test('a watch that ends during source selection does not block the new share', a
   try {
     const opening = session.startWatch('first', fixtureAdd, 'https://media.test/new.mp4').catch(error => error);
     await vi.waitFor(() => expect(ready).toHaveBeenCalled());
-    const stopping = session['stopWatchResource'](id, 'media-closed');
+    const stopping = (session as unknown as { watchSharing: WatchSharing }).watchSharing.stopResource(id, 'media-closed');
     const stop = socket.sent.findLast(command => command.type === 'stop_watch')!;
     socket.receive({ type: 'reply', roomId: 'first', requestId: stop.requestId, result: { type: 'done' } });
     await stopping;
@@ -23270,7 +23988,7 @@ test('an App viewer follows a locator-free successor through its byte grant and 
   const { session, socket } = await setup(1000, false);
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
   const app = { pagePlayer: true, connected: true, preparePage: vi.fn(), close() {}, stopCaptures() {} } as unknown as appLink.ChannelApp;
-  Object.assign(session, { app });
+  (session as unknown as { appLink: AppSession }).appLink.current = app;
   const connect = vi.spyOn(session as unknown as { connectApp(): Promise<appLink.ChannelApp> }, 'connectApp');
   const base = session.getSnapshot().state!;
   const old = { id: 'old-addressed-video', roomId: 'first', sessionId: 'publisher', userId: 'other', viewers: [],
@@ -23321,7 +24039,7 @@ test.each(['while disconnected', 'before withdrawal confirmation'] as const)('or
   const source = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: 'file' as const };
   let actual: typeof source | null = null, now = 100;
   const { session, socket, page, candidateId, commit, dispose, request } = await websiteSourceSelection(async () => ({ choices: [], indexedCandidates: [], byteSource: actual }));
-  const app = (session as unknown as { app: appLink.ChannelApp }).app;
+  const app = (session as unknown as { appLink: AppSession }).appLink.current!;
   Object.assign(app, { connected: true, pagePlayer: true });
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   commit.mockRestore();
@@ -23407,7 +24125,7 @@ test("stop failure after browsing another room belongs to caller", async () => {
   const { session, socket } = await setup();
   const id = crypto.randomUUID();
   try {
-    const publishing = session.publish("screen", "first", remoteStream("A", [remoteTrack("video")]), { publicationId: id });
+    const publishing = (session as unknown as { screens: ScreenSharing }).screens.publish("first", remoteStream("A", [remoteTrack("video")]), { publicationId: id });
     socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: { type: "done" } });
     await publishing;
     const rejected = expect(session.stopScreen(id)).rejects.toThrow("not_publication_owner");
@@ -23425,7 +24143,7 @@ test.each(["pause", "unwatch"])("%s failure belongs to the picture control", asy
   const id = crypto.randomUUID();
   try {
     if (operation === "pause") {
-      const showing = session.publish("screen", "first", remoteStream("A", [remoteTrack("video")]), { publicationId: id });
+      const showing = (session as unknown as { screens: ScreenSharing }).screens.publish("first", remoteStream("A", [remoteTrack("video")]), { publicationId: id });
       const command = socket.sent.at(-1)!;
       socket.receive({ type: "reply", requestId: command.requestId, result: { type: "done" } });
       await showing;
@@ -23575,7 +24293,7 @@ test.each(["cancel", "refusal"] as const)("a private borrowed-page preview prese
     const oldPlayer = session.getSnapshot().watchPlayers.get(String(old.id));
     expect(oldPlayer).toBeDefined();
     vi.stubGlobal("window", new EventTarget());
-    const preparePage = vi.mocked(session["app"]!.preparePage);
+    const preparePage = vi.mocked((session as unknown as { appLink: AppSession }).appLink.current!.preparePage);
     await session.chooseCurrentWatchPage("first", String(old.id));
     expect(preparePage).toHaveBeenCalledOnce(); // The initial page is still open.
     expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
@@ -23810,7 +24528,7 @@ test.each(["admit", "stop", "deny", "second welcome", "resume present", "resume 
   const { session, socket } = await setup(1000, false);
   const track = remoteTrack("video");
   const initial = session.getSnapshot().state!;
-  const publishing = session.publish("screen", "first", remoteStream("source", [track]));
+  const publishing = (session as unknown as { screens: ScreenSharing }).screens.publish("first", remoteStream("source", [track]));
   const old = socket.sent.findLast(command => command.type === "publish")!;
   socket.receive({ type: "reply", requestId: old.requestId, result: { type: "done" } });
   const oldId = await publishing;
@@ -24058,7 +24776,7 @@ test.each(["return", "dismiss", "denied", "revoked", "own preview", "unconfirmed
   },
 );
 
-test.each(["confirmed", "same screen", "same screen at welcome", "denied same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor"] as const)(
+test.each(["confirmed", "same screen", "same screen at welcome", "denied same screen", "pending", "wrong author", "wrong room", "left", "left while recovering", "revoked", "new account", "denied successor", "missing room times out"] as const)(
   "fresh viewer follows only its exact confirmed screen intent (%s)", async outcome => {
     const { session, socket } = await setup(1000, false);
     const base = session.getSnapshot().state!;
@@ -24087,6 +24805,19 @@ test.each(["confirmed", "same screen", "same screen at welcome", "denied same sc
       const userId = outcome === "new account" ? "another-viewer" : "self";
       const state = { ...base, sessions: base.sessions.map(value => ({ ...value, id: sessionId, userId })),
         users: userId === "self" ? base.users : [{ ...base.users[0], id: userId }] };
+      if (outcome === "missing room times out") {
+        vi.useFakeTimers();
+        try {
+          const missing = { ...state, channel: { ...state.channel, rooms: [] } };
+          fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state: missing });
+          expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(true);
+          await vi.advanceTimersByTimeAsync(10_000);
+          expect(session.getSnapshot().recoveringViews?.has(prior.id)).toBe(false);
+          fresh.receive({ type: "state", state: { ...state, publications: [prior] } });
+          expect(fresh.sent.filter(c => c.type === "subscribe")).toEqual([]);
+          return;
+        } finally { vi.useRealTimers(); }
+      }
       fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId,
         state: outcome === "same screen at welcome" ? { ...state, publications: [prior] } : state });
       if (outcome === "left while recovering") {
@@ -25146,4 +25877,85 @@ test("an exception during local event receive or acceptWelcome logs message-rece
     expect(ChannelSocket.current).toBe(admissionSocket);
     expect(admission.getSnapshot().connection).toBe("closed");
   } finally { admission?.close(); session.close(); vi.useRealTimers(); }
+});
+
+test("a wake replaces a restore's socket left long without a Welcome and keeps the admission, but not a fresh one", async () => {
+  const { session } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  const [endpoint] = state.sessions;
+  const identity = { domainId: state.channel.id, userId: endpoint.userId, credential: "archived-credential", skipRoom: "imported" };
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+  const admission = new ChannelSession();
+  try {
+    const admitting = admission.admitArchive(identity);
+    const first = ChannelSocket.current; await first.onopen?.();
+    // A socket only just opened is not judged by the page coming back.
+    admission.wake();
+    expect(ChannelSocket.current).toBe(first);
+    // One still without a Welcome when the wait is long can be asked nothing, so a wake replaces it.
+    await vi.advanceTimersByTimeAsync(LONG_WAIT_MS);
+    admission.wake();
+    const second = ChannelSocket.current;
+    expect(second).not.toBe(first);
+    await second.onopen?.();
+    second.receive({ type: "welcome", ...PRODUCT_VERSION, credential: identity.credential, sessionId: endpoint.id, state });
+    await admitting;
+    expect(admission.getSnapshot()).toMatchObject({ connection: "connected", sessionId: endpoint.id });
+  } finally { admission.close(); session.close(); vi.useRealTimers(); }
+});
+
+test("a wake keeps an attempt that sent a one-time App ticket however long its Welcome takes", async () => {
+  const { session } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  vi.stubGlobal("location", new URL("https://channel.test/#launch=one-use"));
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+  const launched = new ChannelSession();
+  try {
+    launched.start();
+    const socket = ChannelSocket.current; await socket.onopen?.();
+    expect(socket.sent.find(command => command.type === "join")).toMatchObject({ ownerKey: "one-use" });
+    // The server spends the ticket on the first join it reads: a second join would be refused while this one may still
+    // be admitted.
+    expect(launched.canReplaceAttempt()).toBe(false);
+    await vi.advanceTimersByTimeAsync(LONG_WAIT_MS);
+    launched.wake();
+    expect(ChannelSocket.current).toBe(socket);
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(launched.getSnapshot().connection).toBe("connected");
+    // Once admitted it connects again with its credential.
+    expect(launched.canReplaceAttempt()).toBe(true);
+  } finally { launched.close(); session.close(); vi.useRealTimers(); }
+});
+
+test("a restored identity is admitted by its Welcome however late it comes, and a refused session ends the wait", async () => {
+  const { session } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  const [endpoint] = state.sessions;
+  const identity = { domainId: state.channel.id, userId: endpoint.userId, credential: "archived-credential", skipRoom: "imported" };
+  const admissions: ChannelSession[] = [];
+  vi.useFakeTimers();
+  try {
+    // The server may still be settling the restore: a Welcome long after the request is still the admission.
+    const late = new ChannelSession(); admissions.push(late);
+    let admitted = false;
+    const admitting = late.admitArchive(identity).then(() => { admitted = true; });
+    const lateSocket = ChannelSocket.current;
+    await lateSocket.onopen?.();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(admitted).toBe(false);
+    lateSocket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: identity.credential, sessionId: endpoint.id, state });
+    await admitting;
+    expect(late.getSnapshot()).toMatchObject({ connection: "connected", sessionId: endpoint.id });
+
+    // A refusal closes the session, which ends the wait at once.
+    const refused = new ChannelSession(); admissions.push(refused);
+    const refusing = expect(refused.admitArchive(identity)).rejects.toThrow("disconnected");
+    const refusedSocket = ChannelSocket.current;
+    await refusedSocket.onopen?.();
+    refusedSocket.receive({ type: "error", code: "invalid_credential" });
+    await refusing;
+    expect(refused.getSnapshot()).toMatchObject({ connection: "closed", error: "invalid_credential" });
+  } finally { for (const admission of admissions) admission.close(); session.close(); vi.useRealTimers(); }
 });

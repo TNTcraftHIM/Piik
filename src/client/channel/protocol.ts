@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { absoluteURL } from "../lib/absolute-url";
 import { productVersionSchema, type ProductVersion } from "./product-version";
+import { applyStatePatch } from "./state-patch";
 import { watchFormatSchema } from "../../shared/watch-format";
 export type { WatchFormat } from "../../shared/watch-format";
 import { videoSettingsSchema, type VideoSettings } from "../../shared/protocol";
@@ -22,6 +23,8 @@ export const identityIconSchema = z.union([roomIconSchema, identityImageSchema])
 const inputSecret = z.array(z.number().int().min(0).max(255)).length(32);
 export const roomCreationPolicySchema = z.enum(["ordinary", "invite_only", "owner_only"]);
 export type RoomCreationPolicy = z.infer<typeof roomCreationPolicySchema>;
+export const hostingModeSchema = z.enum(["lightweight", "hosted"]);
+export type HostingMode = z.infer<typeof hostingModeSchema>;
 const conversationPacketSchema = z.object({ roomId: id, bindingId: id, sender: id, recipient: id, requestId: id }).passthrough();
 export const roomInvitationSchema = z.discriminatedUnion("state", [
   z.object({ state: z.literal("missing") }),
@@ -50,6 +53,8 @@ export const roomSchema = z.object({
   participantSessionIds: z.array(id),
   fileActivity: z.array(z.object({ sessionId: id, sending: z.boolean(), receiving: z.boolean() })),
   available: z.boolean(), reading: z.boolean(),
+  /** Why an offline room is offline, when the channel knows: an open set, so an unfamiliar reason reads as offline. */
+  offlineReason: shortWireKey.optional(),
   historyLineage: z.uuid().optional(),
   lastMessageSeq: z.number().int().nonnegative(),
   serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean(), required: z.array(shortWireKey) }).optional(),
@@ -129,10 +134,33 @@ export type WatchSource = z.infer<typeof watchSourceSchema>;
 /** Validate a locally authored media address before submission. */
 export const sharableWatchURL = (url: string) => utf8.encode(url).byteLength <= MAX_WATCH_URL_BYTES
   && watchURLSchema.safeParse(url).success;
+const WATCH_EXPLICIT_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
+const WATCH_HOST_PORT_PREFIX = /^[a-zA-Z0-9.-]+:\d+(?:[/?#]|$)/;
+/** True when the entered text begins with an explicit non-HTTP(S) scheme rather than a host:port prefix. */
+export function hasUnsupportedWatchScheme(rawURL: string): boolean {
+  const address = rawURL.trim();
+  return WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address) && !/^https?:/i.test(address);
+}
+/** Parse a person-entered watch address, defaulting a bare host/path to HTTPS while keeping full path, query, hash and explicit HTTP. */
+export function watchEntryURL(rawURL: string): URL | null {
+  const address = rawURL.trim();
+  if (!address || address.startsWith("/")) return null;
+  const hasScheme = WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address);
+  const url = absoluteURL(hasScheme ? address : `https://${address}`);
+  if (!url || !sharableWatchURL(url.href)) return null;
+  if (!hasScheme && !url.hostname.includes(".") && url.hostname !== "localhost" && !url.hostname.startsWith("[")) return null;
+  return url;
+}
+/** Complete a bare watch address with HTTPS on blur without altering explicit schemes or invalid entries. */
+export function completeWatchURL(rawURL: string): string {
+  const address = rawURL.trim();
+  if (!address || (WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address))) return rawURL;
+  return watchEntryURL(address)?.href ?? rawURL;
+}
 /** The media source an address a person entered names, in canonical form. */
 export function watchMediaSource(rawURL: string): Extract<WatchSource, { kind: "media" }> {
-  const url = absoluteURL(rawURL)?.href ?? "";
-  if (!sharableWatchURL(url)) throw new Error("invalid_watch_url");
+  const url = watchEntryURL(rawURL)?.href ?? "";
+  if (!url) throw new Error("invalid_watch_url");
   return { kind: "media", url };
 }
 export const watchByteSourceSchema = z.object({ sessionId: z.uuid(), resourceId: z.uuid(), format: watchFormatSchema });
@@ -180,7 +208,9 @@ export const snapshotSchema = z.object({
   }).optional(),
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(), directoryVersion: z.number().int().nonnegative().optional(),
-    roomInviteCodes: z.boolean().optional(), roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: z.enum(["lightweight", "hosted"]),
+    roomInviteCodes: z.boolean().optional(), roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: hostingModeSchema,
+    // For whoever manages the site while it has a room service: whether rooms can move to the other host now, or what holds them.
+    hostingModeChange: z.string().optional(),
     can: permissionsSchema,
     // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
     managedRoomIds: z.array(id).default([]),
@@ -241,7 +271,9 @@ export const channelTopologySchema = z.object({
   })) }).nullable(),
 });
 export type ChannelTopology = z.infer<typeof channelTopologySchema>;
-export const channelWelcomeSchema = z.object({ type: z.literal("welcome"), ...productVersionSchema.shape, credential: id, selfProfile: userSchema, sessionId: id, state: snapshotSchema });
+/** `answersEveryRequest`: the server settles every Domain request it receives with a result, an error or an unknown outcome. */
+export const channelWelcomeSchema = z.object({ type: z.literal("welcome"), ...productVersionSchema.shape, credential: id, selfProfile: userSchema, sessionId: id,
+  answersEveryRequest: z.boolean().optional(), state: snapshotSchema });
 
 const typeHeaderSchema = z.object({ type: z.string() });
 
@@ -346,20 +378,34 @@ export type ChannelEvent = z.infer<typeof eventSchema>;
 const eventTypes = new Set<string>(eventSchema.options.map(option => option.shape.type.value));
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value);
 
-/** One physical socket's last validated snapshot supplies omitted identity pictures. */
+/** One physical socket's last validated snapshot supplies omitted pictures. */
 export class ChannelEventDecoder {
   private channelId: string | null = null;
   private channelIcon: string | undefined;
   private roomPictures = new Map<string, string>();
+  /** The complete state as the server last sent it on this socket, which its next patch applies to. */
+  private patchBase?: string;
 
-  decode(raw: unknown, wireBytes: number): ChannelEvent | undefined {
+  decode(frame: unknown, wireBytes: number): ChannelEvent | undefined {
     if (wireBytes > CHANNEL_EVENT_BYTES) throw new Error("Channel event exceeds frame limit");
-    const { type } = typeHeaderSchema.parse(raw);
-    if (!eventTypes.has(type)) return;
-    let fullBytes = wireBytes;
+    const { type } = typeHeaderSchema.parse(frame);
+    let raw = frame, fullBytes = wireBytes, patchBase = this.patchBase;
+    if (type === "state_patch") {
+      // A patch rebuilds a complete state, so nothing below is inherited from the last one.
+      if (patchBase === undefined || !record(frame)) throw new Error("Channel state patch without a base");
+      const state = applyStatePatch(JSON.parse(patchBase), frame.patch);
+      if (!record(state)) throw new Error("Invalid channel state patch");
+      patchBase = JSON.stringify(state);
+      fullBytes = utf8.encode(patchBase).byteLength;
+      raw = { type: "state", state };
+    } else if (!eventTypes.has(type)) return;
+    // The base is the state as sent, before the pictures below are dropped: the server diffs against what it sent.
+    // A server that patches never sends a State after its Welcome, so a State ends patching on this socket.
+    else if (type === "welcome" || type === "state")
+      patchBase = type === "welcome" && record(frame) && record(frame.state) ? JSON.stringify(frame.state) : undefined;
     if (record(raw) && (raw.type === "welcome" || raw.type === "state") && record(raw.state)) {
       const channel = raw.state.channel;
-      const sameDomain = record(channel) && raw.type === "state" && channel.id === this.channelId;
+      const sameDomain = type === "state" && record(channel) && channel.id === this.channelId;
       const inherit = (subject: Record<string, unknown>, field: "icon" | "picture", previous: string | undefined) => {
         if (Object.hasOwn(subject, field) || previous === undefined) return;
         subject[field] = previous;
@@ -378,6 +424,7 @@ export class ChannelEventDecoder {
     }
     if (fullBytes > CHANNEL_EVENT_BYTES) throw new Error("Expanded channel event exceeds frame limit");
     const event = eventSchema.parse(raw);
+    this.patchBase = patchBase;
     if (event.type === "welcome" || event.type === "state") {
       const { channel } = event.state;
       this.channelId = channel.id; this.channelIcon = channel.icon;
@@ -452,17 +499,18 @@ export type ChannelCommand =
   | { type: "join_watch"; roomId: string; id: string; mode: WatchMode | null }
   | { type: "set_watch_byte_source"; roomId: string; id: string; byteSource: WatchByteSource | null }
   | { type: "stop_watch"; successorScreenId?: string; roomId: string; id: string }
-  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; name: string; avatar?: string; credential?: string; ownerKey?: string; sessionId?: string })
+  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; canPatchState?: boolean; name: string; avatar?: string; credential?: string; ownerKey?: string; sessionId?: string })
   | { type: "conversation"; packet: ConversationPacket }
   | { type: "set_profile"; name?: string; avatar?: string | null }
   | ({ type: "update_domain" } & Partial<DomainSettings>)
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }
+  | { type: "set_hosting_mode"; mode: HostingMode }
   | { type: "profiles"; ids?: string[]; after?: string; query?: string }
   | { type: "hide_offline_member"; userId: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
   | { type: "accept_room_installation"; roomId: string; installation: string }
   | { type: "host_register"; installation: string; room: RoomSummary; resumeBinding?: string }
-  | { type: "create_room"; room: z.infer<typeof roomCreationSettingsSchema>; hasPassword?: boolean; picture?: string; password?: string; allowServiceRelay?: boolean }
+  | { type: "create_room"; room: z.infer<typeof roomCreationSettingsSchema>; hostingMode?: HostingMode; hasPassword?: boolean; picture?: string; password?: string; allowServiceRelay?: boolean }
   | { type: "cancel_room_creation"; roomId: string }
   | { type: "admit_room"; room: RoomSummary }
   | { type: "delete_room"; roomId: string; deleteData: boolean }

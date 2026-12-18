@@ -1,0 +1,82 @@
+name: Bug report / 问题反馈
+description: Report a reproducible problem / 反馈可复现的问题
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before filing a bug, check the [Troubleshooting guide](https://piik.tv/docs/troubleshooting.html) ([中文](https://piik.tv/docs/zh/troubleshooting.html)).
+        GitHub issues are public. Do not paste room links, invite tokens, passwords, IP addresses, or private chat content.
+
+        提交前请先查看[疑难解答](https://piik.tv/docs/zh/troubleshooting.html)。GitHub Issue 为公开内容，请勿粘贴房间链接、邀请口令、密码、IP 地址或私聊内容。
+
+  - type: input
+    id: version
+    attributes:
+      label: Piik version / Piik 版本
+      description: Include the short build SHA if shown. / 请填写版本号。如有显示，也请附上构建短 SHA。
+      placeholder: v3.2.0
+    validations:
+      required: true
+
+  - type: input
+    id: client
+    attributes:
+      label: Client / 使用端
+      description: Browser, Piik App, Browser + Piik App, or Server. / 浏览器、Piik App、浏览器 + Piik App 或自托管服务器。
+      placeholder: Browser / Piik App / Browser + Piik App / Server
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: OS and browser / 系统与浏览器
+      description: Operating system and browser version (e.g. Windows / Chrome 136). / 操作系统与浏览器版本。
+      placeholder: Windows / Chrome 136
+    validations:
+      required: true
+
+  - type: input
+    id: symptom
+    attributes:
+      label: Symptom / 问题现象
+      description: Short problem category or summary. / 问题类型或简短现象。
+      placeholder: Video or screen share will not connect
+    validations:
+      required: false
+
+  - type: textarea
+    id: check-summary
+    attributes:
+      label: Local check summary (optional, non-private) / 本地自检摘要（可选，不含隐私）
+      description: Optional non-private summary from Piik's read-only check. Do not paste room links, IPs, ports, or invite tokens. / 可选填写 Piik 本地只读自检摘要；请勿包含站点地址、IP、端口或邀请口令。
+    validations:
+      required: false
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 复现步骤
+      placeholder: |
+        1.
+        2.
+    validations:
+      required: true
+
+  - type: textarea
+    id: actual
+    attributes:
+      label: Expected and actual behavior / 预期与实际结果
+      placeholder: |
+        Expected / 预期:
+        Actual / 实际:
+    validations:
+      required: true
+
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Local diagnostic report or screenshots (optional) / 本地诊断报告或截图（可选）
+      description: Attachments are uploaded immediately and publicly accessible. Keep network addresses hidden and review the report or screenshot before attaching it. / 添加附件会立即上传，任何人都可以访问。导出时请保留网络地址脱敏，在添加前检查报告或截图。
+    validations:
+      required: false

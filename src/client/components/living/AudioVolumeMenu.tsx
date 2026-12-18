@@ -54,7 +54,11 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
       leave.current = view?.setTimeout(close, HOVER_EXIT_GRACE_MS) ?? null;
     }}
     onFocusCapture={event => {
-      if (!event.currentTarget.contains(event.relatedTarget) && event.target.matches(":focus-visible")) open();
+      if (event.currentTarget.contains(event.relatedTarget) || !event.target.matches(":focus-visible")) return;
+      // Focus can arrive inside another popover's show or hide, as when Escape returns it here, and no popover may be
+      // shown then. Keyboard focus schedules the slider as a pointer's hover does.
+      clear();
+      enter.current = view?.setTimeout(open) ?? null;
     }}
     onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(); }}
     onPointerDownCapture={event => {

@@ -1,30 +1,35 @@
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { ChannelSettingsActions } from "../../channel/components/ChannelSettingsDialog";
-import { useEffect, useId, useState, type MouseEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, type MouseEvent, type ReactNode } from "react";
 import { NumberControl } from "./NumberControl";
-import { DisclosureSummary, Btn, Pill } from "./primitives";
+import { DisclosureSummary, Btn, Pill, SegmentedChoice } from "./primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
-import { completeSiteAddress } from "../../lib/site-address";
-import type { TemporaryAddress } from "../../native/temporary-address";
+import { completeSiteAddress, publicSiteOrigin } from "../../lib/site-address";
+import type { TunnelAddress, TunnelAddressAction, TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
 import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
+/** Copies one address. The button says what the last press did, and a screen reader hears the same. */
+function CopyAction({ value }: { value: string }) {
+  const { t } = useCopy();
+  const clipboard = useClipboardResult(value);
+  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
+  return <>
+    <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={label} cap={label} onClick={clipboard.copy} />
+    <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(label)}</span>
+  </>;
+}
+
 export function LocalConnectionDetails({ origin }: { origin: string }) {
   const { t } = useCopy();
-  const clipboard = useClipboardResult(origin);
-  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
   return <details className="lr-client-access-options lr-client-local-address">
     <DisclosureSummary><span>{t("client.launch.localDetails")}</span></DisclosureSummary>
-    <div><p dir="ltr">{origin}</p>
-      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} title={label} cap={label}
-        size="dense" quiet onClick={clipboard.copy} />
-      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(label)}</span>
-    </div>
+    <div><p dir="ltr">{origin}</p><CopyAction value={origin} /></div>
   </details>;
 }
 
@@ -64,6 +69,46 @@ function useRetryCountdown(retryAt?: number, manualAt?: number) {
   return { text: t(label, { seconds: String(seconds) }), enabled: !locked && seconds > 0 };
 }
 
+/** One request about an address at a time. An answer that never came is said, so the person looks before asking again. */
+function useAddressRequest<Action extends string>() {
+  const { t } = useCopy();
+  const [busy, setBusy] = useState<Action>();
+  const [unconfirmed, setUnconfirmed] = useState(false);
+  const run = (action: Action, task: () => Promise<void>) => {
+    setBusy(action);
+    setUnconfirmed(false);
+    void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
+  };
+  const notice = unconfirmed && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unconfirmed")}</span></p>;
+  return { busy, run, notice };
+}
+
+/** An address's controls follow its state, so an answer or a later state can take away the focused one. The block then
+ *  takes focus, which would otherwise fall to the page. */
+function useAddressBlock() {
+  const block = useRef<HTMLDivElement>(null);
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const node = block.current, last = focused.current;
+    if (!node || !last || last.isConnected) return;
+    focused.current = null;
+    if (node.ownerDocument.activeElement === node.ownerDocument.body) node.focus({ preventScroll: true });
+  });
+  return {
+    ref: block, tabIndex: -1,
+    onFocus: (event: FocusEvent) => { focused.current = event.target; },
+    onBlur: (event: FocusEvent) => { if (event.relatedTarget && !block.current?.contains(event.relatedTarget)) focused.current = null; },
+  };
+}
+
+// The state and what can be done about it share the first line; what asking found follows, so a new message or a
+// countdown never moves an action.
+function addressRequest(status: ReactNode, actions: ReactNode) {
+  return <div className="lr-launcher-address-request">
+    {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
+  </div>;
+}
+
 /** Replacing a working address requires confirmation because its current links will stop working. */
 export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
   address: TemporaryAddress;
@@ -72,10 +117,9 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
   onCancel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const [busy, setBusy] = useState<"replace" | "retry" | "cancel">();
+  const { busy, run, notice: requestNotice } = useAddressRequest<"replace" | "retry" | "cancel">();
+  const block = useAddressBlock();
   const origin = address.state === "published" ? address.origin : "";
-  const clipboard = useClipboardResult(origin);
-  const [unconfirmed, setUnconfirmed] = useState(false);
   const [acquiringSince, setAcquiringSince] = useState<number | undefined>(() =>
     address.state === "acquiring" ? performance.now() : undefined,
   );
@@ -85,12 +129,6 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
   const waiting = address.state === "acquiring" && address.lastFailure ? address : undefined;
   const retry = useRetryCountdown(waiting?.retryAt, onRetry ? waiting?.manualRetryAt : undefined);
   const slowAcquiring = useLongWait(address.state === "acquiring" ? acquiringSince : undefined);
-  const run = (action: "replace" | "retry" | "cancel", task: () => Promise<void>) => {
-    setBusy(action);
-    setUnconfirmed(false);
-    void task().catch(() => setUnconfirmed(true)).finally(() => setBusy(undefined));
-  };
-  const requestNotice = unconfirmed && <p role="alert"><Glyph name="alert" size={16} /><span>{t("client.launch.address.unconfirmed")}</span></p>;
   const explain = (failure: AddressFailure) => {
     if (failure.provider?.stage === "allocation-http-status" && failure.provider.httpStatus) {
       return t(failure.provider.httpStatus === 429 ? "client.launch.address.rateLimited" : "client.launch.address.httpStatus", { status: String(failure.provider.httpStatus) });
@@ -99,18 +137,13 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     if (stageKey) return t(stageKey);
     return t(ADDRESS_REASONS[failure.reason] ?? "client.launch.address.reason.other", { status: String(failure.status ?? "") });
   };
-  // The state and what can be done about it share the first line; what asking found follows, so a new message or a
-  // countdown never moves an action.
-  const request = (status: ReactNode, actions: ReactNode) => <div className="lr-launcher-address-request">
-    {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
-  </div>;
   if (address.state === "acquiring") {
     const retryAction = onRetry && waiting?.manualRetryAt !== undefined && <Btn icon="refresh" size="dense" title="common.retry" cap="common.retry"
       disabled={!!busy || !retry.enabled} busy={busy === "retry"} onClick={() => run("retry", onRetry)} />;
     const cancelAction = onCancel && <Btn icon="x" size="dense" quiet title="client.launch.address.cancel" cap="client.launch.address.cancel"
       busy={busy === "cancel"} disabled={!!busy} onClick={() => run("cancel", onCancel)} />;
-    return <div className="lr-launcher-address" data-state="acquiring">
-      {request(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
+    return <div {...block} className="lr-launcher-address" data-state="acquiring">
+      {addressRequest(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
         vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />, (retryAction || cancelAction) && <>{retryAction}{cancelAction}</>)}
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
@@ -121,8 +154,8 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
   }
   if (address.state === "unavailable") {
     const stopped = address.reason === "tunnel-stopped";
-    return <div className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
-      {request(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
+    return <div {...block} className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
+      {addressRequest(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
@@ -130,18 +163,112 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       {requestNotice}
     </div>;
   }
-  const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
-  return <div className="lr-launcher-address" data-state="published">
+  return <div {...block} className="lr-launcher-address" data-state="published">
     <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
       <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
     <div className="lr-launcher-address-actions">
-      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} />
-      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
+      <CopyAction value={address.origin} />
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
     </div>
     {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
+  </div>;
+}
+
+const TUNNEL_REASONS: Record<string, CopyKey> = {
+  join_key: "client.launch.tunnel.reason.joinKey",
+  version_retired: "client.launch.tunnel.reason.versionRetired",
+  rate_limited: "client.launch.tunnel.reason.rateLimited",
+  capacity: "client.launch.tunnel.reason.capacity",
+  invalid_origin: "client.launch.tunnel.reason.invalidOrigin",
+  transport: "client.launch.tunnel.reason.transport",
+};
+
+/** The address a tunnel node keeps for the channel: friends keep it across starts until it is revoked. The App owns the
+ *  address and its state; this shows it, copies it, asks the node again, with a join key when the node wants one, takes
+ *  it back from another device, and revokes it. A revoke the node has not confirmed is only asked again, and nothing is
+ *  asked of a node that no longer serves this App. An address the node no longer holds, revoked here or elsewhere or
+ *  forgotten by the node, is followed by a new one only on request.
+ *  The node is asked again only while the channel runs through it, as `onRetry` and `onRenew` are then given: an
+ *  address it gave to no running channel would lapse. */
+export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
+  tunnel: TunnelAddress;
+  onRetry?(joinKey?: string): Promise<void>;
+  /** A new address under a new key. */
+  onRenew?(): Promise<void>;
+  /** Where the address is managed: it can be copied and retired there, and a retire not yet confirmed retried. */
+  onRetire?(): Promise<void>;
+}) {
+  const { t } = useCopy();
+  const { busy, run, notice } = useAddressRequest<TunnelAddressAction>();
+  const block = useAddressBlock();
+  // The draft lives only in this node's current join form.
+  const joinKey = useRef<HTMLInputElement>(null);
+  const node = new URL(tunnel.server).host;
+  const working = tunnel.state === "connecting" || tunnel.state === "retiring";
+  const kept = !tunnel.retiring && tunnel.state !== "retiring";
+  // The node did not take the last request: a kept address it does not serve, or a revoke it has not confirmed.
+  const stuck = tunnel.retiring ? !working : tunnel.state === "unavailable";
+  // What the node said when it did not take a request decides what can be asked of it.
+  const reason = stuck ? tunnel.reason : undefined;
+  // A node that no longer serves this App takes no request from it, a revoke included, until the App is updated.
+  const outdated = reason === "version_retired";
+  // Another device serves the kept address now: this one takes it back with the same key, only when asked.
+  const elsewhere = kept && reason === "superseded";
+  // A kept address revoked here or elsewhere, or one the node no longer knows, is gone; a new one comes only on request.
+  const gone: CopyKey | undefined = !kept ? undefined
+    : tunnel.state === "offline" && !tunnel.url || reason === "retired" ? "client.launch.tunnel.revoked"
+    : reason === "credential" ? "client.launch.tunnel.lapsed" : undefined;
+  // Why the node did not take the request, where the state does not already say it. A revoke not yet confirmed says why
+  // only when an update is the way on.
+  const why = kept ? stuck && !elsewhere && !gone : outdated;
+  const status = working ? <LoadingStatus label={kept ? "client.launch.tunnel.connecting" : "client.launch.tunnel.retiring"} vars={{ node }} compact />
+    : elsewhere ? <p role="status"><Glyph name="display" size={16} /><span>{t("client.launch.tunnel.superseded")}</span></p>
+    : gone ? <p role="status"><Glyph name="linkOff" size={16} /><span>{t(gone, { node })}</span></p>
+    : stuck ? <p role="status"><Glyph name="alert" size={16} />
+      <span>{t(kept ? "client.launch.tunnel.unavailable" : "client.launch.tunnel.retireFailed", { node })}</span></p>
+    : tunnel.state === "offline" && <p>{t("client.launch.tunnel.offline")}</p>;
+  const ask = outdated ? undefined : !kept ? stuck && onRetire && (() => run("retire", onRetire))
+    : gone ? onRenew && (() => run("renew", onRenew))
+    : stuck && onRetry && (() => run("retry", () => onRetry()));
+  // A key the node asked for is sent with the retry, so the field and its retry are one form.
+  const askKey = kept && reason === "join_key" ? onRetry : undefined;
+  const again: CopyKey = gone ? "client.launch.tunnel.renew" : elsewhere ? "client.launch.tunnel.useHere" : "common.retry";
+  // Each request is its own control, so one that goes away hands focus to the block, not to the next request.
+  const retry = ask && <Btn key={kept ? again : "retire"} icon={elsewhere ? "switchSource" : "refresh"} size="dense" title={again} cap={again}
+    type={askKey ? "submit" : "button"}
+    busy={busy === (!kept ? "retire" : gone ? "renew" : "retry")} disabled={!!busy} onClick={askKey ? undefined : ask} />;
+  // The App opens an active address once. Another Piik answering it means friends are sent elsewhere; no answer the App
+  // could judge is said as what it is, a finding of this device's.
+  const check = tunnel.check === "different_channel" ? "client.launch.tunnel.check.differentChannel"
+    : tunnel.check === "unverified" ? "client.launch.tunnel.check.unverified" : undefined;
+  return <div {...block} className="lr-launcher-address" data-state={stuck ? "unavailable" : tunnel.state}>
+    {tunnel.url && !gone && <p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
+      <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a></p>}
+    {check && <p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>}
+    {status && addressRequest(status, !askKey && retry)}
+    {why && <p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>}
+    {askKey && <form key={tunnel.server} className="lr-launcher-address-request" onSubmit={event => {
+      event.preventDefault();
+      const input = joinKey.current!;
+      const submitted = input.value;
+      run("retry", async () => {
+        await askKey(submitted.trim() || undefined);
+        if (input.value === submitted) input.value = "";
+      });
+    }}>
+      <span className="lr-input"><Glyph name="key" size={18} /><input ref={joinKey} type="password" defaultValue="" dir="ltr" autoComplete="off" autoCapitalize="none"
+        spellCheck={false} placeholder={t("client.launch.tunnel.joinKey")} aria-label={t("client.launch.tunnel.joinKey")} /></span>
+      {retry}
+    </form>}
+    {tunnel.url && kept && !gone && onRetire && <div className="lr-launcher-address-actions">
+      <CopyAction value={tunnel.url} />
+      <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
+        question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
+    </div>}
+    {check ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
+    {notice}
   </div>;
 }
 
@@ -165,16 +292,41 @@ const MODES: Array<{
   },
 ];
 
+/** Where the channel's public address comes from: Piik gets one, or the person's own site is it. */
+export type PublicSource = "automatic" | "existing";
+/** Who gives an automatic address: a tunnel node, which keeps it across starts, or Cloudflare, whose address is temporary. */
+export type AddressProvider = "tunnel" | "temporary";
+/** The start form keeps the address. A requested join key belongs to the retry form. */
+export type PublicEntryDraft = { source: PublicSource; provider: AddressProvider; origin: string; tunnelServer: string };
+/** The node Piik runs for anyone to publish through. The start form offers it until the channel has used another. */
+export const PIIK_TUNNEL_SERVER = "https://piik.cc";
+/** A brand, the same in every language. */
+const CLOUDFLARE = "Cloudflare";
+/** The node a tunnel address names, or the address as typed while it names none. */
+function tunnelHost(address: string): string {
+  const origin = publicSiteOrigin(address);
+  return origin ? new URL(origin).host : address.trim();
+}
+
+/** The address a draft names, to be checked before a start: the person's own site, or the tunnel node the channel is
+ *  published through. Cloudflare's address is named by no one. */
+export function namedPublicAddress(draft: PublicEntryDraft): string | undefined {
+  return draft.source === "existing" ? draft.origin : draft.provider === "tunnel" ? draft.tunnelServer : undefined;
+}
+
+const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: CopyKey }> = [
+  { source: "automatic", icon: "globe", label: "client.launch.automaticAddress" },
+  { source: "existing", icon: "link", label: "client.launch.existingAddress" },
+];
+
 export interface SiteStartControlsProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
   port?: { value: number; onChange(value: number): void };
-  publicEntry?: {
-    existing: boolean;
-    origin: string;
+  publicEntry?: PublicEntryDraft & {
     localAddress: string;
     error?: string;
-    onChange(next: { existing: boolean; origin: string }): void;
+    onChange(next: PublicEntryDraft): void;
   };
   target?: string;
   localOrigin?: string;
@@ -198,9 +350,25 @@ export function SiteStartControls({
   const { t } = useCopy();
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
   const accessHintId = useId();
-  const clipboard = useClipboardResult(publicEntry?.localAddress);
-  const copyLabel = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
   const AddressLabel = chooseLAN ? "label" : "div";
+  // A draft changes one field at a time; the rest stays as the person left it.
+  const changeEntry = (next: Partial<PublicEntryDraft>) => publicEntry?.onChange({ source: publicEntry.source, provider: publicEntry.provider,
+    origin: publicEntry.origin, tunnelServer: publicEntry.tunnelServer, ...next });
+  // A tunnel node's address that the form cannot take is shown where it is typed.
+  const providerOptions = useRef<HTMLDetailsElement>(null);
+  const tunnelError = Boolean(publicEntry?.error) && publicEntry?.source === "automatic" && publicEntry.provider === "tunnel";
+  useEffect(() => { if (tunnelError && providerOptions.current) providerOptions.current.open = true; }, [tunnelError]);
+  // A site named by its HTTPS address: the scheme may be left out, and is written in when the person moves on.
+  const siteField = (label: CopyKey, icon: GlyphName, placeholder: string, value: string, change: (value: string) => void) => <>
+    <label className="lr-client-public-field"><span className="c3-field-label">{t(label)}</span>
+      <span className="lr-input"><Glyph name={icon} size={18} /><input inputMode="url" required dir="ltr"
+        autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder={placeholder} value={value}
+        aria-invalid={Boolean(publicEntry?.error)} aria-describedby={publicEntry?.error ? `${accessHintId}-public-error` : undefined}
+        onBlur={() => { if (completeSiteAddress(value) !== value) change(completeSiteAddress(value)); }}
+        onChange={event => change(event.target.value)} /></span>
+    </label>
+    {publicEntry?.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}
+  </>;
   return <>
       {target ? <>{roomError}<a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
         <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.launch.go")}</span>
@@ -246,30 +414,36 @@ export function SiteStartControls({
       {mode === "link" && publicEntry && <div className="lr-client-public-entry">
         <fieldset className="lr-toggle lr-client-public-source">
           <legend className="visually-hidden">{t("client.launch.publicAddress")}</legend>
-          {[false, true].map(existing => <label key={String(existing)}>
-            <input type="radio" name={`${accessHintId}-public-source`} checked={publicEntry.existing === existing}
-              onChange={() => publicEntry.onChange({ existing, origin: publicEntry.origin })} />
-            <span><Glyph name={existing ? "link" : "globe"} size={18} /><span>{t(existing ? "client.launch.existingAddress" : "client.launch.automaticAddress")}</span></span>
+          {PUBLIC_SOURCES.map(({ source, icon, label }) => <label key={source}>
+            <input type="radio" name={`${accessHintId}-public-source`} checked={publicEntry.source === source}
+              onChange={() => changeEntry({ source })} />
+            <span><Glyph name={icon} size={18} /><span>{t(label)}</span></span>
           </label>)}
         </fieldset>
-        {publicEntry.existing ? <>
-          <label className="lr-client-public-origin"><span>{t("client.launch.publicAddress")}</span>
-            <span className="lr-input"><Glyph name="link" size={18} /><input inputMode="url" required dir="ltr"
-              autoComplete="url" autoCapitalize="none" spellCheck={false} placeholder="https://piik.example" value={publicEntry.origin}
-              aria-label={t("client.launch.publicAddress")} aria-invalid={Boolean(publicEntry.error)} aria-describedby={publicEntry.error ? `${accessHintId}-public-error` : undefined}
-              onBlur={() => {
-                const origin = completeSiteAddress(publicEntry.origin);
-                if (origin !== publicEntry.origin) publicEntry.onChange({ existing: true, origin });
-              }}
-              onChange={event => publicEntry.onChange({ existing: true, origin: event.target.value })} /></span>
-          </label>
-          {publicEntry.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}
+        {publicEntry.source === "existing" ? <>
+          {siteField("client.launch.publicAddress", "link", "https://piik.example", publicEntry.origin, origin => changeEntry({ origin }))}
           <div className="lr-client-forward-target"><span>{t("client.launch.forwardTarget")}</span>
-            <div><code dir="ltr">{publicEntry.localAddress}</code><Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={copyLabel} cap={copyLabel} onClick={clipboard.copy} /></div>
-            <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copyLabel)}</span>
+            <div><code dir="ltr">{publicEntry.localAddress}</code><CopyAction value={publicEntry.localAddress} /></div>
           </div>
           <p>{t("client.launch.existingAddressHint")}</p>
-        </> : <p>{t("client.launch.automaticAddressHint")}</p>}
+          <GuideLink topic="frp" />
+        </> : <>
+          {/* What the address will be like is said first; who gives it is a choice kept with the port's. */}
+          <p>{t(publicEntry.provider === "tunnel" ? "client.launch.tunnel.addressHint" : "client.launch.automaticAddressHint")}</p>
+          <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
+            <DisclosureSummary><span>{t("client.launch.provider")}</span>
+              <span className="c3-settings-value" dir="ltr">{publicEntry.provider === "tunnel"
+                ? tunnelHost(publicEntry.tunnelServer) : CLOUDFLARE}</span></DisclosureSummary>
+            <div className="lr-client-provider">
+              <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
+                options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
+              {publicEntry.provider === "tunnel" && <>
+                {siteField("client.launch.tunnel.server", "server", "https://tunnel.example", publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
+                <p>{t("client.launch.tunnel.hint")}</p>
+              </>}
+            </div>
+          </details>
+        </>}
       </div>}
 
       {mode === "local" && lan && <div className="lr-client-room-settings">
@@ -298,7 +472,7 @@ export function SiteStartControls({
           disabled={false} onChange={port.onChange} className="lr-client-port">
           {input => <label><span>{t("client.launch.sitePort")}</span>{input}</label>}
         </NumberControl>
-        <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.existing ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
+        <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
       </details>}
       </div>
       <ChannelSettingsActions><Btn

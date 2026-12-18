@@ -16,12 +16,14 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle, editLabel: customEditLabel, dialogTitle, hint }: {
+export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle, editLabel: customEditLabel, dialogTitle, hint, openRequested, onOpenRequestHandled }: {
   userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
   displayName: string;
   name: string; avatar: string | null; color: string; connection: ChannelView["connection"]; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
   editLabel?: string; dialogTitle?: string; hint?: string;
+  /** Another place asked for the editor, such as this person's own card. */
+  openRequested?: boolean; onOpenRequestHandled?(): void;
 }) {
   const { t } = useCopy();
   const owner = useSurfaceDocument();
@@ -48,6 +50,11 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
       ...readRoomPreferences("nicknamePromptDismissedByIdentity"), [identityKey]: true,
     } });
   };
+  useEffect(() => {
+    if (!openRequested) return;
+    onOpenRequestHandled?.();
+    setOpen(current => current ?? "edit");
+  }, [openRequested]);
   const close = () => {
     if (open === "prompt" || (askUnnamedMemberName && !name)) dismissPrompt();
     setOpen(null);

@@ -130,17 +130,18 @@ test("room settings group identity and network fields into their respective edit
   expect(pending?.every(button => button.includes("disabled"))).toBe(true);
 });
 
-test("unlisted admission keeps its form mounted and hidden while the room opens", () => {
+test.each(["invited", "recovering"])("unlisted admission keeps its form hidden while the room opens (%s)", phase => {
   const roomId = "room";
-  const render = (pending: Set<string>) => renderToStaticMarkup(createElement(ChannelUnlistedRoomEntry, {
-    channel: { connection: "connected", pending } as unknown as ChannelController, roomId, onBack() {},
+  const render = (busy: boolean) => renderToStaticMarkup(createElement(ChannelUnlistedRoomEntry, {
+    channel: { connection: "connected", pending: new Set(busy && phase === "invited" ? [`enter:${roomId}`] : []),
+      recoveringRooms: busy && phase === "recovering" ? new Map([[roomId, "Lounge"]]) : undefined } as unknown as ChannelController, roomId, onBack() {},
   }));
-  const opening = render(new Set([`enter:${roomId}`]));
+  const opening = render(true);
   expect(opening).toContain('<form hidden=""');
   expect(opening).toContain('role="status"');
   expect(submitButton(opening)).toHaveLength(1);
   expect(submitButton(opening)?.[0]).toContain("disabled");
-  expect(render(new Set())).not.toContain('<form hidden=""');
+  expect(render(false)).not.toContain('<form hidden=""');
 });
 
 test.each(["listed", "unlisted"])("a %s room offers invitation retry alongside password admission", async kind => {
@@ -253,7 +254,7 @@ test("a submitted room backup keeps its result through creator admission", async
       await render(self, "owner_only", new Set(["room-backup"]));
       expect(backupControls() === section, "restore controls remain mounted during creator admission").toBe(true);
       expect(container.getElementsByTagName("form")).toHaveLength(0);
-      expect(confirm!.hasAttribute("disabled")).toBe(true);
+      expect(confirm!.getAttribute("aria-disabled")).toBe("true");
     }
     await act(async () => finish({ roomId: "restored", cached: true }));
     expect(onCreated).toHaveBeenCalledExactlyOnceWith("restored");
@@ -469,7 +470,7 @@ test("room creation retires draft and stale inspections across return-to-owner a
   try {
     await render("alice", "ordinary");
     await selectCopy("alice-1.zip");
-    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+    expect(copyButton()?.getAttribute("aria-disabled")).toBe("true");
 
     // Owner switch A -> B -> A while A's inspection is still pending.
     await render("bob", "ordinary");
@@ -479,11 +480,11 @@ test("room creation retires draft and stale inspections across return-to-owner a
 
     // A starts a newer inspection before the superseded one finishes.
     await selectCopy("alice-2.zip");
-    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+    expect(copyButton()?.getAttribute("aria-disabled")).toBe("true");
     await act(async () => pendingInspections[0]({ settings: { name: "Stale Alice" }, retainedFileCount: 1 }));
     expect(hasInput("Stale Alice")).toBe(false);
     expect(container.textContent).not.toContain("alice-1.zip");
-    expect(copyButton()?.hasAttribute("disabled")).toBe(true);
+    expect(copyButton()?.getAttribute("aria-disabled")).toBe("true");
 
     await act(async () => pendingInspections[1]({ settings: { name: "Fresh Alice" }, retainedFileCount: 2 }));
     expect(hasInput("Fresh Alice")).toBe(true);
@@ -547,14 +548,15 @@ test("room creation decodes, crops and submits a room picture without aborting",
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test("site settings shows its sections on one page and saves both drafts together", async () => {
+test("site settings shows its sections on one page and saves its drafts together", async () => {
   const { root, container, dispatch } = mountReactDOM();
-  const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn();
+  const updateDomain = vi.fn(), setRoomCreationPolicy = vi.fn(), setHostingMode = vi.fn();
   let finishImage!: (image: HTMLImageElement) => void;
   vi.spyOn(identityImages, "openIdentityImage").mockReturnValue(new Promise(resolve => { finishImage = resolve; }));
   vi.spyOn(identityImages, "encodeIdentityImage").mockReturnValue("data:image/png;base64,aWNvbg==");
-  const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy,
-    state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary" } } } as unknown as ChannelController;
+  const channel = { connection: "connected", pending: new Set(), updateDomain, setRoomCreationPolicy, setHostingMode,
+    state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary",
+      hostingMode: "lightweight", hostingModeChange: "available" } } } as unknown as ChannelController;
   const buttons = () => Array.from(container.getElementsByTagName("button"));
   try {
     await act(() => root.render(createElement(ChannelSiteSettings, { channel, layout: "full", onLayoutChange: vi.fn(), onOverview: vi.fn() })));
@@ -575,6 +577,8 @@ test("site settings shows its sections on one page and saves both drafts togethe
     Object.assign(document, { querySelectorAll: () => [] });
     const policy = Array.from(container.getElementsByTagName("input")).find(node => node.parentNode?.textContent === say("channel.siteSettings.creation.invite_only"))!;
     await act(() => dispatch("click", Object.assign(policy, { type: "radio", checked: true })));
+    const hosted = Array.from(container.getElementsByTagName("input")).find(node => node.parentNode?.textContent === say("channel.siteSettings.hostingMode.hosted"))!;
+    await act(() => dispatch("click", Object.assign(hosted, { type: "radio", checked: true })));
     const save = buttons().find(node => node.textContent === say("channel.siteSettings.save"));
     expect(save).toBeDefined();
     expect(save?.getAttribute("form")).toBe(container.getElementsByTagName("form")[0].getAttribute("id"));
@@ -584,7 +588,31 @@ test("site settings shows its sections on one page and saves both drafts togethe
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
     expect(updateDomain).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ name: "Terrace", icon: "data:image/png;base64,aWNvbg==" }));
     expect(setRoomCreationPolicy).toHaveBeenCalledExactlyOnceWith("invite_only");
+    expect(setHostingMode).toHaveBeenCalledExactlyOnceWith("hosted");
     expect(buttons().find(node => node.textContent === say("channel.siteSettings.save"))).toBeUndefined();
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each([undefined, "room_busy", "a_later_reason"])("site settings keeps rooms with their host while the site says %s", async change => {
+  const { root, container, dispatch } = mountReactDOM();
+  const channel = { connection: "connected", pending: new Set(), updateDomain: vi.fn(), setRoomCreationPolicy: vi.fn(), setHostingMode: vi.fn(),
+    state: { channel: { name: "Garden", icon: "couch", can: ["manage_site"], roomCreationPolicy: "ordinary",
+      hostingMode: "hosted", hostingModeChange: change } } } as unknown as ChannelController;
+  try {
+    await act(() => root.render(createElement(ChannelSiteSettings, { channel, layout: "full", onLayoutChange: vi.fn(), onOverview: vi.fn() })));
+    const menu = Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "menu")!;
+    Object.assign(menu, { hidePopover() {} });
+    await act(() => dispatch("click", Array.from(container.getElementsByTagName("button")).find(node => node.textContent === say("channel.siteSettings.siteSettings"))!));
+    const option = (mode: "lightweight" | "hosted") => Array.from(container.getElementsByTagName("input"))
+      .find(node => node.parentNode?.textContent === say(`channel.siteSettings.hostingMode.${mode}`));
+    if (!change) {
+      // A site without a room service to take the switch does not offer it.
+      expect(container.textContent).not.toContain(say("channel.siteSettings.hosting"));
+      return;
+    }
+    expect(option("hosted")?.hasAttribute("disabled")).toBe(false);
+    expect(option("lightweight")?.hasAttribute("disabled")).toBe(true);
+    expect(container.textContent).toContain(say(change === "room_busy" ? "channel.siteSettings.hostingReason.room_busy" : "channel.siteSettings.hostingReason.other"));
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
@@ -708,5 +736,114 @@ test("language control restores focus to the newly pinned marker when choosing a
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
     setCopy({ lang: "zh" });
+  }
+});
+
+test("language control does not steal moved focus after async load and shows a retryable failure notice", async () => {
+  vi.resetModules();
+  vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+  const actualZh = await vi.importActual<typeof import("../src/client/locales/zh")>("../src/client/locales/zh");
+  const actualEn = await vi.importActual<typeof import("../src/client/locales/en")>("../src/client/locales/en");
+  const actualJa = await vi.importActual<typeof import("../src/client/locales/ja")>("../src/client/locales/ja");
+  const actualKo = await vi.importActual<typeof import("../src/client/locales/ko")>("../src/client/locales/ko");
+
+  let failJa = true;
+  let resolveKo!: () => void;
+  vi.doMock("../src/client/locales/zh", () => actualZh);
+  vi.doMock("../src/client/locales/en", () => actualEn);
+  vi.doMock("../src/client/locales/ja", async () => {
+    if (failJa) throw new Error("offline ja");
+    return actualJa;
+  });
+  vi.doMock("../src/client/locales/ko", async () => {
+    await new Promise<void>(resolve => { resolveKo = resolve; });
+    return actualKo;
+  });
+
+  vi.stubGlobal("navigator", { language: "zh-CN" });
+  const { root, container, dispatch } = mountReactDOM();
+  Object.assign(window, {
+    addEventListener: vi.fn(),
+    localStorage: { getItem: () => null, setItem: vi.fn() },
+  });
+  let focusedTarget: unknown = null;
+  const createSpy = document.createElement as unknown as ReturnType<typeof vi.fn>;
+  const prevCreate = createSpy.getMockImplementation() as (name: string) => HTMLElement & { hidePopover?: () => void };
+  createSpy.mockImplementation((name: string) => {
+    const node = prevCreate(name);
+    node.focus = () => {
+      focusedTarget = node;
+      (document as unknown as { activeElement?: unknown }).activeElement = node;
+    };
+    node.hidePopover = vi.fn();
+    return node;
+  });
+
+  const [copy, { LanguageControl: FreshLanguageControl }] = await Promise.all([
+    import("../src/client/ui/copy"),
+    import("../src/client/components/living/LanguageControl"),
+  ]);
+  await copy.ensureCurrentLocale();
+
+  try {
+    await act(() => root.render(createElement(FreshLanguageControl)));
+
+    // 1. Offline failure on ja keeps zh active, clears focus intent, and shows a retryable alert.
+    const jaOption = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("lang") === "ja")!;
+    await act(async () => {
+      dispatch("click", jaOption);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(copy.say("mode.language")).toBe("界面语言");
+    expect(Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("class")?.includes("lr-lang-marker"))).toBeUndefined();
+    const alert = Array.from(container.getElementsByTagName("p")).find(node => node.getAttribute("role") === "alert");
+    expect(alert?.textContent).toContain("日本語");
+
+    // 2. Choose ko asynchronously, then move focus elsewhere before ko finishes: focus must NOT be stolen.
+    const koOption = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("lang") === "ko")!;
+    const outsideButton = document.createElement("button");
+    await act(() => dispatch("click", koOption));
+    focusedTarget = outsideButton;
+    (document as unknown as { activeElement?: unknown }).activeElement = outsideButton;
+    await act(async () => {
+      resolveKo();
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    const koMarker = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("class")?.includes("lr-lang-marker"))!;
+    expect(koMarker.getAttribute("lang")).toBe("ko");
+    expect(focusedTarget).toBe(outsideButton);
+
+    // 3. Trigger ja failure again, then click Retry once ja is back online: switches to ja and clears the alert.
+    const jaOptionAgain = Array.from(container.getElementsByTagName("button")).find(node => node.getAttribute("lang") === "ja")!;
+    await act(async () => {
+      dispatch("click", jaOptionAgain);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    const retryAlert = Array.from(container.getElementsByTagName("p")).find(node => node.getAttribute("role") === "alert");
+    expect(retryAlert?.textContent).toContain("日本語");
+    const retryButton = Array.from(container.getElementsByTagName("button")).find(node => node.textContent?.includes("다시 시도"))!;
+    expect(retryButton).toBeDefined();
+    failJa = false;
+    await act(async () => {
+      (retryButton as unknown as HTMLButtonElement).focus();
+      dispatch("click", retryButton);
+      // A native button loses keyboard focus when disabled during the request.
+      expect(focusedTarget === koMarker).toBe(true);
+      await new Promise(resolve => setTimeout(resolve, 10));
+    });
+    expect(copy.say("mode.language")).toBe("表示言語");
+    expect((focusedTarget as HTMLElement).getAttribute("lang")).toBe("ja");
+    expect(Array.from(container.getElementsByTagName("p")).find(node => node.getAttribute("role") === "alert")).toBeUndefined();
+  } finally {
+    await act(() => root.unmount());
+    vi.doUnmock("../src/client/locales/preload-all");
+    vi.doUnmock("../src/client/locales/zh");
+    vi.doUnmock("../src/client/locales/en");
+    vi.doUnmock("../src/client/locales/ja");
+    vi.doUnmock("../src/client/locales/ko");
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
   }
 });

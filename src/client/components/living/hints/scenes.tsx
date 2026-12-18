@@ -263,6 +263,6 @@ export const GENERAL_SCENES: Record<GeneralHintKind, HintScene> = {
   "hint-no-sources": hintNoSources,
   "hint-route-p2p": hintRouteP2p,
   "hint-route-sfu": hintRouteSfu,
-  "hint-app-ready": () => <g transform="translate(48 12)" color={INK}><BrandMark size={84} motion="loop" /></g>,
+  "hint-app-ready": () => <g transform="translate(48 12)"><BrandMark size={84} motion="loop" /></g>,
   "hint-client-site": hintClientSite,
 };

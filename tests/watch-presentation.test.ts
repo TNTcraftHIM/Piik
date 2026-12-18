@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { ChannelWatchVideo, PictureComic, WatchPeerAction } from "../src/client/channel/components/ChannelMedia";
+import { PictureComic } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelWatchVideo";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import type { AudiencePerson } from "../src/client/channel/presentation";
@@ -13,7 +14,9 @@ import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
-import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
+import { WatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
+import { completeWatchURL, hasUnsupportedWatchScheme, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
+import { channelErrorCopy } from "../src/client/ui/error-presentation";
 import { PrivateWatchPreview } from "../src/client/channel/components/PrivateWatchPreview";
 import type { WatchMedia } from "../src/client/channel/watch-media";
 import type { ChannelController } from "../src/client/channel/types";
@@ -121,6 +124,43 @@ describe("Webpage watch presentation", () => {
       await vi.advanceTimersByTimeAsync(1000);
       expect(render()).not.toContain('aria-label="Sync playback"');
     } finally { player.close(); vi.useRealTimers(); }
+  });
+  it("keeps a lagging viewer's Sync action on the controls while the picture stays visible", async () => {
+    vi.useFakeTimers();
+    setCopy({ lang: "en" });
+    vi.stubGlobal("document", { fullscreenEnabled: false });
+    const video = { ownerDocument: document, parentElement: null, readyState: 4, videoWidth: 640, paused: false, volume: 1, muted: false } as unknown as HTMLVideoElement;
+    let position = 0, readyState = 4;
+    const player = new WatchPlayer("room", false, {
+      presentation: { kind: "video", element: video },
+      ready: async () => {}, listen: () => () => {}, close() {},
+      patch: async value => { if (value.position !== undefined) position = value.position; },
+      read: async () => ({ position, readyState, duration: 120, paused: false, ended: false, buffered: [[position, position + 5]], rate: 1 }),
+    }, vi.fn());
+    const render = () => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false,
+      website: true, originalPageAvailable: false, theaterMode: false, onToggleTheater() {},
+      onPlayback() {}, onResume: () => player.resume(), onFocusWindow() {},
+    }));
+    try {
+      const now = performance.now();
+      player.calibrate(now, now, now);
+      player.update({ timeline: "media", position, paused: false, rate: 1, anchorTime: now });
+      await player.ready();
+      player.presentFrame();
+      readyState = 2;
+      await vi.advanceTimersByTimeAsync(21_000);
+      readyState = 4;
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(player.resyncAvailable).toBe(true);
+      const html = render();
+      expect(html).toMatch(/c3-watch-controls.*aria-label="Sync playback"/);
+      expect(html).not.toContain("c3-mini-message");
+      expect(html).not.toContain("data-message=");
+      await watchButtonClicks.get("watch.resync")!();
+      expect(position).toBe(22);
+      expect(render()).not.toContain('aria-label="Sync playback"');
+    } finally { player.close(); vi.useRealTimers(); vi.unstubAllGlobals(); }
   });
   it("reserves a native slot only for a full stage with a local page and shell bridge", () => {
     const render = (pageId?: string, nativeStage = true, selected = true, separateWindow = false) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
@@ -297,14 +337,56 @@ describe("Webpage watch presentation", () => {
     expect(direct || appConnected).toBe(true);
   });
 
-  it("disables playback for a non-HTTP URL with a playlist extension", () => {
+  it.each([true, false])("explains an unsupported protocol without suggesting the App (connected=%s)", connected => {
     setCopy({ lang: "en" });
-    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPage: () => undefined,
+    const channel = { appConnected: connected, pagePlayer: connected, pending: new Set(), watchPage: () => undefined,
       watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
       channel, roomId: "room", target: shareTarget, initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
     }));
     expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled=""/);
+    expect(html).toContain(t("en", "client.bookmarks.invalidAddress"));
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).not.toContain(t("en", "watch.connectApp"));
+  });
+
+  it("defaults bare watch addresses to HTTPS while preserving paths, queries, hashes and explicit HTTP", () => {
+    expect(watchEntryURL("bilibili.com/video/BV1xx?p=2#t=30")?.href).toBe("https://bilibili.com/video/BV1xx?p=2#t=30");
+    expect(watchEntryURL("www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s")?.href).toBe("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=42s");
+    expect(watchEntryURL("example.com:8443/live.m3u8?token=a#frag")?.href).toBe("https://example.com:8443/live.m3u8?token=a#frag");
+    expect(watchEntryURL("localhost:8080/video.mp4")?.href).toBe("https://localhost:8080/video.mp4");
+    expect(watchEntryURL("[::1]:8080/video.mp4")?.href).toBe("https://[::1]:8080/video.mp4");
+    expect(watchEntryURL("http://192.168.1.5:8080/movie.mp4?k=1#t=12")?.href).toBe("http://192.168.1.5:8080/movie.mp4?k=1#t=12");
+    expect(watchEntryURL("http://intranet/movie.mp4")?.href).toBe("http://intranet/movie.mp4");
+    expect(watchMediaSource("video.test/clip.mp4?q=hd#t=5")).toEqual({ kind: "media", url: "https://video.test/clip.mp4?q=hd#t=5" });
+    expect(completeWatchURL("video.test/watch?id=42#part=2")).toBe("https://video.test/watch?id=42#part=2");
+    expect(completeWatchURL("http://video.test/watch?id=42")).toBe("http://video.test/watch?id=42");
+    expect(completeWatchURL("ftp://video.test/stream.m3u8")).toBe("ftp://video.test/stream.m3u8");
+
+    for (const invalid of ["ftp://video.test/a.mp4", "javascript:alert(1)", "file:///tmp/a.mp4", "data:video/mp4,xx", "mailto:a@b.com", "about:blank"]) {
+      expect(watchEntryURL(invalid)).toBeNull();
+      expect(hasUnsupportedWatchScheme(invalid)).toBe(true);
+      expect(() => watchMediaSource(invalid)).toThrow("invalid_watch_url");
+    }
+    for (const invalid of ["", "hello", "/video.mp4", "//video.test/a.mp4", "user:pass@video.test/a.mp4", "https://user:pass@video.test/a.mp4"]) {
+      expect(watchEntryURL(invalid)).toBeNull();
+    }
+    expect(channelErrorCopy("invalid_watch_url")?.message).toBe("client.bookmarks.invalidAddress");
+
+    setCopy({ lang: "en" });
+    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPage: () => undefined,
+      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
+    const directHtml = renderToStaticMarkup(createElement(WatchSourceDialog, {
+      channel, roomId: "room", target: shareTarget, initialURL: "video.test/example.MP4?quality=hd#t=9", onClose: vi.fn(),
+    }));
+    expect(directHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('aria-label="Start watching together"');
+    expect(directHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
+
+    const pageHtml = renderToStaticMarkup(createElement(WatchSourceDialog, {
+      channel, roomId: "room", target: shareTarget, initialURL: "video.test/watch?id=42#part=2", onClose: vi.fn(),
+    }));
+    expect(pageHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('aria-label="Open webpage and select video"');
+    expect(pageHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
   });
 
   it.each([[undefined, true], ["watch", true], [undefined, false]] as const)(
@@ -429,7 +511,7 @@ describe("Webpage watch presentation", () => {
       owned: false, paused: true, label: "Video", presentation, retryPending, disabled: false, website: true, originalPageAvailable: true,
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
     }));
-    expect(html).toContain(`role="alert">${t("en", "watch.mediaAccessDenied")}</span>`);
+    expect(html).toContain(`role="alert">${t("en", "watch.mediaAccessDenied")}</p>`);
     expect(html.includes("#watch-a-webpage-video-together")).toBe(guide);
   });
 

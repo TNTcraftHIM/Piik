@@ -311,6 +311,66 @@ fn expiry_restores_only_changed_room_views_after_a_late_sync() {
 }
 
 #[test]
+fn covering_sync_allows_delete_retry_without_revoking_a_late_commit() {
+    use piik_core::{wire::{Event, Request}, Authority, ROOM_REQUEST_WAIT_MS};
+
+    let input = |effects: piik_core::Effects| effects.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).expect("expected a writer turn");
+    let room_id = "delete-retry";
+    let remove = |id: &str| Request {
+        request_id: Some(id.into()),
+        command: Command::DeleteRoom { room_id: room_id.into(), delete_data: true },
+    };
+    for committed in [false, true] {
+        let mut core = Authority::new("owner".into(), vec![]).unwrap();
+        let owner = Uuid::new_v4();
+        review_admit(&mut core, owner, "owner");
+        let mut host = RoomHost::new(RoomState::new(room_id.into(), "Room".into(),
+            Default::default(), core.identity().1, RoomAccess::Public, false, None).unwrap());
+        host.dispatch(review_register(&mut core, owner, &host)).unwrap();
+        review_host_turn(&mut core, owner, room_id, host.finish(None).unwrap());
+
+        let first = input(core.handle(owner, remove("first"), 2));
+        let binding = first.binding_id;
+        assert!(host.dispatch(first).unwrap().delete);
+        let original = if committed { host.finish(None).unwrap() } else { host.abort("storage_failed".into()).unwrap() };
+        let now = 2 + ROOM_REQUEST_WAIT_MS;
+        let sync = input(core.expire(now));
+        assert_eq!(sync.binding_id, binding);
+        assert!(matches!(sync.action, HostAction::Sync));
+        host.dispatch(sync).unwrap();
+        review_host_turn(&mut core, owner, room_id, host.finish(None).unwrap());
+
+        let retry = input(core.handle(owner, remove("retry"), now + 1));
+        assert_eq!(retry.binding_id, binding);
+        let output = if committed {
+            let mut forged = original.clone();
+            forged.reply.as_mut().unwrap().context.request_id = Some("retry".into());
+            let rejected = review_host_turn(&mut core, owner, room_id, forged);
+            assert!(rejected.events.iter().any(|(_, event)| matches!(event,
+                Event::Error { code, .. } if code == "invalid_room_reply")));
+            original
+        } else {
+            assert!(host.dispatch(retry).unwrap().delete);
+            host.finish(None).unwrap()
+        };
+        let settled = review_host_turn(&mut core, owner, room_id, output);
+        assert!(settled.checkpoint.is_some());
+        let replies = settled.events.iter().filter_map(|(_, event)| match event {
+            Event::Reply { request_id, result, .. } => Some((request_id.as_str(), result)),
+            _ => None,
+        }).collect::<Vec<_>>();
+        if committed {
+            assert!(matches!(replies.as_slice(), [("retry", ReplyResult::Unknown)]));
+        } else {
+            assert!(matches!(replies.as_slice(), [("retry", ReplyResult::Deleted { data_removed: true })]));
+        }
+    }
+}
+
+#[test]
 fn pending_room_request_finishes_when_its_host_binding_retires() {
     use piik_core::{
         wire::{Event, Request},
@@ -323,6 +383,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
         "rebind",
         "resume",
         "requester-replaced",
+        "deadline",
     ] {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
         let owner = Uuid::new_v4();
@@ -446,6 +507,7 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
                 }).to_string()).unwrap(), 2);
         }
         let effects = match case {
+            "deadline" => core.expire(1 + piik_core::ROOM_REQUEST_WAIT_MS),
             "leave" => core.handle(
                 owner,
                 Request {
@@ -548,6 +610,9 @@ fn pending_room_request_finishes_when_its_host_binding_retires() {
             );
         }
         let late = review_host_turn(&mut core, owner, room_id, delayed);
+        if case == "deadline" {
+            assert!(!late.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
+        }
         assert!(
             !late.events.iter().any(|(target, event)| (*target == reader
                 || *target == replacement)
@@ -2409,6 +2474,13 @@ fn new_host_action_uses_the_pending_revision_and_a_later_projection_remains_usab
         [(_, Event::Reply { request_id, room_id: Some(scope), result: ReplyResult::Error { code } })]
         if request_id == "first" && scope == room_id && code == "unsupported"));
     assert!(unsupported(&mut core, first.binding_id).events.is_empty());
+    let acknowledged = core.handle(owner, Request {
+        request_id: Some("report".into()),
+        command: Command::HostUnsupported { room_id: room_id.into(), binding_id: first.binding_id, revision: first.revision },
+    }, 4);
+    assert!(matches!(acknowledged.events.as_slice(), [(_, Event::Reply {
+        request_id, result: ReplyResult::Done, ..
+    })] if request_id == "report"));
 
     host.dispatch(next).unwrap();
     let mut output = serde_json::to_value(host.finish(None).unwrap()).unwrap();

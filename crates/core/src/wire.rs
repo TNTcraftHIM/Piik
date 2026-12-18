@@ -27,6 +27,8 @@ pub enum Command {
     Join {
         #[serde(default, skip_serializing_if = "SnapshotForm::is_full")]
         snapshot_form: SnapshotForm,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_patch_state: bool,
         #[serde(flatten)]
         version: ProductVersion,
         name: String,
@@ -82,6 +84,9 @@ pub enum Command {
     SetRoomCreationPolicy {
         policy: RoomCreationPolicy,
     },
+    SetHostingMode {
+        mode: HostingMode,
+    },
     Conversation {
         packet: crate::conversation::ConversationPacket,
     },
@@ -129,6 +134,9 @@ pub enum Command {
     },
     CreateRoom {
         room: crate::host::RoomCreationSettings,
+        /// The caller chose where to store the new room before sending its settings.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hosting_mode: Option<HostingMode>,
         #[serde(default)]
         has_password: bool,
         #[serde(
@@ -330,14 +338,17 @@ pub enum Command {
 }
 
 impl Command {
+    fn unknown_transport_report(&self) -> bool {
+        matches!(self, Self::LinkState { state: LinkState::Unknown, .. }
+            | Self::FlowState { state: FlowState::Unknown, .. })
+    }
+
     pub(crate) fn is_unsupported(&self) -> bool {
-        matches!(self, Self::Unknown
+        self.unknown_transport_report() || matches!(self, Self::Unknown
             | Self::ReportWatchViewing { state: WatchViewingState::Other(_), .. }
             | Self::ScreenCopyChecked { answer: ScreenCopyAnswer::Unknown, .. }
             | Self::Signal { payload: Signal { picture: Some(PictureSignal { state: PictureState::Unknown, .. }), .. }, .. }
-            | Self::ByteBranchRefused { target: ByteBranchTarget::Unknown, .. }
-            | Self::LinkState { state: LinkState::Unknown, .. }
-            | Self::FlowState { state: FlowState::Unknown, .. })
+            | Self::ByteBranchRefused { target: ByteBranchTarget::Unknown, .. })
     }
 }
 
@@ -351,9 +362,17 @@ pub struct Request {
 }
 
 impl Request {
+    pub(crate) fn unknown_transport_notice(&self) -> bool {
+        self.request_id.is_none() && self.command.unknown_transport_report()
+    }
+
     pub fn parse(text: &str) -> Result<Self, (Option<String>, &'static str)> {
         let input = serde_json::from_str(text).map_err(|_| (None, "invalid_request"))?;
-        Self::from_value(input, text.len())
+        let request = Self::from_value(input, text.len())?;
+        if request.unknown_transport_notice() {
+            return Ok(request);
+        }
+        request.supported()
     }
 
     /// Check the Join header before decoding fields owned by its major version.
@@ -367,7 +386,12 @@ impl Request {
         {
             return Err(Box::new(Event::IncompatibleVersion { version: PRODUCT_VERSION }));
         }
-        Self::from_value(input, text.len()).map_err(error)
+        Self::from_value(input, text.len()).and_then(Self::supported).map_err(error)
+    }
+
+    fn supported(self) -> Result<Self, (Option<String>, &'static str)> {
+        if self.command.is_unsupported() { return Err((self.request_id, "unsupported")); }
+        Ok(self)
     }
 
     fn from_value(mut input: Value, frame_bytes: usize) -> Result<Self, (Option<String>, &'static str)> {
@@ -387,9 +411,6 @@ impl Request {
         }
         let command: Command =
             serde_json::from_value(input).map_err(|_| (request_id.clone(), "invalid_request"))?;
-        if command.is_unsupported() {
-            return Err((request_id, "unsupported"));
-        }
         Ok(Self {
             request_id,
             command,
@@ -431,6 +452,18 @@ pub enum HostingMode {
     #[default]
     Lightweight,
     Hosted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HostingModeChange {
+    Available,
+    WriterOffline,
+    RoomBusy,
+    RoomStorage,
+    RoomPresence,
+    #[serde(other, skip_serializing)]
+    Unknown,
 }
 
 pub fn valid_id(value: &str) -> bool {
@@ -1209,7 +1242,24 @@ impl TryFrom<String> for Permission {
     }
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+/// Evidence from this channel lifetime. An unknown reason cannot authorize recovery.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OfflineReason {
+    Disconnected,
+    Stopped,
+    Paused,
+    Replaced,
+    #[default]
+    #[serde(other)]
+    Unknown,
+}
+
+impl OfflineReason {
+    fn is_unknown(&self) -> bool { *self == Self::Unknown }
+}
+
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Room {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1238,6 +1288,8 @@ pub struct Room {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub can: Vec<Permission>,
     pub available: bool,
+    #[serde(default, skip_serializing_if = "OfflineReason::is_unknown")]
+    pub offline_reason: OfflineReason,
     pub reading: bool,
     pub participant_session_ids: Vec<Uuid>,
     pub file_activity: Vec<FileActivity>,
@@ -1251,6 +1303,10 @@ pub struct Room {
 }
 
 impl Room {
+    pub(crate) fn shows_picture(&self) -> bool {
+        self.available && self.reads() && self.reading
+    }
+
     pub fn reads(&self) -> bool {
         self.can.contains(&Permission::Read)
     }
@@ -1274,7 +1330,7 @@ pub struct RemovableRoom {
 }
 
 /// What participants need to know, independent of the writer's route strategy.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 pub struct ServiceRelay {
     #[serde(deserialize_with = "required_payloads")]
     pub required: Vec<String>,
@@ -1312,7 +1368,7 @@ pub struct FileActivity {
 }
 
 /// The current room writer binding for commands and confirmed conversation.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct RoomDelivery {
     pub host_session_id: Uuid,
@@ -1502,7 +1558,7 @@ pub struct VoiceInfo {
     pub deafened: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
     pub id: Uuid,
@@ -1514,7 +1570,7 @@ pub struct SessionInfo {
     pub version: ProductVersion,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PairInfo {
     pub id: Uuid,
@@ -1595,7 +1651,7 @@ pub struct UserInfo {
     pub version: String,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub struct UserSummary {
     pub id: Uuid,
     pub name: String,
@@ -1604,11 +1660,13 @@ pub struct UserSummary {
     pub unlisted: bool,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ChannelInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub room_invite_codes: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hosting_mode_change: Option<HostingModeChange>,
     pub hosting_mode: HostingMode,
     pub room_creation_policy: RoomCreationPolicy,
     pub ask_unnamed_member_name: bool,
@@ -1700,7 +1758,7 @@ pub enum ScreenCopyAnswer {
     Unknown,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Snapshot {
     /// Site-approved quota owners of visible recipients whose physical IDs differ.
@@ -1851,6 +1909,8 @@ pub enum Event {
         version: ProductVersion,
     },
     Welcome {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        answers_every_request: bool,
         #[serde(flatten)]
         version: ProductVersion,
         credential: String,
@@ -1925,11 +1985,7 @@ pub enum ReplyResult {
     Deleted { data_removed: bool },
     Topology { topology: crate::topology::RoomTopology },
     Invite { key: String },
-    RoomCode {
-        code: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        valid_for_ms: Option<u64>,
-    },
+    RoomCode { code: String },
     InviteState { invitation: RoomInvitation },
     Error { code: String },
     #[serde(other, rename = "unknown_outcome")]

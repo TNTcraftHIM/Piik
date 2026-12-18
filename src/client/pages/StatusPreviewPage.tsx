@@ -2,8 +2,7 @@ import { useState } from "react";
 import { AppHeader } from "../components/living/Header";
 import { PageLoading } from "../components/living/WaitingStatus";
 import { StartupFailure } from "../components/living/StartupFailure";
-import { useCopy, type CopyKey } from "../ui/copy";
-import { locales } from "../locales";
+import { playful, useCopy, type CopyKey } from "../ui/copy";
 import "./status-preview.css";
 import { usePreviewAnchor } from "./use-preview-anchor";
 import { usePreviewReducedMotion } from "./use-preview-reduced-motion";
@@ -21,11 +20,11 @@ function StatusCatalog() {
   const [reducedMotion, setReducedMotion] = useState(false);
   usePreviewReducedMotion(reducedMotion);
   const [loadingLabel, setLoadingLabel] = useState<CopyKey | "">("client.launch.starting");
-  const waitingLines = locales[lang].playful.waiting;
+  const waitingLines = playful(lang).waiting;
 
   return (
     <div className="lr-app sp-page" data-comic-reduced-motion={reducedMotion || undefined}>
-      <AppHeader appControl={null} diagnosticControl={null} homeHref="/__status-preview" />
+      <AppHeader appControl={null} diagnostics={false} homeHref="/__status-preview" />
       <main className="sp-main">
         <header className="sp-heading">
           <h1>加载与等待</h1>

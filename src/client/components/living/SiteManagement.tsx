@@ -46,7 +46,8 @@ export interface SiteManagementProps {
   ownedStartup?: AppMode;
   ownedSites: readonly string[];
   localSite?: string;
-  temporaryAddress?: ReactNode;
+  /** The local channel's public addresses with their controls: the temporary one and the tunnel node's. */
+  publicAddress?: ReactNode;
   busy: boolean;
   accessError?: { site: string | null; message: string };
   onSave(draft: BookmarkDraft): Promise<void>;
@@ -62,7 +63,7 @@ export interface SiteManagementProps {
  * saving a new channel is a form over the launcher, and managing one is a settings sheet beside it.
  */
 export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, initialOrigin, adding, onDone, sidebar, startupSite, ownedStartup, ownedSites, localSite,
-  temporaryAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
+  publicAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
 }: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
@@ -89,14 +90,14 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
   const isLocal = (origin: string) => origin === localSite || ownedSites.includes(origin);
   const selectedLocal = selected && isLocal(selected);
   const selectedName = selectedBookmark?.name || (selectedLocal ? t("client.sites.localChannel") : undefined);
-  const siteDetails = !addressEntry || automatic && Boolean(temporaryAddress);
+  const siteDetails = !addressEntry || automatic && Boolean(publicAddress);
   const approved = automatic || Boolean(selected && sites.includes(selected));
   const opensOnStart = (origin: string) => isStartupSite(origin, startupSite, ownedStartup, ownedSites);
   useLayoutEffect(() => {
-    if (addressEntry && !detail && automatic && temporaryAddress) {
+    if (addressEntry && !detail && automatic && publicAddress) {
       edit(addressEntry.origin, true);
     } else if (!addressEntry && detail?.fromAddress) back();
-  }, [addressEntry?.origin, localSite, Boolean(temporaryAddress)]);
+  }, [addressEntry?.origin, localSite, Boolean(publicAddress)]);
   useLayoutEffect(() => {
     if (detail || addressEntry) {
       if (addressEntry && !detail) focusReturn.current = { origin: selected, index: origins.indexOf(addressEntry.origin), target: addressEntry.returnFocus };
@@ -167,14 +168,14 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
         : <div className="lr-site-detail-heading" tabIndex={-1}>
           <Glyph name={selectedLocal ? "display" : "globe"} size={22} /><div><h3>{selected ? selectedName || selected : t("client.bookmarks.add")}</h3>{selected && selectedName && <span dir="ltr">{selected}</span>}</div>
         </div>}
-      {(addressEntry || automatic && temporaryAddress) && <section className="lr-site-section">
+      {(addressEntry || automatic && publicAddress) && <section className="lr-site-section">
         <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
-        {automatic && temporaryAddress ? temporaryAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
+        {automatic && publicAddress ? publicAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
       </section>}
       {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">
         <h4><Glyph name="lock" size={18} /><span>{t("client.sites.appAccess")}</span></h4>
         <p>{t(automatic ? "client.sites.automaticHint" : "client.sites.appHint")}</p>
-        <div className="lr-site-consent"><span ref={accessStatus} tabIndex={-1} className="lr-site-status" role="status"><Glyph name={approved ? "check" : "lock"} size={16} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
+        <div className="lr-site-consent"><span ref={accessStatus} tabIndex={-1} className="lr-site-status" role="status"><Glyph name={approved ? "check" : "lock"} size={18} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
           {!automatic && (approved ? <ChannelInlineConfirm label={t("client.sites.revoke")} question={t("client.sites.revokeNote")} disabled={busy}
             onConfirm={() => {
               const status = accessStatus.current;

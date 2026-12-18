@@ -99,7 +99,13 @@ path just as the refused deletion would.
 
 Implementers and reviewers keep independent checkouts and write only their
 own branches. Identify the revision, scope and question under review. Check
-findings against the cited revision and current code. Describe the trigger,
+findings against the cited revision and current code. Before proposing a
+behavior change or asking a maintainer or decision-maker to choose between
+options, verify the current implementation and identify any existing reusable
+mechanisms and compatibility constraints that affect the choice; align those
+facts among participants first, present one consolidated summary of current
+behavior, options and recommendation, and replace earlier claims rather than
+appending contradictory versions. Describe the trigger,
 impact and evidence, including what was verified at runtime. Keep private
 evidence and working correspondence outside the repository. Record deferred
 work in [TODO](./docs/todo.md).

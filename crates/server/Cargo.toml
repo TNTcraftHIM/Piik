@@ -30,8 +30,8 @@ ratatui = { version = "=0.30.2", default-features = false, features = ["crosster
 base64ct = { version = "=1.8.3", features = ["alloc"] }
 futures-util = "0.3"
 log = "0.4"
-axum = { version = "0.8", features = ["ws"] }
-axum-server = { version = "0.8", features = ["tls-rustls-no-provider"] }
+axum = { version = "0.8", features = ["ws", "http2"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tower-http = { version = "0.6.6", features = ["fs", "set-header"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "signal", "time", "process", "io-util"] }
 serde_json = "1"
@@ -47,7 +47,12 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 rustls-platform-verifier = "=0.7.1"
 ring = "0.17"
 semver = "1"
-hyper-util = { version = "0.1", features = ["client-proxy"] }
+bytes = "1"
+http-body-util = "0.1"
+httpdate = "1"
+hyper = { version = "1", features = ["client", "server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["client-proxy", "tokio"] }
+tokio-tungstenite = "0.29"
 reqwest = { version = "=0.13.5", default-features = false, features = ["rustls-no-provider", "socks"] }
 webpki-roots = "1"
 tokio-util = { version = "0.7", features = ["io-util", "rt"] }
@@ -77,11 +82,10 @@ find-msvc-tools = "=0.1.15"
 semver = "=1.0.28"
 
 [dev-dependencies]
+h2 = "0.4"
 tokio = { version = "1", features = ["test-util"] }
 tower = { version = "0.5", features = ["util"] }
 netwatch = { version = "=0.20.0", git = "https://github.com/TNTcraftHIM/net-tools", rev = "d13e83360e917a63dfad6ed6254757542f7a45f9" }
-tokio-tungstenite = "0.29"
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 
 # Workspace-root patch; match Native/Android and the Native README removal criteria.
 [patch.crates-io]

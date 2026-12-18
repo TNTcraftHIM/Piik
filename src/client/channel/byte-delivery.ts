@@ -1,3 +1,4 @@
+import { debugEvent } from "../lib/debug";
 import { loadRoomHosting } from "./hosting";
 import type { ByteDelivery as Core, OutgoingFrames } from "../../../crates/browser/pkg/piik_browser";
 import type { ChannelFileKey, ChannelFilePlan, ChannelPair, WatchBytePlan } from "./protocol";
@@ -43,6 +44,13 @@ const scopeLabel = (scope: ByteKey | ByteScope) => JSON.stringify(scope.kind ===
   ? ["file", scope.roomId, scope.messageSeq, scope.attachmentId] : ["watch", scope.roomId, scope.activityId]);
 const laneClosed = new Set(["data_channel_unavailable", "peer_data_unavailable"]);
 
+function sameDownstream(before: readonly string[], after: readonly string[]): boolean {
+  if (before.length !== after.length) return false;
+  if (before === after || before.every((peer, i) => peer === after[i])) return true;
+  const peers = new Set(before);
+  return after.every(peer => peers.has(peer));
+}
+
 /** The session's one engine for file and watch bytes: its plans, its lanes and its effects. */
 export class ByteDelivery {
   private sessionId: string | null = null;
@@ -51,6 +59,8 @@ export class ByteDelivery {
   private projecting = false;
   private files: ChannelFilePlan[] = [];
   private watch: WatchBytePlan[] = [];
+  /** Last notification logged for each watch peer. The engine still receives every notification. */
+  private readonly loggedLanes = new Map<string, Map<string, boolean>>();
   private roomPeers: [string, string[]][] = [];
   /** The session's own reads, until `received` or `failed`. */
   private reads = new Map<string, { key: ByteKey; offset: number; length: number | null; settle(outcome: ByteReply | string): void }>();
@@ -62,6 +72,31 @@ export class ByteDelivery {
   update(sessionId: string, watch: WatchBytePlan[], pairs: Pick<ChannelPair, "peerId" | "rooms">[]): void {
     if (this.sessionId !== sessionId) this.reset();
     this.sessionId = sessionId;
+    if (watch.length || this.watch.length) {
+      const prior = new Map(this.watch.map(plan => [plan.activityId, plan]));
+      for (const plan of watch) {
+        const previous = prior.get(plan.activityId);
+        prior.delete(plan.activityId);
+        const downstreamChanged = !!previous && !sameDownstream(previous.downstream, plan.downstream);
+        const upstreamChanged = !!previous && previous.upstream !== plan.upstream;
+        if (!previous || upstreamChanged || downstreamChanged || previous.receiving !== plan.receiving) {
+          const logged = this.loggedLanes.get(plan.activityId);
+          if (logged && (upstreamChanged || downstreamChanged)) {
+            const retained = new Set(plan.downstream);
+            for (const peer of logged.keys()) {
+              if (peer !== plan.upstream && !retained.has(peer)) logged.delete(peer);
+            }
+          }
+          debugEvent("watch", "delivery-changed", { activityId: plan.activityId, receiving: plan.receiving,
+            upstreamChanged, downstreamChanged, downstreamCount: plan.downstream.length,
+            input: !plan.upstream ? "none" : plan.upstream === plan.source.sessionId ? "source" : "peer" });
+        }
+      }
+      for (const activityId of prior.keys()) {
+        this.loggedLanes.delete(activityId);
+        debugEvent("watch", "delivery-ended", { activityId });
+      }
+    }
     this.watch = watch;
     this.roomPeers = pairs.map(pair => [pair.peerId, pair.rooms]);
     this.project();
@@ -75,6 +110,18 @@ export class ByteDelivery {
   chunk(peer: string, frame: Uint8Array): void { this.demand(core => core.chunk(peer, frame)); }
   /** Both lanes of the pair are open, or one of them closed. */
   lane(peer: string, ready: boolean): void {
+    for (const plan of this.watch) {
+      const input = plan.upstream === peer;
+      if (!input && !plan.downstream.includes(peer)) continue;
+      let logged = this.loggedLanes.get(plan.activityId);
+      if (!logged) {
+        logged = new Map();
+        this.loggedLanes.set(plan.activityId, logged);
+      }
+      if (logged.get(peer) === ready) continue;
+      logged.set(peer, ready);
+      debugEvent("watch", "lane-notified", { activityId: plan.activityId, input, ready });
+    }
     this.current(core => ready ? core.peer_ready(peer) : core.peer_lost(peer));
   }
 
@@ -106,7 +153,7 @@ export class ByteDelivery {
     const runtime = this.runtime, reads = [...this.reads.values()];
     this.lifetime.abort(); this.lifetime = new AbortController();
     this.sessionId = null; this.runtime = null; this.projecting = false;
-    this.files = []; this.watch = []; this.roomPeers = []; this.reads.clear();
+    this.files = []; this.watch = []; this.loggedLanes.clear(); this.roomPeers = []; this.reads.clear();
     for (const read of reads) read.settle("disconnected");
     if (runtime) void runtime.then(value => value.core.free()).catch(() => {});
   }

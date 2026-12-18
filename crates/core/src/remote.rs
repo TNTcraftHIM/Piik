@@ -3,10 +3,18 @@ use crate::{
     host::*,
     identity::{Endpoint, Identity, Member},
     transport::{pair, TransportBook},
-    wire::{Command, ConversationRoomInfo, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery, WatchByteSource},
+    wire::{Command, ConversationRoomInfo, OfflineReason, Permission, Room, RoomAccess, RoomCapabilities, RoomDelivery, WatchByteSource},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+// One unresponsive writer must not retain an unlimited backlog of caller contexts.
+// Leave room for simultaneous flow reports when a multi-screen room reconnects.
+pub(crate) const MAX_PENDING_ROOM_REQUESTS: usize = 256;
+
+// Allow two slow socket legs (26 s each at the Domain) plus writer time.
+// This only bounds the caller's wait. Storage and projections can still finish.
+pub const ROOM_REQUEST_WAIT_MS: u64 = 60_000;
 
 #[derive(Clone)]
 pub(crate) struct Binding {
@@ -97,6 +105,28 @@ impl Binding {
         self.replies.get(&revision)
     }
 
+    /// Keep the original context for late output validation. A covering Sync
+    /// releases unanswered revisions even if their individual replies were lost.
+    /// Only the original deletion can authorize a committed directory removal.
+    pub(crate) fn expire_requests(&mut self, now: u64, room: &str, replies: &mut Vec<RetiredRoomReply>) -> bool {
+        let mut sync = false;
+        self.replies.retain(|&revision, owner| {
+            let ReplyOwner::Request { context, expired, delete, .. } = owner else { return true };
+            if *expired || now.saturating_sub(context.now) < ROOM_REQUEST_WAIT_MS { return true; }
+            *expired = true;
+            if context.request_id.is_some() {
+                replies.push((room.to_owned(), RoomReply { context: context.clone(), result: RoomResult::Unknown }));
+            }
+            sync |= revision > self.applied_revision;
+            *delete || revision > self.applied_revision
+        });
+        sync
+    }
+
+    pub(crate) fn accepts_request(&self) -> bool {
+        self.replies.len() < MAX_PENDING_ROOM_REQUESTS
+    }
+
     // A linked endpoint can change an actor's pending turn before the first grant.
     // This relation must not change the endpoints that a room writer may see.
     pub(crate) fn pending_member(&self, user: Uuid) -> bool {
@@ -147,8 +177,13 @@ impl Binding {
             (Some(ReplyOwner::Request { context, completion, delete, .. }), Some(reply)) => {
                 context.same_request(&reply.context)
                     && completion.is_none()
-                    && match reply.result {
-                        RoomResult::Deleted { data_removed } => data_removed && *delete,
+                    && match &reply.result {
+                        RoomResult::Deleted { data_removed } => *data_removed && *delete,
+                        // A successful invitation can wait here for a covering projection.
+                        // Apply the same bound as the stored room policy before retaining it.
+                        RoomResult::Invite { key }
+                        | RoomResult::InviteState { invitation: crate::wire::RoomInvitation::Available { key } } =>
+                            crate::wire::valid_id(key),
                         _ => true,
                     }
             }
@@ -268,28 +303,30 @@ impl Binding {
             .collect();
         ready
             .into_iter()
-            .map(|(revision, current)| {
+            .filter_map(|(revision, current)| {
                 let ReplyOwner::Request {
                     context,
                     completion,
+                    expired,
                     watch,
                     ..
                 } = self.replies.remove(&revision).unwrap()
                 else {
                     unreachable!()
                 };
+                if expired { return None; }
                 let unadmitted = matches!(completion, Some(RoomResult::WatchReady { .. } | RoomResult::Done))
                     && matches!(watch, Some(WatchChange::Select(id, source))
                         if self.unadmitted.get(&id).is_some_and(|(owner, value)|
                             *owner == context.session_id && *value == source));
-                RoomReply {
+                Some(RoomReply {
                     context,
                     result: if current && !unadmitted {
                         completion.unwrap()
                     } else {
                         RoomResult::Unknown
                     },
-                }
+                })
             })
             .collect()
     }
@@ -337,6 +374,7 @@ pub(crate) enum ReplyOwner {
         completion: Option<RoomResult>,
         watch: Option<WatchChange>,
         delete: bool,
+        expired: bool,
     },
     RouteWake,
 }
@@ -348,6 +386,7 @@ pub(crate) struct RemoteRoom {
     pub(crate) installation: Option<Uuid>,
     summary: RoomSummary,
     reservation: Option<Uuid>,
+    offline_reason: OfflineReason,
     known_sessions: BTreeSet<Uuid>,
     binding: Option<Box<Binding>>,
     projection: Option<Box<RoomProjection>>,
@@ -582,6 +621,8 @@ impl RemoteRoom {
         projection
             .participant_session_ids
             .retain(|session| readable_sessions.contains(session));
+        let publications: BTreeMap<_, _> = projection.publications.iter()
+            .map(|p| (p.id, (p.session_id, p.kind))).collect();
         for (session, view) in &mut projection.views {
             view.watch_bytes.retain(|plan| {
                 routable_sessions.contains(session)
@@ -617,8 +658,7 @@ impl RemoteRoom {
                         .iter()
                         .any(|a| a.id == subscription.id)
             });
-            view.subscriptions
-                .retain(|id| projection.publications.iter().any(|p| p.id == *id));
+            view.subscriptions.retain(|id| publications.contains_key(id));
         }
         retire_byte_branches(projection, |_, source, receivers, parent, child| {
             routable_sessions.contains(&parent) && routable_sessions.contains(&child)
@@ -626,20 +666,21 @@ impl RemoteRoom {
                 && source.is_some_and(|source| policy.files.path(service).permits(source, parent, child,
                     crate::routes::ActivityScope::new(&helpers, receivers)))
         });
-        let mut retired: Vec<_> = projection.flows.iter().filter(|flow|
-            !projection.publications.iter().any(|p| p.id == flow.publication_id)).map(|flow| flow.id).collect();
-        for publication in &projection.publications {
-            let receivers = projection.views.iter().filter_map(|(&id, view)|
-                (view.reads() && view.subscriptions.contains(&publication.id)).then_some(id)).collect();
-            let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
-            for flow in projection.flows.iter_mut().filter(|f| f.publication_id == publication.id) {
-                flow.presentation = projection.views.get(&flow.receiver)
-                    .and_then(|view| view.screen_helper(publication.id, publication.kind)) == Some(flow.sender);
-                if !routable_sessions.contains(&flow.sender) || !routable_sessions.contains(&flow.receiver)
-                    || !policy.media(publication.kind).path(service).permits(
-                        publication.session_id, flow.sender, flow.receiver, scope) {
-                    retired.push(flow.id);
-                }
+        let receivers = projection.media_receivers(policy, &helpers);
+        let empty = BTreeSet::new();
+        let mut retired = Vec::new();
+        for flow in &mut projection.flows {
+            let id = flow.publication_id;
+            let Some(&(source, kind)) = publications.get(&id) else {
+                retired.push(flow.id);
+                continue;
+            };
+            let scope = crate::routes::ActivityScope::new(&helpers, receivers.get(&id).unwrap_or(&empty));
+            flow.presentation = projection.views.get(&flow.receiver)
+                .and_then(|view| view.screen_helper(id, kind)) == Some(flow.sender);
+            if !routable_sessions.contains(&flow.sender) || !routable_sessions.contains(&flow.receiver)
+                || !policy.media(kind).path(service).permits(source, flow.sender, flow.receiver, scope) {
+                retired.push(flow.id);
             }
         }
         // A permitted local output still needs its retained source/input lineage.
@@ -670,7 +711,7 @@ impl RemoteRoom {
         std::mem::take(&mut binding.replies)
             .into_values()
             .filter_map(|owner| match owner {
-                ReplyOwner::Request { context, .. } => Some((
+                ReplyOwner::Request { context, expired: false, .. } => Some((
                     self.summary.id.clone(),
                     RoomReply {
                         context,
@@ -682,7 +723,8 @@ impl RemoteRoom {
             .collect()
     }
 
-    pub fn pause(&mut self) -> Vec<RetiredRoomReply> {
+    pub fn pause(&mut self, reason: OfflineReason) -> Vec<RetiredRoomReply> {
+        self.offline_reason = reason;
         let replies = self.drain_replies();
         self.binding = None;
         if let Some(projection) = &mut self.projection {
@@ -710,6 +752,7 @@ impl RemoteRoom {
             installation: None,
             summary,
             reservation: None,
+            offline_reason: OfflineReason::Unknown,
             known_sessions: BTreeSet::new(),
             binding: None,
             projection: None,
@@ -724,6 +767,7 @@ impl RemoteRoom {
             projection: Some(Box::new(projection)),
             binding: Some(Box::new(binding)),
             reservation: None,
+            offline_reason: OfflineReason::Unknown,
             known_sessions: Default::default(),
         }
     }
@@ -838,14 +882,15 @@ impl RemoteRoom {
         }
         self.summary = summary;
         self.reservation = None;
+        self.offline_reason = OfflineReason::Unknown;
         (self.binding.as_ref().unwrap().id, replies)
     }
 
     /// A retired session is no longer known here, and the room pauses if it was the host.
-    pub(crate) fn retire_session(&mut self, session: Uuid, unlinked_user: Option<Uuid>) -> Vec<RetiredRoomReply> {
+    pub(crate) fn retire_session(&mut self, session: Uuid, unlinked_user: Option<Uuid>, reason: OfflineReason) -> Vec<RetiredRoomReply> {
         self.known_sessions.remove(&session);
         if self.hosted_by(session) {
-            return self.pause();
+            return self.pause(reason);
         }
         if let Some(binding) = &mut self.binding {
             binding.retired_through = binding.revision;
@@ -869,10 +914,17 @@ impl RemoteRoom {
 
     /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the
     /// room by its summary alone. The creation policy uses it for a room it no longer permits.
-    pub(crate) fn pause_and_drop_projection(&mut self) -> Vec<RetiredRoomReply> {
+    pub(crate) fn pause_and_drop_projection(&mut self, reason: OfflineReason) -> Vec<RetiredRoomReply> {
         self.projection = None;
         self.known_sessions.clear();
-        self.pause()
+        self.pause(reason)
+    }
+
+    /// A relaxed policy permits a manual start without implying a lost connection.
+    pub(crate) fn lift_policy_pause(&mut self) {
+        if self.offline_reason == OfflineReason::Paused {
+            self.offline_reason = OfflineReason::Stopped;
+        }
     }
 
     /// Apply a validated output and return the previous view for comparison
@@ -890,6 +942,8 @@ impl RemoteRoom {
         let read_policy_current = binding.read_policy_current();
         binding.projection_floor = revision;
         binding.applied_revision = revision;
+        binding.replies.retain(|&issued, owner| issued >= revision
+            || !matches!(owner, ReplyOwner::Request { expired: true, delete: false, .. }));
         binding.connection_updates.retain(|_, update| *update > revision);
         self.summary = next.summary.clone();
         if let Some(previous) = &self.projection {
@@ -1041,6 +1095,15 @@ impl RemoteRoom {
             endpoints.contains_key(first) && endpoints.contains_key(second)
         });
         let owner = if let Some(context) = action.request_context() {
+            let delete = matches!(&action, HostAction::RemoveHostedRoom { .. }
+                | HostAction::Command { command: Command::DeleteRoom { delete_data: true, .. }, .. });
+            // A covering projection lets the caller retry an unanswered deletion
+            // after expiry. Keep its original context to validate a late commit.
+            if delete && binding.replies.iter().any(|(&revision, owner)| matches!(owner,
+                ReplyOwner::Request { delete: true, expired, .. } if !*expired || revision > binding.applied_revision
+            )) {
+                return Err("room_busy");
+            }
             Some(ReplyOwner::Request {
                 context: context.clone(),
                 member: endpoints[&context.session_id].member,
@@ -1056,17 +1119,8 @@ impl RemoteRoom {
                         Some(WatchChange::Select(*id, source.clone())),
                     _ => None,
                 },
-                delete: matches!(
-                    &action,
-                    HostAction::RemoveHostedRoom { .. }
-                        | HostAction::Command {
-                            command: crate::wire::Command::DeleteRoom {
-                                delete_data: true,
-                                ..
-                            },
-                            ..
-                        }
-                ),
+                expired: false,
+                delete,
             })
         } else if matches!(action, HostAction::RouteWake) {
             Some(ReplyOwner::RouteWake)
@@ -1194,12 +1248,21 @@ impl RemoteRoom {
     }
 
     pub fn snapshot(&self, member: Member, session: Uuid, online: bool) -> Option<RoomSnapshot> {
-        match self.directory_view(member, session, online)? {
-            DirectoryView::Projected(projection, view) => projection.recipient_snapshot(view, online),
+        let mut snapshot = match self.directory_view(member, session, online)? {
+            DirectoryView::Projected(projection, view) => projection.recipient_snapshot(view, online)?,
             DirectoryView::Summary { summary, authorized, can_manage, available } => {
-                Some(Self::summary_snapshot(summary, authorized, can_manage, available))
+                Self::summary_snapshot(summary, authorized, can_manage, available)
             }
+        };
+        // An online writer awaiting its first projection can also have an unavailable row.
+        if !online {
+            snapshot.room.offline_reason = if self.is_bound() {
+                OfflineReason::Disconnected
+            } else {
+                self.offline_reason
+            };
         }
+        Some(snapshot)
     }
 
     /// Without the writer's view the directory answers for it.
@@ -1232,6 +1295,7 @@ impl RemoteRoom {
                 service_relay: None,
                 can: Self::directory_permissions(authorized, can_manage),
                 available,
+                offline_reason: OfflineReason::Unknown,
                 reading: false,
                 participant_session_ids: Vec::new(),
                 history_lineage: None,

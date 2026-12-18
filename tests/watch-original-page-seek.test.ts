@@ -2,7 +2,7 @@ import { afterEach, expect, test, vi } from 'vitest';
 import { WatchPlayer } from '../src/client/channel/watch-playback';
 import { AppPageMedia, type WatchMediaEvent, type WatchMediaState } from '../src/client/channel/watch-media';
 import { ChannelSession } from '../src/client/channel/session';
-import type { Stage } from '../src/client/channel/stage';
+import type { RoomStages } from '../src/client/channel/room-stages';
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
@@ -69,7 +69,7 @@ function originalPageSession(state: WatchMediaState) {
     reply({ type: 'watch_ready', serverTime: performance.now() });
   });
   Object.assign(session, { request, view: { ...session.getSnapshot(), connection: 'connected' } });
-  const stage = (session as unknown as { stage(roomId: string): Stage }).stage('room');
+  const stage = (session as unknown as { stages: RoomStages }).stages.stage('room');
   stage.useWatch('activity', player);
   return { session, player, patch, request, event: (value: WatchMediaEvent) => event(value) };
 }

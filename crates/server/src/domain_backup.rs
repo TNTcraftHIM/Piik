@@ -19,6 +19,10 @@ use piik_native::{
 use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
 use uuid::Uuid;
 
+/// Installed only on the App's tunnel router, independently of request headers.
+#[derive(Clone, Copy)]
+pub(crate) struct TunnelEntry;
+
 pub(crate) struct RestoreDomain {
     pub metadata: DomainMetadata,
     pub credential: String,
@@ -47,9 +51,8 @@ async fn authorized<T: Send + 'static>(
             }) {
                 return Err(forbidden());
             }
-            let user_id = hub
-                .authority
-                .user_for_credential(&credential)
+            let user_id = hub.storage.user_for_credential(&credential)
+                .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
                 .ok_or_else(forbidden)?
                 .id;
             if !permits(&hub.authority, user_id) {
@@ -109,7 +112,7 @@ pub(super) async fn export(
     headers: HeaderMap,
 ) -> ApiResult {
     let (commands, credential) = room_creator(&domain, &headers, &room).await?;
-    backup::export(commands, room, Some(credential.user_id), credential).await
+    backup::export(commands, room, Some(credential.user_id), credential, Some(&domain.tasks)).await
 }
 
 pub(super) async fn clear_media(State(domain): State<Domain>, headers: HeaderMap) -> ApiResult {
@@ -154,8 +157,10 @@ pub(super) async fn describe(
 fn accept_installation(domain: Domain, credential: OwnCredential) -> session::AcceptInstallation {
     Box::new(move |id, installation| {
         let mut hub = domain.hub.lock().unwrap();
-        if !hub.authority.user_for_credential(&credential.credential)
-            .is_some_and(|user| user.id == credential.user_id) { return Err("forbidden".into()); }
+        if !hub.storage.user_for_credential(&credential.credential).map_err(|error| {
+            piik_core::storage::report_storage_error("read-member", "domain-store", error.as_ref());
+            "directory_storage_failed"
+        })?.is_some_and(|user| user.id == credential.user_id) { return Err("forbidden".into()); }
         let mut candidate = hub.authority.clone();
         let effects = candidate.accept_room_installation(credential.user_id, id, installation, super::now())?;
         hub.storage.save_header(&candidate).map_err(|error| {
@@ -177,7 +182,9 @@ pub(super) async fn restore(
     let scratch = domain
         .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
-    backup::restore(commands, None, Some(accept_installation(domain, credential)), Some(scratch), &headers, body).await
+    let tasks = domain.tasks.clone();
+    let scratch_root = Some(domain.tmp_dir.clone());
+    backup::restore(commands, None, Some(accept_installation(domain, credential)), Some(scratch), Some(&tasks), scratch_root, &headers, body).await
 }
 
 pub(super) async fn restore_existing(
@@ -194,7 +201,9 @@ pub(super) async fn restore_existing(
         room_id: room,
         creator: credential.user_id,
     };
-    backup::restore(commands, Some(target), Some(accept_installation(domain, credential)), Some(scratch), &headers, body).await
+    let tasks = domain.tasks.clone();
+    let scratch_root = Some(domain.tmp_dir.clone());
+    backup::restore(commands, Some(target), Some(accept_installation(domain, credential)), Some(scratch), Some(&tasks), scratch_root, &headers, body).await
 }
 
 fn creation_error(code: &str) -> ApiError {
@@ -241,10 +250,10 @@ pub(super) async fn create_copy(
     let (archive, directory, scratch) = tokio::select! {
         biased;
         _ = closing.wait_for(|closed| *closed) => return Err(creation_error("disconnected")),
-        upload = backup::receive_copy_upload(&headers, body, scratch) => upload?,
+        upload = backup::receive_copy_upload(&headers, body, scratch, Some(&domain.tasks), Some(domain.tmp_dir.clone())) => upload?,
     };
     let authority = domain.hub.clone();
-    let (creation, snapshot, scratch) = tokio::task::spawn_blocking(move || {
+    let (creation, snapshot, scratch) = domain.tasks.spawn_blocking(move || {
         let (command, submission) =
             native_backup::open_room_copy(archive).map_err(backup::upload_error)?;
         let Command::CreateRoom {
@@ -351,7 +360,7 @@ pub(super) async fn export_domain(State(domain): State<Domain>, headers: HeaderM
             .map(|metadata| metadata.expect("opened domain has a checkpoint"))
     })
     .await?;
-    Ok(backup::archive("piik-channel-backup.zip", move |writer| {
+    Ok(backup::archive("piik-channel-backup.zip", Some(&domain.tasks), move |writer| {
         piik_native::backup::write_domain(&metadata, writer)
     }))
 }
@@ -359,6 +368,7 @@ pub(super) async fn export_domain(State(domain): State<Domain>, headers: HeaderM
 pub(super) async fn restore_domain(
     State(domain): State<Domain>,
     headers: HeaderMap,
+    tunnel: Option<axum::Extension<TunnelEntry>>,
     body: Body,
 ) -> ApiResult {
     let credential = authorized(&domain, &headers, owner, |_, owner| Ok(owner.credential)).await?;
@@ -373,7 +383,7 @@ pub(super) async fn restore_domain(
         .clone()
         .try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
-    let (staged, directory, scratch) = backup::stage(&headers, body, Some(scratch)).await?;
+    let (staged, directory, scratch) = backup::stage(&headers, body, Some(scratch), Some(&domain.tasks), Some(domain.tmp_dir.clone())).await?;
     let metadata = match staged {
         StagedBackup::Domain(metadata) => metadata,
         other => {
@@ -387,6 +397,11 @@ pub(super) async fn restore_domain(
         }
     };
     drop(directory);
+    // The scratch permit serializes replacement until the service finishes.
+    // Rebinding would sever this request before it could receive the result.
+    if tunnel.is_some() && metadata.state.identity() != domain.identity() {
+        return Err(backup::error(StatusCode::CONFLICT, "domain_restore_local_required"));
+    }
     let scratch = scratch.expect("domain restore owns its scratch permit");
     let (result, response) = oneshot::channel();
     commands
@@ -419,11 +434,9 @@ pub(super) async fn restore_domain(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn channel_backup_export_uses_unified_download_filename() {
-        let dir = tempfile::tempdir().unwrap();
+    fn owned_domain(path: &std::path::Path) -> (Domain, HeaderMap) {
         let domain = Domain::open(
-            dir.path(),
+            path,
             Some("owner-key"),
             "http://127.0.0.1:8787".into(),
             None,
@@ -466,6 +479,13 @@ mod tests {
             header::AUTHORIZATION,
             format!("Bearer {credential}").parse().unwrap(),
         );
+        (domain, headers)
+    }
+
+    #[tokio::test]
+    async fn channel_backup_export_uses_unified_download_filename() {
+        let dir = tempfile::tempdir().unwrap();
+        let (domain, headers) = owned_domain(dir.path());
         let response = export_domain(State(domain), headers).await.unwrap();
         assert_eq!(
             response.headers().get(header::CONTENT_DISPOSITION).unwrap(),
@@ -478,6 +498,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tunnel_rejects_a_different_channel_before_handoff_but_local_import_remains_available() {
+        let dir = tempfile::tempdir().unwrap();
+        let (domain, mut headers) = owned_domain(dir.path());
+        let (commands, mut restores) = mpsc::channel(1);
+        let domain = domain.with_restores(commands);
+        let (other, owner) = owned_domain(&dir.path().join("other"));
+        let other_id = other.identity().0;
+        let backup = export_domain(State(other), owner).await.unwrap();
+        let archive = axum::body::to_bytes(backup.into_body(), usize::MAX).await.unwrap();
+        headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+        let rejected = restore_domain(
+            State(domain.clone()),
+            headers.clone(),
+            Some(axum::Extension(TunnelEntry)),
+            Body::from(archive.clone()),
+        );
+        let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(5), rejected)
+            .await
+            .expect("the tunnel must refuse the replacement without waiting for the service")
+            .unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(body.0["error"], "domain_restore_local_required");
+        assert!(restores.try_recv().is_err());
+        assert_eq!(domain.room_restore.available_permits(), 1);
+
+        let request = tokio::spawn(restore_domain(State(domain), headers, None, Body::from(archive)));
+        let accepted = tokio::time::timeout(std::time::Duration::from_secs(5), restores.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(accepted.metadata.state.identity().0, other_id);
+        accepted.result.send(Ok(other_id)).unwrap();
+        assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
     async fn restore_domain_transfers_scratch_permit_to_service_across_request_cancellation() {
         use futures_util::stream;
         use std::sync::{
@@ -487,47 +543,9 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let (restores_tx, mut restores_rx) = mpsc::channel(1);
-        let mut domain = Domain::open(
-            dir.path(),
-            Some("owner-key"),
-            "http://127.0.0.1:8787".into(),
-            None,
-            vec![],
-        )
-        .unwrap();
-        domain.restores = Some(restores_tx);
-        let (domain_id, credential) = {
-            let mut hub = domain.hub.lock().unwrap();
-            let (domain_id, owner_id) = hub.authority.identity();
-            let join = piik_core::wire::Request::parse(
-                &serde_json::json!({
-                    "type": "join",
-                    "name": "Owner",
-                    "ownerKey": "owner-key",
-                    "major": piik_core::PRODUCT_VERSION.major,
-                    "minor": piik_core::PRODUCT_VERSION.minor,
-                })
-                .to_string(),
-            )
-            .unwrap();
-            let effects = hub.authority.handle(Uuid::new_v4(), join, super::super::now());
-            let (_, event) = effects
-                .events
-                .into_iter()
-                .find(|(_, e)| matches!(e, piik_core::wire::Event::Welcome { .. }))
-                .expect("welcome");
-            let piik_core::wire::Event::Welcome { credential, .. } = event else {
-                unreachable!()
-            };
-            let hub = &mut *hub;
-            hub.storage.save_user(&hub.authority, owner_id).unwrap();
-            (domain_id, credential)
-        };
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            header::AUTHORIZATION,
-            format!("Bearer {credential}").parse().unwrap(),
-        );
+        let (domain, mut headers) = owned_domain(dir.path());
+        let domain_id = domain.identity().0;
+        let domain = domain.with_restores(restores_tx);
         let exported = export_domain(State(domain.clone()), headers.clone())
             .await
             .unwrap();
@@ -539,6 +557,7 @@ mod tests {
         let first = tokio::spawn(restore_domain(
             State(domain.clone()),
             headers.clone(),
+            Some(axum::Extension(TunnelEntry)),
             Body::from(archive.clone()),
         ));
         let pending = tokio::time::timeout(std::time::Duration::from_secs(5), restores_rx.recv())
@@ -558,7 +577,7 @@ mod tests {
             observed.store(true, Ordering::SeqCst);
             Ok::<_, std::io::Error>(axum::body::Bytes::new())
         }));
-        let (status, body) = restore_domain(State(domain.clone()), headers.clone(), second_body)
+        let (status, body) = restore_domain(State(domain.clone()), headers.clone(), None, second_body)
             .await
             .unwrap_err();
         assert_eq!(status, StatusCode::CONFLICT);
@@ -571,6 +590,7 @@ mod tests {
         let followup = tokio::spawn(restore_domain(
             State(domain.clone()),
             headers,
+            Some(axum::Extension(TunnelEntry)),
             Body::from(archive),
         ));
         {

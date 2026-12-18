@@ -1,7 +1,7 @@
 import { observeSheetSwipe, placePhoneSheet } from "./phone-sheet";
-import { PHONE_WIDTH } from "../../lib/use-element-width";
+import { PHONE_WIDTH } from "../../lib/workspace-metrics";
 import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -20,8 +20,8 @@ type PanelChange = { x: number; y: number } | { rect: DOMRect; dx: number; dy: n
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
 export interface PanelWindowControl { close(): void }
-export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", children, onOpenChange }: {
-  id: string; trigger: string | RefObject<HTMLElement | null>; title: string; compact?: boolean; className?: string;
+export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", style, children, onOpenChange }: {
+  id: string; trigger: string | RefObject<HTMLElement | null>; title: string; compact?: boolean; className?: string; style?: CSSProperties;
   onDetachedTrigger?: () => void;
   onNativeReady?: (owner: Document) => void;
   closeOnReturn?: boolean;
@@ -243,7 +243,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
 
   const panel = <SurfaceDocument.Provider value={surfaceDocument}>
     <section id={id} ref={panelRef} popover="manual" role="dialog" tabIndex={-1} className={`lr-floating-surface lr-floating-panel ${className}`}
-      style={defaultSize}
+      style={style ? { ...defaultSize, ...style } : defaultSize}
       aria-label={title}
       onPointerDownCapture={() => { suppressDragClick.current = false; }}
       onPointerMove={event => {

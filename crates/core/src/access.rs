@@ -67,6 +67,7 @@ pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
 pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
 pub const DEFAULT_RELAY_CAPACITY: Option<u32> = None;
 pub const PASSWORD_UTF16_LIMIT: usize = 128;
+pub(crate) const ACCESS_RETRY_MS: u64 = 2_000;
 
 pub fn supports_audio_send_bitrate(bitrate: u32) -> bool {
     (MIN_AUDIO_SEND_BITRATE..=MAX_AUDIO_SEND_BITRATE).contains(&bitrate)
@@ -275,8 +276,7 @@ impl RoomState {
                 return Err("rate_limited");
             }
             if !accepts_password(hash, password) {
-                const PASSWORD_RETRY_MS: u64 = 2_000;
-                retry_at.insert(user, now.saturating_add(PASSWORD_RETRY_MS));
+                retry_at.insert(user, now.saturating_add(ACCESS_RETRY_MS));
                 return Err("room_access_required");
             }
         }
@@ -299,5 +299,223 @@ impl RoomState {
 
     pub(crate) fn has_password(&self) -> bool {
         self.password_hash.is_some()
+    }
+
+    /// Retain the existing room's access policy when restoring a backup over it.
+    /// Content and non-authority settings come from `self`; admission stays with `current`.
+    pub fn preserve_authority_from(&mut self, current: &Self) -> Result<(), &'static str> {
+        if self.id != current.id || self.creator_id != current.creator_id {
+            return Err("backup_room_mismatch");
+        }
+        self.validate()?;
+        current.validate()?;
+        self.access = current.access;
+        self.hidden = current.hidden;
+        self.grants = current.grants.clone();
+        self.invite_key = current.invite_key.clone();
+        self.password_hash = current.password_hash.clone();
+        self.validate()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wire::RoomAccess;
+
+    fn private_room(
+        id: &str,
+        name: &str,
+        creator: Uuid,
+        hidden: bool,
+        password: Option<&str>,
+    ) -> RoomState {
+        RoomState::new(
+            id.into(),
+            name.into(),
+            RoomIcon::default(),
+            creator,
+            RoomAccess::Private,
+            hidden,
+            password.map(str::to_owned),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn restore_over_existing_room_preserves_current_authority_across_upgrade_and_rotations() {
+        let creator = Uuid::new_v4();
+        let alice = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+        let mut retry_at = BTreeMap::new();
+
+        // Snapshot A (e.g. exported on 3.1 before revocations/rotations): Alice granted, K1, P1.
+        let mut backup_a = private_room("room-1", "Backup A", creator, false, Some("pass-1"));
+        let k1 = backup_a.invite();
+        assert_eq!(
+            backup_a.enter(alice, None, Some(&k1), 1, &mut retry_at),
+            Ok(true)
+        );
+        let backup_a_json = serde_json::to_string(&backup_a).unwrap();
+
+        // Live room evolves: grant Bob, rotate to K2 / P2 -> snapshot B.
+        let mut live = backup_a.clone();
+        let k2 = live.invite();
+        live.update(
+            "Backup B".into(),
+            RoomAppearance::default(),
+            RoomAccess::Private,
+            false,
+            Some(Some("pass-2".into())),
+        )
+        .unwrap();
+        assert_eq!(
+            live.enter(bob, None, Some(&k2), 2, &mut retry_at),
+            Ok(true)
+        );
+        let backup_b = live.clone();
+
+        // Live room revokes Alice, hides room, rotates to K3 / P3.
+        live.grants.remove(&alice);
+        let k3 = live.invite();
+        live.update(
+            "Live Room".into(),
+            RoomAppearance::default(),
+            RoomAccess::Private,
+            true,
+            Some(Some("pass-3".into())),
+        )
+        .unwrap();
+        live.voice_bitrate = 96_000;
+        live.allow_service_relay = false;
+
+        // 1. Restore 3.1-era backup A onto upgraded live room: content settings restore, authority stays live.
+        let mut restored_a: RoomState = serde_json::from_str(&backup_a_json).unwrap();
+        restored_a.preserve_authority_from(&live).unwrap();
+        assert_eq!(restored_a.name, "Backup A");
+        assert_eq!(restored_a.voice_bitrate, DEFAULT_VOICE_BITRATE);
+        assert!(restored_a.allow_service_relay);
+        assert!(matches!(restored_a.access, RoomAccess::Private));
+        assert!(restored_a.hidden);
+        assert!(!restored_a.reads(alice));
+        assert!(restored_a.reads(bob));
+        assert!(!restored_a.accepts_invite(&k1));
+        assert!(!restored_a.accepts_invite(&k2));
+        assert!(restored_a.accepts_invite(&k3));
+        assert_eq!(
+            restored_a.enter(alice, Some("pass-1"), None, 10, &mut retry_at),
+            Err("room_access_required")
+        );
+        assert_eq!(
+            restored_a.enter(alice, Some("pass-2"), None, 10_000, &mut retry_at),
+            Err("room_access_required")
+        );
+
+        // 2. Multi-backup cross-restore A -> B -> remove password -> B: K2/P2 never revive.
+        let mut restored_b = backup_b.clone();
+        restored_b.preserve_authority_from(&restored_a).unwrap();
+        assert_eq!(restored_b.name, "Backup B");
+        assert!(!restored_b.reads(alice));
+        assert!(restored_b.reads(bob));
+        assert!(!restored_b.accepts_invite(&k2));
+        assert!(restored_b.accepts_invite(&k3));
+        assert_eq!(
+            restored_b.enter(alice, Some("pass-2"), None, 20_000, &mut retry_at),
+            Err("room_access_required")
+        );
+
+        let mut no_pw_live = restored_b.clone();
+        no_pw_live
+            .update(
+                "Live No PW".into(),
+                RoomAppearance::default(),
+                RoomAccess::Private,
+                true,
+                Some(None),
+            )
+            .unwrap();
+        assert!(!no_pw_live.has_password());
+        let mut restored_after_pw_clear = backup_b;
+        restored_after_pw_clear
+            .preserve_authority_from(&no_pw_live)
+            .unwrap();
+        assert!(!restored_after_pw_clear.has_password());
+        assert_eq!(
+            restored_after_pw_clear.enter(alice, Some("pass-2"), None, 30_000, &mut retry_at),
+            Err("room_access_required")
+        );
+        assert!(restored_after_pw_clear.accepts_invite(&k3));
+    }
+
+    #[test]
+    fn restore_over_existing_room_keeps_access_and_hidden_in_both_directions() {
+        let creator = Uuid::new_v4();
+        let bob = Uuid::new_v4();
+
+        // Public backup over Private hidden room keeps Private + hidden + credentials.
+        let mut live_private = private_room("room-1", "Private Live", creator, true, Some("secret"));
+        let key = live_private.invite();
+        live_private.grants.insert(bob);
+        let mut public_backup = RoomState::new(
+            "room-1".into(),
+            "Old Public".into(),
+            RoomIcon::default(),
+            creator,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        public_backup.preserve_authority_from(&live_private).unwrap();
+        assert_eq!(public_backup.name, "Old Public");
+        assert!(matches!(public_backup.access, RoomAccess::Private));
+        assert!(public_backup.hidden);
+        assert!(public_backup.has_password());
+        assert!(public_backup.accepts_invite(&key));
+        assert!(public_backup.reads(bob));
+
+        // Private backup over currently Public room stays Public (never locks out current room).
+        let live_public = RoomState::new(
+            "room-1".into(),
+            "Now Public".into(),
+            RoomIcon::default(),
+            creator,
+            RoomAccess::Public,
+            false,
+            None,
+        )
+        .unwrap();
+        let mut private_backup =
+            private_room("room-1", "Old Private", creator, true, Some("old-secret"));
+        private_backup.invite();
+        private_backup.preserve_authority_from(&live_public).unwrap();
+        assert_eq!(private_backup.name, "Old Private");
+        assert!(matches!(private_backup.access, RoomAccess::Public));
+        assert!(!private_backup.hidden);
+        assert!(!private_backup.has_password());
+        assert!(private_backup.grants.is_empty());
+        assert!(matches!(
+            private_backup.invitation(),
+            crate::wire::RoomInvitation::Missing
+        ));
+    }
+
+    #[test]
+    fn restore_rejects_mismatched_room_or_creator() {
+        let creator = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let live = private_room("room-1", "Live", creator, false, None);
+
+        let mut wrong_creator = private_room("room-1", "Foreign", other, false, None);
+        assert_eq!(
+            wrong_creator.preserve_authority_from(&live),
+            Err("backup_room_mismatch")
+        );
+
+        let mut wrong_id = private_room("room-2", "Other", creator, false, None);
+        assert_eq!(
+            wrong_id.preserve_authority_from(&live),
+            Err("backup_room_mismatch")
+        );
     }
 }

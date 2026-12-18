@@ -21,15 +21,17 @@
 
 ### 自建 frps
 
-1. 在公网服务器上运行 frps。[frpc 配置示例](../../deploy/frp/frpc.toml.example)假定 frps 监听 TCP 7000 端口，并允许映射远程端口 8787。给两端进程设置相同的非空环境变量 `FRP_TOKEN`，两端的 `auth.token` 都使用这个值。
-2. 在 Piik 所在的电脑上运行 frpc。将 `serverAddr` 换成 frps 的域名，`localPort` 填 Piik 的网页端口。不要对公网开放映射出来的 HTTP 端口。
-3. 将公网域名解析到 frps 服务器。在该服务器上为域名配置受信任的证书，用[反向代理](../../deploy/nginx/piik.conf.example)处理公网 HTTPS 请求，将 HTTP 和 WebSocket 流量转发到 `127.0.0.1:8787`（frps 的远程端口）。单独建立 TCP 隧道不会提供公网 HTTPS。
+两台机器使用相同版本的 frp。以下示例已用 [frp 0.72.1](https://github.com/fatedier/frp/releases/tag/v0.72.1) 验证。先生成一串随机密钥，妥善保管。**检查配置和启动前**，把它设为两个进程的环境变量 `FRP_TOKEN`。未设置或留空时，示例配置会校验失败。
+
+1. **公网服务器**。将 [frps 配置示例](../../deploy/frp/frps.toml.example) 保存为 `frps.toml`。运行 `frps verify -c frps.toml` 检查配置，通过后运行 `frps -c frps.toml`。允许 Piik 所在的电脑访问 TCP 7000 端口。示例要求使用 TLS，映射端口只监听 `127.0.0.1:8787`。
+2. **Piik 所在的电脑**。将 [frpc 配置示例](../../deploy/frp/frpc.toml.example) 保存为 `frpc.toml`。将 `relay.example.com` 换成 frps 的域名，`localPort` 填 Piik 的网页端口，`remotePort` 保持为 frps 允许的 `8787`。运行 `frpc verify -c frpc.toml`，通过后运行 `frpc -c frpc.toml`。
+3. **公网 HTTPS 地址**。将你的域名解析到公网服务器，替换 [nginx 配置示例](../../deploy/nginx/piik.conf.example) 中的 `share.example.com`，为域名配置受信任的证书。nginx 在 443 端口接收 HTTPS 请求，将 HTTP 和 WebSocket 流量转发到 `127.0.0.1:8787`。不要对公网开放 8787 端口。
 
 ## 在 Piik 中设置公网地址
 
 ### 桌面 App
 
-在启动页选**修改设置 → 公网地址 → 使用自有地址**，填入公网 HTTPS 地址。将隧道的本地目标与页面显示的**本机转发目标**对齐，点**进入 Piik**。
+在启动页选**修改设置 → 公网访问 → 自有地址**，填入公网 HTTPS 地址。将隧道的本地目标与页面显示的**本机转发目标**对齐，点**进入 Piik**。
 
 ### 已部署的 Server
 

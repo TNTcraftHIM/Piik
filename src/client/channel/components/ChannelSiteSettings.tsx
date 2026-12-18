@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { launcherReturn } from "../../native/activation";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { navigateMenu } from "../../ui/menu-navigation";
@@ -9,7 +9,7 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { useCopy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
-import { can, roomCreationPolicySchema, type DomainSettings, type RoomCreationPolicy } from "../protocol";
+import { can, hostingModeSchema, roomCreationPolicySchema, type DomainSettings, type HostingMode, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, type SettingsDialogControl } from "./ChannelSettingsDialog";
 import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
@@ -18,6 +18,12 @@ import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { interfaceOptions } from "./ChannelInterfaceControl";
 import { BackupControls } from "./BackupControls";
 import "./channel-room-controls.css";
+import "./channel-site-settings.css";
+
+const HOSTING_HOLDS = ["writer_offline", "room_busy", "room_storage", "room_presence"] as const;
+/** Why rooms stay with their host for now. A reason this page does not know yet still says that they do. */
+const hostingHold = (change: string) =>
+  `channel.siteSettings.hostingReason.${HOSTING_HOLDS.find(hold => hold === change) ?? "other"}` as const;
 
 /**
  * The channel's place menu at the top left: the way to its rooms, this page's layout, its maintenance
@@ -38,7 +44,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const current = channel.state?.channel ?? null;
   const manages = can(current, "manage_site");
   const id = useId();
-  const [draft, setDraft] = useState<Partial<DomainSettings & { roomCreationPolicy: RoomCreationPolicy }>>({});
+  const [draft, setDraft] = useState<Partial<DomainSettings & { roomCreationPolicy: RoomCreationPolicy; hostingMode: HostingMode }>>({});
   const name = draft.name ?? current?.name ?? "";
   const icon = draft.icon ?? current?.icon ?? "couch";
   const [open, setOpen] = useState(false), [imageBusy, setImageBusy] = useState(false);
@@ -51,13 +57,17 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const title = t("channel.siteSettings.siteSettings");
   const policy = draft.roomCreationPolicy ?? current?.roomCreationPolicy ?? "ordinary";
   const askName = draft.askUnnamedMemberName ?? current?.askUnnamedMemberName ?? false;
+  // Rooms move to the other host only while the site says they can; otherwise the choice shows where they are.
+  const hostingChange = current?.hostingModeChange;
+  const hosting = (hostingChange === "available" ? draft.hostingMode : undefined) ?? current?.hostingMode;
   const identity: Partial<DomainSettings> = {};
   if (name.trim() !== current?.name) identity.name = name.trim();
   if (icon !== current?.icon) identity.icon = icon;
   if (askName !== (current?.askUnnamedMemberName ?? false)) identity.askUnnamedMemberName = askName;
   const identityChanged = Object.keys(identity).length > 0;
   const policyChanged = policy !== current?.roomCreationPolicy;
-  const changed = identityChanged || policyChanged;
+  const hostingChanged = hosting !== current?.hostingMode;
+  const changed = identityChanged || policyChanged || hostingChanged;
   const canSave = !!current && changed && !disabled && !imageBusy && !!name.trim();
   const close = () => { setOpen(false); setRestoring(false); };
   useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
@@ -116,8 +126,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
         <span><span className="lr-choice-menu-label">{t("channel.previewPage.roomsOverview")}</span>
           <small className="lr-menu-description" id={`${id}-overview`}>{t("channel.previewPage.roomsOnThisSite")}</small></span></button>
       <div role="separator" className="lr-menu-separator" />
-      <div role="group" aria-labelledby={`${id}-layout`} className="c3-channel-menu-group">
-        <span id={`${id}-layout`} className="c3-channel-menu-group-label">{t("channel.interfaceControl.interface")}</span>
+      <div role="group" aria-labelledby={`${id}-layout`} className="lr-menu-group">
+        <span id={`${id}-layout`} className="lr-menu-group-label">{t("channel.interfaceControl.interface")}</span>
         <ChoiceMenuItems id={`${id}-layout`} value={layout} options={interfaceOptions(t)}
           onChoose={value => { dismiss(); onLayoutChange(value); }} />
       </div>
@@ -149,6 +159,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
           void run(() => formResult.submit(current.name, async () => {
             if (identityChanged) await channel.updateDomain(identity);
             if (policyChanged) await channel.setRoomCreationPolicy(policy);
+            if (hosting && hostingChanged) await channel.setHostingMode(hosting);
           }, () => "common.saved"), close);
         }}>
           {manages && <section className="c3-settings-section" aria-labelledby={`${id}-site`}>
@@ -166,7 +177,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
           {manages && <section className="c3-settings-section">
             <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
               <legend>{t("channel.siteSettings.guestCreation")}</legend>
-              <div className="lr-toggle is-stacked">
+              <div className="lr-toggle is-stacked" style={{ "--lr-segments": roomCreationPolicySchema.options.length } as CSSProperties}>
                 {roomCreationPolicySchema.options.map(option => <label key={option}>
                   <input type="radio" name="roomCreation" checked={policy === option} onChange={() => setDraft(draft => ({ ...draft, roomCreationPolicy: option }))} />
                   <span>{t(`channel.siteSettings.creation.${option}`)}</span>
@@ -177,6 +188,25 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
                   {t(`channel.siteSettings.creationNote.${option}`)}
                 </p>)}
               </div>
+            </fieldset>
+          </section>}
+          {manages && hostingChange && <section className="c3-settings-section">
+            <fieldset className="c3-settings-choices" disabled={disabled}
+              aria-describedby={`${id}-hosting-note${hostingChange === "available" ? "" : ` ${id}-hosting-hold`}`}>
+              <legend>{t("channel.siteSettings.hosting")}</legend>
+              <div className="lr-toggle is-stacked" style={{ "--lr-segments": hostingModeSchema.options.length } as CSSProperties}>
+                {hostingModeSchema.options.map(option => <label key={option}>
+                  <input type="radio" name="hostingMode" checked={hosting === option} disabled={hostingChange !== "available" && option !== hosting}
+                    onChange={() => setDraft(draft => ({ ...draft, hostingMode: option }))} />
+                  <span>{t(`channel.siteSettings.hostingMode.${option}`)}</span>
+                </label>)}
+              </div>
+              <div className="c3-settings-choice-note" id={`${id}-hosting-note`}>
+                {hostingModeSchema.options.map(option => <p key={option} aria-hidden={option !== hosting}>
+                  {t(`channel.siteSettings.hostingNote.${option}`)}
+                </p>)}
+              </div>
+              {hostingChange !== "available" && <p id={`${id}-hosting-hold`}>{t(hostingHold(hostingChange))}</p>}
             </fieldset>
           </section>}
           <section className="c3-settings-section" aria-labelledby={`${id}-backup`}>

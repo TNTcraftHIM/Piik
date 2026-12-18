@@ -5,7 +5,7 @@ import { useLongWait } from "../../ui/long-wait";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { PageStatus } from "../../components/living/PageStatus";
 import { WaitingCaption } from "../../components/living/WaitingStatus";
-import { DiagnosticsButton } from "../../components/living/Header";
+import { ReportProblemButton } from "../../components/living/ReportProblem";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
@@ -46,20 +46,17 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSi
     {failedCheck ? <>
       <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
       <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
-    </> : <>
-      {checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
-        : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
-      <GuideLink topic="site" />
-    </>}
+    </> : checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
+      : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
+    <GuideLink topic="site" />
   </details>;
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
-export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom, restoring = false }: {
+export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false }: {
   restoring?: boolean;
-  diagnosticAppPort?: number;
   fromRoom?: boolean;
-  channel: Pick<ChannelController, "connection" | "error" | "reconnect">;
+  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "canReplaceAttempt">;
   failure: ChannelErrorPresentation;
 }) {
   const { t } = useCopy();
@@ -87,19 +84,21 @@ export function ChannelSiteEntry({ channel, failure, diagnosticAppPort, fromRoom
         {returnHome && <Btn icon="arrowLeft" size="compact" quiet title="client.bookmarks.returnLauncher"
           cap="client.bookmarks.returnLauncher" onClick={returnHome} />}
         {!returnHome && !connecting && fromRoom && <a href={withBrowserDebug("/")}>{t("room.entry.back")}</a>}
-        {(!connecting || slow || retried) && <DiagnosticsButton appPort={diagnosticAppPort} size="compact" quiet />}
+        {(!connecting || slow || retried) && <ReportProblemButton topic="site" size="compact" quiet />}
       </>}>
       <p className="c3-site-entry-address">{location.host}</p>
       {connecting && !showFailure && !slow && <WaitingCaption />}
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-      {connecting ? <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>
-        : !browserBlocked && <>
-          {updateRequired && <GuideLink topic="appVersion" />}
-          <Btn icon="refresh" tone="primary"
-            title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-            cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-            onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />
-        </>}
+      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>}
+      {/* A long wait may be an attempt the network left open with no one at the other end, so it can be started again
+          beside the wait, unless a new one could not be admitted. After a failure the same button leads. */}
+      {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && <>
+        {updateRequired && <GuideLink topic="appVersion" />}
+        <Btn icon="refresh" tone={connecting ? undefined : "primary"} size={connecting ? "compact" : undefined}
+          title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
+          cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
+          onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />
+      </>}
     </PageStatus>
   </main>;
 }

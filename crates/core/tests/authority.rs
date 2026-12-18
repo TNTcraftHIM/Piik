@@ -174,7 +174,9 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
         retained.push((id, credential));
         apply(&mut core, connection, json!({"type":"leave"}), 0);
     }
-    let current = profiles(&mut core, owner, vec![retained[0].0, Uuid::new_v4()], 0);
+    let hidden = retained[0].0;
+    apply(&mut core, owner, json!({"type":"hide_offline_member","userId":hidden,"requestId":"hide"}), 0);
+    let current = profiles(&mut core, owner, vec![hidden, hidden, Uuid::new_v4()], 0);
     assert_eq!(current.len(), 1);
     assert_eq!(current[0].avatar.as_deref(), Some(image));
     let original_version = current[0].version.clone();
@@ -198,7 +200,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
                 _ => None,
             })
             .unwrap();
-        assert_eq!(total, 76);
+        assert_eq!(total, 75);
         assert!(profiles.len() <= piik_core::PROFILE_PAGE_SIZE);
         listed.extend(profiles.into_iter().map(|profile| profile.id));
         cursor = next;
@@ -206,7 +208,8 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
             break;
         }
     }
-    assert_eq!(listed.len(), 76);
+    assert_eq!(listed.len(), 75);
+    assert!(!listed.contains(&hidden));
     assert!(listed.windows(2).all(|pair| pair[0] < pair[1]));
     // A cursor is an exclusive UUID bound even when no user owns that UUID.
     for query in [None, Some("  ")] {
@@ -218,7 +221,7 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
             }),
             0,
         );
-        assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::Profiles { profiles,total:76,next_cursor:None,.. }, .. } if profiles.is_empty())));
+        assert!(effects.events.iter().any(|(_, event)| matches!(event, Event::Reply { result: ReplyResult::Profiles { profiles,total:75,next_cursor:None,.. }, .. } if profiles.is_empty())));
     }
     for query in [
         json!({"type":"profiles","requestId":"bad","ids":vec![owner_id;33]}),
@@ -345,6 +348,10 @@ fn join_version_is_checked_before_admission_and_tracks_the_resumed_session() {
     let join = json!({"type":"join","name":"Friend","major":PRODUCT_VERSION.major,"minor":minor});
     let effects = apply(&mut core, connection, join, 0);
     let Event::Welcome { version, state, session_id, credential, .. } = &effects.events[0].1 else { panic!("expected welcome") };
+    let mut welcome = serde_json::to_value(&effects.events[0].1).unwrap();
+    assert_eq!(welcome.as_object_mut().unwrap().remove("answersEveryRequest"), Some(json!(true)));
+    assert!(matches!(serde_json::from_value::<Event>(welcome).unwrap(),
+        Event::Welcome { answers_every_request: false, .. }));
     assert_eq!(*version, PRODUCT_VERSION);
     assert_eq!(state.sessions.len(), 1);
     assert_eq!(state.sessions[0].version.minor, minor);
@@ -989,16 +996,17 @@ fn offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_r
     let repeat = apply(&mut core, owner_conn, json!({"type":"hide_offline_member","userId":guest_id,"requestId":"repeat"}), 50_002);
     assert!(repeat.checkpoint.is_none());
 
-    // Directory listing omits hidden member, while ID lookup and mention search keep retained identity.
+    // Only a known ID can still resolve the hidden member.
     let (listed, listed_total, _) = profile_query(&mut core, owner_conn, None, 50_003);
     assert_eq!(listed_total, 1);
     assert!(listed.iter().all(|user| user.id != guest_id));
     let by_id = profiles(&mut core, owner_conn, vec![guest_id], 50_003);
     assert_eq!(by_id.len(), 1);
     assert_eq!(by_id[0].name, "ReturningFriend");
-    let (mentions, mention_total, _) = profile_query(&mut core, owner_conn, Some("returning"), 50_003);
-    assert_eq!(mention_total, 1);
-    assert_eq!(mentions[0].id, guest_id);
+    let query = Some("  rEtUrNiNg ");
+    let (matches, total, next) = profile_query(&mut core, owner_conn, query, 50_003);
+    assert!(matches.is_empty());
+    assert_eq!((total, next), (0, None));
 
     // Backup archive preserves unlisted state and refuses unlisted channel owner.
     let metadata = DomainMetadata { version: 3, state: core.export_state(), owner_key: "owner".into() };
@@ -1019,6 +1027,9 @@ fn offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_r
         _ => None,
     }).unwrap();
     assert_ne!(impostor_id, guest_id);
+    let (matches, total, _) = profile_query(&mut core, owner_conn, query, 50_004);
+    assert_eq!(total, 1);
+    assert_eq!(matches[0].id, impostor_id);
 
     // Authenticated return with the original credential relists and checkpoints the returning user.
     let returning_conn = Uuid::new_v4();
@@ -1032,4 +1043,7 @@ fn offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_r
     let (after_return, total_after_return, _) = profile_query(&mut core, owner_conn, None, 50_006);
     assert_eq!(total_after_return, 3);
     assert!(after_return.iter().any(|u| u.id == guest_id && u.name == "ReturningFriend"));
+    let (matches, total, _) = profile_query(&mut core, owner_conn, query, 50_006);
+    assert_eq!(total, 2);
+    assert!(matches.iter().any(|u| u.id == guest_id));
 }

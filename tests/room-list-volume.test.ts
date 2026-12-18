@@ -19,7 +19,7 @@ it("offers volume only for a voice received in the expanded room, even when the 
     readByRoom: {}, ownedScreens: new Set(), watchPlayers: new Map(), voicePlaybackByUser: new Map(), setVoiceMuted } as unknown as ChannelController;
   const { root, container, dispatch } = mountReactDOM();
   const render = () => act(() => root.render(createElement(ChannelRoomListItem, { room, channel, selected: false,
-    settingsOpen: false, onSelect() {}, onManage() {} })));
+    settingsOpen: false, onOpenRoom() {}, onManage() {} })));
   const buttons = () => Array.from(container.getElementsByTagName("button"));
   const listen = () => buttons().filter(button => button.getAttribute("aria-label") === say("voice.listenPerson"));
   try {

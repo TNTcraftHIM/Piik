@@ -1,4 +1,5 @@
 import { debugEvent } from "../lib/debug";
+import { isLoopbackHost } from "../lib/absolute-url";
 import { clientRuntimePort } from "../lib/app-launch";
 import { NATIVE_CLIENT_PORT_START, NATIVE_CLIENT_PORT_END } from "./discovery-ports";
 import type { AppReleaseIdentity } from "../lib/release-update";
@@ -19,7 +20,7 @@ export interface AppDiscovery {
 }
 
 export function isLoopbackPage(): boolean {
-  return ["localhost", "127.0.0.1", "[::1]"].includes(window.location.hostname);
+  return isLoopbackHost(window.location.hostname);
 }
 
 async function localPermission(): Promise<PermissionStatus | null> {

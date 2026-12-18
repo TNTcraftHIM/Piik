@@ -45,6 +45,9 @@ describe("App release update notice", () => {
   it("reads publication time without making optional metadata an update prerequisite", () => {
     expect(parseReleaseMetadata({ ...release, published_at: "2026-10-01T12:34:56Z" }))
       .toMatchObject({ version: release.tag_name, publishedAt: "2026-10-01T12:34:56.000Z" });
+    expect(parseMirrorReleaseMetadata({ tag_name: release.tag_name, prerelease: false,
+      created_at: "2026-10-01T12:34:56+08:00", body: `<!-- piik-source: ${latestRevision} -->` }))
+      .toMatchObject({ version: release.tag_name, publishedAt: "2026-10-01T04:34:56.000Z" });
     for (const published_at of [undefined, null, 0, "0", "not-a-date", "2026-99-99T00:00:00Z"]) {
       const parsed = parseReleaseMetadata({ ...release, published_at });
       expect(parsed?.version).toBe(release.tag_name);

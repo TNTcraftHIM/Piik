@@ -7,20 +7,20 @@ import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import type { VoiceRendering } from "../use-voice-playback";
-import { profileAvatar, roomVoicePeople } from "../presentation";
+import { profileAvatar, roomName, roomVoicePeople } from "../presentation";
 import { useCallback, useContext, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { createPortal } from "react-dom";
 import { RoomChatOverlay, RoomChatOverlaySettings } from "../../components/living/RoomChatOverlay";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { SurfaceDocument } from "../../ui/panel-window";
-import { observePopover } from "../../ui/layer-history";
 import { VoiceOverlay } from "./voice-overlay";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { resolveVoiceDockControls } from "../voice-dock-controls";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { SPEAKING_LEVEL } from "../../media/voice-gate";
 import { ChannelVoiceRooms, type VoiceRoomDensity } from "./ChannelVoiceRooms";
+import { TitledCard } from "../../components/living/TitledCard";
 
 type VoiceDockProps = {
   channel: ChannelController;
@@ -54,13 +54,12 @@ export function ChannelVoiceDock(props: VoiceDockProps) {
   const levels = useVoiceLevels(readLevels, !!activity && !!overlay?.target && (!activity.muted || readRemote), overlay?.target?.ownerDocument);
   if (!state) return null;
   const interaction = channel.interactionsByRoom.get(roomId) ?? null;
-  const roomName = state.channel.rooms.find(room => room.id === roomId)?.name ?? roomId;
   const appearances = overlay?.target ? roomVoicePeople(state, roomId, levels) : null;
   const participants = appearances ? state.users.filter(user => appearances.has(user.id)) : [];
   const duplicates = duplicateMemberNames(participants);
   const overlayView = overlay?.target && activity && createPortal(<SurfaceDocument.Provider value={overlay.target.ownerDocument}>
       <div className="c3-speaking-overlay">
-        <div className="c3-speaking-overlay-people" aria-label={roomName}>
+        <div className="c3-speaking-overlay-people" aria-label={roomName(roomId, state, channel.recoveringRooms)}>
           {!participants.length && <p>{t("channel.roomTool.silent")}</p>}
           {participants.map(user => {
             const voice = appearances!.get(user.id)!;
@@ -138,17 +137,9 @@ function VoiceOverlayChatSettings({ session }: { session: RoomInteractionSession
   return <>
     <Btn id={id + "-trigger"} icon="danmaku" size="dense" quiet textTooltip title="playback.overlay"
       hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
-    <div ref={observePopover} id={id} className="lr-anchored-card lr-anchored-dialog c3-speaking-overlay-settings" popover="auto"
-      role="dialog" aria-labelledby={id + "-title"}
-      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
-      <header className="lr-anchored-dialog-heading">
-        <h3 id={id + "-title"}>{t("playback.overlay")}</h3>
-        <Btn icon="x" quiet size="compact" title="common.close" textTooltip popoverTarget={id} />
-      </header>
-      <div className="lr-anchored-dialog-body">
-        <SwitchItem checked={enabled} onChange={value => session.setOverlayEnabled(value)} label={t("interaction.overlay.show")} />
-        <RoomChatOverlaySettings session={session} />
-      </div>
-    </div>
+    <TitledCard id={id} title={t("playback.overlay")} className="c3-speaking-overlay-settings" onOpenChange={setOpen}>
+      <SwitchItem checked={enabled} onChange={value => session.setOverlayEnabled(value)} label={t("interaction.overlay.show")} />
+      <RoomChatOverlaySettings session={session} />
+    </TitledCard>
   </>;
 }

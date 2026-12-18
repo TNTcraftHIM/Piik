@@ -1,4 +1,5 @@
 import "./fixtures/wasm-runtime";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 import Hls, { LoaderContextType } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery } from "../src/client/channel/byte-delivery";
@@ -25,7 +26,8 @@ class Core {
   }
   cancel(id: string) { this.cancels.push(id); return []; }
   control(_peer: string, effects: string) { return JSON.parse(effects, (name, value) => name === "bytes" ? Uint8Array.from(value) : value); }
-  peer_lost() { return []; }
+  peer_lost = vi.fn(() => []);
+  peer_ready = vi.fn(() => []);
   free = vi.fn();
 }
 afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -41,6 +43,64 @@ function setup() {
   const answer = (...effects: unknown[]) => delivery.control(peer, JSON.stringify(effects));
   return { delivery, core, send, read, answer };
 }
+test("watch diagnostics distinguish downstream replacement, reordering and upstream changes", async () => {
+  const { delivery } = setup();
+  const viewer = crypto.randomUUID(), other = crypto.randomUUID(), replacement = crypto.randomUUID(), relay = crypto.randomUUID();
+  const activityId = crypto.randomUUID();
+  const update = (upstream: string, downstream: string[]) => delivery.update(sessionId,
+    [{ ...plan, activityId, upstream, downstream }], [upstream, ...downstream].map(peerId => ({ peerId, rooms: [roomId] })));
+  update(peer, [viewer, other]);
+  update(peer, [other, viewer]);
+  update(peer, [viewer, other]);
+  update(peer, [other, replacement]);
+  update(relay, [other, replacement]);
+  delivery.update(sessionId, [], []);
+  delivery.reset();
+  const events = JSON.parse(await exportBrowserDebug()).events.filter((e: { details: { activityId?: string } }) =>
+    e.details.activityId === activityId);
+  expect(events).toMatchObject([
+    { event: "delivery-changed", details: { upstreamChanged: false, downstreamChanged: false, downstreamCount: 2, input: "source" } },
+    { event: "delivery-changed", details: { upstreamChanged: false, downstreamChanged: true, downstreamCount: 2 } },
+    { event: "delivery-changed", details: { upstreamChanged: true, downstreamChanged: false, input: "peer" } },
+    { event: "delivery-ended" },
+  ]);
+  for (const id of [peer, viewer, other, replacement, relay, source.resourceId]) expect(JSON.stringify(events)).not.toContain(id);
+});
+
+test("watch lane diagnostics suppress repeats without filtering the engine's notifications", async () => {
+  const { delivery, core } = setup();
+  const activityId = crypto.randomUUID(), viewer = crypto.randomUUID();
+  const update = (downstream: string[]) => delivery.update(sessionId, [{ ...plan, activityId, downstream }],
+    [peer, ...downstream].map(peerId => ({ peerId, rooms: [roomId] })));
+  try {
+    delivery.lane(viewer, true); // Not yet a watch peer.
+    update([viewer]);
+    delivery.lane(peer, false);
+    delivery.lane(peer, false);
+    delivery.lane(viewer, true);
+    delivery.lane(peer, true);
+    update([viewer]);
+    delivery.lane(peer, true);
+    delivery.lane(viewer, true);
+    update([]);
+    update([viewer]);
+    delivery.lane(viewer, true);
+    delivery.lane(peer, false);
+    await vi.waitFor(() => expect(core.peer_lost).toHaveBeenCalledTimes(3));
+    expect(core.peer_ready).toHaveBeenCalledTimes(6);
+    const events = JSON.parse(await exportBrowserDebug()).events.filter((e: { event: string; details: { activityId?: string } }) =>
+      e.details.activityId === activityId && e.event === "lane-notified");
+    expect(events).toMatchObject([
+      { details: { input: true, ready: false } },
+      { details: { input: false, ready: true } },
+      { details: { input: true, ready: true } },
+      { details: { input: false, ready: true } },
+      { details: { input: true, ready: false } },
+    ]);
+    for (const id of [peer, viewer, source.resourceId]) expect(JSON.stringify(events)).not.toContain(id);
+  } finally { delivery.reset(); }
+});
+
 const reply = (requestId: string, bytes: number[], totalSize = 3) =>
   ({ type: "received", requestId, result: { mediaType: "video/mp4", totalSize, bytes, eof: true } });
 

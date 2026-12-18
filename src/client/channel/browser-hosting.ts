@@ -4,7 +4,14 @@ import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";
 import { debugError, debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
 
-type HostedWriter = { host: HostedRoom; bindingId?: string; awaitingListing?: boolean };
+type HostedWriter = {
+  host: HostedRoom;
+  bindingId?: string;
+  registeredOn?: WebSocket | null;
+  awaitingListing?: boolean;
+  firstSync?: { started: number };
+};
+type Registration = { socket: WebSocket | null; writer: HostedWriter | undefined };
 
 /** What hosting uses from the session, which keeps the connection, the request correlator and the view. */
 export interface HostingSession {
@@ -23,6 +30,7 @@ export async function browserRoomStorage(channelId: string, userId: string) {
   const runtime = await loadRoomHosting(), database = roomDatabaseName(channelId, userId);
   return {
     storedRoomIds: () => runtime.BrowserRoomHost.storedRoomIds(database),
+    hasRoom: async (id: string) => (await runtime.BrowserRoomHost.storedRoomIds(database, id)).includes(id),
     openExisting: (id: string) => runtime.BrowserRoomHost.openExisting(database, id),
     open: (policy: string, beforeCreate: () => void) => runtime.BrowserRoomHost.open(database, policy, beforeCreate),
   };
@@ -35,6 +43,7 @@ export async function browserRoomStorage(channelId: string, userId: string) {
  */
 export class BrowserHosting {
   private readonly rooms = new Map<string, HostedWriter>();
+  private readonly registrations = new Map<string, { owner: Registration; result: Promise<Error | undefined> }>();
   private failed: ReadonlyMap<string, RoomOpenFailure> = new Map();
   private cleanup: Promise<void> = Promise.resolve();
   private releaseDebug?: () => void;
@@ -81,19 +90,22 @@ export class BrowserHosting {
     const hosted = this.rooms.get(roomId), socket = this.session.socket();
     if (!hosted) return;
     hosted.bindingId = bindingId;
-    const stop = (code: string) => {
-      if (this.rooms.get(roomId) !== hosted || hosted.bindingId !== bindingId) return;
-      this.rooms.delete(roomId);
-      if (this.session.socket() === socket) this.session.write({ type: "host_stop", roomId, bindingId });
-      this.retire(hosted.host);
-      this.session.report(code);
-    };
+    hosted.firstSync = { started: performance.now() };
+    const stop = (code: string) => this.stop(roomId, hosted, bindingId, socket, code);
     hosted.host.onInvalidated = () => stop("room_host_offline");
     // bind and later dispatch share this host's existing serialized storage turn.
     void hosted.host.bind(bindingId).catch(error => {
       debugError("storage", "room-bind-failed", error, { backend: "indexeddb", roomId, bindingId });
       if (this.session.socket() === socket) stop(error instanceof Error ? error.message : "room_host_failed");
     });
+  }
+
+  private stop(roomId: string, hosted: HostedWriter, bindingId: string, socket: WebSocket | null, code: string): void {
+    if (this.rooms.get(roomId) !== hosted || hosted.bindingId !== bindingId) return;
+    this.rooms.delete(roomId);
+    if (this.session.socket() === socket) this.session.write({ type: "host_stop", roomId, bindingId });
+    this.retire(hosted.host);
+    this.session.report(code);
   }
 
   /** Runs the domain's input on the host it is bound to. A deletion that removed the room's data retires the host. */
@@ -118,15 +130,21 @@ export class BrowserHosting {
       this.session.write({ type: "host_output", roomId, output });
     }).catch(error => {
       debugError("storage", "room-dispatch-failed", error, { backend: "indexeddb", roomId, bindingId: binding });
-      if (current()) this.session.report(error instanceof Error ? error.message : "room_host_failed");
+      // Storage errors return a host output. A rejected turn leaves the domain waiting for one.
+      if (current()) this.stop(roomId, hosted, binding, socket, error instanceof Error ? error.message : "room_host_failed");
     });
   }
 
   /** Follows an authority snapshot: a room the directory no longer lists is no longer hosted or reported here. */
   update(state: ChannelSnapshot): void {
-    const listed = (id: string) => state.channel.rooms.some(room => room.id === id);
+    const listed = (id: string) => state.channel.rooms.find(room => room.id === id);
     for (const [id, hosted] of this.rooms) {
-      if (listed(id)) { hosted.awaitingListing = false; continue; }
+      const room = listed(id);
+      if (room) {
+        hosted.awaitingListing = false;
+        if (room.available) hosted.firstSync = undefined;
+        continue;
+      }
       if (hosted.awaitingListing) continue;
       this.rooms.delete(id);
       this.retire(hosted.host);
@@ -153,17 +171,31 @@ export class BrowserHosting {
   }
 
   /** An explicit room entry may reopen its local copy after another hosting tab leaves. */
-  async reopen(roomId: string, current: () => boolean): Promise<void> {
+  async reopen(roomId: string, current: () => boolean,
+    waitForSync?: (ready: () => boolean, started: number) => Promise<void> | undefined): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     await this.cleanup;
     if (!current()) return;
     const { state, self } = this.session.view();
-    if (!state || !self || state.channel.hostingMode !== "lightweight"
-      || !state.channel.rooms.some(room => room.id === roomId && room.creatorId === self.id && !room.available)) return;
+    if (!state || !self || state.channel.hostingMode !== "lightweight") return;
+    const offline = () => {
+      const room = this.session.view().state?.channel.rooms.find(room => room.id === roomId);
+      return room?.creatorId === self.id && !room.available;
+    };
+    if (!offline()) return;
     const storage = await browserRoomStorage(state.channel.id, self.id);
-    const room = this.session.view().state?.channel.rooms.find(room => room.id === roomId);
-    if (!current() || !room || room.creatorId !== self.id || room.available) return;
-    const refused = await this.restoreRoom(roomId, storage, self.id, current);
+    if (!current() || !offline()) return;
+    // Done can precede the first online snapshot. Only the person entering this room waits for it.
+    const writer = this.rooms.get(roomId), sync = writer?.firstSync;
+    if (writer && sync && writer.registeredOn === this.session.socket() && waitForSync) {
+      const waiting = waitForSync(() => !current() || !offline() || this.rooms.get(roomId) !== writer || writer.firstSync !== sync, sync.started);
+      if (waiting) {
+        try { return await waiting; }
+        finally { if (writer.firstSync === sync) writer.firstSync = undefined; }
+      }
+      writer.firstSync = undefined;
+    }
+    const refused = await this.restoreRoom(roomId, storage, self.id, current, offline);
     if (refused) throw refused;
     if (current()) this.setRestoreFailure();
   }
@@ -196,6 +228,8 @@ export class BrowserHosting {
     for (const id of ordered) {
       if (!current()) return;
       if (id === skipRoom) continue;
+      // Explicit entry can finish while Welcome is still scanning storage or recovering another room.
+      if (this.rooms.get(id)?.registeredOn === this.session.socket()) continue;
       const listed = this.session.view().state?.channel.rooms.find(room => room.id === id);
       // Only a writer retained across this session's reconnect can own an unlisted reservation.
       if (listed ? listed.creatorId !== self.id : !this.rooms.get(id)?.awaitingListing) continue;
@@ -214,10 +248,27 @@ export class BrowserHosting {
     if (firstFailure) throw firstFailure;
   }
 
-  private async restoreRoom(id: string, storage: Awaited<ReturnType<typeof browserRoomStorage>>, userId: string,
-    current: () => boolean): Promise<Error | undefined> {
+  /** Welcome and explicit entry can reach the same writer before it even finishes opening. */
+  private async registerOnce(id: string, start: (owner: Registration) => Promise<Error | undefined>): Promise<Error | undefined> {
+    const socket = this.session.socket(), writer = this.rooms.get(id);
+    const pending = this.registrations.get(id);
+    if (pending && pending.owner.socket === socket && pending.owner.writer === writer) return pending.result;
+    const owner = { socket, writer };
+    const result = start(owner);
+    this.registrations.set(id, { owner, result });
+    try { return await result; }
+    finally { if (this.registrations.get(id)?.owner === owner) this.registrations.delete(id); }
+  }
+
+  private restoreRoom(id: string, storage: Awaited<ReturnType<typeof browserRoomStorage>>, userId: string,
+    current: () => boolean, offline?: () => boolean): Promise<Error | undefined> {
+    return this.registerOnce(id, owner => this.openStoredRoom(id, storage, userId, current, owner, offline));
+  }
+
+  private async openStoredRoom(id: string, storage: Awaited<ReturnType<typeof browserRoomStorage>>, userId: string,
+    current: () => boolean, owner: Registration, offline?: () => boolean): Promise<Error | undefined> {
     if (!current()) return;
-    let hosted = this.rooms.get(id);
+    let hosted = owner.writer;
     let room: RoomSummary;
     try {
       if (!hosted) {
@@ -226,6 +277,7 @@ export class BrowserHosting {
         // A writer installed while the store opened registers its own instance.
         if (this.rooms.has(id)) { await host.close(); return; }
         hosted = { host };
+        owner.writer = hosted;
         this.rooms.set(id, hosted);
       }
       room = await hosted.host.summary();
@@ -242,6 +294,14 @@ export class BrowserHosting {
     }
     if (!current() || this.rooms.get(id) !== hosted) return;
     this.fail(id);
+    if (offline && !offline()) {
+      // Another tab can claim the stored binding while this copy opens.
+      if (!hosted.bindingId) {
+        this.rooms.delete(id);
+        this.retire(hosted.host);
+      }
+      return;
+    }
     return this.requestRegistration(room, hosted);
   }
 
@@ -250,6 +310,7 @@ export class BrowserHosting {
     const socket = this.session.socket();
     try {
       await this.session.request({ type: "host_register", installation: hosted.host.installation, room, resumeBinding: hosted.bindingId });
+      if (this.session.socket() === socket) hosted.registeredOn = socket;
     } catch (error) {
       debugError("storage", "room-register-failed", error, { backend: "indexeddb", roomId: room.id });
       if (!(error instanceof Error) || !["forbidden", "room_not_in_domain", "room_already_hosted", "room_creation_restricted", "room_installation_mismatch"].includes(error.message)) throw error;
@@ -271,7 +332,14 @@ export class BrowserHosting {
     const hosted = { host, awaitingListing: !this.session.view().state?.channel.rooms.some(room => room.id === roomId) };
     this.rooms.set(roomId, hosted);
     if (replaced) this.retire(replaced.host);
+    if (replaced?.firstSync) this.session.restoreChanged();
     this.fail(roomId);
+    const refused = await this.registerOnce(roomId, () => this.registerInstalled(roomId, hosted, current));
+    if (refused) throw refused;
+  }
+
+  private async registerInstalled(roomId: string, hosted: HostedWriter, current: () => void): Promise<Error | undefined> {
+    const { host } = hosted;
     const socket = this.session.socket();
     let summary: RoomSummary;
     try { summary = await host.summary(); }
@@ -284,8 +352,7 @@ export class BrowserHosting {
     }
     current();
     if (this.rooms.get(roomId) !== hosted) throw new Error("disconnected");
-    const refused = await this.requestRegistration(summary, hosted);
-    if (refused) throw refused;
+    return this.requestRegistration(summary, hosted);
   }
 
   /** Keeps this room's host serving until `commit` replaces its durable writer, then retires it unless it already left. */
@@ -294,6 +361,7 @@ export class BrowserHosting {
     await commit();
     if (hosted && this.rooms.get(roomId) === hosted) {
       this.rooms.delete(roomId);
+      if (hosted.firstSync) this.session.restoreChanged();
       if (hosted.bindingId) this.session.write({ type: "host_stop", roomId, bindingId: hosted.bindingId });
       await hosted.host.close();
     }
@@ -333,6 +401,7 @@ export class BrowserHosting {
     this.setRestoreFailure();
     const hosts = [...this.rooms.values()];
     this.rooms.clear();
+    this.registrations.clear();
     if (this.failed.size) {
       this.failed = new Map();
       this.session.failures(this.failed);

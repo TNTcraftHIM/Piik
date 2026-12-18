@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ChannelSession, type ChannelAccount, type InvitationRefusal, type RestoreAsCreator } from "./session";
-import type { ChannelController } from "./types";
+import type { InvitationRefusal } from "./room-admission";
+import type { RestoreAsCreator } from "./room-archives";
+import { ChannelSession } from "./session";
+import type { ChannelAccount, ChannelController } from "./types";
 
 declare global {
   interface Window { __channelGate?: { session: ChannelSession; snapshot: () => ReturnType<ChannelSession["getSnapshot"]> } }
@@ -62,7 +64,9 @@ export function useProfileDirectory(queryProfiles: ChannelController["queryProfi
     } catch { if (!current.signal.aborted) setDirectory(previous => ({ ...previous, status: "failed" })); }
     finally { if (request.current === current) request.current = null; }
   }
-  return { ids: directory.ids, next: directory.next, loading: directory.status === "loading", failed: directory.status === "failed", load };
+  // A query is settled once its first page arrives or fails: before that, an empty list is not an answer.
+  return { ids: directory.ids, next: directory.next, loading: directory.status === "loading", failed: directory.status === "failed",
+    settled: !query || directory.next !== undefined || directory.status === "failed", load };
 }
 
 interface RestoreOperation {
@@ -103,7 +107,10 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
   }
 
   const reconnect = () => {
-    if (restore.current || !present.current) return;
+    if (!present.current) return;
+    // During a restore only its new session, which has no state before its Welcome, may connect again: it keeps the
+    // restored identity's admission, and the restore itself is not sent again.
+    if (restore.current && active.current?.getSnapshot().state !== null) return;
     if (active.current) active.current.reconnect();
     else resumePage(true);
   };
@@ -124,19 +131,31 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
       if (active.current && !restore.current) active.current.start();
       else resumePage();
     };
-    const returned = () => { if (document.visibilityState === "visible") { void active.current?.resumeWatches("refresh"); } };
+    // A page shown again, or a network that came back, may follow a loss the socket never reported.
+    const returned = () => {
+      if (document.visibilityState !== "visible") return;
+      active.current?.wake();
+      void active.current?.resumeWatches("refresh");
+    };
+    const online = () => active.current?.wake();
+    // A connection can also be lost while the page stays in view. Phoenix's client checks its own every 30 seconds,
+    // which is also the liveness read's deadline, so one check at most is waiting.
+    const beat = setInterval(() => active.current?.checkLiveness(), 30_000);
     const refresh = (event: StorageEvent) => active.current?.refreshReadMarkers(event);
     window.addEventListener("hashchange", accept);
     window.addEventListener("pagehide", close);
     window.addEventListener("pageshow", restored);
     window.addEventListener("focus", returned);
+    window.addEventListener("online", online);
     window.addEventListener("storage", refresh);
     document.addEventListener("visibilitychange", returned);
     return () => {
+      clearInterval(beat);
       window.removeEventListener("hashchange", accept);
       window.removeEventListener("pagehide", close);
       window.removeEventListener("pageshow", restored);
       window.removeEventListener("focus", returned);
+      window.removeEventListener("online", online);
       window.removeEventListener("storage", refresh);
       document.removeEventListener("visibilitychange", returned);
       present.current = false;
@@ -227,6 +246,8 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     session.clearError();
   }, [session]);
   const pending = pendingRestore ? new Set([...view.pending, pendingRestore.key]) : view.pending;
+  // A request about the tunnel node's address names the one shown.
+  const tunnel = view.tunnelAddress;
   return { ...view, pending, error: manualError ?? view.error,
     shareTargets: session.shareTargets, soundCarrier: session.soundCarrier,
     prepareWatchPage: session.prepareWatchPage, chooseCurrentWatchPage: session.chooseCurrentWatchPage, watchPage: session.watchPage, selectWatchPage: session.selectWatchPage, selectWatchSource: session.selectWatchSource, focusWatch: session.focusWatch, focusWatchPage: session.focusWatchPage,
@@ -258,7 +279,10 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     retryTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("retry") : undefined,
     replaceTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("replace") : undefined,
     cancelTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("cancel") : undefined,
-    browse: session.browse, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy,
+    retryTunnelAddress: tunnel ? (joinKey?: string) => session.tunnelAddressAction(tunnel, "retry", joinKey) : undefined,
+    renewTunnelAddress: tunnel ? () => session.tunnelAddressAction(tunnel, "renew") : undefined,
+    retireTunnelAddress: tunnel ? () => session.tunnelAddressAction(tunnel, "retire") : undefined,
+    browse: session.browse, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy, setHostingMode: session.setHostingMode,
     markRead: session.markRead, loadMessage: session.loadMessage, findUnreadMessage: session.findUnreadMessage,
     editMessage: session.editMessage, deleteMessage: session.deleteMessage, purgeRoomHistory: session.purgeRoomHistory,
     clearLocalRoomCache: session.clearLocalRoomCache,
@@ -293,6 +317,6 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     setMicrophoneMode: session.setMicrophoneMode, setActivationThreshold: session.setActivationThreshold,
     talk: session.talk, microphoneLevel: session.microphoneLevel,
     setVoiceVolume: session.setVoiceVolume, setVoiceMuted: session.setVoiceMuted,
-    setDeafened: session.setDeafened, clearError, reconnect,
+    setDeafened: session.setDeafened, clearError, reconnect, canReplaceAttempt: session.canReplaceAttempt,
   };
 }

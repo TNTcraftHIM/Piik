@@ -4,7 +4,7 @@
 <p align="center">
   <a href="https://piik.tv/?lang=zh-CN">官网</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">下载</a> ·
-  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">AtomGit 镜像</a> ·
+  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">AtomGit 国内镜像</a> ·
   <a href="https://demo.piik.tv">在线版</a> ·
   <a href="./docs/guide/README.zh-CN.md">文档中心</a>
 </p>
@@ -63,16 +63,16 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="选择画面，发送邀请，一起观看。"></p>
 
-1. 在房间邀请中点链接旁的**复制**，把链接发给朋友。朋友也可以扫描二维码，或在同一频道的**加入房间**中输入**房间码**。
+1. 在房间邀请中点链接旁的**复制**把链接发给朋友，或展开**更多邀请方式**扫描二维码、输入同频道的**房间码**。
 2. 在房间里点击**开始分享**，选择窗口、屏幕、浏览器来源、摄像头、网页视频或 OBS。
 3. 随时点击**加入语音**一起说话——每个人各自加入，开不开画面都能聊。
 
 Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在左下角**个人设置 → 界面**或启动页 **App 设置**中切换；左上角频道菜单支持在**完整**与**极简**布局间切换。
-本机托管期间请保持 App 运行（启动页**修改设置**可切换**公网地址**或**局域网使用**）；也可在已有频道右上角点**连接 App** 联动使用。
+本机托管期间请保持 App 运行（启动页**修改设置**可切换**公网访问**或**局域网访问**）；也可在已有频道右上角点**连接 App** 联动使用。
 
 [开始使用](./docs/guide/getting-started.zh-CN.md) · [分享与观看](./docs/guide/sharing.zh-CN.md) · [聊天与语音](./docs/guide/room-tools.zh-CN.md) · [远程控制](./docs/guide/remote-control.zh-CN.md) · [疑难解答](./docs/guide/troubleshooting.zh-CN.md) · [进阶网络排查](./docs/guide/network.zh-CN.md)
 
-> 浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 自动公网地址通过 Cloudflare Tunnel 传输网页与信令，音视频在设备间传输。链接打不开见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)，画面或语音连不上见[进阶网络排查](./docs/guide/network.zh-CN.md)。需要 2.x 维护版请见 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（[2.x 与 3.x 隔离部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
+> 浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 的自动公网访问通过 **Piik 隧道**或**临时隧道**（Cloudflare）传输网页与信令，音视频在设备间传输。链接打不开见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)，画面或语音连不上见[进阶网络排查](./docs/guide/network.zh-CN.md)。需要 2.x 维护版请见 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（[2.x 与 3.x 隔离部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
 
 ## 自行部署
 

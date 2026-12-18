@@ -31,7 +31,7 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 
 | 内容 | 修改位置 |
 | --- | --- |
-| App 启动页、网页端与 App 共用界面、3.0 频道与房间，含 tooltip 和无障碍标签 | [语言登记表](../../src/client/locales/index.ts)：[英文](../../src/client/locales/en.ts)、[简体中文](../../src/client/locales/zh.ts)、[繁體中文](../../src/client/locales/zh-Hant.ts)、[日文](../../src/client/locales/ja.ts)、[韩文](../../src/client/locales/ko.ts) |
+| App 启动页、网页端与 App 共用界面、3.0 频道与房间，含 tooltip 和无障碍标签 | [启动基础文案](../../src/client/locales/startup.ts)（内嵌 15 条启动、加载与链接不可用基础文案以支持离线和分块加载失败页），以及登记于[语言元数据](../../src/client/locales/meta.ts)和[完整登记表](../../src/client/locales/index.ts)的按需分块词库：[英文](../../src/client/locales/en.ts)、[简体中文](../../src/client/locales/zh.ts)、[繁體中文](../../src/client/locales/zh-Hant.ts)、[日文](../../src/client/locales/ja.ts)、[韩文](../../src/client/locales/ko.ts) |
 | 欢迎语、等待短句 | 各语言文件中的俏皮话；官网欢迎语共用英文和简体中文词库 |
 | 官网 | [页面正文](../../site/index.html)和[交互文案](../../site/main.js)，按 `en`、`zh-CN` 成对组织 |
 | 宣传短片 | [短片源码说明](../../site/film/README.md)，字幕、插画和播放控件有各自的中英文内容 |
@@ -72,26 +72,38 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 先搜索是否已有相关 Issue 或 PR。准备翻译较多内容时，可以开一个 Issue，说明语言代码、
 翻译范围，以及术语或排版疑问，方便大家分工和校对。
 
-1. 复制 `src/client/locales/en.ts`，例如命名为 `fr.ts`。翻译正文，按语境编写
-   [俏皮话](#俏皮话)，修改两个导出变量名。
-   消息对象使用 `satisfies Partial<Record<CopyKey, string>>`，保留从 `zh.ts` 引入的
-   `CopyKey`、`PlayfulCatalog` 类型。
-   新增语言的要求见[贡献指南](../../CONTRIBUTING.md#ways-to-help)。
-   中文词库定义键名集合；后续版本新增的键名使用英文回退。
-2. 在 [locales/index.ts](../../src/client/locales/index.ts) 中导入两个导出变量，并添加一项登记。
-   例如，**完成词库翻译后**：
+1. 先在 [locales/meta.ts](../../src/client/locales/meta.ts) 的 `localeMeta` 添加语言元数据，并在
+   [locales/startup.ts](../../src/client/locales/startup.ts) 补齐该语言的 15 条基础启动与加载文案
+   （确保离线或语言块加载失败时仍能正常显示）：
 
    ```ts
-   fr: { name: "Français", short: "FR", tag: "fr", copy: fr, playful: frPlayful },
+   // meta.ts
+   fr: { name: "Français", short: "FR", tag: "fr" },
    ```
 
    文件名和键名使用 ASCII，`name` 使用语言本名，`short` 使用简短易识别的按钮简称，
    `tag` 使用对应语言标签；同时提供地区或文字变体时，简称应能区分。
+2. 复制 `src/client/locales/en.ts`，例如命名为 `fr.ts`。将文件开头的 `...startupCopy.en`
+   改为 `...startupCopy.fr`，翻译其余正文并按语境编写[俏皮话](#俏皮话)，修改两个导出变量名。
+   消息对象使用 `satisfies Partial<Record<CopyKey, string>>`，保留从 `zh.ts` 引入的
+   `CopyKey`、`PlayfulCatalog` 类型。新增语言的要求见[贡献指南](../../CONTRIBUTING.md#ways-to-help)。
+   中文词库定义键名集合；后续版本新增的键名使用英文回退。
+3. 在 [locales/loader.ts](../../src/client/locales/loader.ts) 的 `importers` 中添加动态分块导入项，
+   并在 [locales/index.ts](../../src/client/locales/index.ts) 中导入并在 `locales` 注册供脚本和完整性测试校验
+   （**完成词库翻译后**再登记）：
+
+   ```ts
+   // loader.ts
+   fr: () => import("./fr").then((m) => ({ copy: m.fr, playful: m.frPlayful })),
+   // index.ts
+   fr: { ...localeMeta.fr, copy: fr, playful: frPlayful },
+   ```
+
    额外语言显示在简体中文、英文快捷按钮后的第三个共用下拉菜单中。
    按[系统语言规则](../standards/naming.md#interface-languages)检查初始选择、偏好保存与 App 跳转。
-3. 检查完整界面与启动流程，包括启动页、房间以及错误状态；各界面所在位置见
+4. 检查完整界面与启动流程，包括启动页、房间以及错误状态；各界面所在位置见
    [模块地图](../standards/engineering.md#module-map)。
-4. 在 PR 中写清覆盖范围。界面目前不设置从右向左的文字方向，从右向左书写的语言需包含这部分布局工作。
+5. 在 PR 中写清覆盖范围。界面目前不设置从右向左的文字方向，从右向左书写的语言需包含这部分布局工作。
 
 Windows 窗口控件和权限提示的文案位于
 [window-controls.json](../../src/client/ui/window-controls.json)。

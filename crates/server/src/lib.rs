@@ -8,6 +8,9 @@ pub mod app_macos;
 pub mod app_windows;
 mod backup;
 pub mod domain;
+pub mod operator_ipc;
+pub mod tunnel_protocol;
+pub mod tunnel_server;
 pub mod web;
 #[doc(hidden)]
 pub mod outbound;
