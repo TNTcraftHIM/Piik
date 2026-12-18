@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, Btn } from "../../components/living/primitives";
-import { LauncherTunnelAddress, LauncherTemporaryAddress } from "../../components/living/LauncherForm";
+import { LauncherTunnelAddress, LauncherTemporaryAddress, readTunnelAddress, readUnavailableAddress } from "../../components/living/LauncherForm";
 import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { absoluteURL, isLoopbackHost } from "../../lib/absolute-url";
 import { isLoopbackPage } from "../../native/discovery";
@@ -84,16 +84,17 @@ function InvitationMore({ link, group, children }: { link?: string; group?: stri
   </details>;
 }
 
-/** Why the address an invitation without a link waits on fails the friends it is for, as the card's status line says
- *  it: the temporary address or the tunnel node's is unavailable, or the tunnel's is not published now. Only the
+/** Why the address an invitation without a link waits on fails the friends it is for, in the card's own status line:
+ *  the temporary address is stopped or unavailable, or the tunnel node does not serve its address now. Only the
  *  person who can act on it is told; work still in progress says nothing here. */
 function addressFailure(channel: ChannelController): { key: CopyKey; vars?: Record<string, string> } | undefined {
   if (channel.siteURL || !channel.canManageSiteAddress) return undefined;
   const temporary = channel.temporaryAddress, tunnel = channel.tunnelAddress;
   // The card shows a temporary address that is not published before the tunnel's.
-  if (temporary && temporary.state !== "published") return temporary.state === "unavailable" ? { key: "client.launch.address.unavailable" } : undefined;
-  if (tunnel?.state === "unavailable") return { key: "client.launch.tunnel.unavailable", vars: { node: new URL(tunnel.server).host } };
-  return tunnel?.state === "offline" ? { key: "client.launch.tunnel.offline" } : undefined;
+  if (temporary && temporary.state !== "published") return temporary.state === "unavailable" ? readUnavailableAddress(temporary).line : undefined;
+  if (!tunnel) return undefined;
+  const { line } = readTunnelAddress(tunnel);
+  return line && { key: line.key, vars: { node: new URL(tunnel.server).host } };
 }
 
 function InvitationAddressStatus({ channel }: { channel: ChannelController }) {

@@ -109,6 +109,15 @@ function addressRequest(status: ReactNode, actions: ReactNode) {
   </div>;
 }
 
+/** How a card reads a temporary address that is not served: stopped by its person, or unavailable. The invitation
+ *  trigger repeats its line. */
+export function readUnavailableAddress(address: { reason: string }) {
+  const stopped = address.reason === "tunnel-stopped";
+  const line: { key: CopyKey; glyph: GlyphName } = stopped
+    ? { key: "client.launch.address.stopped", glyph: "stop" } : { key: "client.launch.address.unavailable", glyph: "alert" };
+  return { stopped, line };
+}
+
 /** Replacing a working address requires confirmation because its current links will stop working. */
 export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel, onUseTunnel }: {
   address: TemporaryAddress;
@@ -160,9 +169,9 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     </div>;
   }
   if (address.state === "unavailable") {
-    const stopped = address.reason === "tunnel-stopped";
+    const { stopped, line } = readUnavailableAddress(address);
     return <div {...block} className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
-      {addressRequest(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
+      {addressRequest(<p role="status"><Glyph name={line.glyph} size={16} /><span>{t(line.key)}</span></p>,
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
@@ -194,6 +203,29 @@ const TUNNEL_REASONS: Record<string, CopyKey> = {
   transport: "client.launch.tunnel.reason.transport",
 };
 
+/** How a card reads the App's state of a tunnel node's address. The invitation trigger repeats its status line. */
+export function readTunnelAddress(tunnel: TunnelAddress) {
+  const working = tunnel.state === "connecting" || tunnel.state === "retiring";
+  const kept = !tunnel.retiring && tunnel.state !== "retiring";
+  // The node did not take the last request: a kept address it does not serve, or a revoke it has not confirmed.
+  const stuck = tunnel.retiring ? !working : tunnel.state === "unavailable";
+  // What the node said when it did not take a request decides what can be asked of it.
+  const reason = stuck ? tunnel.reason : undefined;
+  // Another device serves the kept address now: this one takes it back with the same key, only when asked.
+  const elsewhere = kept && reason === "superseded";
+  // A kept address revoked here or elsewhere, or one the node no longer knows, is gone; a new one comes only on request.
+  const gone: CopyKey | undefined = !kept ? undefined
+    : tunnel.state === "offline" && !tunnel.url || reason === "retired" ? "client.launch.tunnel.revoked"
+    : reason === "credential" ? "client.launch.tunnel.lapsed" : undefined;
+  // The status line once the node works on no request; an address the node serves needs none.
+  const line: { key: CopyKey; glyph?: GlyphName } | undefined = working ? undefined
+    : elsewhere ? { key: "client.launch.tunnel.superseded", glyph: "display" }
+    : gone ? { key: gone, glyph: "linkOff" }
+    : stuck ? { key: kept ? "client.launch.tunnel.unavailable" : "client.launch.tunnel.retireFailed", glyph: "alert" }
+    : tunnel.state === "offline" ? { key: "client.launch.tunnel.offline" } : undefined;
+  return { working, kept, stuck, reason, elsewhere, gone, line };
+}
+
 /** The address a tunnel node keeps for the channel: friends keep it across starts until it is revoked. The App owns the
  *  address and its state; this shows it, copies it, asks the node again, with a join key when the node wants one, takes
  *  it back from another device, and revokes it. A revoke the node has not confirmed is only asked again, and nothing is
@@ -215,29 +247,15 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   // The draft lives only in this node's current join form.
   const joinKey = useRef<HTMLInputElement>(null);
   const node = new URL(tunnel.server).host;
-  const working = tunnel.state === "connecting" || tunnel.state === "retiring";
-  const kept = !tunnel.retiring && tunnel.state !== "retiring";
-  // The node did not take the last request: a kept address it does not serve, or a revoke it has not confirmed.
-  const stuck = tunnel.retiring ? !working : tunnel.state === "unavailable";
-  // What the node said when it did not take a request decides what can be asked of it.
-  const reason = stuck ? tunnel.reason : undefined;
+  const { working, kept, stuck, reason, elsewhere, gone, line } = readTunnelAddress(tunnel);
   // A node that no longer serves this App takes no request from it, a revoke included, until the App is updated.
   const outdated = reason === "version_retired";
-  // Another device serves the kept address now: this one takes it back with the same key, only when asked.
-  const elsewhere = kept && reason === "superseded";
-  // A kept address revoked here or elsewhere, or one the node no longer knows, is gone; a new one comes only on request.
-  const gone: CopyKey | undefined = !kept ? undefined
-    : tunnel.state === "offline" && !tunnel.url || reason === "retired" ? "client.launch.tunnel.revoked"
-    : reason === "credential" ? "client.launch.tunnel.lapsed" : undefined;
   // Why the node did not take the request, where the state does not already say it. A revoke not yet confirmed says why
   // only when an update is the way on.
   const why = kept ? stuck && !elsewhere && !gone : outdated;
   const status = working ? <LoadingStatus label={kept ? "client.launch.tunnel.connecting" : "client.launch.tunnel.retiring"} vars={{ node }} compact />
-    : elsewhere ? <p role="status"><Glyph name="display" size={16} /><span>{t("client.launch.tunnel.superseded")}</span></p>
-    : gone ? <p role="status"><Glyph name="linkOff" size={16} /><span>{t(gone, { node })}</span></p>
-    : stuck ? <p role="status"><Glyph name="alert" size={16} />
-      <span>{t(kept ? "client.launch.tunnel.unavailable" : "client.launch.tunnel.retireFailed", { node })}</span></p>
-    : tunnel.state === "offline" && <p>{t("client.launch.tunnel.offline")}</p>;
+    : line?.glyph ? <p role="status"><Glyph name={line.glyph} size={16} /><span>{t(line.key, { node })}</span></p>
+    : line && <p>{t(line.key)}</p>;
   const ask = outdated ? undefined : !kept ? stuck && onRetire && (() => run("retire", onRetire))
     : gone ? onRenew && (() => run("renew", onRenew))
     : stuck && onRetry && (() => run("retry", () => onRetry()));
