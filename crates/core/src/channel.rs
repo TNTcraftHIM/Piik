@@ -869,6 +869,18 @@ impl Channel {
 
     pub(crate) fn export_header(&self) -> DomainStateHeader {
         DomainStateHeader {
+            hosted_rooms: self
+                .remote
+                .iter()
+                .filter(|(_, room)| !room.is_reserved())
+                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
+                .collect(),
+            ..self.directory_header()
+        }
+    }
+
+    pub(crate) fn directory_header(&self) -> DomainStateHeader {
+        DomainStateHeader {
             hosting_mode: self.hosting_mode,
             room_creation_policy: self.room_creation_policy,
             ask_unnamed_member_name: self.ask_unnamed_member_name,
@@ -878,12 +890,7 @@ impl Channel {
             name: self.name.clone(),
             icon: self.icon.clone(),
             owner_id: self.identity.owner_id,
-            hosted_rooms: self
-                .remote
-                .iter()
-                .filter(|(_, room)| !room.is_reserved())
-                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
-                .collect(),
+            hosted_rooms: BTreeMap::new(),
         }
     }
 

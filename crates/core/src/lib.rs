@@ -101,7 +101,7 @@ pub struct Rollback {
     prior_closes: usize,
     connection: Uuid,
     request_id: Option<String>,
-    room: Option<String>,
+    deleted_room: Option<String>,
     room_data_deleted: bool,
     writer_request: Option<(Uuid, String)>,
 }
@@ -112,7 +112,7 @@ impl Rollback {
         prior: &Effects,
         connection: Uuid,
         request_id: Option<String>,
-        room: Option<&str>,
+        deleted_room: Option<&str>,
     ) -> Self {
         Self {
             before: Box::new(channel.clone()),
@@ -120,7 +120,7 @@ impl Rollback {
             prior_closes: prior.close.len(),
             connection,
             request_id,
-            room: room.map(str::to_owned),
+            deleted_room: deleted_room.map(str::to_owned),
             room_data_deleted: false,
             writer_request: None,
         }
@@ -131,7 +131,7 @@ impl Rollback {
         authority.channel = *self.before;
         effects.events.truncate(self.prior_events);
         effects.close.truncate(self.prior_closes);
-        if let (Some(room), true) = (&self.room, self.room_data_deleted) {
+        if let (Some(room), true) = (&self.deleted_room, self.room_data_deleted) {
             let retired = authority.failed_room_delete(room, now);
             effects.events.extend(retired.events);
             effects.close.extend(retired.close);
@@ -141,7 +141,7 @@ impl Rollback {
         }
         if self.room_data_deleted && self.request_id.is_none() { return; }
         effects.events.push((self.connection, Event::completion(
-            self.request_id, self.room, ReplyResult::Error { code: "storage_failed".into() },
+            self.request_id, self.deleted_room, ReplyResult::Error { code: "storage_failed".into() },
         )));
     }
 }

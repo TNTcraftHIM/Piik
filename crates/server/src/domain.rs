@@ -763,7 +763,7 @@ async fn delete_room(domain: &Domain, connection: Uuid, request: Request, id: St
             if removed == Some(true) {
                 let before = hub.authority.clone();
                 let mut effects = hub.authority.finish_hosted_deletion(&id);
-                if hub.storage.save_header(&hub.authority).is_ok() {
+                if hub.storage.save_room_removal(&hub.authority, &id).is_ok() {
                     if answer {
                         effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
                     }
