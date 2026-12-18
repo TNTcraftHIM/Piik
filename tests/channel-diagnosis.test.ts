@@ -7,7 +7,7 @@ import { githubSlug } from "../scripts/markdown-slug.mjs";
 import { pages } from "../site/docs/pages.mjs";
 import { sectionAnchors } from "../site/docs/section-anchors.mjs";
 import { diagnoseChannelFact, diagnosisGuide, diagnosisGuideLabel, guideSections, type ChannelHelpTopic } from "../src/client/ui/diagnosis";
-import { channelErrorCopy, channelErrorPresentation } from "../src/client/ui/error-presentation";
+import { channelErrorCopy, channelErrorPresentation, watchTimeoutError } from "../src/client/ui/error-presentation";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { ChannelVideo } from "../src/client/channel/components/ChannelMedia";
@@ -572,5 +572,54 @@ describe("diagnosis using the current operation", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("names the watch action and where to verify on watch-start timeouts across all 5 locales without breaking rule precedence", () => {
+    expect(channelErrorPresentation(watchTimeoutError("request_timeout"), key => key)).toEqual({
+      message: "channel.error.watchRequestTimeout", connectionHelp: true,
+    });
+    expect(channelErrorPresentation(watchTimeoutError("request_timeout_detail"), key => key)).toEqual({
+      message: "channel.error.watchRequestTimeout", connectionHelp: true,
+    });
+    expect(channelErrorPresentation(watchTimeoutError("permission_denied_request_timeout"), key => key)).toEqual({
+      message: "channel.error.deviceAccessDenied", connectionHelp: false,
+    });
+    expect(channelErrorPresentation(watchTimeoutError("room_unavailable"), key => key)).toEqual({
+      message: "channel.error.roomUnavailable", connectionHelp: false,
+    });
+    for (const lang of ["zh", "zh-Hant", "en", "ja", "ko"] as const) {
+      const watchMsg = t(lang, "channel.error.watchRequestTimeout");
+      expect(watchMsg, lang).not.toBe(t(lang, "channel.error.requestTimeout"));
+      expect(watchMsg, lang).toContain(t(lang, "connection.short"));
+    }
+
+    setCopy({ lang: "zh" });
+    const baseStageProps: Omit<ChannelStageProps, "sources"> = {
+      companion: "none", theaterMode: [false, vi.fn()], focusedId: null, canSubscribe: true,
+      onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(),
+      onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+    };
+    const offeredTimeout = renderToStaticMarkup(createElement(ChannelStage, {
+      ...baseStageProps,
+      sources: [{
+        kind: "screen", id: "pub-1", userId: "u2", name: "Bo", source: { kind: "screen", name: "Desktop" },
+        title: "Desktop", roomName: "Friday", audience: [], owned: false, localSource: false,
+        subscribed: false, paused: false, pictureFailure: "request_timeout",
+      }],
+    }));
+    expect(offeredTimeout).toContain(t("zh", "channel.error.watchRequestTimeout"));
+    expect(offeredTimeout).not.toContain(t("zh", "channel.error.requestTimeout"));
+
+    const activeTimeout = renderToStaticMarkup(createElement(ChannelStage, {
+      ...baseStageProps,
+      sources: [{
+        kind: "screen", id: "pub-1", userId: "u2", name: "Bo", source: { kind: "screen", name: "Desktop" },
+        title: "Desktop", roomName: "Friday", audience: [], owned: false, localSource: false,
+        subscribed: true, paused: false, pictureFailure: "request_timeout",
+      }],
+    }));
+    expect(activeTimeout).toContain(t("zh", "channel.error.requestTimeout"));
+    expect(activeTimeout).not.toContain(t("zh", "channel.error.watchRequestTimeout"));
   });
 });

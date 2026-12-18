@@ -186,7 +186,7 @@ export function ChannelVideo({ stream, owned, localSource, sourcePaused = false,
   onOpenConnections?(): void;
   onRetryPicture?(): void; retryAvailable?: boolean;
   /** The last watch or retry failure of this picture; a composited picture ends it. */
-  failure?: string; clearFailure?(): void;
+  failure?: ChannelErrorInput; clearFailure?(): void;
   interaction?: RoomInteractionSession | null;
   theaterMode: boolean; onToggleTheater(): void;
   onPresentation?: ChannelActions["screenPresentation"];

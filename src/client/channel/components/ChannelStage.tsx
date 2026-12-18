@@ -1,6 +1,6 @@
 import { elementVisible } from "../../ui/element-visible";
 import { hasPeerTransport } from "../../webrtc/availability";
-import { channelErrorPresentation } from "../../ui/error-presentation";
+import { channelErrorPresentation, watchTimeoutError } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
@@ -660,7 +660,7 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
               : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
               onOpenConnections={!source.owned && !source.localSource && !source.hidden && !thumbnail && source.roomId === selectedRoomId ? onOpenConnections : undefined} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
-              failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
+              failure={!source.subscribed && !source.owned ? watchTimeoutError(source.pictureFailure) : source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
               interaction={source.interaction}
               theaterMode={theater && isFocused} onToggleTheater={() => {
@@ -674,7 +674,7 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {waitActions}
-                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
+                {source.pictureFailure && <PictureFailure error={!source.subscribed && !source.owned ? watchTimeoutError(source.pictureFailure) : source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
             <footer>
               <div className="c3-monitor-source-row" data-tooltip-controls>
                 <div className="c3-monitor-source-info">
@@ -728,8 +728,8 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
             {source.paused && <PausedCaption />}
             <SourceOfferAction source={source} primary={!watching} disabled={!canSubscribe || source.available === false} onWatch={onWatch} />
           </div>
-          {source.kind === "watch" && source.actionFailure && <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} />}
-          {source.kind === "screen" && source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}
+          {source.kind === "watch" && source.actionFailure && <PictureFailure error={watchTimeoutError(source.actionFailure)} onDismiss={source.clearActionFailure} />}
+          {source.kind === "screen" && source.pictureFailure && <PictureFailure error={watchTimeoutError(source.pictureFailure)} onDismiss={source.clearPictureFailure} />}
         </div>)}
       </div>
     </section>}
@@ -770,7 +770,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         // The player owns recovery failures, including a failed replacement.
         void source.onResume().catch(() => {});
       }} />
-      : <div className="c3-monitor-wait" role="status">{source.actionFailure ? <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} /> : source.website && !source.pending ? <><Glyph name="globe" size={25} /><span>{t(source.awaitingSource ? "watch.waiting" : "watch.browserFailed")}</span>
+      : <div className="c3-monitor-wait" role="status">{source.actionFailure ? <PictureFailure error={watchTimeoutError(source.actionFailure)} onDismiss={source.clearActionFailure} /> : source.website && !source.pending ? <><Glyph name="globe" size={25} /><span>{t(source.awaitingSource ? "watch.waiting" : "watch.browserFailed")}</span>
         {!source.owned && (source.onAppWatch
           ? <Btn icon="window" title="watch.openPage" cap="watch.openPage" disabled={source.available === false} onClick={source.onAppWatch} />
           : !(source.receiving?.peerAvailable && !source.receiving.peerUnavailable) && (source.originalPageUnavailable

@@ -154,6 +154,16 @@ export function channelErrorCopy(code: string | null | undefined, fallback: Copy
 
 export type ChannelErrorInput = string | ReturnType<typeof channelErrorCopy>;
 
+/** Name a watch-start timeout with where to verify whether watching opened before retrying. */
+export function watchTimeoutError(error: ChannelErrorInput): ChannelErrorInput;
+export function watchTimeoutError(error: ChannelErrorInput | undefined): ChannelErrorInput | undefined;
+export function watchTimeoutError(error: ChannelErrorInput | undefined): ChannelErrorInput | undefined {
+  if (typeof error !== "string") return error;
+  const copy = channelErrorCopy(error);
+  if (copy?.message !== "channel.error.requestTimeout") return error;
+  return { ...copy, message: "channel.error.watchRequestTimeout" };
+}
+
 /** Copy and recovery guidance describe the same current failure, without owning recovery. */
 export function channelErrorPresentation(error: ChannelErrorInput, t: Translate,
   fallback?: CopyKey, unsupportedVideoFormat?: UnsupportedVideoFormat): ChannelErrorPresentation {

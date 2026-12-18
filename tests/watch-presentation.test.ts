@@ -708,9 +708,22 @@ describe("Webpage watch presentation", () => {
     const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: false, onPeer: vi.fn(), onDirect: vi.fn() };
     const unsupported = { ...source, onAppWatch: undefined, originalPageAvailable: false, originalPageUnavailable: t("en", "watch.pageUnsupported") };
     expect(render(unsupported)).toContain(t("en", "watch.pageUnsupported"));
+    expect(render(unsupported)).toContain("Piik App on a computer");
     expect(render(unsupported)).not.toContain("Connect Piik App");
     expect(render({ ...unsupported, browserSource: true })).not.toContain(t("en", "watch.pageUnsupported"));
     expect(render({ ...unsupported, receiving })).not.toContain(t("en", "watch.pageUnsupported"));
+    for (const [lang, desktopPhrase] of [
+      ["en", "Piik App on a computer"],
+      ["zh", "电脑上的 Piik App"],
+      ["zh-Hant", "電腦上的 Piik App"],
+      ["ja", "パソコンの Piik App"],
+      ["ko", "컴퓨터의 Piik App"],
+    ] as const) {
+      expect(t(lang, "watch.pageUnsupported"), lang).toContain(desktopPhrase);
+    }
+    const watchOfferTimeout = render({ ...source, browserSource: true, actionFailure: "request_timeout" });
+    expect(watchOfferTimeout).toContain(t("en", "channel.error.watchRequestTimeout"));
+    expect(watchOfferTimeout).not.toContain(t("en", "channel.error.requestTimeout"));
     const appAndForwarded = render({ ...source, receiving });
     expect(appAndForwarded).toContain('aria-label="Watch"');
     expect(appAndForwarded).not.toContain('aria-label="Receive from sharer"');
