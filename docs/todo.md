@@ -771,7 +771,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   **Recent** visits (lightweight with one-click pinning) and **Approved** sites
   (moved to permission management unless saved)—and reuse locally obtained
   channel icons on visited launcher bookmark rows without fetching favicons
-  for unvisited bookmarks.
+  for unvisited bookmarks. When starting with an existing public address,
+  show the local check result as Piik Tunnel does. If this device cannot
+  verify the address, let the channel start and explain that friends outside
+  the network may still reach it. Test with NAT loopback disabled and keep
+  rejecting addresses that lead to a different Piik channel.
   [#609](https://github.com/TNTcraftHIM/Piik/issues/609)
 - [ ] **Message drafts, lightbox and alignment polish.** Show image thumbnails
   in message drafts, scale small thumbnails proportionally in the image
