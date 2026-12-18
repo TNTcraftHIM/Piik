@@ -368,6 +368,20 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     );
     // Signaling authority is absent in this fixture; verified RTP is still being relayed.
     ensure!(f.driver.snapshot.borrow().is_none());
+    // Receiving RTP can precede the sender's next statistics sample. Withdraw
+    // only once the transport has measured both outputs we expect to retain.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let measured = f.driver.pairs[&sink].pc.connection_metrics().await?;
+            if [video.0, audio.0].iter().all(|id| measured.streams.iter().any(|stream| {
+                stream.outgoing && stream.counters.output_id == Some(*id) && stream.counters.packets > 0
+            })) {
+                return Ok::<_, anyhow::Error>(());
+            }
+            f.step().await?;
+        }
+    })
+    .await.context("both forwarding outputs must be measured before withdrawal")??;
     let before_withdrawal = crate::diagnostics::current_sequence();
     let connection = f.driver.pairs[&sink].pc.instance;
     let mut retained = f.plans.clone();
