@@ -13,6 +13,8 @@ pub(crate) mod h264;
 pub(crate) mod incoming;
 #[cfg(feature = "capture")]
 pub(crate) mod local;
+#[cfg(any(feature = "capture", test))]
+mod mix;
 mod output;
 pub(crate) mod packetizer;
 pub(crate) mod video;
