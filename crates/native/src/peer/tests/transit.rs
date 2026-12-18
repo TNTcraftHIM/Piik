@@ -388,13 +388,14 @@ async fn screen_pause_stops_both_outputs_and_resumes_the_same_source_clock() -> 
     retained.iter_mut().for_each(|pair| pair.outgoing.clear());
     f.driver.withdraw_forwarding(retained, vec![], vec![]).await;
     ensure!(f.driver.pairs[&sink].outputs.is_empty());
-    let tail = crate::diagnostics::session_tail(before_withdrawal).context("withdrawal did not record statistics")?;
-    let tail = serde_json::to_value(tail)?;
-    let terminal: Vec<_> = tail.as_array().context("diagnostic history must be an array")?.iter().filter_map(|entry| {
-        let detail = &entry["detail"];
-        (detail["event"] == "retired_stream_sample" && detail["connectionId"] == connection.to_string())
-            .then_some(&detail["stream"])
-    }).collect();
+    // Every test in this process shares the session tail, and it keeps failures ahead of
+    // samples, so other tests' failures can evict one of these. The event log keeps both.
+    let terminal: Vec<_> = crate::diagnostics::recent_events(usize::MAX).into_iter()
+        .filter(|event| event.sequence > before_withdrawal)
+        .filter_map(|event| serde_json::from_str::<serde_json::Value>(&event.message).ok())
+        .filter(|detail| detail["event"] == "retired_stream_sample" && detail["connectionId"] == connection.to_string())
+        .map(|detail| detail["stream"].clone())
+        .collect();
     ensure!(!terminal.is_empty() && terminal.iter().all(|stream| stream["direction"] == "send"));
     for media in ["video", "audio"] {
         ensure!(terminal.iter().any(|stream| {
