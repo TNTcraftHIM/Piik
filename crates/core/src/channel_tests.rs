@@ -1113,13 +1113,13 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
         Command::SetAppForwardingLimit { limit: Some(2), seq: 0 },
         &prior, None,
     ).unwrap();
-    assert!(!unchanged_same_seq.broadcast);
+    assert!(!unchanged_same_seq.broadcast.any());
     let return_to_two = seq_channel.handle(
         &ctx(app, app_conn),
         Command::SetAppForwardingLimit { limit: Some(2), seq: 2 },
         &prior, None,
     ).unwrap();
-    assert!(return_to_two.broadcast);
+    assert!(return_to_two.broadcast.any());
     assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit_seq, 2);
     assert_eq!(seq_channel.snapshot(page).linked_forwarding.as_ref().unwrap().limit_seq, 2);
     // Out-of-order older seq cannot regress limit_seq.
@@ -1128,7 +1128,7 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
         Command::SetAppForwardingLimit { limit: Some(0), seq: 1 },
         &prior, None,
     ).unwrap();
-    assert!(!stale_cmd.broadcast);
+    assert!(!stale_cmd.broadcast.any());
     assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit, Some(2));
     assert_eq!(seq_channel.snapshot(app).linked_forwarding.as_ref().unwrap().limit_seq, 2);
 
@@ -1171,4 +1171,420 @@ fn linked_forwarding_projects_group_state_only_to_app_and_converges_split_withdr
     assert_eq!(app_after.pairs.iter().find(|p| p.peer_id == peer_b).unwrap().outgoing, [flow_b]);
     assert!(page_after.pairs.iter().find(|p| p.peer_id == peer_a).unwrap().outgoing.is_empty(),
         "Browser must withdraw unselected PeerA when App selects PeerB");
+}
+
+#[test]
+fn set_helper_and_forwarding_limit_scope_under_room_scoped_presence_and_preserve_bystander_snapshots() {
+    use crate::wire::Command;
+
+    let mut channel = Channel::new("owner".into(), vec![]);
+    channel.hosting_mode = HostingMode::Lightweight;
+    channel.room_creation_policy = RoomCreationPolicy::InviteOnly;
+    channel.room_scoped_presence = true;
+    channel.standby_scope = crate::StandbyScope::Room;
+
+    let admit = |ch: &mut Channel, name: &str, owner_key: Option<&str>, credential: Option<&str>, app_limit: Option<Option<u32>>| {
+        let conn = Uuid::new_v4();
+        let (res, _) = ch.join(
+            Admission {
+                version: crate::PRODUCT_VERSION,
+                snapshot_form: crate::wire::SnapshotForm::Full,
+                capabilities: PeerCapabilities {
+                    can_use_peer_transport: true,
+                    ..PeerCapabilities::default()
+                },
+                app_forwarding_limit: app_limit,
+                app_forwarding_seq: 0,
+                name,
+                avatar: None,
+                credential,
+                owner_key,
+                resume: None,
+            },
+            conn,
+            10,
+        ).unwrap();
+        (conn, res)
+    };
+    let (app_conn, app_adm) = admit(&mut channel, "Alice", None, None, Some(Some(2)));
+    let (page_conn, page_adm) = admit(&mut channel, "Alice", None, Some(&app_adm.credential), None);
+    let (_bystander_conn, bystander_adm) = admit(&mut channel, "Bystander", None, None, None);
+
+    let ctx = |session_id: Uuid, connection: Uuid| crate::host::RequestContext {
+        connection,
+        session_id,
+        request_id: None,
+        now: 20,
+    };
+    let prior = crate::Effects::default();
+
+    // Unlinked App updating its forwarding limit leaves shared_forwarding and bystanders untouched.
+    let before_bystander = channel.snapshot(bystander_adm.session_id);
+    let limit_unlinked = channel.handle(
+        &ctx(app_adm.session_id, app_conn),
+        Command::SetAppForwardingLimit { limit: Some(1), seq: 1 },
+        &prior,
+        None,
+    ).unwrap();
+    assert_eq!(limit_unlinked.broadcast, BroadcastScope::None);
+    assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
+
+    // Linking Browser to App updates shared_forwarding (groups changed -> falls back safely to All).
+    let link_outcome = channel.handle(
+        &ctx(page_adm.session_id, page_conn),
+        Command::SetHelper { helper_session_id: Some(app_adm.session_id) },
+        &prior,
+        None,
+    ).unwrap();
+    assert_eq!(link_outcome.broadcast, BroadcastScope::All);
+    assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
+
+    // Once linked, clearing the App helper drops the group in shared_forwarding -> falls back safely to All.
+    let unlink_outcome = channel.handle(
+        &ctx(page_adm.session_id, page_conn),
+        Command::SetHelper { helper_session_id: None },
+        &prior,
+        None,
+    ).unwrap();
+    assert_eq!(unlink_outcome.broadcast, BroadcastScope::All);
+    assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
+
+    // Linking two non-app devices (same user) does not touch shared_forwarding and scopes strictly to Alice's user_id.
+    let (_phone_conn, phone_adm) = admit(&mut channel, "Alice", None, Some(&app_adm.credential), None);
+    let scoped_helper = channel.handle(
+        &ctx(page_adm.session_id, page_conn),
+        Command::SetHelper { helper_session_id: Some(phone_adm.session_id) },
+        &prior,
+        None,
+    ).unwrap();
+    let alice_user_id = channel.identity.sessions[&page_adm.session_id].user_id;
+    assert_eq!(
+        scoped_helper.broadcast,
+        BroadcastScope::Scoped {
+            users: BTreeSet::from([alice_user_id]),
+            sessions: BTreeSet::new(),
+        }
+    );
+    assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
+}
+
+#[cfg(feature = "sqlite")]
+#[test]
+fn scoped_broadcasts_match_authoritative_snapshots_across_third_bystander_cross_room_helper_and_retry() {
+    use crate::{
+        wire::{Event, HostingMode, ReplyResult, Request, RoomAccess, RoomCreationPolicy, Snapshot},
+        Authority, Effects, RoomState, StandbyScope, StoredRoomHost,
+    };
+    use serde_json::{json, Value};
+    use std::collections::{BTreeMap, BTreeSet, VecDeque};
+    use std::path::Path;
+
+    struct VerifiedDemoNet {
+        authority: Authority,
+        hosts: BTreeMap<String, (Uuid, StoredRoomHost)>,
+        names: BTreeMap<Uuid, String>,
+        sessions: BTreeMap<Uuid, Uuid>,
+        credentials: BTreeMap<Uuid, String>,
+        delivered: BTreeMap<Uuid, Snapshot>,
+    }
+
+    impl VerifiedDemoNet {
+        fn new() -> Self {
+            let mut authority = Authority::new("owner".into(), vec![]).unwrap();
+            authority.set_hosting_mode(HostingMode::Lightweight);
+            authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+            authority.set_room_scoped_presence(true);
+            authority.set_standby_scope(StandbyScope::Room);
+            Self {
+                authority,
+                hosts: BTreeMap::new(),
+                names: BTreeMap::new(),
+                sessions: BTreeMap::new(),
+                credentials: BTreeMap::new(),
+                delivered: BTreeMap::new(),
+            }
+        }
+
+        fn deliver(&mut self, first: Effects) -> BTreeSet<Uuid> {
+            let mut queue = VecDeque::from([first]);
+            let mut state_recipients = BTreeSet::new();
+            while let Some(effects) = queue.pop_front() {
+                for closed in effects.close {
+                    self.sessions.remove(&closed);
+                    self.delivered.remove(&closed);
+                }
+                for (conn, event) in effects.events.into_iter().chain(effects.conversation_to_writer) {
+                    match event {
+                        Event::HostInput { room_id, input } => {
+                            let now = input.now;
+                            let (host_conn, host) = self.hosts.get_mut(&room_id).expect("registered room host");
+                            assert_eq!(*host_conn, conn);
+                            let output = host.dispatch(input).unwrap();
+                            let req = json!({"type":"host_output","roomId":room_id,"output":output}).to_string();
+                            queue.push_back(self.authority.handle(conn, Request::parse(&req).unwrap(), now));
+                        }
+                        Event::Welcome { session_id, credential, state, .. } => {
+                            self.sessions.insert(conn, session_id);
+                            self.credentials.insert(conn, credential);
+                            self.delivered.insert(conn, state);
+                        }
+                        Event::State { state } => {
+                            state_recipients.insert(conn);
+                            self.delivered.insert(conn, state);
+                        }
+                        Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } => {
+                            panic!("unexpected command error on {:?}: {code}", self.names.get(&conn));
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            state_recipients
+        }
+
+        fn assert_all_snapshots_exact(&self, label: &str) {
+            for (&conn, &session_id) in &self.sessions {
+                let actual = self.delivered.get(&conn).expect("online session has delivered snapshot");
+                let expected = self.authority.snapshot_for(session_id);
+                if *actual != expected {
+                    panic!(
+                        "{label}: delivered snapshot drifted from authoritative snapshot for {} ({session_id})\nactual={}\nexpected={}",
+                        self.names.get(&conn).map(String::as_str).unwrap_or("?"),
+                        serde_json::to_string(actual).unwrap(),
+                        serde_json::to_string(&expected).unwrap(),
+                    );
+                }
+            }
+        }
+
+        fn cmd(&mut self, label: &str, conn: Uuid, mut value: Value, now: u64) -> BTreeSet<Uuid> {
+            if value["type"] == "join" {
+                value["major"] = json!(crate::PRODUCT_VERSION.major);
+                value["minor"] = json!(crate::PRODUCT_VERSION.minor);
+                value.as_object_mut().unwrap().entry("canUsePeerTransport").or_insert(json!(true));
+            }
+            let effects = self.authority.handle(conn, Request::parse(&value.to_string()).unwrap(), now);
+            let recipients = self.deliver(effects);
+            self.assert_all_snapshots_exact(label);
+            recipients
+        }
+
+        fn join(&mut self, name: &str, mut value: Value, now: u64) -> Uuid {
+            let conn = Uuid::new_v4();
+            self.names.insert(conn, name.into());
+            value["type"] = json!("join");
+            value.as_object_mut().unwrap().entry("name").or_insert(json!(name));
+            self.cmd(&format!("join {name}"), conn, value, now);
+            conn
+        }
+
+        fn create_hidden_room(&mut self, owner: Uuid, now: u64) -> (String, Uuid) {
+            let sess = self.sessions[&owner];
+            let user = self.delivered[&owner].sessions.iter().find(|s| s.id == sess).unwrap().user_id;
+            let mut policy = RoomState::new(
+                Uuid::new_v4().to_string(), "Private".into(), Default::default(), user, RoomAccess::Private, true, None,
+            ).unwrap();
+            let summary = crate::host::RoomSummary::from_policy(&policy);
+            let req = json!({
+                "type": "create_room",
+                "room": summary.creation_settings(),
+                "hasPassword": false,
+                "requestId": "create"
+            }).to_string();
+            let first = self.authority.handle(owner, Request::parse(&req).unwrap(), now);
+            let room_id = first.events.iter().find_map(|(_, ev)| match ev {
+                Event::Reply { result: ReplyResult::RoomCreated { room }, .. }
+                | Event::Deferred { result: ReplyResult::RoomCreated { room }, .. } => Some(room.id.clone()),
+                _ => None,
+            }).expect("room created");
+            self.deliver(first);
+            policy.id = room_id.clone();
+            let host = StoredRoomHost::create(Path::new(":memory:"), policy).unwrap();
+            let reg_req = json!({
+                "type": "host_register",
+                "installation": host.installation(),
+                "room": crate::host::RoomSummary::from_policy(host.policy()),
+            });
+            self.hosts.insert(room_id.clone(), (owner, host));
+            let reg_effects = self.authority.handle(owner, Request::parse(&reg_req.to_string()).unwrap(), now);
+            let binding_id = reg_effects.events.iter().find_map(|(_, ev)| match ev {
+                Event::HostInput { input, .. } => Some(input.binding_id),
+                _ => None,
+            }).expect("binding id from host registration");
+            self.deliver(reg_effects);
+            self.assert_all_snapshots_exact("create_hidden_room");
+            (room_id, binding_id)
+        }
+
+        fn invite_and_browse(&mut self, owner: Uuid, guest: Uuid, room: &str, now: u64) {
+            let req = json!({"type":"room_invite","roomId":room,"requestId":"inv"}).to_string();
+            let first = self.authority.handle(owner, Request::parse(&req).unwrap(), now);
+            let mut queue = VecDeque::from([first]);
+            let mut key = None;
+            while let Some(effects) = queue.pop_front() {
+                for (conn, event) in effects.events.into_iter().chain(effects.conversation_to_writer) {
+                    match event {
+                        Event::HostInput { room_id, input } => {
+                            let t = input.now;
+                            let (_, host) = self.hosts.get_mut(&room_id).unwrap();
+                            let output = host.dispatch(input).unwrap();
+                            let cmd = json!({"type":"host_output","roomId":room_id,"output":output}).to_string();
+                            queue.push_back(self.authority.handle(conn, Request::parse(&cmd).unwrap(), t));
+                        }
+                        Event::Reply { result: ReplyResult::Invite { key: k }, .. } => key = Some(k),
+                        Event::State { state } => { self.delivered.insert(conn, state); }
+                        _ => {}
+                    }
+                }
+            }
+            self.assert_all_snapshots_exact("room_invite");
+            self.cmd("enter_room", guest, json!({"type":"enter_room","roomId":room,"inviteKey":key.unwrap()}), now);
+            self.cmd("browse", guest, json!({"type":"browse","roomId":room,"active":true}), now);
+        }
+
+        fn pair_id(&self, conn: Uuid, peer_conn: Uuid) -> Option<Uuid> {
+            let peer_session = self.sessions[&peer_conn];
+            self.delivered[&conn].pairs.iter().find(|p| p.peer_id == peer_session).map(|p| p.id)
+        }
+
+        fn confirm_pair(&mut self, a: Uuid, b: Uuid, now: u64) -> Uuid {
+            let id = self.pair_id(a, b).expect("pair exists on a");
+            assert_eq!(self.pair_id(b, a), Some(id));
+            self.cmd("confirm a", a, json!({"type":"link_state","pairId":id,"state":"connected"}), now);
+            self.cmd("confirm b", b, json!({"type":"link_state","pairId":id,"state":"connected"}), now);
+            id
+        }
+    }
+
+    let mut net = VerifiedDemoNet::new();
+    let owner = net.join("Owner", json!({"ownerKey":"owner"}), 100);
+    let alice = net.join("Alice", json!({}), 100);
+    let alice_cred = net.credentials[&alice].clone();
+    let alice_app = net.join("AliceApp", json!({"credential":alice_cred,"appForwardingLimit":2}), 100);
+    let alice_phone = net.join("AlicePhone", json!({"credential":alice_cred}), 100);
+    let bob = net.join("Bob", json!({}), 100);
+    let charlie = net.join("Charlie", json!({}), 100);
+    let carol = net.join("Carol", json!({}), 100);
+    let dave = net.join("Dave", json!({}), 100);
+    let eve = net.join("Eve", json!({}), 100);
+    let frank = net.join("Frank", json!({}), 100);
+    let idle = net.join("Idle", json!({}), 100);
+
+    // Room A has 3 readers: Alice, Bob, and Charlie (same-room 3rd bystander).
+    let (room_a, room_a_binding) = net.create_hidden_room(alice, 100);
+    net.cmd("alice browse A", alice, json!({"type":"browse","roomId":room_a,"active":true}), 100);
+    net.invite_and_browse(alice, bob, &room_a, 100);
+    net.invite_and_browse(alice, charlie, &room_a, 100);
+
+    // Room B has Carol, Dave, and cross-room helper AliceApp (same user_id as Alice).
+    let (room_b, _) = net.create_hidden_room(carol, 100);
+    net.cmd("carol browse B", carol, json!({"type":"browse","roomId":room_b,"active":true}), 100);
+    net.invite_and_browse(carol, dave, &room_b, 100);
+    net.invite_and_browse(carol, alice_app, &room_b, 100);
+
+    // Room C has Eve and Frank (completely unrelated to Alice/Room A/Room B).
+    let (room_c, _) = net.create_hidden_room(eve, 100);
+    net.cmd("eve browse C", eve, json!({"type":"browse","roomId":room_c,"active":true}), 100);
+    net.invite_and_browse(eve, frank, &room_c, 100);
+
+    let room_b_c_idle = BTreeSet::from([carol, dave, eve, frank, idle]);
+    let unrelated_c_idle = BTreeSet::from([eve, frank, idle]);
+
+    // 1. Same-room 3rd bystander (Charlie) + Room B + Idle stay quiet on (Alice, Bob) standby transitions.
+    let ab = net.confirm_pair(alice, bob, 110);
+    let disc = net.cmd("ab disconnected", alice, json!({"type":"link_state","pairId":ab,"state":"disconnected"}), 120);
+    assert!(disc.is_empty());
+    let reconn = net.cmd("ab reconnected", alice, json!({"type":"link_state","pairId":ab,"state":"connected"}), 130);
+    assert!(reconn.is_empty());
+    let fail_standby = net.cmd("ab standby failed", alice, json!({"type":"link_state","pairId":ab,"state":"failed"}), 200);
+    assert_eq!(fail_standby, BTreeSet::from([alice, bob]), "same-room 3rd bystander Charlie must not receive standby pair fail");
+
+    // 2. Active screen demand -> due retry at 5200 notifies ONLY (Alice, Bob), not Charlie or Room B.
+    let pub_a = Uuid::new_v4();
+    net.cmd("alice publish screen", alice, json!({"type":"publish","publication":{
+        "id":pub_a,"roomId":room_a,"kind":"screen","source":{"kind":"screen","name":null},
+        "videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":2500000},"degradationPreference":"balanced"}
+    }}), 250);
+    net.cmd("bob subscribe screen", bob, json!({"type":"subscribe","publicationId":pub_a,"enabled":true}), 260);
+    let retry_eff = net.authority.expire(5_200);
+    let retry_rec = net.deliver(retry_eff);
+    net.assert_all_snapshots_exact("expire retry (alice, bob)");
+    assert_eq!(retry_rec, BTreeSet::from([alice, bob]));
+
+    // 3. Active screen flow + InputPresence + active LinkState::Failed MUST update same-room 3rd bystander Charlie.
+    let ab2 = net.confirm_pair(alice, bob, 5_210);
+    let alice_sess = net.sessions[&alice];
+    let bob_sess = net.sessions[&bob];
+    let flow_id = net.delivered[&bob].pairs.iter().find(|p| p.peer_id == alice_sess).unwrap().incoming[0].id;
+    net.cmd("bob decoded", bob, json!({"type":"flow_state","pairId":ab2,"flowId":flow_id,"state":"decoded"}), 5_220);
+    net.cmd("bob input_register", bob, json!({"type":"input_register","publicationId":pub_a,"flowId":flow_id,"secret":vec![9u8;32]}), 5_230);
+    let pres = net.cmd("input_presence", alice, json!({
+        "type":"input_presence","publicationId":pub_a,
+        "controllers":[{"controllerSessionId":bob_sess,"flowId":flow_id}]
+    }), 5_240);
+    assert_eq!(pres, BTreeSet::from([alice, alice_app, alice_phone, bob, charlie]));
+    assert!(pres.is_disjoint(&room_b_c_idle));
+    assert!(net.delivered[&charlie].publications.iter().find(|p| p.id == pub_a).unwrap()
+        .audience.iter().any(|a| a.session_id == bob_sess && a.controlling));
+
+    let active_fail = net.cmd("active ab failed", bob, json!({"type":"link_state","pairId":ab2,"state":"failed"}), 5_250);
+    assert!(active_fail.is_disjoint(&room_b_c_idle));
+    assert!(active_fail.contains(&charlie), "3rd bystander Charlie must observe controlling cleared on active pair fail");
+    assert!(!net.delivered[&charlie].publications.iter().find(|p| p.id == pub_a).unwrap()
+        .audience.iter().any(|a| a.session_id == bob_sess && a.controlling));
+
+    // 4. Cross-room App helper (AliceApp in Room B helping Alice in Room A): every snapshot stays exact.
+    // Because AliceApp gives Alice read access in Room B, Room B readers see Alice's sessions,
+    // while unrelated Room C (Eve/Frank) and Idle must receive zero updates on non-app helper changes.
+    let alice_app_sess = net.sessions[&alice_app];
+    let alice_phone_sess = net.sessions[&alice_phone];
+    net.cmd("link cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":alice_app_sess}), 5_300);
+    net.cmd("cross-room app limit=1", alice_app, json!({"type":"set_app_forwarding_limit","limit":1,"seq":1}), 5_310);
+    net.cmd("cross-room app limit=0", alice_app, json!({"type":"set_app_forwarding_limit","limit":0,"seq":2}), 5_320);
+    net.cmd("unlink cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":null}), 5_330);
+    let non_app_helper = net.cmd("link non-app phone helper", alice, json!({"type":"set_helper","helperSessionId":alice_phone_sess}), 5_340);
+    assert!(non_app_helper.is_disjoint(&unrelated_c_idle), "non-app helper link must not wake unrelated Room C or Idle");
+    assert!(non_app_helper.contains(&carol), "cross-room peer Carol seeing Alice via Room B must receive updated helper_session_id");
+
+    // 5. Disconnect + resume + simultaneous session expiry (Room A) & due retry (Room B) in one expire() tick.
+    let cd = net.confirm_pair(carol, dave, 10_000);
+    let pub_b = Uuid::new_v4();
+    net.cmd("carol publish screen", carol, json!({"type":"publish","publication":{
+        "id":pub_b,"roomId":room_b,"kind":"screen","source":{"kind":"screen","name":null},
+        "videoSettings":{"ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":2500000},"degradationPreference":"balanced"}
+    }}), 10_010);
+    net.cmd("dave subscribe screen", dave, json!({"type":"subscribe","publicationId":pub_b,"enabled":true}), 10_020);
+
+    // Charlie disconnects at 10_000 (expires after 20_000ms at 30_000).
+    let disc_charlie = net.authority.disconnect(charlie, 10_000);
+    net.sessions.remove(&charlie);
+    net.delivered.remove(&charlie);
+    net.deliver(disc_charlie);
+    net.assert_all_snapshots_exact("disconnect charlie");
+
+    // Bob disconnects and resumes on a fresh socket before expiry.
+    let bob_cred = net.credentials[&bob].clone();
+    let disc_bob = net.authority.disconnect(bob, 25_000);
+    net.sessions.remove(&bob);
+    net.delivered.remove(&bob);
+    net.deliver(disc_bob);
+    net.assert_all_snapshots_exact("disconnect bob");
+    let bob2 = net.join("BobResumed", json!({"credential":bob_cred,"sessionId":bob_sess}), 25_500);
+    assert_eq!(net.sessions[&bob2], bob_sess);
+
+    // Fail (carol, dave) at 26_000 so due retry fires at 31_000 alongside Charlie's expiry (>= 30_000).
+    net.cmd("cd failed before combined expire", carol, json!({"type":"link_state","pairId":cd,"state":"failed"}), 26_000);
+    let combined_eff = net.authority.expire(31_000);
+    let combined_rec = net.deliver(combined_eff);
+    net.assert_all_snapshots_exact("combined expiry (room A) + due retry (room B)");
+    assert!(combined_rec.is_disjoint(&unrelated_c_idle), "unrelated Room C and Idle must stay quiet during combined expiry + due retry");
+    assert!(net.pair_id(carol, dave).is_some(), "Room B pair retried on combined expire tick");
+    assert!(!net.delivered[&alice].sessions.iter().any(|s| s.id == charlie), "Charlie retired");
+
+    // 6. HostStop and DeleteRoom on hidden private Room A leave Room B, Room C and Idle quiet and exact.
+    let stop_rec = net.cmd("host_stop room A", alice, json!({"type":"host_stop","roomId":room_a,"bindingId":room_a_binding}), 31_100);
+    assert!(stop_rec.is_disjoint(&room_b_c_idle));
+    let del_rec = net.cmd("delete_room room A", alice, json!({"type":"delete_room","roomId":room_a,"deleteData":false}), 31_200);
+    assert!(del_rec.is_disjoint(&room_b_c_idle));
+    let _ = owner;
 }
