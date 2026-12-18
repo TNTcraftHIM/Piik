@@ -108,6 +108,7 @@ async fn participant() -> Result<()> {
             app_forwarding_limit: None,
             app_forwarding_seq: 0,
             snapshot_form: Default::default(),
+            can_patch_state: false,
             version: piik_core::PRODUCT_VERSION,
             name: "Kernel Native reader".into(),
             avatar: None,

@@ -1,0 +1,27 @@
+/** The workspace's measures in CSS pixels, and the form each width takes. Stylesheets size the same columns with
+    tokens: `--room-list` and `--room-inset` in channel-living.css, `--workspace-rail` and `--room-companion` in
+    sidebar-heading.css. tests/workspace-metrics.test.ts keeps both sides equal. */
+
+/** The widest workspace that takes the phone form: drawers, one column and bottom sheets. Floating panels and
+    stylesheets outside a workspace compare the window with it, as `max-width: 600px`. */
+export const PHONE_WIDTH = 600;
+export const ROOM_LIST = 232;
+export const ROOM_RAIL = 72;
+export const COMPANION = 320;
+export const ROOM_INSET = 16;
+/** A picture keeps 640 px inside the stage's inset on each side before a column beside it gives way. */
+const PICTURE_STAGE_MIN = 640 + 2 * ROOM_INSET;
+/** Below this width the room list is never a column of its own: it stays a rail and opens over the room. */
+const ROOM_LIST_COLUMN_MIN = 900;
+
+export function workspaceLayout(width: number) {
+  const phone = width <= PHONE_WIDTH;
+  return {
+    phone,
+    roomListFits: width >= ROOM_LIST_COLUMN_MIN,
+    // The room list folds to its rail first; the companion pane closes after it.
+    picturesFitWithChat: width >= ROOM_RAIL + COMPANION + PICTURE_STAGE_MIN,
+    picturesFitWithRoomList: width >= ROOM_LIST + PICTURE_STAGE_MIN,
+    picturesFitWithRoomListAndCompanion: width >= ROOM_LIST + COMPANION + PICTURE_STAGE_MIN,
+  };
+}

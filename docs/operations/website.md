@@ -13,16 +13,21 @@ The static website source is `site/`. Its content and design follow the
 | Download mirror for domestic access | [AtomGit Releases](https://atomgit.com/TNTcraftHIM/Piik/releases) |
 | Documentation source | [Reader guides](../guide/README.md), with a separate [developer map](../README.md) |
 
-GitHub Pages serves `piik.tv` behind
-Cloudflare; both the GitHub origin and Cloudflare edge use HTTPS. Website and
-Demo HTTP traffic use proxied DNS with origin cache headers respected.
-The separate `stun.piik.tv` hostname stays DNS-only for direct UDP connectivity.
+By default GitHub Pages serves `piik.tv` behind Cloudflare. The
+[second origin](#cloudflare-pages) can receive the same site before a domain move.
+Website and Demo HTTP traffic use proxied DNS with origin cache headers respected,
+and Demo uses the public default STUN services (`PIIK_ICE_SERVERS` unset) rather
+than exposing its origin IP through a separate STUN hostname.
 
-GitHub Pages hosts the website's
-[static HTML, CSS and JavaScript](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages).
-The Demo runs on a separate US server. Keep the
-[2.x service](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/website.md#public-demo-configuration)
-and its data intact while [staging 3.0 separately](../deployment.md#keep-2x-and-30-installations-separate).
+The [App asset mirror](#app-asset-mirror) has its own Pages project at
+`assets.piik.tv`. Self-hosted or public [Piik Tunnel](../../crates/server/README.md#piik-tunnel)
+deployments (`piik-server tunnel`, such as `piik.cc` / `*.piik.cc` when deployed)
+stay independent of the website Pages workflow and use separate data directories
+and reverse-proxy rules.
+
+The Demo runs on a separate US server. Keep any
+[2.x data](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/website.md#public-demo-configuration)
+separate while [staging 3.0 separately](../deployment.md#keep-2x-and-30-installations-separate).
 Use the [Demo preset](../../deploy/systemd/piik-demo.conf.example) with
 `piik3.service`. Check that a new visitor sees no other group or room
 and makes no unrelated peer connections. Verify an invitation, chat, voice and a received picture
@@ -43,21 +48,19 @@ check of its storage, UDP and restart behaviour.
 
 ### NAT Survey Observer
 
-The temporary survey service listens on `stun.piik.tv:3481–3496/UDP`.
-`piik-nat-observer.service` runs as a systemd dynamic user, with its binary in
-`/opt/piik-nat-observer`. It answers ordinary STUN Binding requests and requests
-for a reply from the next port, wrapping from 3496 to 3481. It retains no
-requester records. The service is started manually and is not enabled at boot.
-When the survey ends, stop the service and remove its matching UDP firewall rule,
-unit and binary. The ordinary Demo listeners remain on 3478–3480.
+The temporary public `piik-nat-observer` service (`stun.piik.tv:3481–3496/UDP`)
+and the retired 2.x `3478–3480/UDP` STUN listeners have been shut down and
+removed from DNS and host firewall rules so the US Demo host does not expose its
+origin IP over direct UDP. Run `piik-nat-observer` locally using the
+[NAT lab instructions](../../crates/nat/README.md).
 
 ## Maintenance
 
 Website HTML bypasses Cloudflare's edge cache and sends `Cache-Control: no-cache`
 so Browsers revalidate it. Content-hashed scripts, styles and images keep their
 ordinary cache policy. This keeps an older homepage from referring to assets
-removed by a later Pages deployment. These rules match only the website hosts;
-the Demo's cache policy belongs to its runbook.
+removed by a later Pages deployment. These rules match only the website hosts.
+The Demo's cache policy belongs to its runbook.
 
 Copy [the maintenance example](./maintenance.env.example) to
 `.env.maintenance.local` in the checkout and fill in local credentials and targets.
@@ -70,7 +73,29 @@ node --env-file=.env.maintenance.local scripts/release-maintenance.mjs server-ch
 ```
 
 `website-check` reads the two rule phases, checks fresh HTML and compares
-root/index asset references. `website-purge` clears those entry points from
+root/index asset references. It also uses an authenticated GitHub CLI with
+[Pages read access](https://docs.github.com/en/rest/pages/pages#get-a-github-pages-site)
+to check the origin certificate for the configured hosts. Run it against
+the repository serving the site (`GITHUB_REPOSITORY` defaults to
+`TNTcraftHIM/Piik`). The visitor and origin results are separate. An
+unconfirmed origin, a certificate due today in UTC or an expired certificate
+returns a nonzero exit status even when the edge serves a working page.
+Keep `PIIK_WEBSITE_ORIGIN=github-pages` while GitHub owns the custom domain.
+After [cutover](#cloudflare-pages), `cloudflare-pages` checks that GitHub has
+released the domain and serves the project homepage, guides and their assets
+without redirects. The homepage must reference the same hashed files as the
+public site. The guides have their own base and hashes.
+
+If the GitHub certificate check fails, review both hostnames with
+`gh api repos/TNTcraftHIM/Piik/pages/health` and the certificate state in
+`gh api repos/TNTcraftHIM/Piik/pages`. Confirm the certificate served by the
+origin before changing proxy settings. Removing the proxy can expose an
+expired certificate to visitors. [Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/)
+requires a valid certificate. Follow the
+[Pages provisioning steps](https://docs.github.com/en/pages/getting-started-with-github-pages/securing-your-github-pages-site-with-https#troubleshooting-certificate-provisioning-certificate-not-yet-created-error)
+within an approved maintenance window.
+
+`website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
 SSH check of the Linux `piik3` service, running package and public health.
 After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor to verify the running revision.
@@ -100,10 +125,12 @@ the main film (**快看！ / Look!**) when opened and unloads it when closed.
 Update the artwork when product changes affect the scenes.
 Preview the built output, not `site/index.html`: the source is a template whose
 shared theme controls and welcome text are filled in by the website build.
-Publish the static `build/site/` output. Vite preview supports HTTP byte ranges
-for seeking the soundtrack. Keep asset links relative so both a custom
-domain and GitHub's `/Piik/` project path work. For a nested deployment, set
-`PIIK_DOCS_BASE=/Piik/docs/` when building; ordinary custom-domain builds use `/docs/`.
+Vite preview supports HTTP byte ranges for seeking the soundtrack. Keep links
+relative. To rehearse the project URL after the root build, run
+`GITHUB_PAGES_URL=https://tntcrafthim.github.io/Piik node scripts/release-website-targets.mjs`
+in a POSIX shell. Serve `build/site-github/` at `/Piik/`. Only the guides need a
+second render, with `PIIK_DOCS_BASE=/Piik/docs/` and the project homepage as
+`PIIK_WEBSITE_URL`. Check a deep link, local search and the link back to the site.
 
 The [public-film source](../../site/film/README.md) owns the selected artwork and
 its runtime. The ordinary build includes only the selected film's runtime, fonts, audio
@@ -208,20 +235,22 @@ Both links follow provider publication without a website rebuild. Supported App
 architecture choices stay visible; one selection updates both providers' links.
 Both providers distribute the same universal Android APK for ARM64 and x64. The iOS entry opens the online
 version without promising an App release date. An optional GitHub metadata request supplies the latest version/date and its
-authored editorial title and one-line explanation. Opening **Version history**
+authored editorial title and one-line explanation, falling back to AtomGit (`api.atomgit.com`)
+with the same provenance and semantic-ordering rules when GitHub is unavailable. Opening **Version history**
 loads published stable [GitHub releases](https://docs.github.com/en/rest/releases/releases#list-releases)
-on demand. Versions are grouped in descending semantic order so an older
+on demand and falls back to AtomGit when GitHub cannot be reached. Versions are grouped in descending semantic order so an older
 maintenance line stays together. Within a major version a new editorial title
 introduces a group. A reused title appears once, including when an intervening
 release has no title. Each row shows that release's own summary and links to
-the original notes.
+the original notes (or the AtomGit release page when served from the mirror).
 The compatibility guide and links to both the GitHub and AtomGit archives
-remain available if the request fails. Without JavaScript, the default
+remain available if both requests fail. Without JavaScript, the default
 links remain Windows x64, Apple silicon, Linux x64 and Android universal. ARM64
 Server packages alone do not enable an ARM64 App choice.
 Platform buttons say “Download from GitHub” /
-“GitHub 下载”; the secondary link says “Download from AtomGit” /
-“AtomGit 国内镜像下载”. Keep versions and archive formats out of these labels.
+“GitHub 下载”; the secondary link says “China mirror (AtomGit)” /
+“AtomGit 国内镜像下载” (and the release archive link says “China mirror (AtomGit)” /
+“AtomGit 国内镜像”). Keep versions and archive formats out of these labels.
 [Versioning](../standards/versioning.md#release-sources) owns package verification
 and completion of mirror publication. GitHub remains the primary source; the
 AtomGit download can temporarily lag while a mirror publication completes.
@@ -235,7 +264,7 @@ and issues; AtomGit is only a download mirror.
 2. In repository **Settings > Pages**, choose **GitHub Actions** as the source.
    Use the dedicated Pages workflow, not publication of the repository root or
    all of `docs/`, which includes developer research and operational reference.
-3. Set the approved `piik.tv` custom domain in Pages settings and configure its
+3. For GitHub as the primary origin, set the approved `piik.tv` custom domain in Pages settings and configure its
    DNS using GitHub's [current domain instructions](https://docs.github.com/en/pages/configuring-a-custom-domain-for-your-github-pages-site/managing-a-custom-domain-for-your-github-pages-site).
    Actions publishing does not need a `CNAME` file in the source tree.
 4. Accepted main pushes run CI first; success triggers **Website**, which checks
@@ -246,11 +275,60 @@ and issues; AtomGit is only a download mirror.
    The separate AtomGit mirror
    workflow does not gate Website deployment. Download links resolve through each provider, so
    publishing a package or retrying its mirror needs no link refresh.
-   Only `build/site/` is uploaded; website work does not package App/Server.
+   GitHub receives `build/site-github/` prepared from its current Pages URL.
+   The optional second origin receives `build/site/` from the same checkout.
    Verify HTTPS, both languages, relative assets and per-platform download links.
 
-Branch/PR pushes do not deploy. The workflow does not change DNS; the private
-production site and the US P2P-only demo remain separate deployments.
+Branch and PR pushes do not deploy. DNS, the private production site and the
+US P2P-only Demo remain separate.
+
+### Cloudflare Pages
+
+1. With approval, create a [Direct Upload project](https://developers.cloudflare.com/pages/how-to/use-direct-upload-with-continuous-integration/)
+   with production branch `main`. In the GitHub `github-pages` environment, set
+   secrets `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. Limit the token
+   to **Cloudflare Pages Edit** on that account. Keep the zone maintenance
+   token separate. Set variable `CLOUDFLARE_PAGES_PROJECT` to the project name
+   last. Leaving it empty keeps the Website workflow GitHub-only.
+2. Dispatch **Website** on current main. Check both deployments in the run.
+   A failed provider step leaves the run red even if the other upload succeeds.
+   Verify the `pages.dev` URL before moving traffic. Check both languages,
+   search, film playback, downloads and a missing script (HTTP 404). The
+   [header rules](https://developers.cloudflare.com/pages/configuration/headers/)
+   revalidate pages and cache fingerprinted guide files under `/docs/assets/`
+   for a year. Check that neither sends a cross-origin grant.
+   Keep the [root 404 page](https://developers.cloudflare.com/pages/configuration/serving-pages/)
+   so a missing file cannot return the homepage.
+3. For a separately approved cutover, record DNS, hostname bindings and the
+   working deployment. Follow [Pages custom domains](https://developers.cloudflare.com/pages/configuration/custom-domains/)
+   for the apex and `www`. Verify HTTPS on both. Remove the custom domain from
+   GitHub Pages, then dispatch **Website** again to build its project path.
+   Set `PIIK_WEBSITE_ORIGIN=cloudflare-pages` in the maintenance file and run
+   [website-check](#maintenance). Keep the GitHub project URL available.
+4. To stop shadow uploads, clear the project variable. This leaves DNS
+   unchanged. After cutover, restore a working deployment on the active host
+   first. Moving traffic back requires approval, restoring the GitHub domain
+   and root build, and verifying its certificate before restoring DNS.
+
+### App asset mirror
+
+Create a second Direct Upload project on the same account with production
+branch `main`. Set `CLOUDFLARE_ASSETS_PROJECT` in the `github-pages` environment
+to its distinct name. Leave it empty to skip mirror uploads. The **App assets**
+workflow uses the same Pages secrets. Run it manually on main or let the CI
+run that published the latest stable release trigger it.
+
+Each deployment replaces the whole project. `scripts/stage-app-assets.mjs`
+stages up to ten recent stable Server archives from v3.2.0 onward. It puts
+verified JS, CSS, Wasm and the integrity manifest in `build/app-assets/<tag>/`.
+A missing current release or a failed integrity check stops the upload.
+If a newer release appeared during staging, the older run skips deployment.
+
+Before binding `assets.piik.tv`, check a real file at
+`/<tag>/assets/` from another origin. Verify the integrity hash, cross-origin
+access and one-year immutable cache. The manifest stays same-origin and
+missing files return HTTP 404. With `PIIK_ASSET_BASE=piik`, verify the
+[Server's local fallback](../../crates/server/README.md) with the mirror blocked.
 
 For rollback, dispatch the previously accepted site revision from a reviewed
 revert on `main`; runtime App/Server binaries and databases are unaffected.

@@ -3,6 +3,11 @@ export function motionDuration(element: Element, role: "press" | "feedback" | "c
   return parseFloat(element.ownerDocument.defaultView!.getComputedStyle(element).getPropertyValue(`--motion-${role}`));
 }
 
+/** The easing for changes of size and place, read like the durations from the rendered surface. */
+export function standardEasing(element: Element): string {
+  return element.ownerDocument.defaultView!.getComputedStyle(element).getPropertyValue("--ease-standard").trim();
+}
+
 /** Restart the CSS animations owned by one marked interactive graphic. */
 export function replaySvgAnimations(root: Element): void {
   const elements = [root, ...Array.from(root.querySelectorAll("*"))];

@@ -16,6 +16,7 @@ import android.os.Process;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
@@ -34,10 +35,18 @@ import java.util.List;
 final class AppWebView implements AutoCloseable {
   private static final int FILE_PICKER = 40;
   private static final int WEB_MEDIA = 41;
+  @SuppressWarnings("deprecation")
+  private static final int LEGACY_FULLSCREEN_UI_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+      | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+      | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+      | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+      | View.SYSTEM_UI_FLAG_FULLSCREEN
+      | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
 
   private final WebViewActivity activity;
   private final NativeRuntime runtime;
   private final FrameLayout content;
+  private final FrameLayout fullscreenHost;
   private final Runnable rendererFailed;
   private final List<Page> pages = new ArrayList<>();
   private View fullscreen;
@@ -56,6 +65,7 @@ final class AppWebView implements AutoCloseable {
     final WebView view = new WebView(activity);
     final WebViewDownloads downloads;
     String loadingUrl;
+    Boolean darkTheme;
 
     Page() {
       WebSettings settings = view.getSettings();
@@ -71,6 +81,8 @@ final class AppWebView implements AutoCloseable {
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncherSettings");
+      // Appearance sync only: validates "light" / "dark" and updates the active window chrome.
+      view.addJavascriptInterface(new AppearanceBridge(this), "piikAndroidAppearance");
       view.setWebViewClient(new Navigation(this));
       view.setWebChromeClient(new Chrome(this));
       downloads = new WebViewDownloads(activity, view);
@@ -84,10 +96,12 @@ final class AppWebView implements AutoCloseable {
     }
   }
 
-  AppWebView(WebViewActivity activity, FrameLayout content, NativeRuntime runtime, Runnable rendererFailed) {
+  AppWebView(WebViewActivity activity, FrameLayout content, FrameLayout fullscreenHost,
+      NativeRuntime runtime, Runnable rendererFailed) {
     this.activity = activity;
     this.runtime = runtime;
     this.content = content;
+    this.fullscreenHost = fullscreenHost;
     this.rendererFailed = rendererFailed;
   }
 
@@ -110,6 +124,11 @@ final class AppWebView implements AutoCloseable {
 
   void resume() {
     for (Page page : pages) page.view.onResume();
+    if (fullscreen != null) setSystemBars(false);
+  }
+
+  void onWindowFocusChanged(boolean hasFocus) {
+    if (hasFocus && fullscreen != null) setSystemBars(false);
   }
 
   private Page active() {
@@ -129,12 +148,15 @@ final class AppWebView implements AutoCloseable {
 
   private void removePage(Page page) {
     if (pages.indexOf(page) <= 0) return;
-    if (page == active()) hideFullscreen();
+    boolean wasActive = page == active();
+    if (wasActive) hideFullscreen();
     pages.remove(page);
     page.close();
+    if (!wasActive) return;
     Page foreground = active();
     foreground.view.setVisibility(View.VISIBLE);
     foreground.view.requestFocus();
+    if (foreground.darkTheme != null) activity.applyAppearance(foreground.darkTheme);
   }
 
   boolean goBack() {
@@ -160,24 +182,34 @@ final class AppWebView implements AutoCloseable {
     fullscreen = view;
     fullscreenCallback = callback;
     owner.view.setVisibility(View.INVISIBLE);
-    content.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    fullscreenHost.removeAllViews();
+    fullscreenHost.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    fullscreenHost.setVisibility(View.VISIBLE);
+    fullscreenHost.requestFocus();
     setSystemBars(false);
   }
 
   private void hideFullscreen() {
     if (fullscreen == null) return;
-    content.removeView(fullscreen);
+    fullscreenHost.removeView(fullscreen);
+    fullscreenHost.setVisibility(View.GONE);
     fullscreen = null;
-    active().view.setVisibility(View.VISIBLE);
+    Page page = active();
+    if (page != null) {
+      page.view.setVisibility(View.VISIBLE);
+      page.view.requestFocus();
+    }
     setSystemBars(true);
+    content.requestApplyInsets();
     WebChromeClient.CustomViewCallback callback = fullscreenCallback;
     fullscreenCallback = null;
-    callback.onCustomViewHidden();
+    if (callback != null) callback.onCustomViewHidden();
   }
 
   private void setSystemBars(boolean visible) {
     if (Build.VERSION.SDK_INT >= 30) {
-      WindowInsetsController controller = content.getWindowInsetsController();
+      WindowInsetsController controller = activity.getWindow().getInsetsController();
+      if (controller == null) controller = content.getWindowInsetsController();
       if (controller == null) return;
       if (visible) controller.show(WindowInsets.Type.systemBars());
       else {
@@ -185,10 +217,17 @@ final class AppWebView implements AutoCloseable {
         controller.hide(WindowInsets.Type.systemBars());
       }
     } else {
-      activity.getWindow().getDecorView().setSystemUiVisibility(visible ? 0
-          : View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
-              | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+      setLegacySystemBars(visible);
     }
+  }
+
+  @SuppressWarnings("deprecation")
+  private void setLegacySystemBars(boolean visible) {
+    View decor = activity.getWindow().getDecorView();
+    int flags = decor.getSystemUiVisibility();
+    decor.setSystemUiVisibility(visible
+        ? (flags & ~LEGACY_FULLSCREEN_UI_FLAGS)
+        : (flags | LEGACY_FULLSCREEN_UI_FLAGS));
   }
 
   private static boolean webAddress(Uri uri) {
@@ -245,6 +284,23 @@ final class AppWebView implements AutoCloseable {
     }
     activity.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(value), activity, MainActivity.class)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+  }
+
+  private final class AppearanceBridge {
+    private final Page page;
+
+    AppearanceBridge(Page page) { this.page = page; }
+
+    @JavascriptInterface
+    public void setTheme(String theme) {
+      if (!"dark".equals(theme) && !"light".equals(theme)) return;
+      boolean dark = "dark".equals(theme);
+      activity.runOnUiThread(() -> {
+        if (closed || !pages.contains(page)) return;
+        page.darkTheme = dark;
+        if (page == active()) activity.applyAppearance(dark);
+      });
+    }
   }
 
   private final class Navigation extends WebViewClient {

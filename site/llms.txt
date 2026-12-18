@@ -8,7 +8,7 @@
 - A local channel in Piik App is separate from a friend’s channel. To visit a friend’s channel, open their invitation. Approving a channel for App access, entering a room and granting remote control are separate decisions.
 - In lightweight mode, the creator’s browser or App hosts the room and writes its records. In hosted mode, Piik Server hosts the room. A channel backup and a room backup cover different data.
 - Public App and channel releases need matching major versions. For 2.x, use the [v2.9.0 documentation](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0).
-- The automatic public address uses Cloudflare Tunnel for web and signaling traffic. The tunnel neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
+- The public access automatic modes use Piik Tunnel (`piik-server tunnel`) or a Temporary tunnel (Cloudflare Quick Tunnel) for web and signaling traffic; neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
 - Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Use server forwarding** setting.
 - Diagnostic exports are local and may be partial. **Hide network addresses** is on by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
 
@@ -19,8 +19,8 @@
 - [Share & Watch](https://piik.tv/docs/sharing.html): Screen/window/camera capture, pause/switch source, quality presets, hardware/software encoding, watch-together and OBS WHIP.
 - [Chat, Voice & Co-play](https://piik.tv/docs/room-tools.html): Markdown chat, room voice shortcuts, pop-out room window, Full/Minimal layout, leave private room, room backup/copy.
 - [Remote Control & Gamepads](https://piik.tv/docs/remote-control.html): Attended keyboard/mouse control, simultaneous co-play and Windows virtual gamepads.
-- [Piik App Reference](https://piik.tv/docs/app.html): Launch modes (`Public address` / `Local network`), channel approvals, startup settings and data backups.
-- [Troubleshooting](https://piik.tv/docs/troubleshooting.html): Symptom-indexed fixes for Cloudflare temporary links (`1033` / `HTTP 429`), LAN/HTTPS certificates, capture black screen, H.264/blurry video, echo and diagnostic report export.
+- [Piik App Reference](https://piik.tv/docs/app.html): Launch modes (`Public access` / `Local network`), Piik Tunnel, channel approvals, startup settings and data backups.
+- [Troubleshooting](https://piik.tv/docs/troubleshooting.html): Symptom-indexed fixes for public links (`1033` / `HTTP 429` / Piik Tunnel checks), LAN/HTTPS certificates, capture black screen, H.264/blurry video, echo and diagnostic report export.
 - [Advanced Network Checks](https://piik.tv/docs/network.html): Campus networks, strict NAT, browser WebRTC UDP policies, STUN/IPv6/UPnP, virtual LANs (Tailscale, ZeroTier, UU, Oray) and own reverse proxy.
 - [Fixed Public Address with frp](https://piik.tv/docs/frp.html): SakuraFrp and self-hosted `frps` setup for App and Server.
 - [Server Deployment & Recovery](https://piik.tv/docs/deployment.html): Self-hosted `piik-server` upgrades, Docker Compose, Fly.io notes and recovery.
@@ -32,8 +32,8 @@
 - [分享和观看画面](https://piik.tv/docs/zh/sharing.html): 选源分享、暂停与切源、画面细调与软硬编码、同步看网页视频及 OBS WHIP 推流。
 - [和朋友聊天与语音](https://piik.tv/docs/zh/room-tools.html): 文字聊天、房间语音快捷键、房间小窗、完整/极简视图、退出私密房间及备份复制。
 - [远程控制与多人同乐](https://piik.tv/docs/zh/remote-control.html): 远程键鼠授权、多人同时控制及手柄设置。
-- [Piik App 使用说明](https://piik.tv/docs/zh/app.html): 运行模式（公网地址 / 局域网使用）、已授权频道、启动设置与数据备份。
-- [问题排查](https://piik.tv/docs/zh/troubleshooting.html): Cloudflare 临时地址打不开 / `1033` / `HTTP 429`、局域网证书提示、画面连不上、模糊卡顿、回声及导出诊断报告。
+- [Piik App 使用说明](https://piik.tv/docs/zh/app.html): 运行模式（公网访问 / 局域网访问）、Piik 隧道、已授权频道、启动设置与数据备份。
+- [问题排查](https://piik.tv/docs/zh/troubleshooting.html): 公网链接打不开 / `1033` / `HTTP 429` / Piik 隧道异常、局域网证书提示、画面连不上、模糊卡顿、回声及导出诊断报告。
 - [进阶网络排查](https://piik.tv/docs/zh/network.html): 校园网与严格 NAT、浏览器 WebRTC 限制、STUN/IPv6/UPnP、虚拟局域网（UU、蒲公英、Tailscale、ZeroTier）及自有反代。
 - [用 frp 设置固定公网地址](https://piik.tv/docs/zh/frp.html): 樱花映射与自建 `frps` 配置说明。
 - [服务端部署与恢复](https://piik.tv/docs/zh/deployment.html): 自建 `piik-server` 发布、Docker Compose 与恢复说明。

@@ -1,6 +1,6 @@
 // Living-room control primitives. Every glyph control keeps its copy in
 // tooltip/aria; optional captions come from the same catalog.
-import { useId, type AriaAttributes, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useId, useState, type AriaAttributes, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
 import { participantColor } from "./participant-color";
 import type { ComicKind } from "./Comic";
@@ -72,7 +72,6 @@ export function Btn({
   hintMotion,
   hintPlace,
   hintAlign,
-  draw,
   iconOverlay,
 }: {
   id?: string;
@@ -109,8 +108,6 @@ export function Btn({
   hintMotion?: ComicMotion;
   hintPlace?: ComponentProps<typeof Tooltip>["place"];
   hintAlign?: ComponentProps<typeof Tooltip>["align"];
-  /** Draw-in spot id for state-beat toggle icons (see Glyph). */
-  draw?: string;
   /** Noninteractive artwork that moves with the icon, such as its input meter. */
   iconOverlay?: ReactNode;
 }) {
@@ -128,7 +125,10 @@ export function Btn({
   const plainTooltipText = plainTooltipBase ?? label;
   const tooltipShortcut = shortcutLabel && !disabled ? shortcutLabel : undefined;
   const wrapped = Boolean(showHint || showTextTooltip);
-  const softDisabled = Boolean(wrapped && disabled);
+  // A disabled control stays focusable while it shows a hint or is busy with what its press started: the browser takes
+  // focus from a disabled button, which would drop a keyboard user to the page. Like React Aria's pending button, it
+  // reads as disabled and ignores presses.
+  const softDisabled = Boolean(disabled && (wrapped || busy));
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
   const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
   // Dismiss, return, reload and help are round; other controls take the shape their container gives them.
@@ -162,12 +162,7 @@ export function Btn({
             : onClick
       }
     >
-      <Glyph
-        key={draw ? (busy ? "loader" : icon) : undefined}
-        name={busy ? "loader" : icon}
-        draw={draw}
-        className={busy ? "lr-spin" : undefined}
-      />
+      <ControlGlyph icon={icon} busy={Boolean(busy)} />
       {iconOverlay}
       {cap ? <Cap k={cap} /> : null}
     </button>
@@ -340,6 +335,16 @@ export function Pill({
       )}
     </Notice>
   );
+}
+
+/** A control's icon draws when another icon replaces it, as the control enters a new state. The icon it first appears
+    with, and the same icon shown again once busy ends, are simply shown. */
+function ControlGlyph({ icon, busy }: { icon: GlyphName; busy: boolean }) {
+  const name = busy ? "loader" : icon;
+  // The glyph shown, whether it drew in, and the control's icon outside busy, with which the next one is compared.
+  const [shown, setShown] = useState({ name, draw: false, settled: icon });
+  if (name !== shown.name) setShown({ name, draw: !busy && icon !== shown.settled, settled: busy ? shown.settled : icon });
+  return <Glyph key={name} name={name} draw={shown.draw} className={busy ? "lr-spin" : undefined} />;
 }
 
 export function DisclosureSummary({ children, className, ...props }: ComponentProps<"summary">) {

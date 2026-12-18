@@ -78,6 +78,19 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
     expect(container.getElementsByTagName("form")[0].getElementsByTagName("button")[0].getAttribute("aria-label")).toBe("Retry");
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(container.textContent).toContain("Couldn’t open the channel");
+    for (const [reason, message] of [
+      ["timeout", "The channel took too long to respond"],
+      ["service_unavailable", "The channel service is temporarily unavailable"],
+      [undefined, "Couldn’t verify the channel"],
+    ]) {
+      fetchBookmarks.mockResolvedValueOnce(Response.json({ detail: "site_unavailable", reason }, { status: 503 }));
+      await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+      expect(container.textContent).toContain(message);
+      expect(invitation.value).toBe("https://friday.example");
+    }
+    fetchBookmarks.mockResolvedValueOnce(Response.json({ opened: true }));
+    await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    expect(container.textContent).not.toContain("Couldn’t verify the channel");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 

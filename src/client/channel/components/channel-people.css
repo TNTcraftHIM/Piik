@@ -1,7 +1,20 @@
-.c3-member-trigger { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--c3-inset-radius); }
-.c3-member-trigger:hover { background: var(--control-hover); }
-.c3-member-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
-.c3-member-trigger .c3-person-name { min-width: 0; }
-.c3-member-card { position: fixed; inset: auto; margin: 0; width: min(264px, calc(100vw - 16px)); padding: 8px; overflow: auto; }
-.c3-member-card > :is(button, span) { display: flex; width: 100%; align-items: center; gap: 8px; justify-content: start; padding-inline: 10px; }
-.c3-member-card > :is(button, span) > span { min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+/* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
+.c3-people-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-inline: var(--room-inset, 16px); }
+/* The search heads the list as a field of its own row and stays while the list scrolls under it. */
+.c3-people-search { flex: none; padding-block-end: 8px; }
+.c3-people-search > .lr-input { display: flex; width: 100%; color: var(--muted); }
+.c3-people-search input { color: var(--ink); }
+.c3-people-empty { margin: 8px 0 0; color: var(--muted); }
+.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
+.c3-people-body .c3-section-label { padding-inline: 0; }
+.c3-people-group + .c3-people-group { margin-top: 24px; }
+.c3-people-group h3 { margin-block: 4px 8px; }
+.c3-people-group h3 > span { font-weight: var(--type-weight-regular); }
+.c3-users { display: grid; gap: 4px; }
+.c3-people-panel .c3-user { padding: 4px 0; }
+.c3-people-panel .c3-person-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+.c3-people-panel .c3-person-identity > svg, .c3-people-panel .c3-avatar-preview > svg { width: 28px; height: 36px; }
+/* A hide that fails says why on a line of its own under the name. */
+.c3-person:has(.c3-person-hide-control > .c3-settings-error) .c3-person-actions { flex-basis: 100%; margin-inline-start: 0; }
+.c3-person-hide-control { display: grid; gap: 4px; justify-items: end; min-width: 0; }
+.c3-person-hide-control:has(> .c3-settings-error) { width: 100%; }

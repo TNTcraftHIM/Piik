@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { Glyph } from "../../ui/icons";
 import { joinItems, useCopy } from "../../ui/copy";
 import { canPreviewImage, type ChannelAttachment as Attachment, type ImageRendition } from "../protocol";
@@ -74,6 +74,7 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   const [previewBusy, setPreviewBusy] = useState(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [imageOpen, setImageOpen] = useState(false);
+  const [renditionFailed, setRenditionFailed] = useState(false);
   const [cardVisible, setCardVisible] = useState(false);
   useEffect(() => {
     setCardVisible(false);
@@ -91,10 +92,10 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   useEffect(() => {
     const current = { request: new AbortController(), url: null as string | null };
     resource.current = current;
-    setPreview(null); setPreviewBusy(false); setPreviewError(null); setImageOpen(false); setOriginalUrl(null);
+    setPreview(null); setPreviewBusy(false); setPreviewError(null); setImageOpen(false); setOriginalUrl(null); setRenditionFailed(false);
     if (inlineImage !== undefined && canPreviewImage(inlineImage.mediaType)) {
       try { current.url = URL.createObjectURL(inlineImageFile(inlineImage, file.name)); setPreview(current.url); }
-      catch { setPreviewError("image_decode_failed"); }
+      catch { setRenditionFailed(true); setPreviewError("image_decode_failed"); }
     }
     return () => {
       current.request.abort();
@@ -149,7 +150,7 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
     ? "channel.attachment.finishing" : "channel.attachment.receiving")
     : t(previewBusy ? "channel.attachment.loadingOriginalImage" : "channel.attachment.waitingData");
   const progressBytes = progress && (progress.received > 0 || progress.state === "receiving" || progress.state === "finishing") ? progress : null;
-  const imageStatus = [...new Set([previewMessage, !originalShown ? originalStatus : undefined].filter(Boolean))].join(" ") || imageDescription;
+  const imageStatus = [...new Set([previewMessage, downloadMessage, !originalShown ? originalStatus : undefined].filter(Boolean))].join(" ") || imageDescription;
   const saving = download.outcome === "started", savedBytes = download.saveProgress;
   const savePending = isNativeSavePending(download.outcome);
   const saved = savedCopy || download.outcome === "saved";
@@ -171,46 +172,68 @@ export function ChannelAttachment({ roomId, messageSeq, file, client, inlineImag
   const originalNotice = !imageOpen && !download.busy && !previewBusy && !savePending && (isImage || !canReveal)
     ? originalStatus : undefined;
   const cardStatus = [...new Set([downloadMessage, !imageOpen ? previewMessage : undefined, originalNotice].filter(Boolean))].join(" ");
+  const savedMark = !download.busy && !savePending && saved && <small className="c3-attachment-saved" role="status">
+    <Glyph name="check" size={16} /><span>{t("channel.attachment.saved")}</span>
+  </small>;
+  const downloadControl = <Btn icon={download.busy ? "x" : canReveal ? "folder" : canRetryDownload ? "refresh" : "arrowDown"}
+    title={{ text: labelForFile(downloadLabel) }} cap={savePending ? undefined : { text: downloadLabel }} capOverflowTooltip
+    quiet size="compact" busy={downloadControlBusy}
+    disabled={downloadControlBusy || (unavailable && !download.busy && !canReveal)}
+    onClick={() => {
+      if (download.busy) { client.cancelDownload(key); return; }
+      const surface = downloadSurface.current;
+      if (canReveal && surface) {
+        setRevealing(true);
+        void client.revealSavedCopy(key, file, surface).catch(() => {}).finally(() => setRevealing(false));
+        return;
+      }
+      void client.download(key, file, surface ?? undefined).catch(() => {});
+    }} />;
+  const transferRow = <TransferProgress label={progressLabel} accessibleLabel={labelForFile(progressLabel)} bytes={progressBytes} />;
+  const downloadRows = <>
+    {saving && <TransferProgress label={saveLabel} accessibleLabel={labelForFile(saveLabel)} bytes={savedBytes} />}
+    {!download.busy && downloadNotice && <small role="status">{downloadNotice}</small>}
+  </>;
+  const viewer = imageOpen && dialogUrl && <ChannelImageDialog src={dialogUrl} name={file.name} description={previewBusy ? undefined : imageStatus}
+    progress={<>{(previewBusy || download.busy) && transferRow}{downloadRows}</>}
+    original={isImage && !originalShown ? { busy: previewBusy, disabled: unavailable, onLoad: () => { void showImage(); }, onCancel: cancelPreview } : undefined}
+    actions={<>{savedMark}{downloadControl}</>}
+    onClose={() => { if (previewBusy) cancelPreview(); setImageOpen(false); }} />;
+  const rendition = inlineImage !== undefined && canPreviewImage(inlineImage.mediaType) && !renditionFailed ? inlineImage : undefined;
+  // With its rendition an image is the message itself; the original, its download and its availability live in the viewer.
+  // Once the original is shown it replaces the rendition, so a GIF moves and a picture is sharp in the message too.
+  if (rendition) return <div className="c3-attachment is-image" ref={downloadSurface}>
+    <button type="button" className="c3-attachment-preview" aria-label={t("channel.attachment.openImage", { name: file.name })}
+      onClick={() => setImageOpen(true)}><img src={originalUrl ?? preview ?? undefined} alt={file.name} loading="lazy" decoding="async"
+      width={rendition.width} height={rendition.height}
+      style={{ "--image-width": `${rendition.width}px`, "--image-height": `${rendition.height}px`,
+        "--image-ratio": rendition.width / rendition.height } as CSSProperties} onError={() => {
+      const current = resource.current;
+      if (originalUrl || !current?.url || current.url !== preview) return;
+      URL.revokeObjectURL(current.url); current.url = null;
+      setPreview(null); setRenditionFailed(true); setPreviewError("image_decode_failed"); if (!originalUrl) setImageOpen(false);
+    }} /></button>
+    {/* The open viewer shows the transfer; closed, the picture keeps it in view. */}
+    {!imageOpen && <>
+      {download.busy && transferRow}
+      {downloadRows}
+      {downloadMessage && <small role="status">{downloadMessage}</small>}
+    </>}
+    {viewer}
+  </div>;
   return <div className="c3-attachment" ref={downloadSurface}>
     <div className="c3-attachment-file"><Glyph name="fileDown" size={21} />
       <div><Tooltip overflow={{ text: file.name, selector: "strong" }}><strong>{file.name}</strong></Tooltip><small>{fileSize(file.size)}</small></div>
-      {!download.busy && !savePending && saved && <small className="c3-attachment-saved" role="status">
-        <Glyph name="check" size={16} /><span>{t("channel.attachment.saved")}</span>
-      </small>}
-      <Btn icon={download.busy ? "x" : canReveal ? "folder" : canRetryDownload ? "refresh" : "arrowDown"}
-        title={{ text: labelForFile(downloadLabel) }} cap={savePending ? undefined : { text: downloadLabel }} capOverflowTooltip
-        quiet size="compact" busy={downloadControlBusy}
-        disabled={downloadControlBusy || (unavailable && !download.busy && !canReveal)}
-        onClick={() => {
-          if (download.busy) { client.cancelDownload(key); return; }
-          const surface = downloadSurface.current;
-          if (canReveal && surface) {
-            setRevealing(true);
-            void client.revealSavedCopy(key, file, surface).catch(() => {}).finally(() => setRevealing(false));
-            return;
-          }
-          void client.download(key, file, surface ?? undefined).catch(() => {});
-        }} />
+      {savedMark}
+      {downloadControl}
     </div>
-    {(download.busy || (previewBusy && !imageOpen)) && <TransferProgress label={progressLabel} accessibleLabel={labelForFile(progressLabel)} bytes={progressBytes} />}
-    {saving && <TransferProgress label={saveLabel} accessibleLabel={labelForFile(saveLabel)} bytes={savedBytes} />}
-    {!download.busy && downloadNotice && <small role="status">{downloadNotice}</small>}
-    {isImage && !preview && <ChannelAction icon={previewBusy ? "x" : "eye"} quiet
+    {(download.busy || (previewBusy && !imageOpen)) && transferRow}
+    {downloadRows}
+    {isImage && <ChannelAction icon={previewBusy ? "x" : "eye"} quiet
       disabled={unavailable && !previewBusy}
       label={imageLabel} accessibleLabel={labelForFile(imageLabel)}
       onClick={() => { if (previewBusy) cancelPreview(); else void showImage(); }} />}
-    {preview && <button type="button" className="c3-attachment-preview" aria-label={t("channel.attachment.openImage", { name: file.name })}
-      onClick={() => setImageOpen(true)}><img src={preview} alt={file.name} loading="lazy" decoding="async"
-      width={inlineImage?.width} height={inlineImage?.height} onError={() => {
-      const current = resource.current;
-      if (!current || current.url !== preview) return;
-      URL.revokeObjectURL(current.url); current.url = null;
-      setPreview(null); setPreviewError("image_decode_failed"); if (!originalUrl) setImageOpen(false);
-    }} /></button>}
-    {imageOpen && dialogUrl && <ChannelImageDialog src={dialogUrl} name={file.name} description={previewBusy ? undefined : imageStatus}
-      progress={previewBusy ? <TransferProgress label={progressLabel} accessibleLabel={labelForFile(progressLabel)} bytes={progressBytes} /> : undefined}
-      original={isImage && !originalShown ? { busy: previewBusy, disabled: unavailable, onLoad: () => { void showImage(); }, onCancel: cancelPreview } : undefined}
-      onClose={() => { cancelPreview(); setImageOpen(false); }} />}
+    {viewer}
     {cardStatus && <small role="status">{cardStatus}</small>}
   </div>;
 }

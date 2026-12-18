@@ -8,7 +8,7 @@ import { ChannelRoomListItem } from "../src/client/channel/components/ChannelRoo
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
 import { ChannelActivityIndicators } from "../src/client/channel/components/ChannelUser";
 import type { ChannelController } from "../src/client/channel/types";
-import { firstUnreadMessageId, messageDateFormats, roomActivityPeople, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, shareTitles, watchAudience } from "../src/client/channel/presentation";
+import { firstUnreadMessageId, messageDateFormats, offlineRoomStatus, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, shareTitles, watchAudience } from "../src/client/channel/presentation";
 import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/client/channel/protocol";
 import { say, setCopy, t, type CopyKey } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
@@ -18,6 +18,49 @@ beforeEach(() => setCopy({ lang: "zh" }));
 
 const english = (key: CopyKey) => t("en", key);
 const chinese = (key: CopyKey) => t("zh", key);
+
+it("tells each reader of an offline room what they can do, and looks for a browser copy only for an eligible creator", () => {
+  const state = snapshotSchema.parse({
+    channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false,
+      hostingMode: "lightweight", historyWindow: 1000, userCount: 2, rooms: [{
+        id: "room", name: "Room", icon: "couch", creatorId: "creator", access: "public", hidden: false, hasPassword: false,
+        voiceBitrate: 64000, relayCapacity: 2, can: ["read", "manage"], available: false, reading: false,
+        participantSessionIds: [], lastMessageSeq: 1, fileActivity: [], capabilities: { attachments: true },
+      }] },
+    users: ["owner", "creator"].map(id => ({ id, name: id, version: "a".repeat(64) })),
+    sessions: [], publications: [], voice: [], subscriptions: [], watchActivities: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
+  });
+  const [owner, creator] = state.users.map(user => ({ ...user, avatar: null })), [room] = state.channel.rooms;
+  const view = { state, self: creator, messagesByRoom: {} };
+  const localHost = { channelId: state.channel.id, userId: creator.id };
+  expect(offlineRoomStatus(view, room)).toEqual({ message: "room.offline.owner", localHost });
+  const other = { ...view, self: owner };
+  // Whatever the reason, everyone but the creator and the operator can only wait for the room.
+  for (const offlineReason of [undefined, "disconnected", "stopped", "paused", "replaced", "future_reason"]) {
+    expect(offlineRoomStatus(other, { ...room, offlineReason })).toEqual({ message: "room.offline.wait" });
+    expect(offlineRoomStatus(other, { ...room, offlineReason, can: [] })).toEqual({ message: "room.offline.wait" });
+  }
+  expect(offlineRoomStatus(view, { ...room, offlineReason: "future_reason" })).toEqual({ message: "room.offline.owner", localHost });
+  expect(offlineRoomStatus(view, { ...room, offlineReason: "stopped" })).toEqual({ message: "room.offline.owner", localHost });
+  // The accepted copy of a replaced room may be the one stored here, so the channel decides a reopen.
+  expect(offlineRoomStatus(view, { ...room, offlineReason: "replaced" })).toEqual({ message: "room.offline.owner", localHost });
+
+  state.channel.roomCreationPolicy = "invite_only";
+  expect(offlineRoomStatus(view, { ...room, offlineReason: "paused" })).toEqual({ message: "channel.error.roomCreationRestricted" });
+  expect(offlineRoomStatus(other, { ...room, offlineReason: "paused" })).toEqual({ message: "room.offline.wait" });
+  expect(offlineRoomStatus(view, room)).toEqual({ message: "channel.error.roomCreationRestricted" });
+  const hidden = { ...room, access: "private" as const, hidden: true };
+  expect(offlineRoomStatus(view, hidden).localHost).toEqual(localHost);
+  expect(offlineRoomStatus(view, { ...hidden, hasPassword: true }).localHost).toBeUndefined();
+  state.channel.roomCreationPolicy = "owner_only";
+  expect(offlineRoomStatus(view, hidden).localHost).toBeUndefined();
+  expect(offlineRoomStatus(other, { ...room, creatorId: owner.id }).localHost?.userId).toBe(owner.id);
+  state.channel.hostingMode = "hosted";
+  expect(offlineRoomStatus(view, { ...room, offlineReason: "replaced" })).toEqual({ message: "room.offline.wait" });
+  expect(offlineRoomStatus(view, room)).toEqual({ message: "room.offline.wait" });
+  state.channel.can = ["manage_site"];
+  expect(offlineRoomStatus(other, room)).toEqual({ message: "room.offline.operator" });
+});
 
 it("numbers equal share titles by room and person across both kinds of share", () => {
   const screen = { id: "screen", kind: "screen" as const, roomId: "room", sessionId: "screen-endpoint", userId: "owner", audience: [],
@@ -61,15 +104,14 @@ it("projects joined watch people independently of transport and deduplicates the
     { userId: "direct", name: "direct", avatar: undefined, state: "joined" },
     { userId: "relay", name: "relay", avatar: undefined, state: "notWatching" },
   ]);
-  expect(roomActivityPeople(state, "room").map(({ id, sharing, viewing }) => ({ id, sharing, viewing }))).toEqual([
-    { id: "owner", sharing: true, viewing: "joined" }, { id: "viewer", sharing: false, viewing: "joined" },
-    { id: "direct", sharing: false, viewing: "joined" },
+  expect(roomPeople(state, "room").map(({ userId, sharing, viewing }) => ({ userId, sharing, viewing }))).toEqual([
+    { userId: "owner", sharing: true, viewing: "joined" }, { userId: "viewer", sharing: false, viewing: "joined" },
+    { userId: "direct", sharing: false, viewing: "joined" }, { userId: "relay", sharing: false, viewing: undefined },
   ]);
-  expect(roomPeople(state, "room")).toHaveLength(4);
   const remote = state.watchActivities[0].viewers.find(viewer => viewer.sessionId === "viewer-web")!;
   for (const observed of ["preparing", "active", "failed"] as const) {
     remote.state = observed;
-    expect(roomActivityPeople(state, "room").find(person => person.id === "viewer")?.viewing).toBe(observed);
+    expect(roomPeople(state, "room").find(person => person.userId === "viewer")?.viewing).toBe(observed);
     expect(watchAudience(state, state.watchActivities[0]).find(person => person.userId === "viewer")?.state).toBe(observed);
   }
   remote.state = "joined";
@@ -83,7 +125,7 @@ it("projects joined watch people independently of transport and deduplicates the
     patch: async () => {}, ready: async () => {}, listen: () => () => {}, close() {} };
   const player = new WatchPlayer("room", false, media, () => {});
   const local = { sessionId: "viewer-web", watchPlayers: new Map([["watch", player]]) };
-  const viewing = (userId: string) => roomActivityPeople(state, "room", undefined, local).find(person => person.id === userId)?.viewing;
+  const viewing = (userId: string) => roomPeople(state, "room", undefined, local).find(person => person.userId === userId)?.viewing;
   const localViewing = () => roomSessionViewing([], state.watchActivities, [], local);
   const audienceViewing = (userId: string) => watchAudience(state, state.watchActivities[0], undefined, local).find(person => person.userId === userId)?.state;
   try {
@@ -234,7 +276,6 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   if (share.kind !== "screen") throw new Error("expected screen fixture");
   state.publications.push({ ...share, id: "second", title: "Kitchen", audience: [{ sessionId: "chat-page", state: "failed" }] });
   expect(chatSeat()).toMatchObject({ viewing: "active", failedPictures: [{ title: "Kitchen", name: "self" }] });
-  expect(roomActivityPeople(state, "room").find(person => person.id === "chat")?.failedPictures).toEqual(chatSeat()?.failedPictures);
   share.title = "Kitchen";
   expect(chatSeat()?.failedPictures?.[0].title).toBe(say("screen.numberedTitle", { title: "Kitchen", number: "2" }));
   share.title = null;
@@ -253,25 +294,22 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   share.audience = [{ sessionId: "self-page", state: "active" }];
   state.sessions.pop();
   expect(roomPeople(state, "room").map(person => person.userId)).toEqual(["self", "chat"]);
-  const activities = () => roomActivityPeople(state, "room");
-  expect(activities().map(({ id, voice, sharing, viewing, sendingFiles, receivingFiles }) => ({ id, voice, sharing, viewing, sendingFiles, receivingFiles }))).toEqual([
-    { id: "self", voice: { microphone: false, deafened: true }, sharing: true, viewing: "active", sendingFiles: true, receivingFiles: false },
-    { id: "route", voice: undefined, sharing: false, viewing: undefined, sendingFiles: false, receivingFiles: true },
-  ]);
+  const selfSeat = () => roomPeople(state, "room").find(person => person.userId === "self");
+  expect(selfSeat()).toMatchObject({ voice: { microphone: false, deafened: true }, sharing: true, viewing: "active", sendingFiles: true, receivingFiles: false });
   state.publications[0].audience[0].state = "preparing";
-  expect(activities().find(person => person.id === "self")?.viewing).toBe("preparing");
+  expect(selfSeat()?.viewing).toBe("preparing");
   const picture = state.publications.find(publication => publication.kind === "screen")!;
   picture.audience.push({ sessionId: "self-helper", state: "active" });
-  expect(activities().find(person => person.id === "self")?.viewing).toBe("active");
+  expect(selfSeat()?.viewing).toBe("active");
   picture.audience.pop();
   state.publications[0].audience[0].state = "failed";
-  expect(activities().find(person => person.id === "self")?.viewing).toBe("failed");
+  expect(selfSeat()?.viewing).toBe("failed");
   state.publications[0].audience[0].state = "active";
   const room = state.channel.rooms[0];
   const streams = new Map<string, MediaStream>();
   const channel = { state, profiles: new Map(), streams, voicePlaybackByUser: new Map(), sessionId: "self-page", self: state.users[0],
     ownedScreens: new Set(), readByRoom: { room: 0 }, watchPlayers: new Map() } as unknown as ChannelController;
-  const render = () => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: true, settingsOpen: false, onSelect() {}, onManage() {} }));
+  const render = () => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: true, settingsOpen: false, onOpenRoom() {}, onManage() {} }));
   const renderPeople = () => renderToStaticMarkup(createElement(ChannelPeople, { channel, roomId: "room", active: true }));
   expect(render()).toContain(say("room.item.showParticipants", { count: "2" }));
   const rows = renderPeople().split('data-user-id="');
@@ -315,8 +353,6 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   state.sessions.find(session => session.id === "self-page")!.online = false;
   expect(renderPeople()).toContain('class="c3-user is-offline" data-user-id="self"');
   expect(roomPeople(state, room.id).map(({ userId, online }) => [userId, online])).toEqual([["self", false], ["chat", true]]);
-  room.fileActivity = [];
-  expect(activities().map(user => user.id)).toEqual(["self"]);
   expect(render()).toContain(say("room.item.showParticipants", { count: "2" }));
   expect(renderPeople()).toContain('data-user-id="route"');
   expect(roomPeople(state, room.id).map(user => user.userId)).toEqual(["self", "chat"]);

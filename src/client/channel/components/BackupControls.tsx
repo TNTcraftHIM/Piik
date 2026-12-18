@@ -20,9 +20,11 @@ export function RoomRestoreResult({ message, unconfirmed = false, onClose }: {
 type RestoreResult = { roomId: string; cached: boolean };
 
 /** File selection and confirmation are shared by backup consumers; the caller owns storage. */
-export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore, replacing = true, available = true, kind = "room", onClose, onRecovery, onRestored, onRestoreCommitted }: {
+export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore, replacing = true, available = true, kind = "room", signsIn = false, onClose, onRecovery, onRestored, onRestoreCommitted }: {
   fileOwner?: string; onRecovery?: (recovery: RoomRestoreRecovery) => void; onClose?: () => void; disabled?: boolean; busy: boolean; available?: boolean; onExport?: (signal: AbortSignal) => Promise<Blob>;
   onRestore(file: File): Promise<RestoreResult | void>; onRestored?: (result: RestoreResult | void) => void; onRestoreCommitted?: () => void; replacing?: boolean; kind?: "room" | "domain";
+  /** The export carries this person's sign-in, so whoever holds the file can use it. */
+  signsIn?: boolean;
 }) {
   const { t } = useCopy();
   const input = useRef<HTMLInputElement>(null);
@@ -64,6 +66,7 @@ export function BackupControls({ fileOwner, disabled, busy, onExport, onRestore,
   if (!available && !file && !message && !error) return null;
   return <section className="c3-backup-controls" aria-label={kind === "domain" ? t("channel.backupControls.siteBackup") : t("channel.backupControls.roomBackup")}>
     <p>{t(kind === "domain" ? "channel.backupControls.siteScopeNote" : "channel.backupControls.roomScopeNote")}</p>
+    {signsIn && onExport && <p>{t("channel.backupControls.roomCredentialNote")}</p>}
     {available && !file && <div className="c3-backup-actions">
       {onExport && <ChannelAction icon="save" quiet label={kind === "room" ? t("channel.backupControls.exportFullBackup") : t("channel.backupControls.exportBackup")} busy={active === "export"} disabled={disabled || busy || !!active}
         onClick={() => { perform("export", onExport, blob => {

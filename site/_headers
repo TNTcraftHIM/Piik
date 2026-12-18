@@ -1,0 +1,15 @@
+/*
+  ! Access-Control-Allow-Origin
+
+/
+  Cache-Control: no-cache
+
+/docs/*
+  Cache-Control: no-cache
+
+/docs/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
+
+/film/
+  Cache-Control: no-cache

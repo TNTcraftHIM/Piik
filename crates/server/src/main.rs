@@ -22,12 +22,19 @@ fn setting(key: &str) -> anyhow::Result<Option<String>> {
     }
 }
 
-fn enum_setting<T: DeserializeOwned>(key: &str, default: T) -> anyhow::Result<T> {
-    match std::env::var(key) {
-        Ok(value) => T::deserialize(StrDeserializer::<serde::de::value::Error>::new(&value))
-            .with_context(|| format!("Invalid {key}")),
-        Err(std::env::VarError::NotPresent) => Ok(default),
-        Err(error) => Err(error).with_context(|| format!("Read {key}")),
+fn enum_setting<T: DeserializeOwned>(key: &str) -> anyhow::Result<Option<T>> {
+    setting(key)?.map(|value| {
+        T::deserialize(StrDeserializer::<serde::de::value::Error>::new(&value))
+            .with_context(|| format!("Invalid {key}"))
+    }).transpose()
+}
+
+fn warn_ignored_seed<T: serde::Serialize + Eq>(key: &str, requested: Option<T>, saved: T) {
+    if let Some(value) = requested.filter(|value| *value != saved) {
+        log::warn!(
+            "Ignoring {key}={} for this existing channel. Using the saved value {}. Remove {key} from the startup configuration.",
+            serde_json::json!(value), serde_json::json!(saved),
+        );
     }
 }
 
@@ -57,6 +64,8 @@ const SERVER_USAGE: &str = "\
 Usage:
   piik-server
   piik-server owner-link
+  piik-server tunnel [--trusted-proxies <ip[,ip...]>] [--web-dir <dir>] [--tunnel-url <[title=|404=]url-or-file>...]
+  piik-server tunnel revoke <channel-id-or-origin>
   piik-server --check-release [--api-url <endpoint>]
   piik-server --version | -V
   piik-server --help | -h
@@ -66,6 +75,7 @@ Environment variables:
   PIIK_BIND_ADDRESS            TCP bind IP (default: 127.0.0.1)
   PIIK_DATA_DIR                Persistent data directory (default: <exe-dir>/data)
   PIIK_WEB_DIR                 Static Web directory (default: <exe-dir>/web)
+  PIIK_ASSET_BASE              Optional external static asset mirror (self | piik | https://...)
   PIIK_WEB_ORIGIN              Public Web origin (e.g. https://share.example.com)
   PIIK_INVITATION_ORIGIN       Optional separate public invitation origin
   PIIK_OWNER_KEY               Bootstrap owner key for a new channel
@@ -77,12 +87,28 @@ Environment variables:
   PIIK_UDP_PORT                Direct media UDP port (default: TCP port)
   PIIK_UDP_BIND_ADDRESS        Direct media UDP bind IP or hostname
   PIIK_UDP_PUBLIC_ADDRESS      Advertised media UDP IP:port
-  PIIK_ICE_SERVERS             WebRTC ICE servers JSON array";
+  PIIK_ICE_SERVERS             WebRTC ICE servers JSON array
+  PIIK_TUNNEL_DOMAIN           Channel base domain for `piik-server tunnel` (e.g. example.com)
+  PIIK_TUNNEL_CONTROL_HOST     Optional separate tunnel control host (default: PIIK_TUNNEL_DOMAIN)
+  PIIK_TUNNEL_PUBLIC_SCHEME    Public tunnel URL scheme (default: https; http allowed only on localhost)
+  PIIK_TUNNEL_PUBLIC_PORT      Optional non-default public tunnel TCP port
+  PIIK_TUNNEL_JOIN_KEY         Optional admission key for new tunnel registrations
+  PIIK_TUNNEL_TRUSTED_PROXIES  Optional comma-separated reverse-proxy IPs trusted for X-Forwarded-For
+  PIIK_TUNNEL_MAX_TUNNELS      Optional max concurrent active tunnels (default: unlimited)
+  PIIK_TUNNEL_REGISTER_RATE    Per-IP registration limit per minute (default: 10)
+  PIIK_TUNNEL_WEB_DIR          Optional static Web directory served directly by `piik-server tunnel`
+  PIIK_TUNNEL_URLS             Optional JSON array of operator pages [{\"title\":\"...\",\"url\":\"...\"},{\"kind\":\"404\",\"url\":\"...\"}]";
 
 #[derive(Debug, PartialEq, Eq)]
 enum ServerCommand {
     Serve,
     OwnerLink,
+    Tunnel {
+        trusted_proxies: Option<String>,
+        web_dir: Option<PathBuf>,
+        urls: Vec<String>,
+    },
+    TunnelRevoke(String),
     CheckRelease(String),
     Version,
     Help,
@@ -99,6 +125,104 @@ fn parse_server_args(
         return Ok(ServerCommand::Serve);
     };
     match first.as_str() {
+        "tunnel" => {
+            let mut trusted_proxies: Option<String> = None;
+            let mut web_dir: Option<PathBuf> = None;
+            let mut urls: Vec<String> = Vec::new();
+            if let Some(argument) = arguments.next().transpose()? {
+                if argument == "revoke" {
+                    let target = arguments.next().transpose()?.ok_or_else(|| {
+                        "tunnel revoke requires a channel label or origin".to_owned()
+                    })?;
+                    if target.trim().is_empty() {
+                        return Err("tunnel revoke requires a channel label or origin".to_owned());
+                    }
+                    if let Some(extra) = arguments.next().transpose()? {
+                        return Err(format!("Unexpected argument after tunnel revoke: {extra}"));
+                    }
+                    return Ok(ServerCommand::TunnelRevoke(target));
+                }
+                let mut pending = Some(argument);
+                while let Some(argument) = match pending.take() {
+                    Some(arg) => Some(arg),
+                    None => arguments.next().transpose()?,
+                } {
+                    if let Some(value) = argument.strip_prefix("--trusted-proxies=") {
+                        if trusted_proxies.is_some() {
+                            return Err(format!("Duplicate argument after tunnel: {argument}"));
+                        }
+                        if value.trim().is_empty() {
+                            return Err(
+                                "--trusted-proxies requires a comma-separated IP list".to_owned(),
+                            );
+                        }
+                        trusted_proxies = Some(value.to_owned());
+                    } else if argument == "--trusted-proxies" && trusted_proxies.is_none() {
+                        let value = arguments
+                            .next()
+                            .transpose()?
+                            .filter(|v| !v.starts_with("--"))
+                            .ok_or_else(|| {
+                                "--trusted-proxies requires a comma-separated IP list".to_owned()
+                            })?;
+                        if value.trim().is_empty() {
+                            return Err(
+                                "--trusted-proxies requires a comma-separated IP list".to_owned(),
+                            );
+                        }
+                        trusted_proxies = Some(value);
+                    } else if let Some(value) = argument.strip_prefix("--web-dir=") {
+                        if web_dir.is_some() {
+                            return Err(format!("Duplicate argument after tunnel: {argument}"));
+                        }
+                        if value.trim().is_empty() {
+                            return Err("--web-dir requires a directory path".to_owned());
+                        }
+                        web_dir = Some(PathBuf::from(value));
+                    } else if argument == "--web-dir" && web_dir.is_none() {
+                        let value = arguments
+                            .next()
+                            .transpose()?
+                            .filter(|v| !v.starts_with("--"))
+                            .ok_or_else(|| "--web-dir requires a directory path".to_owned())?;
+                        if value.trim().is_empty() {
+                            return Err("--web-dir requires a directory path".to_owned());
+                        }
+                        web_dir = Some(PathBuf::from(value));
+                    } else if let Some(value) = argument.strip_prefix("--tunnel-url=") {
+                        if value.trim().is_empty() {
+                            return Err(
+                                "--tunnel-url requires a [title=|404=]URL-or-file value".to_owned(),
+                            );
+                        }
+                        urls.push(value.to_owned());
+                    } else if argument == "--tunnel-url" {
+                        let value = arguments
+                            .next()
+                            .transpose()?
+                            .filter(|v| !v.starts_with("--"))
+                            .ok_or_else(|| {
+                                "--tunnel-url requires a [title=|404=]URL-or-file value".to_owned()
+                            })?;
+                        if value.trim().is_empty() {
+                            return Err(
+                                "--tunnel-url requires a [title=|404=]URL-or-file value".to_owned(),
+                            );
+                        }
+                        urls.push(value);
+                    } else {
+                        return Err(format!(
+                            "Unexpected or duplicate argument after tunnel: {argument}"
+                        ));
+                    }
+                }
+            }
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies,
+                web_dir,
+                urls,
+            })
+        }
         "owner-link" => match arguments.next().transpose()? {
             None => Ok(ServerCommand::OwnerLink),
             Some(extra) => Err(format!("Unexpected argument after owner-link: {extra}")),
@@ -213,6 +337,20 @@ fn listen(address: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     socket.listen(i32::MAX as u32)
 }
 
+fn listen_address() -> anyhow::Result<SocketAddr> {
+    let port = setting("PIIK_PORT")?
+        .as_deref()
+        .unwrap_or("8787")
+        .parse::<u16>()
+        .context("PIIK_PORT must be a port")?;
+    let address = setting("PIIK_BIND_ADDRESS")?
+        .as_deref()
+        .unwrap_or("127.0.0.1")
+        .parse::<IpAddr>()
+        .context("PIIK_BIND_ADDRESS must be an IP address")?;
+    Ok(SocketAddr::new(address, port))
+}
+
 #[tokio::main]
 async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::ExitCode> {
     let executable = std::env::current_exe().context("Locate the Server executable")?;
@@ -221,6 +359,46 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .map(PathBuf::from)
         .unwrap_or_else(|| resources.join("data"));
     match command {
+        ServerCommand::Tunnel {
+            trusted_proxies,
+            web_dir,
+            urls,
+        } => {
+            #[cfg(unix)]
+            piik_native::raise_open_file_limit();
+            let config = piik_server::tunnel_server::TunnelConfig::from_env_with(
+                piik_server::tunnel_server::TunnelOverrides {
+                    trusted_proxies,
+                    web_dir,
+                    urls,
+                },
+            )?;
+            let listener = listen(listen_address()?)?;
+            piik_server::tunnel_server::serve(
+                listener,
+                &directory,
+                config,
+                piik_native::shutdown_signal()?,
+            )
+            .await?;
+            return Ok(std::process::ExitCode::SUCCESS);
+        }
+        ServerCommand::TunnelRevoke(target) => {
+            match piik_server::tunnel_server::revoke_channel(&directory, &target).await? {
+                piik_server::tunnel_server::RevokeOutcome::Revoked(id) => {
+                    println!("Revoked tunnel channel {id}");
+                    return Ok(std::process::ExitCode::SUCCESS);
+                }
+                piik_server::tunnel_server::RevokeOutcome::AlreadyRetired(id) => {
+                    println!("Tunnel channel {id} is already retired");
+                    return Ok(std::process::ExitCode::SUCCESS);
+                }
+                piik_server::tunnel_server::RevokeOutcome::NotFound(id) => {
+                    eprintln!("Tunnel channel {id} was not found");
+                    return Ok(std::process::ExitCode::from(1));
+                }
+            }
+        }
         ServerCommand::OwnerLink => {
             println!("{}", owner_link::request(&directory).await?);
             return Ok(std::process::ExitCode::SUCCESS);
@@ -236,31 +414,19 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
     validate_server_startup(&directory)?;
     #[cfg(unix)]
     piik_native::raise_open_file_limit();
-    let room_creation_policy = enum_setting(
-        "PIIK_ROOM_CREATION_POLICY",
-        RoomCreationPolicy::Ordinary,
-    )?;
-    let hosting_mode = enum_setting("PIIK_HOSTING_MODE", HostingMode::Lightweight)?;
-    let standby = enum_setting("PIIK_STANDBY_SCOPE", piik_core::StandbyScope::Channel)?;
+    let room_creation_policy = enum_setting::<RoomCreationPolicy>("PIIK_ROOM_CREATION_POLICY")?;
+    let hosting_mode = enum_setting::<HostingMode>("PIIK_HOSTING_MODE")?;
+    let standby = enum_setting("PIIK_STANDBY_SCOPE")?.unwrap_or_default();
     let room_presence = setting("PIIK_ROOM_SCOPED_PRESENCE")?.as_deref().unwrap_or("false")
         .parse::<bool>().context("PIIK_ROOM_SCOPED_PRESENCE must be true or false")?;
-    let mode = enum_setting("PIIK_SERVICE_TRANSIT", TransitMode::Off)?;
+    let mode = enum_setting::<TransitMode>("PIIK_SERVICE_TRANSIT")?.unwrap_or_default();
     let transit = TransitPolicy {
-        screen: enum_setting("PIIK_SERVICE_TRANSIT_SCREEN", mode)?,
-        voice: enum_setting("PIIK_SERVICE_TRANSIT_VOICE", mode)?,
-        files: enum_setting("PIIK_SERVICE_TRANSIT_FILES", mode)?,
+        screen: enum_setting("PIIK_SERVICE_TRANSIT_SCREEN")?.unwrap_or(mode),
+        voice: enum_setting("PIIK_SERVICE_TRANSIT_VOICE")?.unwrap_or(mode),
+        files: enum_setting("PIIK_SERVICE_TRANSIT_FILES")?.unwrap_or(mode),
     };
     let stop = piik_native::shutdown_signal()?;
-    let port = setting("PIIK_PORT")?
-        .as_deref()
-        .unwrap_or("8787")
-        .parse::<u16>()
-        .context("PIIK_PORT must be a port")?;
-    let address = setting("PIIK_BIND_ADDRESS")?
-        .as_deref()
-        .unwrap_or("127.0.0.1")
-        .parse::<IpAddr>()
-        .context("PIIK_BIND_ADDRESS must be an IP address")?;
+    let address = listen_address()?;
     let invitation_origin = setting("PIIK_INVITATION_ORIGIN")?;
     // Existing domain data owns its keys; environment values seed a new domain.
     let owner = setting("PIIK_OWNER_KEY")?.unwrap_or_default();
@@ -277,9 +443,15 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
     let frontend = std::env::var_os("PIIK_WEB_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| resources.join("web"));
-    let routes = web::frontend(&frontend)
+    let asset_base = setting("PIIK_ASSET_BASE")?
+        .as_deref()
+        .map(web::parse_asset_base)
+        .transpose()
+        .context("Invalid PIIK_ASSET_BASE")?
+        .flatten();
+    let routes = web::frontend_with_assets(&frontend, asset_base.as_ref())
         .with_context(|| format!("Load Server frontend from {}", frontend.display()))?;
-    let listener = listen(SocketAddr::new(address, port))?;
+    let listener = listen(address)?;
     let bound = listener.local_addr()?;
     let origin = origin.unwrap_or_else(|| format!("http://{}", listener_client_address(bound)));
     let udp_port = udp_port.unwrap_or(bound.port());
@@ -327,15 +499,30 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         })
         .collect();
     let udp = ServerUdp::bind(&bindings)?;
-    let state = Domain::open_with_options(
-        &directory,
-        Some(&owner),
-        origin.clone(),
-        invitation_origin,
-        ice_servers,
+    let open_dir = directory.clone();
+    let open_owner = owner.clone();
+    let open_origin = origin.clone();
+    let initial_policy = room_creation_policy.unwrap_or_default();
+    let initial_mode = hosting_mode.unwrap_or_default();
+    let state = tokio::task::spawn_blocking(move || {
+        Domain::open_with_options(
+            &open_dir,
+            Some(&open_owner),
+            open_origin,
+            invitation_origin,
+            ice_servers,
+            initial_policy,
+            Some(initial_mode),
+        )
+    })
+    .await??;
+    let (saved_policy, saved_mode) = state.channel_settings();
+    warn_ignored_seed(
+        "PIIK_ROOM_CREATION_POLICY",
         room_creation_policy,
-        Some(hosting_mode),
-    )?;
+        saved_policy,
+    );
+    warn_ignored_seed("PIIK_HOSTING_MODE", hosting_mode, saved_mode);
     state.set_standby_scope(standby);
     state.set_room_scoped_presence(room_presence);
     let operator = owner_link::Listener::bind(&directory)?;
@@ -387,6 +574,77 @@ mod cli_tests {
     fn parses_supported_server_commands_and_rejects_invalid_args() {
         assert_eq!(parse(&[]), Ok(ServerCommand::Serve));
         assert_eq!(parse(&["owner-link"]), Ok(ServerCommand::OwnerLink));
+        assert_eq!(
+            parse(&["tunnel"]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: None,
+                web_dir: None,
+                urls: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse(&["tunnel", "--trusted-proxies", "127.0.0.1,::1"]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: Some("127.0.0.1,::1".into()),
+                web_dir: None,
+                urls: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse(&["tunnel", "--trusted-proxies=127.0.0.1,::1"]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: Some("127.0.0.1,::1".into()),
+                web_dir: None,
+                urls: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse(&["tunnel", "--web-dir", "/srv/piik/web"]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: None,
+                web_dir: Some(PathBuf::from("/srv/piik/web")),
+                urls: Vec::new(),
+            })
+        );
+        assert_eq!(
+            parse(&[
+                "tunnel",
+                "--web-dir=/srv/piik/web",
+                "--tunnel-url",
+                "服务公告=https://piik.cc/notice",
+                "--tunnel-url=违规举报=./report.html",
+                "--tunnel-url",
+                "404=./offline.html",
+                "--trusted-proxies=127.0.0.1",
+            ]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: Some("127.0.0.1".into()),
+                web_dir: Some(PathBuf::from("/srv/piik/web")),
+                urls: vec![
+                    "服务公告=https://piik.cc/notice".into(),
+                    "违规举报=./report.html".into(),
+                    "404=./offline.html".into(),
+                ],
+            })
+        );
+        assert_eq!(
+            parse(&["tunnel", "--tunnel-url=https://piik.cc/about?a=1"]),
+            Ok(ServerCommand::Tunnel {
+                trusted_proxies: None,
+                web_dir: None,
+                urls: vec!["https://piik.cc/about?a=1".into()],
+            })
+        );
+        assert_eq!(
+            parse(&["tunnel", "revoke", "abcdefghijklmnop"]),
+            Ok(ServerCommand::TunnelRevoke("abcdefghijklmnop".into()))
+        );
+        assert_eq!(
+            parse(&["tunnel", "revoke", "https://abcdefghijklmnop.piik.cc"]),
+            Ok(ServerCommand::TunnelRevoke(
+                "https://abcdefghijklmnop.piik.cc".into()
+            ))
+        );
         assert_eq!(parse(&["--version"]), Ok(ServerCommand::Version));
         assert_eq!(parse(&["-V"]), Ok(ServerCommand::Version));
         assert_eq!(parse(&["--help"]), Ok(ServerCommand::Help));
@@ -407,6 +665,29 @@ mod cli_tests {
             &["--unknown"][..],
             &["--port", "8787"][..],
             &["owner-link", "extra"][..],
+            &["tunnel", "extra"][..],
+            &["tunnel", "revoke"][..],
+            &["tunnel", "revoke", ""][..],
+            &["tunnel", "revoke", "abcdefghijklmnop", "extra"][..],
+            &["tunnel", "--trusted-proxies"][..],
+            &["tunnel", "--trusted-proxies", ""][..],
+            &["tunnel", "--trusted-proxies="][..],
+            &["tunnel", "--trusted-proxies", "127.0.0.1", "--trusted-proxies", "::1"][..],
+            &["tunnel", "--trusted-proxies=127.0.0.1", "--trusted-proxies=::1"][..],
+            &["tunnel", "--web-dir"][..],
+            &["tunnel", "--web-dir", ""][..],
+            &["tunnel", "--web-dir", "--tunnel-url=https://a.test/"][..],
+            &["tunnel", "--trusted-proxies", "--tunnel-url=https://a.test/"][..],
+            &["tunnel", "--web-dir="][..],
+            &["tunnel", "--web-dir", "/a", "--web-dir", "/b"][..],
+            &["tunnel", "--web-dir=/a", "--web-dir=/b"][..],
+            &["tunnel", "--tunnel-url"][..],
+            &["tunnel", "--tunnel-url", ""][..],
+            &["tunnel", "--tunnel-url", "--tunnel-url=https://a.test/"][..],
+            &["tunnel", "--tunnel-url", "--web-dir=./assets"][..],
+            &["tunnel", "--tunnel-url="][..],
+            &["tunnel", "--tunnel-link", "https://a.test"][..],
+            &["tunnel", "--about-url", "https://a.test"][..],
             &["--version", "--help"][..],
             &["--api-url", "https://example.test"][..],
             &["--check-release", "--api-url"][..],

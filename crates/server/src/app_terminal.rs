@@ -183,6 +183,7 @@ pub(super) enum Command {
     Site,
     Diagnostics,
     Quit,
+    KeepRunning,
     ConfirmQuit { remember: bool },
     InputClosed,
 }
@@ -273,19 +274,37 @@ fn question(impact: QuitImpact, language: Language) -> &'static str {
 /// terminal words it in its own language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// The system WebView could not create the window, so the App uses the browser.
+    /// The system WebView could not create or keep the window, so the App uses the browser.
     WebViewUnavailable(String),
+    /// The user chose to continue in their system browser while keeping the App service running.
+    BrowserMode,
 }
 
 impl Notice {
+    fn is_troubled(&self) -> bool {
+        matches!(self, Self::WebViewUnavailable(_))
+    }
+
+    fn tone(&self) -> Tone {
+        match self {
+            Self::WebViewUnavailable(_) => Tone::Warn,
+            Self::BrowserMode => Tone::Plain,
+        }
+    }
+
     fn text(&self, language: Language) -> String {
-        let Self::WebViewUnavailable(detail) = self;
-        match language {
-            Language::En => format!(
-                "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. ({})",
-                clean(detail)
-            ),
-            Language::Zh => format!("已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。（{}）", clean(detail)),
+        match self {
+            Self::WebViewUnavailable(detail) => match language {
+                Language::En => format!(
+                    "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. ({})",
+                    clean(detail)
+                ),
+                Language::Zh => format!("已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。（{}）", clean(detail)),
+            },
+            Self::BrowserMode => language.say(
+                "Switched to your browser. Keep this terminal open while using Piik.",
+                "已切换到浏览器模式。使用 Piik 期间请保持此终端开启。",
+            ).to_owned(),
         }
     }
 }
@@ -293,12 +312,18 @@ impl Notice {
 /// The line console's wording, in both languages.
 impl std::fmt::Display for Notice {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let Self::WebViewUnavailable(detail) = self;
-        write!(
-            formatter,
-            "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / \
-             已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({detail})"
-        )
+        match self {
+            Self::WebViewUnavailable(detail) => write!(
+                formatter,
+                "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / \
+                 已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({detail})"
+            ),
+            Self::BrowserMode => write!(
+                formatter,
+                "Switched to your browser. Keep this terminal open while using Piik. / \
+                 已切换到浏览器模式。使用 Piik 期间请保持此终端开启。"
+            ),
+        }
     }
 }
 
@@ -577,7 +602,7 @@ struct View {
     technical: Option<String>,
     reason_code: Option<String>,
     site_port: Option<u16>,
-    has_notice: bool,
+    webview_unavailable: bool,
     invitation_issue: Option<InvitationIssue>,
     public_acquiring: bool,
     channel_ready: bool,
@@ -602,7 +627,7 @@ impl View {
         };
         let (invitation_detail, invitation_issue, public_acquiring) = invitation_status(state, language);
         let mut details: Vec<_> = invitation_detail.into_iter().collect();
-        details.extend(notice.map(|notice| (Tone::Warn, notice.text(language))));
+        details.extend(notice.map(|notice| (notice.tone(), notice.text(language))));
         let reason_code = state["reason"].as_str().map(clean);
         let reason = state["reason"].as_str().map(|reason| launch_failure(reason, language).map_or_else(|| clean(reason), str::to_owned));
         details.extend(error.map(clean).or(reason).map(|reason| (Tone::Bad, reason)));
@@ -620,7 +645,7 @@ impl View {
             technical,
             reason_code,
             site_port,
-            has_notice: notice.is_some(),
+            webview_unavailable: notice.is_some_and(Notice::is_troubled),
             invitation_issue,
             public_acquiring,
             channel_ready,
@@ -630,7 +655,7 @@ impl View {
 
     fn troubled(&self) -> bool {
         matches!(self.status, Status::Unavailable | Status::Unreadable)
-            || self.has_notice
+            || self.webview_unavailable
             || matches!(
                 self.invitation_issue,
                 Some(InvitationIssue::Unavailable { .. } | InvitationIssue::AcquiringFailed { .. })
@@ -783,7 +808,7 @@ fn troubleshooting_steps(
     view: &View, feedback_error: bool, language: Language, is_windows: bool, port: Option<u16>,
 ) -> Vec<String> {
     let mut steps = Vec::new();
-    if view.has_notice {
+    if view.webview_unavailable {
         steps.push(language.say(
             "Press Esc, then o to open the launcher in your browser.",
             "按 Esc 返回，再按 o 在浏览器里打开启动页。",
@@ -912,7 +937,6 @@ fn status_text(view: &View, language: Language) -> String {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Action {
     Run(Command),
-    KeepRunning,
     ToggleDetails,
     ToggleLogFilter,
     Copy,
@@ -971,7 +995,7 @@ const QUIT: Key = Key::new('q', "quit", "退出", Action::Run(Command::Quit));
 const CONFIRM: [Key; 3] = [
     Key::new('y', "quit", "退出", Action::Run(Command::ConfirmQuit { remember: false })),
     Key::new('a', "quit, don't ask again", "退出且不再询问", Action::Run(Command::ConfirmQuit { remember: true })),
-    Key { escape: true, ..Key::new('n', "keep running", "继续运行", Action::KeepRunning) },
+    Key { escape: true, ..Key::new('n', "keep running", "继续运行", Action::Run(Command::KeepRunning)) },
 ];
 
 /// Piika's mood mirrors the App's actual state so errors never get a cheerful idle wink.
@@ -1395,8 +1419,7 @@ impl Terminal {
         }
     }
 
-    /// The next key with an App action. Piika's motion, scrolling, copying, resizes and the
-    /// answer to keep running are handled here.
+    /// The next key with an App action. Piika's motion, scrolling, copying and resizes stay here.
     pub async fn next(&mut self) -> Command {
         loop {
             let next_tick = match (self.due, self.feedback_expires) {
@@ -1412,12 +1435,14 @@ impl Terminal {
                             continue;
                         }
                         match self.model.action(code) {
-                            Some(Action::Run(command)) => return command,
-                            Some(Action::KeepRunning) => {
-                                self.model.question = None;
-                                self.set_feedback(Message::KeptRunning);
-                                self.arm_animation_if_needed();
-                                self.draw();
+                            Some(Action::Run(command)) => {
+                                if command == Command::KeepRunning {
+                                    self.model.question = None;
+                                    self.set_feedback(Message::KeptRunning);
+                                    self.arm_animation_if_needed();
+                                    self.draw();
+                                }
+                                return command;
                             }
                             Some(Action::ToggleDetails) => {
                                 self.model.details_open = !self.model.details_open;
@@ -2701,8 +2726,8 @@ mod tests {
         let confirm = scene("confirm").model(Language::En);
         assert_eq!(confirm.action(KeyCode::Char('y')), run(Command::ConfirmQuit { remember: false }));
         assert_eq!(confirm.action(KeyCode::Char('A')), run(Command::ConfirmQuit { remember: true }));
-        assert_eq!(confirm.action(KeyCode::Char('n')), Some(Action::KeepRunning));
-        assert_eq!(confirm.action(KeyCode::Esc), Some(Action::KeepRunning));
+        assert_eq!(confirm.action(KeyCode::Char('n')), run(Command::KeepRunning));
+        assert_eq!(confirm.action(KeyCode::Esc), run(Command::KeepRunning));
         for ignored in ['o', 's', 'd', 'q', 'c', 'l', 'f'] {
             assert_eq!(confirm.action(KeyCode::Char(ignored)), None);
         }
@@ -3056,6 +3081,98 @@ mod tests {
             ] {
                 assert!(!view.contains(forbidden), "leaked {forbidden:?}:\n{view}");
             }
+        }
+    }
+
+    #[test]
+    fn browser_mode_notice_is_calm_and_browser_failure_keeps_tui_usable() {
+        let state = json!({"controlPort": 19883, "version": "3.2.0", "revision": "abc1234"});
+        let calm_view = View::new(&state, QuitImpact::default(), Some(&Notice::BrowserMode), None, Language::En);
+        assert!(!calm_view.troubled());
+        assert_eq!(calm_view.details, vec![(Tone::Plain, Notice::BrowserMode.text(Language::En))]);
+        assert!(troubleshooting_steps(&calm_view, false, Language::En, true, None).is_empty());
+        assert!(Notice::BrowserMode.to_string().contains("Switched to your browser"));
+        assert!(Notice::BrowserMode.to_string().contains("已切换到浏览器模式"));
+
+        let webview_view = View::new(
+            &state,
+            QuitImpact::default(),
+            Some(&Notice::WebViewUnavailable("WebView2 browser process exited".into())),
+            None,
+            Language::En,
+        );
+        assert!(webview_view.troubled());
+        assert!(
+            troubleshooting_steps(&webview_view, false, Language::En, true, None)
+                .iter()
+                .any(|step| step.contains("WebView2"))
+        );
+
+        let mut model = Model {
+            language: Language::En,
+            color: false,
+            view: Some(calm_view),
+            feedback: None,
+            question: None,
+            pose: Pose::REST,
+            details_open: false,
+            log_errors_only: false,
+            scroll: 0,
+            logs: Vec::new(),
+        };
+        assert_eq!(model.mood(), Mood::Calm);
+
+        model.feedback = Some(Message::BrowserFailed("no default browser".into()));
+        assert!(model.troubled());
+        assert_eq!(model.mood(), Mood::Alert);
+        let screen = text(&model, 90, 26);
+        assert!(screen.contains("http://127.0.0.1:19883/app"), "{screen}");
+        assert!(screen.contains("Could not open the browser: no default browser"), "{screen}");
+        let available: Vec<char> = model.keys().into_iter().map(|key| key.letter).collect();
+        for required in ['o', 'c', 'l', 'd', 'q'] {
+            assert!(available.contains(&required), "missing key {required} in {available:?}");
+        }
+    }
+
+    #[test]
+    fn terminal_ask_quit_handoff_preserves_impact_and_restores_keys_on_cancel() {
+        let state = json!({"controlPort": 19883, "version": "3.2.0", "revision": "abc1234"});
+        let impact = QuitImpact { rooms: true, sharing: true };
+        let view = View::new(
+            &state,
+            impact,
+            Some(&Notice::WebViewUnavailable("WebView2 browser process exited".into())),
+            None,
+            Language::En,
+        );
+        let mut model = Model {
+            language: Language::En,
+            color: false,
+            view: Some(view),
+            feedback: None,
+            question: Some(impact),
+            pose: Pose::REST,
+            details_open: false,
+            log_errors_only: false,
+            scroll: 0,
+            logs: Vec::new(),
+        };
+        assert_eq!(model.mood(), Mood::Confirm);
+        let screen = text(&model, 90, 28);
+        assert!(
+            screen.contains("Quit? Quitting will end your sharing and make rooms temporarily")
+                && screen.contains("unavailable."),
+            "{screen}"
+        );
+        assert!(screen.contains("http://127.0.0.1:19883/app"), "{screen}");
+        let confirm_keys: Vec<char> = model.keys().into_iter().map(|key| key.letter).collect();
+        assert_eq!(confirm_keys, vec!['y', 'a', 'n']);
+
+        model.question = None;
+        model.feedback = Some(Message::KeptRunning);
+        let normal_keys: Vec<char> = model.keys().into_iter().map(|key| key.letter).collect();
+        for required in ['o', 'c', 'l', 'd', 'q'] {
+            assert!(normal_keys.contains(&required), "missing key {required} in {normal_keys:?}");
         }
     }
 }

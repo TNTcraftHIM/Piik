@@ -1,0 +1,160 @@
+// The build's hashed files can also come from a mirror, such as assets.piik.tv for a release. The external shell's loader
+// (asset-loader.ts) commits to the mirror only after the browser proved it enforces the import map's integrity and
+// the mirror answered, and then sets __PIIK_ASSETS__. Without it every file comes from the page's own origin.
+
+declare global {
+  interface Window {
+    /** The mirror the loader committed to, digests, and declared raw WASM byte caps; absent on same-origin. */
+    __PIIK_ASSETS__?: {
+      base: string;
+      integrity: Readonly<Record<string, string>>;
+      wasmSizes?: Readonly<Record<string, number>>;
+    };
+    /** The loader is still choosing where the entry comes from, so index.html leaves its failure panel to it. */
+    __piikBooting?: boolean;
+    /** The first page, or its failure, has rendered: the loader stops watching the mirror. */
+    __piikBootReady?: () => void;
+    /** index.html's failure panel, for a page that cannot start. */
+    __piikShowEntryFailure?: () => void;
+  }
+}
+
+/** Set when the mirror failed in this tab: the tab then keeps to the page's own copy and later loads lose no time. */
+export const MIRROR_FAILED_KEY = "piik:asset-fallback";
+/**
+ * The longest silence a working connection shows before its next bytes: a lossy phone link's retransmission backoff
+ * reaches a few seconds. A mirror quieter than this has stalled; a slow one keeps sending and is never cut off.
+ */
+export const MIRROR_SILENCE_MS = 10_000;
+
+function assetPath(url: string): string | null {
+  try {
+    const { pathname } = new URL(url, typeof location !== "undefined" ? location.href : "http://piik.invalid/");
+    const index = pathname.lastIndexOf("/assets/");
+    return index < 0 ? null : pathname.slice(index);
+  } catch {
+    return null;
+  }
+}
+
+/** Places a build file on the page's own origin, for an AudioWorklet module, which cannot carry integrity. */
+export function sameOriginAssetUrl(url: string): string {
+  if (typeof location === "undefined" || !location.origin || location.origin === "null") return url;
+  const path = assetPath(url);
+  return path ? new URL(path, location.origin).href : url;
+}
+
+/** The mirror's copy of a build WASM file, its digest, and its declared raw byte size while using a mirror. */
+export function externalAssetTarget(url: string): { url: string; integrity: string; size: number } | null {
+  const assets = typeof window === "undefined" ? undefined : window.__PIIK_ASSETS__;
+  const path = assets && assetPath(url);
+  const integrity = path && assets.integrity[path];
+  const size = path ? assets.wasmSizes?.[path] : undefined;
+  return integrity && typeof size === "number" && Number.isSafeInteger(size) && size > 0
+    ? { url: assets.base + path, integrity, size }
+    : null;
+}
+
+/**
+ * Whether this tab may use the mirror: it has not failed here, and the tab can remember if it does. Without that
+ * memory a reload after a stall would only meet the mirror again, so such a tab keeps to the page's own copy.
+ */
+export function mirrorUsable(): boolean {
+  try {
+    if (sessionStorage.getItem(MIRROR_FAILED_KEY) === "1") return false;
+    sessionStorage.setItem(MIRROR_FAILED_KEY, "0");
+    const writable = sessionStorage.getItem(MIRROR_FAILED_KEY) === "0";
+    sessionStorage.removeItem?.(MIRROR_FAILED_KEY);
+    return writable;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Remembers for this tab that the mirror failed and reloads onto the page's own copy, at the address as the page has
+ * left it. Returns false without reloading when the tab cannot remember, as a reload would only meet the mirror again.
+ */
+export function leaveMirror(): boolean {
+  try {
+    sessionStorage.setItem(MIRROR_FAILED_KEY, "1");
+    if (sessionStorage.getItem(MIRROR_FAILED_KEY) !== "1") return false;
+  } catch {
+    return false;
+  }
+  location.reload();
+  return true;
+}
+
+/**
+ * Reads a mirror file whole and returns it only when it matches its digest. A browser's own integrity check holds the
+ * response until the last byte, so this reads the stream itself: a slow mirror is waited for as long as bytes keep
+ * arriving, and one that goes silent is abandoned.
+ */
+async function readVerified(target: { url: string; integrity: string; size: number }, signal?: AbortSignal): Promise<ArrayBuffer> {
+  const read = new AbortController();
+  const stop = () => read.abort(signal?.reason);
+  signal?.addEventListener("abort", stop, { once: true });
+  let silence: ReturnType<typeof setTimeout> | undefined;
+  const listen = () => {
+    clearTimeout(silence);
+    silence = setTimeout(() => read.abort(new DOMException("The mirror went silent", "TimeoutError")), MIRROR_SILENCE_MS);
+  };
+  try {
+    listen();
+    const response = await fetch(target.url, { mode: "cors", credentials: "omit", referrerPolicy: "no-referrer", signal: read.signal });
+    if (!response.ok || !response.body) throw new Error(`Failed to fetch ${target.url} (${response.status})`);
+    const reader = response.body.getReader();
+    const chunks: Uint8Array<ArrayBuffer>[] = [];
+    let received = 0;
+    for (;;) {
+      listen();
+      const { done, value } = await reader.read();
+      if (done) break;
+      received += value.byteLength;
+      if (received > target.size) {
+        read.abort(new Error(`${target.url} exceeded declared size (${target.size})`));
+        await reader.cancel().catch(() => {});
+        throw new Error(`${target.url} exceeded declared size (${target.size})`);
+      }
+      chunks.push(value);
+    }
+    if (received !== target.size) throw new Error(`${target.url} size mismatch (${received} !== ${target.size})`);
+    const bytes = await new Blob(chunks).arrayBuffer();
+    const digest = new Uint8Array(await crypto.subtle.digest("SHA-384", bytes));
+    if (`sha384-${btoa(String.fromCharCode(...digest))}` !== target.integrity) throw new Error(`${target.url} does not match its digest`);
+    return bytes;
+  } finally {
+    clearTimeout(silence);
+    signal?.removeEventListener("abort", stop);
+  }
+}
+
+async function compileResponse(response: Response, signal?: AbortSignal): Promise<WebAssembly.Module> {
+  if (!response.ok) throw new Error(`Failed to fetch WASM (${response.status})`);
+  signal?.throwIfAborted();
+  try {
+    return await WebAssembly.compileStreaming(response.clone());
+  } catch {
+    signal?.throwIfAborted();
+    // A server that labels the file with another type still serves valid bytes.
+    return await WebAssembly.compile(await response.arrayBuffer());
+  }
+}
+
+/**
+ * Compiles a build WebAssembly file. While the page uses a mirror, the mirror's copy is used once it matches its
+ * digest; a mirror that fails, mismatches or goes silent gives way to the page's own copy.
+ */
+export async function compileVerifiedWasm(url: string, signal?: AbortSignal): Promise<WebAssembly.Module> {
+  signal?.throwIfAborted();
+  const mirror = externalAssetTarget(url);
+  if (mirror && typeof crypto !== "undefined" && crypto.subtle) {
+    try {
+      return await WebAssembly.compile(await readVerified(mirror, signal));
+    } catch {
+      signal?.throwIfAborted();
+    }
+  }
+  return await compileResponse(await fetch(sameOriginAssetUrl(url), { signal }), signal);
+}

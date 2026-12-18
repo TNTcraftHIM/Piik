@@ -10,23 +10,38 @@
    controls. A page without a workspace docks the sheet to the window's end edge at the full available height.
    The rounded side faces the content and the docked sides are square, except a corner the frame rounds, which follows
    the frame's inner curve. The sheet slides in from its edge without leaving the frame, and its shadow falls only on
-   the content. */
+   the content. A running share's settings card is such a page and takes the same sheet, title and motion. */
 @media (width > 600px) {
-  .c3-settings-dialog[data-sheet] {
-    --dialog-gutter: 0px; --heading-inline: 16px;
+  :is(.c3-settings-dialog, .lr-anchored-card)[data-sheet] {
+    --sheet-away: 100%; --dialog-gutter: 0px; --heading-block-start: 22px; --heading-inline: 16px;
     --sheet-clip: inset(0 0 0 -100% round 0 0 var(--sheet-corner, 0px) 0); --sheet-clip-away: inset(0 100% 0 -100% round 0 0 var(--sheet-corner, 0px) 0);
     width: var(--room-companion); height: var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px)));
     margin-inline: auto 0; border-block: 0; border-inline-end: 0;
     border-start-end-radius: 0; border-end-end-radius: var(--sheet-corner, 0px); box-shadow: var(--panel-cast); clip-path: var(--sheet-clip);
     animation: c3-sheet-enter var(--workspace-pane-motion);
   }
-  .c3-settings-dialog[data-sheet]:dir(rtl) {
-    --sheet-clip: inset(0 -100% 0 0 round 0 0 0 var(--sheet-corner, 0px)); --sheet-clip-away: inset(0 -100% 0 100% round 0 0 0 var(--sheet-corner, 0px));
+  :is(.c3-settings-dialog, .lr-anchored-card)[data-sheet]:dir(rtl) {
+    --sheet-away: -100%; --sheet-clip: inset(0 -100% 0 0 round 0 0 0 var(--sheet-corner, 0px)); --sheet-clip-away: inset(0 -100% 0 100% round 0 0 0 var(--sheet-corner, 0px));
   }
   /* Dismissed, an undimmed sheet leaves along the same edge in the same time. One that dims the room holds a draft or
      unfinished work whose result belongs to the page once it is dismissed, so it closes at once, with its dim and the
      Native caption's matching one. */
   .c3-settings-dialog[data-sheet][data-closing]:not([data-modal-material]) { animation: c3-sheet-exit var(--workspace-pane-motion) forwards; }
+  /* The card is a sheet's surface at the window's end edge until it docks, enters as a sheet does and, light-dismissed
+     like an undimmed sheet, leaves along the same edge in the same time. */
+  .lr-anchored-card[data-sheet] {
+    inset-inline-end: 0; border-color: var(--line); background: var(--paper);
+    transition: translate var(--workspace-pane-motion), clip-path var(--workspace-pane-motion),
+      display var(--workspace-pane-motion) allow-discrete, overlay var(--workspace-pane-motion) allow-discrete;
+  }
+  .lr-anchored-card[data-sheet]:popover-open { animation: c3-sheet-enter var(--workspace-pane-motion); }
+  .lr-anchored-card[data-sheet]:not(:popover-open) { translate: var(--sheet-away); clip-path: var(--sheet-clip-away); }
+  /* Its title starts on the sheet's heading line and its close centres on the title's line, as the settings sheet's
+     do; the heading row is as tall as the close control, so the header starts higher by half the difference. */
+  .lr-anchored-card[data-sheet] > header {
+    padding: calc(var(--heading-block-start) - (var(--control-compact-size) - var(--type-title-line)) / 2) var(--heading-inline) 0;
+  }
+  .lr-anchored-card[data-sheet] .lr-anchored-dialog-heading > :first-child { font-size: var(--type-title-size); line-height: var(--type-title-line); }
   /* Its content takes the height, so the action row rests at the bottom edge. */
   .c3-settings-dialog[data-sheet] > .c3-settings-content,
   .c3-settings-dialog[data-sheet] .c3-settings-layer > .c3-settings-content { flex: 1 1 auto; }
@@ -146,6 +161,9 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-choice-note { display: grid; margin-block-start: 6px; }
 .c3-settings-choice-note > p { grid-area: 1 / 1; }
 .c3-settings-choice-note > [aria-hidden="true"] { visibility: hidden; }
+/* A choice the site cannot take now is dimmed as a disabled button is, and the line under the choices says why.
+   A group that waits for a save keeps its look. */
+.c3-settings-choices:enabled .lr-toggle > label > input:disabled + span { opacity: 0.4; }
 
 
 .c3-confirm-dialog, .c3-report-dialog { display: grid; gap: 16px; }
@@ -173,6 +191,8 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
   --selection-item-size: calc(var(--control-compact-size) - 8px - 2 * var(--control-border-width));
   inline-size: max-content; max-inline-size: 100%; margin: 0;
 }
+.c3-setting-row > .lr-lang-error { flex: 1 0 100%; grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.c3-setting-row > .lr-lang-error > p { margin: 0; }
 /* A menu is as wide as its longest option, as the segments are; the field rule's growth would leave it only the
    row's spare space. */
 .c3-setting-row > .lr-select { flex: none; inline-size: max-content; max-inline-size: 100%; }

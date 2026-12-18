@@ -800,6 +800,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         app_forwarding_limit: None,
         app_forwarding_seq: 0,
         snapshot_form: Default::default(),
+        can_patch_state: false,
         version: piik_core::PRODUCT_VERSION,
         name: "Owned".into(),
         avatar: None,

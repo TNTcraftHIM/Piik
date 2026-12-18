@@ -11,6 +11,11 @@ export type BackupMetadata =
   | { kind: "room"; version: 4; domainId: string; policy: RoomCopyInfo & Record<string, unknown> & { id: string; creatorId: string };
       ownCredential?: { userId: string; credential: string }; retainedFiles: RetainedBackupFile[] }
   | { kind: "room_copy"; version: 2; roomInfo?: RoomCopyInfo; authors: Record<string, string>; retainedFiles: RetainedBackupFile[] };
+/** Whether a room backup carries its creator's sign-in, which opens the room on another device. The channel's owner
+ *  signs in with the channel key instead, and their sign-in would open the whole channel, so it stays out, as it does
+ *  while the owner is not known. */
+export const roomBackupSignsIn = (creatorId: string, selfId: string | undefined, ownerId: string | null | undefined) =>
+  !!selfId && !!ownerId && creatorId === selfId && selfId !== ownerId;
 export interface BackupVisitor {
   copyHistory?: true;
   metadata(value: BackupMetadata): void | Promise<void>;

@@ -180,9 +180,14 @@ impl OriginReader {
                 &self.external_client
             };
             let client = client.get_or_try_init(|| async {
+                // Bound connect and per-chunk read stalls without capping total long-stream playback.
+                const ORIGIN_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+                const ORIGIN_READ_TIMEOUT: Duration = Duration::from_secs(30);
                 crate::outbound::client(&target)
                     .redirect(reqwest::redirect::Policy::none())
                     .referer(false)
+                    .connect_timeout(ORIGIN_CONNECT_TIMEOUT)
+                    .read_timeout(ORIGIN_READ_TIMEOUT)
                     .build()
                     .map_err(request_failure)
             }).await?;

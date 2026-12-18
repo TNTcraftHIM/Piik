@@ -1,4 +1,5 @@
-import { afterEach, expect, test } from "vitest";
+import { afterEach, expect, test, vi } from "vitest";
+import * as measurements from "../src/client/lib/use-element-width";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelActivityIndicators, ChannelUser, RoomMemberCard } from "../src/client/channel/components/ChannelUser";
@@ -10,6 +11,19 @@ type Activity = Parameters<typeof ChannelActivityIndicators>[0];
 const render = (activity: Activity) => renderToStaticMarkup(createElement(ChannelActivityIndicators, activity));
 const glyph = (name: GlyphName, size = 14, className?: string) => renderToStaticMarkup(createElement(Glyph, { name, size, className }));
 afterEach(() => setCopy({ lang: "en" }));
+
+test("a room shrinking between sidebar layouts keeps usable seats and a valid couch", () => {
+  const width = vi.spyOn(measurements, "useElementWidth").mockReturnValueOnce([() => {}, 12]);
+  try {
+    const html = renderToStaticMarkup(createElement(ChannelCouch, {
+      people: [{ userId: "a", name: "A" }, { userId: "b", name: "B" }], selfUserId: "a", session: null,
+    }));
+    expect(html).not.toMatch(/<rect [^>]*width="-/);
+    expect(Number(html.match(/--c3-couch-seat:([\d.-]+)px/)?.[1])).toBeGreaterThan(0);
+  } finally {
+    width.mockRestore();
+  }
+});
 
 function activityButtonGlyphs(html: string, label: string) {
   const tooltipIds = [...html.matchAll(/<[^>]+ role="tooltip"[^>]*>/g)]

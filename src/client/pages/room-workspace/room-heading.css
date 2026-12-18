@@ -1,0 +1,33 @@
+/* Heading items share one control height and align at the top, so a status line under one control leaves the others in place. */
+.c3-room-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
+.c3-room-name { min-width: 0; min-height: var(--control-compact-size); display: flex; align-items: center; gap: 10px; flex: 1 1 16ch; }
+.c3-room-name .c3-room-title { min-width: 0; }
+.c3-room-name h2 { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-room-name > .c3-room-invitation-entry { border-inline-start: 1px solid var(--line); padding-inline-start: 8px; }
+.c3-shell .c3-room-heading {
+  grid-area: 1 / 2;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  justify-content: flex-end;
+  gap: 0 4px;
+  min-height: var(--heading-line);
+  padding-block: 0;
+  padding-inline: var(--room-inset) 0;
+}
+.c3-shell .c3-room-name { flex: 1 1 8ch; max-inline-size: 100%; gap: 8px; }
+.c3-shell .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
+.c3-shell .c3-pane-navigation {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.c3-shell[data-sidebars="phone"] .c3-room-heading { gap: 0; }
+/* The room list's toggle starts the bar: its glyph stands on the line and its target reaches into the margin. */
+.c3-shell[data-sidebars="phone"] .c3-pane-navigation .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
+.c3-shell[data-sidebars="phone"] .c3-room-name { flex: 1 1 0; gap: 4px; }
+/* The drawer heading track takes its width from the Rooms button. */
+.c3-shell[data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0; }
+.c3-shell[data-sidebars="phone"][data-room-list-open] .c3-room-name { display: none; }
+.c3-shell .c3-standing-room-tools:not(:empty) { display: flex; flex: none; align-items: center; gap: 2px; }
+.c3-shell .c3-standing-room-tools:empty { display: none; }

@@ -14,6 +14,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { participantViewingLabel, viewingAppearance, type AudiencePerson, type ParticipantActivity, type ParticipantViewing } from "../presentation";
 import type { ChannelController } from "../types";
 import "./channel-activity-indicators.css";
+import "./channel-user.css";
 
 type PersonActivity = Partial<ParticipantActivity> & { voice?: PawnVoice };
 export type VoicePlaybackControls = Pick<ChannelController, "voicePlaybackByUser" | "setVoiceVolume" | "setVoiceMuted">;

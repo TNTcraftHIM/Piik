@@ -22,8 +22,9 @@ import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
 import { roomRestoreRecovery, type RoomRestoreRecovery, type NativeRoomOpenReason } from "../hosting-api";
-import { messageAuthorName, messageUsers, requiredForwarding, userProfile } from "../presentation";
+import { messageAuthorName, messageUsers, offlineRoomStatus, requiredForwarding, userProfile } from "../presentation";
 import { fileSize, type AttachmentLimits } from "../attachments";
+import { roomBackupSignsIn } from "../backup-archive";
 import { protectRoomComposition, useRoomFormFocus } from "./room-form-interaction";
 import { readBrowserRoomPersistence } from "../browser-room-persistence";
 
@@ -523,7 +524,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
           {joinCompleteSentences(lang, [t(diagnosis.message), diagnosis.next && t(diagnosis.next)])} <ChannelDiagnosisHelp diagnosis={diagnosis} />
         </div> : <p className="c3-settings-offline">{can(room, "manage")
           ? t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")
-          : t(channel.messagesByRoom[room.id]?.length ? "room.offline.retained" : "room.offline.empty")}</p>)}
+          : t(offlineRoomStatus(channel, room).message)}</p>)}
         {inspectNative && !serverHosted && channel.self?.id === room.creatorId && channel.appConnected &&
           <NativeRoomOpenNotice key={JSON.stringify(["app", site?.id, channel.self?.id, channel.sessionId, channel.appPort])}
             channel={channel} roomId={room.id} operator="app" />}
@@ -568,6 +569,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
           {can(room, "manage") && backupAvailable && !room.available && <h4>{t("room.backup.title")}</h4>}
           {can(room, "manage") && backupAvailable && inviteOnly && <p>{t("room.backup.inviteOnlyNote")}</p>}
           {can(room, "manage") && <BackupControls onClose={formResult.close} available={backupAvailable} disabled={!connected || busy || removing || !backupAvailable}
+            signsIn={roomBackupSignsIn(room.creatorId, channel.self?.id, site?.ownerId)}
             busy={backupBusy} onExport={room.available ? signal => channel.exportRoomBackup(room.id, includeFiles, signal) : undefined}
             onRestore={file => formResult.submit(room.name, () => channel.restoreRoomBackup(file, room.id),
               result => result.cached ? "channel.backupControls.roomRestored" : "channel.backupControls.roomRestoredWithoutFiles")} onRestoreCommitted={() => setDraft({})} />}

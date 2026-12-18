@@ -23,15 +23,15 @@ vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnch
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); longWait.reached = false; });
 
-it("offers the site check and the matching 3.0 guide after a failed first connection", () => {
+it("offers the site check and the matching official guide after a failed first connection", () => {
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "reconnecting", error: null, reconnect: vi.fn() },
+    channel: { connection: "reconnecting", error: null, reconnect: vi.fn(), canReplaceAttempt: () => true },
     failure: { message: "Connection failed", connectionHelp: true },
   }));
   expect(html).toContain("<details");
-  expect(html).toContain('href="/docs/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
+  expect(html).toContain('href="https://piik.tv/docs/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
 });
 
 it.each(["connecting", "reconnecting"] as const)("shows the previous session timeout during %s", connection => {
@@ -39,7 +39,7 @@ it.each(["connecting", "reconnecting"] as const)("shows the previous session tim
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const error = "session_expired";
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection, error, reconnect: vi.fn() },
+    channel: { connection, error, reconnect: vi.fn(), canReplaceAttempt: () => true },
     failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
   }));
   expect(html).toContain(`role="alert">${t("en", "channel.error.sessionExpired")}</p>`);
@@ -49,16 +49,18 @@ it.each(["connecting", "reconnecting"] as const)("shows the previous session tim
   expect(html).toContain(`role="status" class="visually-hidden">${title}</p>`);
 });
 
-it("says a first connection is taking long and offers the site check, with no failure to go by", () => {
+it("says a first connection is taking long and offers the site check and a new attempt, with no failure to go by", () => {
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
-  const render = (connection: "connecting" | "closed") => renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection, error: null, reconnect: vi.fn() }, failure: { message: "", connectionHelp: false },
+  const render = (connection: "connecting" | "closed", replaceable = true) => renderToStaticMarkup(createElement(ChannelSiteEntry, {
+    channel: { connection, error: null, reconnect: vi.fn(), canReplaceAttempt: () => replaceable },
+    failure: { message: "", connectionHelp: false },
   }));
-  const slow = t("en", "common.waitingLong");
+  const slow = t("en", "common.waitingLong"), reconnect = `aria-label="${t("en", "channel.siteEntry.reconnect")}"`;
   const waiting = render("connecting");
   expect(waiting).not.toContain(slow);
   expect(waiting).not.toContain("<details");
+  expect(waiting).not.toContain(reconnect);
   expect(waiting).toContain('class="lr-waiting-caption"');
   longWait.reached = true;
   const long = render("connecting");
@@ -66,6 +68,9 @@ it("says a first connection is taking long and offers the site check, with no fa
   expect(long).not.toContain('class="lr-waiting-caption"');
   expect(long).toContain(t("en", "channel.siteEntry.connectionHelp"));
   expect(long).toContain(`<h1 id="c3-site-entry-title">${t("en", "channel.siteEntry.connecting")}</h1>`);
+  expect(long).toContain(reconnect);
+  // An attempt that sent a one-time App ticket keeps waiting: a new one could not be admitted.
+  expect(render("connecting", false)).not.toContain(reconnect);
   // The line belongs to the wait: an ended attempt shows its own verdict.
   const closed = render("closed");
   expect(closed).not.toContain(slow);
@@ -79,12 +84,12 @@ it.each([
   setCopy({ lang: "zh" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "closed", error, reconnect: vi.fn() },
+    channel: { connection: "closed", error, reconnect: vi.fn(), canReplaceAttempt: () => true },
     failure: channelErrorPresentation(error, (key, vars) => t("zh", key, vars)),
   }));
   expect(html).toContain(`role="alert">${t("zh", message)}</p>`);
   expect(html).toContain(`aria-label="${t("zh", "channel.siteEntry.reconnect")}"`);
-  expect(html).toContain('aria-label="' + t("zh", "debug.export") + '"');
+  expect(html).toContain('aria-label="' + t("zh", "report.title") + '"');
 });
 
 it.each([
@@ -95,13 +100,13 @@ it.each([
   setCopy({ lang: "en" });
   vi.stubGlobal("location", new URL("https://site.invalid"));
   const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
-    channel: { connection: "closed", error, reconnect: vi.fn() },
+    channel: { connection: "closed", error, reconnect: vi.fn(), canReplaceAttempt: () => true },
     failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
   }));
   expect(html).toContain('role="alert">' + t("en", message) + "</p>");
   expect(html).toContain('aria-label="' + t("en", action) + '"');
   if (error === "page_update_required") expect(html).not.toContain(t("en", "channel.siteEntry.connectionAdvice"));
-  expect(html).toContain('aria-label="' + t("en", "debug.export") + '"');
+  expect(html).toContain('aria-label="' + t("en", "report.title") + '"');
 });
 
 it("checks only the current origin and recognizes the Domain response", async () => {
@@ -166,10 +171,10 @@ it("keeps a single App diagnostic export available from a slow join through fail
     watchEmbedPreparation: () => undefined, sourceSelectionCommitting: () => false,
     setConversationPopout: vi.fn(), reopenRoom: vi.fn().mockResolvedValue(undefined),
     cancelScreenSelection: vi.fn().mockResolvedValue(undefined),
-    browse: vi.fn(), reconnect: vi.fn(), clearError: vi.fn(),
+    browse: vi.fn(), reconnect: vi.fn(), canReplaceAttempt: () => true, clearError: vi.fn(),
   }) as unknown as ChannelController;
   const exportButtons = () => Array.from(container.getElementsByTagName("button"))
-    .filter(button => button.textContent === t("en", "debug.export"));
+    .filter(button => button.textContent === t("en", "report.title"));
   const exportReport = () => Array.from(container.getElementsByTagName("dialog")[0]!.getElementsByTagName("button"))
     .find(button => button.textContent === t("en", "debug.exportAction"))!;
   const render = (connection: ChannelController["connection"], error: string | null) => act(() => {
@@ -192,7 +197,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
 
-    // Network failure (with SiteConnectionHelp): still strictly the same one port-aware DiagnosticsButton.
+    // Network failure (with SiteConnectionHelp): still the same one report entry, with the page's App.
     exportSpy.mockClear();
     await render("closed", "disconnected");
     expect(container.getElementsByTagName("details")).toHaveLength(1);
@@ -202,7 +207,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
 
-    // Non-network failure (without SiteConnectionHelp): still strictly one port-aware DiagnosticsButton.
+    // Non-network failure (without SiteConnectionHelp): still one report entry, with the page's App.
     exportSpy.mockClear();
     await render("closed", "page_update_required");
     expect(exportButtons()).toHaveLength(1);

@@ -2,7 +2,7 @@ import "./fixtures/wasm-runtime";
 import Hls, { LoaderContextType } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { ChannelSession } from "../src/client/channel/session";
-import type { Stage } from "../src/client/channel/stage";
+import type { RoomStages } from "../src/client/channel/room-stages";
 import { HTMLVideoMedia, createResourceWatchMedia } from "../src/client/channel/watch-media";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
@@ -123,7 +123,7 @@ test("actual Session explicit peer command retains the admitted root and reader 
   const request = vi.fn(async (command: unknown, reply?: (value: unknown) => void) => {
     commands.push(command);reply?.({ type: "watch_ready", serverTime: 1000 });
   });
-  const stage = (session as unknown as { stage(roomId: string): Stage }).stage(activity.roomId);
+  const stage = (session as unknown as { stages: RoomStages }).stages.stage(activity.roomId);
   stage.useWatch(activity.id, old);
   Object.assign(session, { view: { ...view, state: { watchActivities: [activity], publications: [], channel: { rooms: [] } } }, delivery: { read, cancel: vi.fn() }, request });
   try {

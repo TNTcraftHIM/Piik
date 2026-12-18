@@ -1,15 +1,19 @@
 import { act, createElement, type ReactNode } from "react";
 import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SiteStartControls } from "../src/client/components/living/LauncherForm";
+import { PIIK_TUNNEL_SERVER, SiteStartControls, type AddressProvider, type PublicSource } from "../src/client/components/living/LauncherForm";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { launcherReturn } from "../src/client/native/activation";
 import { clientLaunchURL } from "../src/client/lib/app-launch";
 import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
-import { mountReactDOM } from "./fixtures/react-dom";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
+// React detects text-input events when the DOM client loads.
+vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
+vi.stubGlobal("window", { document });
+const { mountReactDOM } = await import("./fixtures/react-dom");
+vi.unstubAllGlobals();
 
 const target = "http://127.0.0.1:8787/#piik-app=1";
 const saved = { sites: [], startupSite: "", revision: "launcher-test", sitePort: 8787,
@@ -114,7 +118,7 @@ it.each([
       await act(() => page.dispatch("click", checkbox));
     }
     await act(() => page.dispatch("click", page.button("client.connect.approve")));
-    expect(page.button("client.connect.approve").hasAttribute("disabled")).toBe(true);
+    expect(page.button("client.connect.approve").getAttribute("aria-disabled")).toBe("true");
     const cancel = page.button("common.cancel");
     expect(cancel.hasAttribute("disabled")).toBe(false);
     expect(postMessage).not.toHaveBeenCalled();
@@ -156,7 +160,76 @@ it("leaves a failed App entry available for manual retry", async () => {
   } finally { await page.close(); }
 });
 
-it("starts a first site with the form defaults and enters it", async () => {
+it.each(["stopped", "lost reply", "stale", "failed"] as const)("stops only the confirmed local start and rereads the App (%s)", async outcome => {
+  const publication = { mode: "tunnel", tunnelServer: "https://tunnel.example" };
+  const address = { server: publication.tunnelServer, url: "https://k7qmvxrw3nfpld5s.tunnel.example" };
+  const launchId = "first-start";
+  let asked = false;
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/stop") {
+      asked = true;
+      if (outcome === "lost reply") throw new Error("reply lost");
+      return outcome === "stopped" ? Response.json({ stopped: true })
+        : Response.json({}, { status: outcome === "stale" ? 409 : 503 });
+    }
+    if (url !== "/api/app-launcher") throw new Error("Unexpected request: " + url);
+    if (asked && (outcome === "stopped" || outcome === "lost reply"))
+      return Response.json({ ...saved, publication, tunnel: { ...address, state: "offline" } });
+    return Response.json({ ...running, launchId: asked && outcome === "stale" ? "second-start" : launchId,
+      publication, tunnel: { ...address, state: "active" } });
+  });
+  const page = mount(fetcher);
+  Object.assign(document, { body: page.container });
+  const stop = () => act(() => page.dispatch("click", page.button("client.launch.stop")));
+  try {
+    await page.render();
+    await stop();
+    expect(page.container.textContent).toContain(copy("client.launch.stopNote"));
+    await act(() => page.dispatch("click", page.button("common.cancel")));
+    expect(asked).toBe(false);
+    await stop();
+    await stop();
+    const writes = fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+    expect(writes).toHaveLength(1);
+    expect(writes[0]![0]).toBe("/api/app-launcher/stop");
+    expect(JSON.parse(String(writes[0]![1]?.body))).toEqual({ launchId });
+    expect(fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher")).toHaveLength(2);
+    expect(page.location.replace).not.toHaveBeenCalled();
+    expect(page.container.textContent).toContain(address.url);
+    expect(page.container.textContent?.includes(copy("client.launch.stopFailed"))).toBe(outcome === "failed");
+    if (outcome === "stale" || outcome === "failed") {
+      expect(page.button("client.launch.stop")).toBeDefined();
+      expect(page.button("client.launch.change")).toBeUndefined();
+    } else {
+      expect(page.button("client.launch.stop")).toBeUndefined();
+      await act(() => page.dispatch("click", page.button("client.launch.change")));
+      const field = Array.from(page.container.getElementsByTagName("label"))
+        .find(label => label.firstChild?.textContent === copy("client.launch.tunnel.server"))!;
+      expect(field.getElementsByTagName("input")[0]!.value).toBe(publication.tunnelServer);
+    }
+  } finally { await page.close(); }
+});
+
+it("drops an open stop confirmation when a new launch replaces it and hides stop on older Apps", async () => {
+  let launchId: string | undefined = "original";
+  const page = mount(async url => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+    : Response.json({ ...running, launchId }));
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.stop")));
+    expect(page.container.textContent).toContain(copy("client.launch.stopNote"));
+    launchId = "replacement";
+    await page.focus();
+    expect(page.container.textContent).not.toContain(copy("client.launch.stopNote"));
+    expect(page.button("client.launch.stop")).toBeDefined();
+    launchId = undefined;
+    await page.focus();
+    expect(page.button("client.launch.stop")).toBeUndefined();
+  } finally { await page.close(); }
+});
+
+it("starts a first site through Piik's tunnel node, as the form offers, and enters it", async () => {
   const fetcher = vi.fn<typeof fetch>(async url => {
     if (url === "/api/app-launcher") return Response.json(saved);
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
@@ -172,8 +245,69 @@ it("starts a first site with the form defaults and enters it", async () => {
     await act(() => page.dispatch("click", start));
     const launches = fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher/launch");
     expect(launches).toHaveLength(1);
-    expect(JSON.parse(String(launches[0]![1]?.body))).toEqual({ mode: "link", port: saved.sitePort, language: "en" });
+    expect(JSON.parse(String(launches[0]![1]?.body))).toEqual({ mode: "tunnel", tunnelServer: PIIK_TUNNEL_SERVER, port: saved.sitePort, language: "en" });
     expect(page.location.replace).toHaveBeenCalledOnce();
+  } finally { await page.close(); }
+});
+
+it("starts through an edited tunnel node without asking for a join key", async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher") return Response.json({ ...saved, startupMode: "tunnel",
+      publication: { mode: "tunnel", tunnelServer: "https://tunnel.example" } });
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/launch" || url === "/api/app-launcher/owner-entry") return Response.json({ target });
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  // The start form is a dialog in the page's body.
+  Object.assign(document, { body: page.container });
+  const field = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
+    .find(label => label.firstChild?.textContent === copy(key))!.getElementsByTagName("input")[0]!;
+  const type = (key: Parameters<typeof t>[1], value: string) => {
+    const input = field(key);
+    return act(() => page.dispatch("change", Object.assign(input, { type: input.type || "text", value })));
+  };
+  const launches = () => fetcher.mock.calls.filter(([url]) => url === "/api/app-launcher/launch");
+  try {
+    await page.render();
+    expect(page.container.textContent).toContain(t("en", "client.launcher.publishedTunnel", { address: "tunnel.example" }));
+    await act(() => page.dispatch("click", page.button("client.launch.change")));
+    const form = Array.from(page.container.getElementsByTagName("form")).find(node => node.getAttribute("class")?.includes("lr-client-launch-panel"))!;
+    // The form opens on the node the channel was last published through.
+    expect(field("client.launch.tunnel.server").value).toBe("https://tunnel.example");
+    await type("client.launch.tunnel.server", "https://tunnel.example/r/1");
+    await act(() => page.dispatch("submit", form));
+    expect(launches()).toHaveLength(0);
+    expect(page.container.textContent).toContain(copy("client.launch.invalidPublicAddress"));
+    await type("client.launch.tunnel.server", "tunnel2.example");
+    expect(Array.from(form.getElementsByTagName("input")).some(input => input.type === "password")).toBe(false);
+    await act(() => page.dispatch("submit", form));
+    expect(launches()).toHaveLength(1);
+    expect(JSON.parse(String(launches()[0]![1]?.body))).toEqual({ mode: "tunnel", tunnelServer: "https://tunnel2.example",
+      port: saved.sitePort, language: "en" });
+  } finally { await page.close(); }
+});
+
+it("keeps Cloudflare for a channel last published through it, and offers Piik's node when a tunnel is chosen", async () => {
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher") return Response.json({ ...saved, startupMode: "link", publication: { mode: "link" } });
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  // The form is a dialog in the page's body, and React looks a radio's group up from the document.
+  Object.assign(document, { body: page.container, querySelectorAll: () => [] });
+  const labelled =(key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
+    .find(label => label.textContent?.endsWith(copy(key)) || label.firstChild?.textContent === copy(key))!.getElementsByTagName("input")[0]!;
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.change")));
+    expect(page.container.textContent).toContain(copy("client.launch.automaticAddressHint"));
+    expect(labelled("client.launch.temporaryTunnel").checked).toBe(true);
+    expect(Array.from(page.container.getElementsByTagName("label")).some(label => label.firstChild?.textContent === copy("client.launch.tunnel.server"))).toBe(false);
+    await act(() => page.dispatch("click", Object.assign(labelled("client.launch.tunnel"), { type: "radio", checked: true })));
+    expect(labelled("client.launch.tunnel.server").value).toBe(PIIK_TUNNEL_SERVER);
+    expect(page.container.textContent).toContain(copy("client.launch.tunnel.addressHint"));
   } finally { await page.close(); }
 });
 
@@ -187,6 +321,19 @@ it("keeps mode choices and the submit action available after a failed room start
   expect(html).toContain('role="radiogroup"');
   expect(html).not.toContain('type="password"');
   expect(html).toMatch(/type="submit"[^>]*aria-label="(?:Retry|重试)"/);
+});
+
+it.each(["en", "zh", "zh-Hant", "ja", "ko"] as const)("links the official frp guide only from your own address (%s)", lang => {
+  setCopy({ lang });
+  const render = (source: PublicSource, provider: AddressProvider = "tunnel") => renderToStaticMarkup(createElement(SiteStartControls, {
+    mode: "link", onModeChange() {},
+    publicEntry: { source, provider, origin: "", tunnelServer: "", localAddress: saved.siteAddress, onChange() {} },
+  }));
+  try {
+    const page = lang === "zh" || lang === "zh-Hant" ? "https://piik.tv/docs/zh/frp.html" : "https://piik.tv/docs/frp.html";
+    expect(render("existing")).toContain(`href="${page}"`);
+    for (const provider of ["tunnel", "temporary"] as const) expect(render("automatic", provider)).not.toContain("frp.html");
+  } finally { setCopy({ lang: "en" }); }
 });
 
 it("reopens a healthy room without offering another mode or password", () => {

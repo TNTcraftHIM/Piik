@@ -9,7 +9,8 @@ import { ChannelIdentityMark } from "../channel/components/ChannelIdentity";
 import { ChannelRoomSettingsDialog } from "../channel/components/ChannelRoomControls";
 import { ChannelRoomItem } from "../channel/components/ChannelRoomItem";
 import { ChannelRoomInvitation } from "../channel/components/ChannelRoomInvitation";
-import { ChannelShareControl, WatchSourceDialog } from "../channel/components/ChannelShareControl";
+import { ChannelShareControl } from "../channel/components/ChannelShareControl";
+import { WatchSourceDialog } from "../channel/components/WatchSourceDialog";
 import { useSettingsAction } from "../ui/use-settings-action";
 import { ChannelVoiceDock } from "../channel/components/ChannelVoiceDock";
 import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
@@ -256,7 +257,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     },
     state, siteURL: new URL(invitation).origin, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
     loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
-    queryProfiles: query => queryPreviewProfiles(query.query?.trim() ? users : listedUsers, query),
+    queryProfiles: query => queryPreviewProfiles(listedUsers, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, attachments, sendMessage: onSend, sendingByRoom,
     pending: Object.keys(sendingByRoom).length ? new Set([...pending, ...Object.keys(sendingByRoom).map(roomId => `chat:${roomId}`)]) : pending,
     readByRoom: {}, roomOpenFailures: new Map(), markRead: () => {}, loadMessage: async () => {},

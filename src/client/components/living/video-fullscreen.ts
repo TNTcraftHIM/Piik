@@ -10,6 +10,9 @@ export type FullscreenVideo = HTMLVideoElement & {
   webkitPresentationMode?: string;
 };
 
+/** A video's own events that can change what videoFullscreenState reports, besides the document's fullscreenchange. */
+export const videoFullscreenEvents = ["loadedmetadata", "webkitbeginfullscreen", "webkitendfullscreen", "webkitpresentationmodechanged"] as const;
+
 export function videoFullscreenState(video: FullscreenVideo) {
   const document = video.ownerDocument;
   const screen = video.parentElement;

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
-import { ChannelWatchVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import * as watchResource from "../src/client/channel/watch-resource";
 import { PageSuppliedMedia } from "../src/client/channel/watch-page-media";
 import { HTMLVideoMedia } from "../src/client/channel/watch-media";

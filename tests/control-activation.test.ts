@@ -72,3 +72,16 @@ describe("Hinted control activation", () => {
     expect(blur).not.toHaveBeenCalled();
   });
 });
+
+describe("Busy control activation", () => {
+  // The browser takes focus from a disabled button, so a disabled busy control is disabled for presses alone.
+  it("keeps a busy control focusable while it ignores presses", () => {
+    const activate = vi.fn();
+    const busy = button(Btn({ icon: "refresh", title: "common.retry", busy: true, disabled: true, onClick: activate }))!;
+    expect(busy.disabled).toBe(false);
+    expect(busy["aria-disabled"]).toBe(true);
+    busy.onClick!({ detail: 0, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as MouseEvent<HTMLButtonElement>);
+    expect(activate).not.toHaveBeenCalled();
+    expect(button(Btn({ icon: "refresh", title: "common.retry", disabled: true, onClick: activate }))!.disabled).toBe(true);
+  });
+});

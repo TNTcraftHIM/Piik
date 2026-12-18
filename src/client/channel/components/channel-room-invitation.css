@@ -18,11 +18,8 @@
 .c3-room-invitation-content > p, .c3-room-invitation details p { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
 .c3-room-invitation :is(.c3-room-invitation-content > p, details p).c3-settings-error { color: var(--danger-ink); }
 
-/* The link and the code are two groups: twice the space inside one sets them apart (proximity, 4 px scale). */
-.c3-room-invitation-content > .c3-invitation-value + .c3-invitation-value { margin-block-start: 8px; }
-.c3-room-invitation .c3-room-code-details[open] > :not(summary),
+.c3-room-invitation .c3-invitation-more[open] > :not(summary),
 .c3-room-invitation .c3-invitation-options[open] > :not(summary) { margin-top: 8px; }
-.c3-room-code-details .c3-room-code { grid-template-rows: auto; }
-.c3-room-code-details .c3-room-code > label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.c3-room-code-details .c3-room-code > .c3-invitation-value-row { grid-row: 1; }
+/* The picture and the code are two groups: twice the space inside one sets them apart (proximity, 4 px scale). */
+.c3-room-invitation .c3-invitation-more[open] > .c3-invite-qr + .c3-room-code { margin-top: 16px; }
 .c3-invitation-options > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }

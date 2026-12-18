@@ -66,17 +66,19 @@ impl RoomBackup {
         rows: impl IntoIterator<Item = StoreResult<HistoryRow>>,
     ) -> StoreResult<Self> {
         let import = HistoryImport::new(&metadata)?;
-        let mut store = Storage::open(path)?;
+        // Scratch staging databases stay in DELETE mode so they leave no -wal/-shm sidecars.
+        let mut store = Storage::open_staging(path)?;
         store.stage_room(&metadata.policy, rows, import)?;
         Ok(Self { metadata, store })
     }
 
-    fn install(&self, target: &mut Storage) -> StoreResult<RoomHost> {
+    fn install(&self, target: &mut Storage, policy: RoomState) -> StoreResult<RoomHost> {
+        policy.validate()?;
         let lineage = Uuid::new_v4();
-        let policy = &self.metadata.policy;
-        let mut host = RoomHost::new(policy.clone());
-        host.seed_history(lineage, self.store.last_message_seq(&policy.id)?)?;
-        target.install_room(&self.store, lineage)?;
+        let last_seq = self.store.last_message_seq(&policy.id)?;
+        let mut host = RoomHost::new(policy);
+        host.seed_history(lineage, last_seq)?;
+        target.install_room(&self.store, host.policy(), lineage)?;
         Ok(host)
     }
 
@@ -95,21 +97,26 @@ pub struct StoredRoomHost {
 }
 
 impl StoredRoomHost {
-    /// Install a validated snapshot during the owner's serialized turn. Only
-    /// durable policy/history survive; the replacement room has no live state.
+    /// Install a validated snapshot during the owner's serialized turn. Content and
+    /// non-authority settings come from the backup; existing access policy stays
+    /// authoritative, and the replacement room has no live state.
     pub fn replace(&mut self, backup: &RoomBackup) -> StoreResult<()> {
-        let policy = &backup.metadata.policy;
-        if policy.id != self.host.policy().id || policy.creator_id != self.host.policy().creator_id
-        {
-            return Err("backup_room_mismatch".into());
-        }
-        self.host = backup.install(&mut self.store)?;
+        let mut merged = backup.metadata.policy.clone();
+        merged.preserve_authority_from(self.host.policy())?;
+        self.host = backup.install(&mut self.store, merged)?;
         Ok(())
     }
 
     pub fn from_backup(path: &Path, backup: &RoomBackup) -> StoreResult<Self> {
         let mut store = Storage::open(path)?;
-        let host = backup.install(&mut store)?;
+        let host = backup.install(&mut store, backup.metadata.policy.clone())?;
+        Ok(Self { host, store })
+    }
+
+    /// Stage a backup restore in DELETE journal mode prior to atomic `persist_noclobber`.
+    pub fn from_backup_staged(path: &Path, backup: &RoomBackup) -> StoreResult<Self> {
+        let mut store = Storage::open_staging(path)?;
+        let host = backup.install(&mut store, backup.metadata.policy.clone())?;
         Ok(Self { host, store })
     }
 
@@ -122,6 +129,22 @@ impl StoredRoomHost {
         host.seed_history(lineage, 0)?;
         store.create_room(host.policy(), lineage)?;
         Ok(Self { host, store })
+    }
+
+    /// Stage a newly created room in DELETE journal mode prior to atomic `persist_noclobber`.
+    pub fn create_staged(path: &Path, policy: RoomState) -> StoreResult<Self> {
+        policy.validate()?;
+        let store = Storage::open_staging(path)?;
+        let lineage = Uuid::new_v4();
+        let mut host = RoomHost::new(policy);
+        host.seed_history(lineage, 0)?;
+        store.create_room(host.policy(), lineage)?;
+        Ok(Self { host, store })
+    }
+
+    /// Checkpoint WAL (when applicable) and close the room database, surfacing close errors.
+    pub fn close(self) -> StoreResult<()> {
+        self.store.close()
     }
 
     pub fn open(path: &Path) -> StoreResult<Self> {
@@ -184,6 +207,11 @@ impl StoredRoomHost {
     /// Compact the local database after the room's media clear has committed.
     pub fn reclaim_space(&mut self) -> StoreResult<()> {
         self.store.reclaim_space()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fail_post_commit_checkpoint(&mut self, fail: bool) {
+        self.store.fail_post_commit_checkpoint = fail;
     }
 
     /// Domain-authenticated input follows the same commit boundary as Browser

@@ -30,6 +30,10 @@ impl Slot {
         self.creator
     }
 }
+// Cap concurrent read-only backup snapshot copies per hosting session so bursts of export
+// requests cannot exhaust blocking threads or scratch disk space.
+const MAX_CONCURRENT_SNAPSHOTS: usize = 4;
+
 // All network and administrative work holds its byte or local request permit through delivery.
 // The unbounded mailbox only transports work already admitted by those owners.
 struct Request {
@@ -38,6 +42,10 @@ struct Request {
     carrier: Arc<AtomicBool>,
     local: bool,
     survive_retirement: bool,
+    maintenance: bool,
+    preacquired_permit: Option<OwnedSemaphorePermit>,
+    #[cfg(test)]
+    counted: bool,
 }
 pub(super) struct Completion {
     pub id: String,
@@ -46,6 +54,38 @@ pub(super) struct Completion {
     pub result: Result<Finish>,
     _accepted: Admission,
     _delivered: oneshot::Sender<()>,
+    #[cfg(test)]
+    counted: bool,
+}
+pub(super) struct WeakReclaim {
+    send: mpsc::WeakUnboundedSender<Request>,
+    carrier: Arc<AtomicBool>,
+}
+impl WeakReclaim {
+    /// Deliver a pre-permitted maintenance turn to a still-live room without keeping its mailbox
+    /// open across `Rooms::stop()` or room retirement.
+    pub(super) fn send(
+        self,
+        permit: OwnedSemaphorePermit,
+        run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
+    ) -> bool {
+        let Some(sender) = self.send.upgrade() else {
+            return false;
+        };
+        sender
+            .send(Request {
+                execute: Box::new(run),
+                accepted: None,
+                carrier: self.carrier,
+                local: true,
+                survive_retirement: false,
+                maintenance: true,
+                preacquired_permit: Some(permit),
+                #[cfg(test)]
+                counted: false,
+            })
+            .is_ok()
+    }
 }
 
 pub(super) struct Rooms {
@@ -55,6 +95,10 @@ pub(super) struct Rooms {
     pub finished: mpsc::UnboundedReceiver<Completion>,
     pub(super) tasks: JoinSet<()>,
     execution: Arc<Semaphore>,
+    // Dedicated 1-permit lane serializes heavy maintenance (clear_media VACUUM + checkpoint)
+    // without starving interactive room commands on the execution semaphore.
+    maintenance: Arc<Semaphore>,
+    snapshots: Arc<Semaphore>,
     pub carrier: Arc<AtomicBool>,
     #[cfg(test)]
     pub pending: usize,
@@ -88,6 +132,8 @@ impl Rooms {
             finished,
             tasks: JoinSet::new(),
             execution,
+            maintenance: Arc::new(Semaphore::new(1)),
+            snapshots: Arc::new(Semaphore::new(MAX_CONCURRENT_SNAPSHOTS)),
             carrier: Arc::new(AtomicBool::new(true)),
             #[cfg(test)]
             pending: 0,
@@ -100,6 +146,22 @@ impl Rooms {
     }
 }
 impl Rooms {
+    pub(super) fn snapshot_permits(&self) -> Arc<Semaphore> {
+        self.snapshots.clone()
+    }
+
+    pub(super) fn maintenance_permits(&self) -> Arc<Semaphore> {
+        self.maintenance.clone()
+    }
+
+    pub(super) fn weak_reclaim_handle(&self, id: &str) -> Option<WeakReclaim> {
+        let slot = self.slots.get(id)?;
+        Some(WeakReclaim {
+            send: slot.send.downgrade(),
+            carrier: self.carrier.clone(),
+        })
+    }
+
     pub(super) fn diagnostic_state(&self) -> serde_json::Value {
         serde_json::json!({
             "writers":self.slots.iter().map(|(id, slot)| serde_json::json!({
@@ -166,16 +228,25 @@ impl Rooms {
         );
         let output = self.output.as_ref().expect("live room registry").clone();
         let execution = self.execution.clone();
+        let maintenance = self.maintenance.clone();
         self.tasks.spawn(async move {
             if let Some(mut prior) = prior {
                 let _ = prior.wait_for(|released| *released).await;
             }
             while let Some(request) = inbox.recv().await {
-                let permit = execution
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("native execution capacity");
+                let permit = match request.preacquired_permit {
+                    Some(permit) => permit,
+                    None if request.maintenance => maintenance
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("native maintenance capacity"),
+                    None => execution
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("native execution capacity"),
+                };
                 let active = identity.clone();
                 let carrier = request.carrier.clone();
                 let binding = binding.clone();
@@ -209,6 +280,8 @@ impl Rooms {
                         result,
                         _accepted: request.accepted,
                         _delivered: sent,
+                        #[cfg(test)]
+                        counted: request.counted,
                     })
                     .is_err()
                 {
@@ -216,7 +289,11 @@ impl Rooms {
                 }
                 let _ = received.await;
             }
-            drop(host);
+            // Close the SQLite WAL handle on the blocking pool so last-connection checkpoint I/O
+            // never runs on a Tokio worker thread.
+            if let Some(host) = host.take() {
+                let _ = tokio::task::spawn_blocking(move || drop(host)).await;
+            }
             log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"retire-room","roomId":id,"outcome":"completed"}));
             released.send_replace(true);
         });
@@ -226,6 +303,25 @@ impl Rooms {
         id: &str,
         local: bool,
         survive_retirement: bool,
+        run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
+    ) -> Result<()> {
+        self.enqueue(id, local, survive_retirement, false, run)
+    }
+    pub fn post_maintenance(
+        &mut self,
+        id: &str,
+        local: bool,
+        survive_retirement: bool,
+        run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
+    ) -> Result<()> {
+        self.enqueue(id, local, survive_retirement, true, run)
+    }
+    fn enqueue(
+        &mut self,
+        id: &str,
+        local: bool,
+        survive_retirement: bool,
+        maintenance: bool,
         run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
     ) -> Result<()> {
         let slot = self
@@ -239,6 +335,10 @@ impl Rooms {
                 carrier: self.carrier.clone(),
                 local,
                 survive_retirement,
+                maintenance,
+                preacquired_permit: None,
+                #[cfg(test)]
+                counted: true,
             })
             .map_err(|_| anyhow!("room_owner_stopped"))?;
         #[cfg(test)]
@@ -266,11 +366,13 @@ impl Rooms {
     pub fn slot_mut(&mut self, id: &str) -> Option<&mut Slot> {
         self.slots.get_mut(id)
     }
-    pub fn completed(&mut self, first_error: &mut Option<anyhow::Error>) {
+    pub fn completed(&mut self, done: &Completion, first_error: &mut Option<anyhow::Error>) {
         #[cfg(test)]
-        {
+        if done.counted {
             self.pending -= 1;
         }
+        #[cfg(not(test))]
+        let _ = done;
         while let Some(task) = self.tasks.try_join_next() {
             if let Err(error) = task {
                 first_error.get_or_insert_with(|| error.into());
@@ -432,5 +534,94 @@ mod shutdown_tests {
             .downcast_ref::<tokio::task::JoinError>()
             .unwrap()
             .is_cancelled());
+    }
+
+    #[tokio::test]
+    async fn maintenance_lane_does_not_starve_interactive_execution_permits() -> Result<()> {
+        let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(1)));
+        rooms.reserve("maint", Uuid::new_v4());
+        rooms.reserve("interactive", Uuid::new_v4());
+
+        let (maint_started_tx, maint_started_rx) = oneshot::channel();
+        let (release_maint_tx, release_maint_rx) = std::sync::mpsc::channel();
+        rooms.post_maintenance("maint", true, false, move |_| {
+            let _ = maint_started_tx.send(());
+            let _ = release_maint_rx.recv();
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        time::timeout(Duration::from_secs(2), maint_started_rx).await??;
+
+        // While maintenance holds its 1-permit lane, interactive work on another room must still
+        // execute immediately on the execution semaphore.
+        let (interactive_tx, interactive_rx) = oneshot::channel();
+        rooms.post("interactive", true, false, move |_| {
+            let _ = interactive_tx.send(());
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        time::timeout(Duration::from_secs(2), interactive_rx).await??;
+
+        let _ = release_maint_tx.send(());
+        drop(time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap());
+        drop(time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap());
+        rooms.stop();
+        let mut error = None;
+        rooms.join(&mut error).await;
+        assert!(error.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn weak_reclaim_keeps_other_rooms_interactive_and_never_blocks_stop() -> Result<()> {
+        let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(2)));
+        rooms.reserve("room-a", Uuid::new_v4());
+        rooms.reserve("room-b", Uuid::new_v4());
+
+        let maint = rooms.maintenance_permits();
+        let handle_a = rooms.weak_reclaim_handle("room-a").unwrap();
+        let handle_b = rooms.weak_reclaim_handle("room-b").unwrap();
+
+        let (a_started_tx, a_started_rx) = oneshot::channel();
+        let (a_release_tx, a_release_rx) = std::sync::mpsc::channel();
+        let permit_a = maint.clone().acquire_owned().await.unwrap();
+        assert!(handle_a.send(permit_a, move |_| {
+            let _ = a_started_tx.send(());
+            let _ = a_release_rx.recv();
+            Ok(Box::new(|_, _| Ok(vec![])))
+        }));
+        time::timeout(Duration::from_secs(2), a_started_rx).await??;
+
+        // While room-a holds the single maintenance permit and room-b awaits its turn via
+        // WeakReclaim (not queued in room-b's inbox yet), room-b stays completely responsive.
+        let (b_chat_tx, b_chat_rx) = oneshot::channel();
+        rooms.post("room-b", true, false, move |_| {
+            let _ = b_chat_tx.send(());
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        time::timeout(Duration::from_secs(2), b_chat_rx).await??;
+        let b_done = time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap();
+        assert!(b_done.counted);
+        let mut error = None;
+        rooms.completed(&b_done, &mut error);
+        drop(b_done);
+        assert!(error.is_none());
+        assert_eq!(rooms.pending, 0);
+
+        // Holding handle_b across `rooms.stop()` must not keep room-b's mailbox open or deadlock.
+        let _ = a_release_tx.send(());
+        let a_done = time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap();
+        assert!(!a_done.counted);
+        rooms.completed(&a_done, &mut error);
+        drop(a_done);
+        assert_eq!(rooms.pending, 0);
+
+        rooms.stop();
+        assert!(time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.is_none());
+        rooms.join(&mut error).await;
+        assert!(error.is_none());
+
+        // Sending through the weak handle after stop returns false cleanly.
+        let permit_after = maint.acquire_owned().await.unwrap();
+        assert!(!handle_b.send(permit_after, |_| Ok(Box::new(|_, _| Ok(vec![])))));
+        Ok(())
     }
 }

@@ -1,4 +1,4 @@
-import type { NativeSourceList } from '../components/living/CaptureSourcePicker';
+import type { NativeSourceList } from '../components/living/NativeSourceList';
 import type { NativeCaptureTarget } from '../native/wire';
 import type { loadCameraPreviews } from '../media/camera-previews';
 

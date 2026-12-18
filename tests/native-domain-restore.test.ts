@@ -6,6 +6,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 test.each([
   ["explicit rejection", Response.json({ error: "forbidden" }, { status: 403 }), "forbidden"],
+  ["a different channel on a relay", Response.json({ error: "domain_restore_local_required" }, { status: 409 }), "domain_restore_local_required"],
   ["service rejected before handoff", Response.json({ error: "domain_restore_unavailable" }, { status: 409 }), "domain_restore_unavailable"],
   ["scratch storage unavailable", Response.json({ error: "restore_scratch_limit" }, { status: 507 }), "restore_scratch_limit"],
   ["committed with hosting failure", Response.json({ error: "domain_restored_connection_failed" }, { status: 409 }), "domain_restored_connection_failed"],

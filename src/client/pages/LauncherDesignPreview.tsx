@@ -3,8 +3,8 @@ import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
-import { LauncherTemporaryAddress, SiteStartControls } from "../components/living/LauncherForm";
-import type { TemporaryAddress } from "../native/temporary-address";
+import { LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
@@ -52,6 +52,23 @@ export function LauncherDesignPreview() {
     unavailable: { state: "unavailable", reason: "tunnel-exited", status: 1, provider: { stage: "edge-registered" } },
   };
   const sampleAddress = addressSamples[query.get("address") ?? ""];
+  // A tunnel node's address, alone or after the temporary one: `?state=ready&tunnel=...`.
+  const server = "https://tunnel.example", tunnelURL = "https://k7qmvxrw3nfpld5s.tunnel.example";
+  const tunnelSamples: Record<string, TunnelAddress> = {
+    connecting: { server, state: "connecting" }, reconnecting: { server, state: "connecting", url: tunnelURL },
+    active: { server, state: "active", url: tunnelURL }, offline: { server, state: "offline", url: tunnelURL },
+    "different-channel": { server, state: "active", url: tunnelURL, check: "different_channel" },
+    unverified: { server, state: "active", url: tunnelURL, check: "unverified" },
+    revoked: { server, state: "offline" },
+    unavailable: { server, state: "unavailable", url: tunnelURL, reason: "transport" },
+    "join-key": { server, state: "unavailable", reason: "join_key" },
+    superseded: { server, state: "unavailable", url: tunnelURL, reason: "superseded" },
+    lapsed: { server, state: "unavailable", url: tunnelURL, reason: "credential" },
+    "version-retired": { server, state: "unavailable", url: tunnelURL, reason: "version_retired" },
+    retiring: { server, state: "retiring", url: tunnelURL, retiring: true },
+    "retire-failed": { server, state: "unavailable", url: tunnelURL, retiring: true },
+  };
+  const sampleTunnel = tunnelSamples[query.get("tunnel") ?? ""];
   const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "settings">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(() => query.get("state") === "empty" ? [] : ["https://weekend.example"]);
@@ -61,7 +78,7 @@ export function LauncherDesignPreview() {
   const [mode, setMode] = useState<AppMode>("link");
   const [lanAddress, setLanAddress] = useState(sampleLAN[0]!.address);
   const [port, setPort] = useState(8787);
-  const [publicEntry, setPublicEntry] = useState({ existing: false, origin: "https://piik.example" });
+  const [publicEntry, setPublicEntry] = useState<PublicEntryDraft>({ source: "automatic", provider: "tunnel", origin: "https://piik.example", tunnelServer: PIIK_TUNNEL_SERVER });
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
   const [defaultProfile, setDefaultProfile] = useState<{ name: string; avatar: string | null }>({ name: "", avatar: null });
@@ -69,15 +86,19 @@ export function LauncherDesignPreview() {
     setNotice(t("client.launcher.preview.siteOpened"));
   }
   const add = () => { setManagedOrigin(undefined); setDialog("add"); };
-  const addressPanel = sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />;
+  const addressPanel = (sampleAddress || sampleTunnel) && <>
+    {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
+    {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {} } : {}}
+      onRetire={async () => {}} />}
+  </>;
   const directory = (compact?: boolean) => <SiteManagement bookmarks={sites} sites={approved} initialOrigin={compact === undefined ? managedOrigin : undefined} adding={compact === undefined && dialog === "add"}
         sidebar={compact === undefined ? undefined : { compact, manage: origin => { setManagedOrigin(origin); setDialog("bookmarks"); }, managing: dialog === "bookmarks" ? managedOrigin : undefined }}
-        onDone={compact === undefined ? () => setDialog(undefined) : undefined} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} temporaryAddress={addressPanel} busy={false}
+        onDone={compact === undefined ? () => setDialog(undefined) : undefined} startupSite={startupSite} ownedSites={[]} localSite={ready ? "http://127.0.0.1:8787" : undefined} publicAddress={addressPanel} busy={false}
         onApprove={async origin => setApproved(items => [...items, origin])}
         onRevoke={async origin => { setApproved(items => items.filter(item => item !== origin)); if (startupSite === origin) setStartupSite(""); }}
         onSave={async draft => { if (sites.some(site => site.id !== draft.id && site.origin === draft.origin)) throw new Error("bookmark_exists"); setSites(items => draft.id ? items.map(item => item.id === draft.id ? { ...draft, id: draft.id! } : item) : [...items, { ...draft, id: crypto.randomUUID() }]); }} onRemove={async id => setSites(items => items.filter(item => item.id !== id))} onOpen={origin => { setDialog(undefined); openSite({ id: origin, name: origin, origin }); }} />;
   return <div className="lr-app lr-launcher-page">
-    <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnosticControl: null }}
+    <main><LauncherWorkspace header={{ appVersion: "3.0", appControl: app, diagnostics: false }}
       directory={directory}
       onAddBookmark={add}
       profile={{
@@ -114,7 +135,8 @@ export function LauncherDesignPreview() {
     {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
       <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
-        if (mode === "link" && publicEntry.existing && !publicSiteOrigin(publicEntry.origin)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
+        const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
+        if (named !== undefined && !publicSiteOrigin(named)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
         <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}

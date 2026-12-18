@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { initialLanguage, rememberLanguage } from "../site/assets/language.js";
 import { locales, primaryLanguages, resolveLang } from "../src/client/locales";
+import { startupCopy } from "../src/client/locales/startup";
 
 import {
   isCopyKey,
@@ -100,6 +101,9 @@ describe("copy catalog", () => {
       expect(Object.keys(locales[lang].copy).sort(), lang).toEqual([...keys].sort());
     }
     for (const [lang, locale] of Object.entries(locales)) {
+      for (const [key, value] of Object.entries(startupCopy[lang as keyof typeof startupCopy])) {
+        expect(locale.copy[key as CopyKey], `${lang}: startupCopy drift for ${key}`).toBe(value);
+      }
       for (const [key, value] of Object.entries(locale.copy)) {
         expect(isCopyKey(key), `${lang}: obsolete ${key}`).toBe(true);
         expect(value.trim(), `${lang}: ${key}`).not.toBe("");
@@ -264,5 +268,220 @@ describe("website language", () => {
     expect(initialLanguage()).toBe("zh-CN");
     expect(() => rememberLanguage("en")).not.toThrow();
     expect(String(replaceState.mock.calls[0]?.[2])).toBe("https://example.test/?preview=1&lang=en#download");
+  });
+});
+
+describe("on-demand locale chunks", () => {
+  afterEach(() => {
+    vi.doUnmock("../src/client/locales/preload-all");
+    vi.doUnmock("../src/client/locales/zh");
+    vi.doUnmock("../src/client/locales/en");
+    vi.doUnmock("../src/client/locales/ja");
+    vi.doUnmock("../src/client/locales/ko");
+    vi.unstubAllGlobals();
+  });
+
+  it("renders startup failure and loading copy in every language without loading any locale chunk", async () => {
+    vi.resetModules();
+    vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+    const [{ createElement }, { renderToStaticMarkup }, { StartupFailure, PageNotFound }, { PageLoading }, copy] =
+      await Promise.all([
+        import("react"),
+        import("react-dom/server"),
+        import("../src/client/components/living/StartupFailure"),
+        import("../src/client/components/living/WaitingStatus"),
+        import("../src/client/ui/copy"),
+      ]);
+    const location = { hostname: "demo.piik.tv", pathname: "/r/abc" };
+    vi.stubGlobal("window", { top: {}, location });
+    vi.stubGlobal("location", location);
+    for (const [lang, expectedFailed, expectedHelp, expectedLoading] of [
+      ["zh", "页面没能加载", "问题排查", "正在加载"],
+      ["en", "Page couldn’t load", "Troubleshooting", "Loading"],
+      ["zh-Hant", "頁面無法載入", "疑難排解", "正在載入"],
+      ["ja", "ページを読み込めませんでした", "トラブルシューティング", "読み込み中"],
+      ["ko", "페이지를 불러오지 못했어요", "문제 해결", "불러오는 중"],
+    ] as const) {
+      copy.setCopy({ lang });
+      const failureHtml = renderToStaticMarkup(createElement(StartupFailure, { detail: "ChunkLoadError" }));
+      expect(failureHtml).toContain(expectedFailed);
+      expect(failureHtml).toContain(expectedHelp);
+      const notFoundHtml = renderToStaticMarkup(createElement(PageNotFound));
+      expect(notFoundHtml).toContain(expectedHelp);
+      const loadingHtml = renderToStaticMarkup(createElement(PageLoading, { label: "common.loading" }));
+      expect(loadingHtml).toContain(expectedLoading);
+    }
+  });
+
+  it("loads only the active primary chunk, applies last-write-wins on rapid switches, and recovers after offline failure", async () => {
+    vi.resetModules();
+    vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+    const actualZh = await vi.importActual<typeof import("../src/client/locales/zh")>("../src/client/locales/zh");
+    const actualEn = await vi.importActual<typeof import("../src/client/locales/en")>("../src/client/locales/en");
+    const actualJa = await vi.importActual<typeof import("../src/client/locales/ja")>("../src/client/locales/ja");
+    const actualKo = await vi.importActual<typeof import("../src/client/locales/ko")>("../src/client/locales/ko");
+
+    let resolveJa!: () => void;
+    let failKo = true;
+    const loadedChunks: string[] = [];
+    vi.doMock("../src/client/locales/zh", () => { loadedChunks.push("zh"); return actualZh; });
+    vi.doMock("../src/client/locales/en", () => { loadedChunks.push("en"); return actualEn; });
+    vi.doMock("../src/client/locales/ja", async () => {
+      loadedChunks.push("ja");
+      await new Promise<void>(resolve => { resolveJa = resolve; });
+      return actualJa;
+    });
+    vi.doMock("../src/client/locales/ko", async () => {
+      loadedChunks.push("ko");
+      if (failKo) throw new Error("offline");
+      return actualKo;
+    });
+
+    const saved = new Map<string, string>();
+    vi.stubGlobal("navigator", { language: "zh-CN" });
+    vi.stubGlobal("document", { documentElement: { lang: "zh-CN" } });
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => saved.get(k) ?? null,
+        setItem: (k: string, v: string) => saved.set(k, v),
+      },
+      addEventListener: () => {},
+    });
+
+    const copy = await import("../src/client/ui/copy");
+    await copy.ensureCurrentLocale();
+    // Primary zh loads ONLY zh, never en/ja/ko/zh-Hant.
+    expect(loadedChunks).toEqual(["zh"]);
+    expect(copy.say("join.title")).toBe("加入房间");
+    expect(copy.isCopyKey("viewer.reconnect")).toBe(true);
+
+    // Offline failure on ko keeps zh active and does not overwrite persisted language.
+    copy.setCopy({ lang: "ko" });
+    await vi.waitFor(() => expect(loadedChunks).toContain("ko"));
+    await Promise.resolve();
+    expect(copy.say("join.title")).toBe("加入房间");
+    expect(saved.get("piik:ui-lang")).toBeUndefined();
+
+    // Retry ko once back online, while racing a slow ja switch: last switch (ko) wins.
+    failKo = false;
+    copy.setCopy({ lang: "ja" });
+    copy.setCopy({ lang: "ko" });
+    await vi.waitFor(() => expect(saved.get("piik:ui-lang")).toBe("ko"));
+    expect(copy.say("join.title")).toBe(actualKo.ko["join.title"]);
+    expect(document.documentElement.lang).toBe("ko");
+
+    // Late ja completion must NOT overwrite ko.
+    resolveJa();
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(copy.say("join.title")).toBe(actualKo.ko["join.title"]);
+    expect(saved.get("piik:ui-lang")).toBe("ko");
+  });
+
+  it("defers explicit preference, window-follow mode, and persistence until the winning locale load succeeds", async () => {
+    vi.resetModules();
+    vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+    const actualZh = await vi.importActual<typeof import("../src/client/locales/zh")>("../src/client/locales/zh");
+    const actualEn = await vi.importActual<typeof import("../src/client/locales/en")>("../src/client/locales/en");
+    const actualJa = await vi.importActual<typeof import("../src/client/locales/ja")>("../src/client/locales/ja");
+    const actualKo = await vi.importActual<typeof import("../src/client/locales/ko")>("../src/client/locales/ko");
+
+    let failJa = true;
+    let failKo = true;
+    vi.doMock("../src/client/locales/zh", () => actualZh);
+    vi.doMock("../src/client/locales/en", () => actualEn);
+    vi.doMock("../src/client/locales/ja", async () => {
+      if (failJa) throw new Error("offline ja");
+      return actualJa;
+    });
+    vi.doMock("../src/client/locales/ko", async () => {
+      if (failKo) throw new Error("offline ko");
+      return actualKo;
+    });
+
+    const saved = new Map<string, string>();
+    vi.stubGlobal("navigator", { language: "en-US" });
+    vi.stubGlobal("document", { documentElement: { lang: "en" } });
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (k: string) => saved.get(k) ?? null,
+        setItem: (k: string, v: string) => saved.set(k, v),
+      },
+      addEventListener: () => {},
+    });
+
+    const copy = await import("../src/client/ui/copy");
+    await copy.ensureCurrentLocale();
+    expect(copy.hasCopyPreference()).toBe(false);
+
+    // Switching from automatic English to Japanese fails: explicit preference and
+    // windowCopy="chosen" must NOT be set, and storage stays empty.
+    expect(await copy.setCopy({ lang: "ja" })).toBe("failed");
+    expect(copy.hasCopyPreference()).toBe(false);
+    expect(saved.get("piik:ui-lang")).toBeUndefined();
+    expect(copy.say("join.title")).toBe(actualEn.en["join.title"]);
+
+    // Because failed setCopy did not lock windowCopy="chosen", following the App window still works.
+    copy.applyWindowCopy("zh");
+    await vi.waitFor(() => expect(copy.say("join.title")).toBe(actualZh.zh["join.title"]));
+    expect(copy.hasCopyPreference()).toBe(false);
+
+    // Now make a real explicit choice (ja back online): explicit & storage commit on success.
+    failJa = false;
+    expect(await copy.setCopy({ lang: "ja" })).toBe("applied");
+    expect(copy.hasCopyPreference()).toBe(true);
+    expect(saved.get("piik:ui-lang")).toBe("ja");
+
+    // Failed applyWindowCopy in a fresh window must not flip windowCopy to "following".
+    vi.resetModules();
+    vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+    vi.doMock("../src/client/locales/en", () => actualEn);
+    vi.doMock("../src/client/locales/ko", async () => {
+      if (failKo) throw new Error("offline ko");
+      return actualKo;
+    });
+    saved.set("piik:ui-lang", "en");
+    const copy2 = await import("../src/client/ui/copy");
+    await copy2.ensureCurrentLocale();
+    expect(copy2.hasCopyPreference()).toBe(true);
+    copy2.applyWindowCopy("ko");
+    await new Promise(resolve => setTimeout(resolve, 10));
+    expect(copy2.hasCopyPreference()).toBe(true);
+    expect(copy2.say("join.title")).toBe(actualEn.en["join.title"]);
+  });
+
+  it("keeps Japanese startup copy when the ja chunk fails after en has already loaded", async () => {
+    vi.resetModules();
+    vi.doMock("../src/client/locales/preload-all", () => ({ preloadedLocales: undefined }));
+    const actualEn = await vi.importActual<typeof import("../src/client/locales/en")>("../src/client/locales/en");
+    vi.doMock("../src/client/locales/en", () => actualEn);
+    vi.doMock("../src/client/locales/ja", async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      throw new Error("ja chunk failed");
+    });
+
+    vi.stubGlobal("navigator", { language: "ja-JP" });
+    vi.stubGlobal("document", { documentElement: { lang: "ja" } });
+    const location = { hostname: "demo.piik.tv", pathname: "/r/abc" };
+    vi.stubGlobal("location", location);
+    vi.stubGlobal("window", {
+      top: {},
+      location,
+      localStorage: { getItem: () => null, setItem: vi.fn() },
+      addEventListener: () => {},
+    });
+
+    const [{ createElement }, { renderToStaticMarkup }, { StartupFailure }, copy] = await Promise.all([
+      import("react"),
+      import("react-dom/server"),
+      import("../src/client/components/living/StartupFailure"),
+      import("../src/client/ui/copy"),
+    ]);
+
+    await expect(copy.ensureCurrentLocale()).rejects.toThrow();
+    expect(copy.t("ja", "startup.failed")).toBe("ページを読み込めませんでした");
+    const html = renderToStaticMarkup(createElement(StartupFailure, { detail: "ja chunk failed" }));
+    expect(html).toContain("ページを読み込めませんでした");
+    expect(html).toContain("トラブルシューティング");
+    expect(html).not.toContain("Page couldn’t load");
   });
 });

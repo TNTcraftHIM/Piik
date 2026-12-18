@@ -1416,15 +1416,7 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
                 panic!("room backup");
             };
             assert_eq!(snapshot.metadata().policy.id, room);
-            assert_eq!(
-                snapshot
-                    .metadata()
-                    .own_credential
-                    .as_ref()
-                    .unwrap()
-                    .credential,
-                credential
-            );
+            assert!(snapshot.metadata().own_credential.is_none());
         }
     }
     let duplicate = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1595,6 +1587,27 @@ async fn app_host_outlives_its_page_and_restores_rooms_only_after_real_admission
         refused_path.exists(),
         "registration refusal preserves already committed data"
     );
+    // The rejection retires the slot. Its actor closes SQLite asynchronously.
+    // This raw reopen bypasses the session's normal wait for the retiring actor.
+    let lock = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(refused_path.with_added_extension("lock"))
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            match piik_native::hosted_room::try_lock_file(&lock) {
+                Ok(()) => break,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                Err(error) => panic!("cannot check the refused room lock: {error}"),
+            }
+        }
+    })
+    .await
+    .expect("a rejected room must release its runtime lock while the App is still running");
+    drop(lock);
     drop(HostedRoom::open(&refused_path, &refused_room, user).unwrap());
     let path = room_directory.join(format!("{room}.sqlite"));
     page.close(None).await.unwrap();

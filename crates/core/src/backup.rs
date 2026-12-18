@@ -99,7 +99,7 @@ impl RoomCopyMetadata {
 }
 
 /// Durable domain checkpoint, independent of the portable archive's version.
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DomainMetadata {
     pub version: u32,
@@ -181,12 +181,16 @@ impl DomainMetadata {
         self,
         ice_servers: Vec<serde_json::Value>,
     ) -> Result<Authority, &'static str> {
-        if self.version != Self::VERSION {
-            return Err("unsupported_backup_version");
-        }
-        let mut authority = Authority::new(self.owner_key, ice_servers)?;
-        authority.import_state(self.state)?;
+        let (mut authority, state) = self.into_parts(ice_servers)?;
+        authority.import_state(state)?;
         Ok(authority)
+    }
+
+    pub(crate) fn into_parts(
+        self, ice_servers: Vec<serde_json::Value>,
+    ) -> Result<(Authority, DurableState), &'static str> {
+        if self.version != Self::VERSION { return Err("unsupported_backup_version"); }
+        Ok((Authority::new(self.owner_key, ice_servers)?, self.state))
     }
 }
 
@@ -203,17 +207,7 @@ impl DomainArchiveCheck {
         Ok(Self {
             owner_id: metadata.state.owner_id,
             seen: BTreeSet::new(),
-            required: std::iter::once(metadata.state.owner_id)
-                .chain(metadata.state.restorable_rooms.values().copied())
-                .chain(metadata.state.pending_room_deletions.values().copied())
-                .chain(
-                    metadata
-                        .state
-                        .hosted_rooms
-                        .values()
-                        .map(|room| room.summary.creator_id),
-                )
-                .collect(),
+            required: std::iter::once(metadata.state.owner_id).chain(metadata.state.creators()).collect(),
         })
     }
     pub fn accept(&mut self, user: &StoredUser) -> Result<(), &'static str> {

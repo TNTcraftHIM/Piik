@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { BackButton, Btn, Chip, NameTag, Pill, SwitchItem } from "../components/living/primitives";
-import { CaptureSourcePicker, type NativeSourceList } from "../components/living/CaptureSourcePicker";
+import { CaptureSourcePicker } from "../components/living/CaptureSourcePicker";
+import type { NativeSourceList } from "../components/living/NativeSourceList";
 import { LedStrip } from "../components/living/Header";
 import { StageTv } from "../components/living/Stage";
 import { LiveAudioExclusion } from "../components/living/AudioExclusionSelect";
@@ -86,7 +87,7 @@ export function ControlsPreview() {
           <Btn icon="cast" tone="primary" title="host.start" cap="host.start" onClick={notify} />
           <Btn icon="stop" tone="danger" title="host.stop" cap="host.stop" onClick={notify} />
           <Btn icon={paused ? "play" : "pause"} title={paused ? "host.resume" : "host.pause"} cap={paused ? "host.resume" : "host.pause"}
-            draw="preview-pause" pressed={paused} onClick={() => setPaused(!paused)} />
+            pressed={paused} onClick={() => setPaused(!paused)} />
           <Btn icon="gauge" tone="on" title="host.details.hide" cap="host.details" textTooltip pressed onClick={notify} />
           <Btn icon="refresh" title="viewer.reconnect" cap="viewer.reconnect" hintText="state.peer.reconnecting" disabled />
           <Btn icon="cast" title="host.starting" cap="host.starting" busy disabled />

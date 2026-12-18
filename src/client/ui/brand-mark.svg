@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-  <style>svg:root { color: #29374a; } @media (prefers-color-scheme: dark) { svg:root { color: #f6f3eb; } }</style>
+  <style>svg:root { color: #202e46; } @media (prefers-color-scheme: dark) { svg:root { color: #f0f4fc; } }</style>
   <path d="M10.4 3.6 16 7.8 21.6 3.6"/>
   <rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4"/>
   <circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none"/>

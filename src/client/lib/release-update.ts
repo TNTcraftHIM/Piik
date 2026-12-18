@@ -102,6 +102,7 @@ export function parseMirrorReleaseMetadata(value: unknown, packageTarget?: strin
   const normalized = parseReleaseMetadata({
     tag_name: release.tag_name, html_url: RELEASE_PAGE + String(release.tag_name),
     target_commitish: sources[0][1],
+    published_at: release.published_at || release.created_at,
     body: release.body,
   });
   if (!normalized) return null;

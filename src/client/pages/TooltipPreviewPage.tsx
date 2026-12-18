@@ -3,11 +3,10 @@ import { AppHeader, LedStrip } from "../components/living/Header";
 import { Tooltip } from "../components/living/Tooltip";
 import { ControlsPreview } from "./ControlsPreview";
 import { WelcomeLine } from "../components/living/WelcomeLine";
-import { locales } from "../locales";
 import { HINT_KINDS, HintComic, isHintKind, type HintKind } from "../components/living/hints";
 import { Comic, type ComicKind } from "../components/living/Comic";
 import { COMIC_KINDS, getComicPresentation, type ComicTone, type ComicMotion } from "../components/living/comic-presentation";
-import { useCopy, type CopyKey } from "../ui/copy";
+import { playful, useCopy, type CopyKey } from "../ui/copy";
 import { replaySvgAnimations } from "../ui/animation";
 import { MetricCells } from "../components/living/Metrics";
 import { PREVIEW_METRICS } from "./preview-metrics";
@@ -114,7 +113,7 @@ function TooltipCatalogue() {
   usePreviewReducedMotion(reducedMotion);
   return (
     <div className="lr-app" data-comic-reduced-motion={reducedMotion || undefined}>
-      <AppHeader appControl={null} diagnosticControl={null} led={<LedStrip state="live" label={t("state.signal.connected")} comic="signal-connected" />} />
+      <AppHeader appControl={null} diagnostics={false} led={<LedStrip state="live" label={t("state.signal.connected")} comic="signal-connected" />} />
       <main className="lr-room lr-tooltip-preview">
         <header className="lr-tooltip-preview-head">
           <h1>{en ? "Piik UI catalogue" : "Piik UI 控件大全"}</h1>
@@ -166,9 +165,9 @@ function TooltipCatalogue() {
         <MetricPreview />
         <WelcomeLine still={reducedMotion} />
         <details id="welcome-preview" className="lr-welcome-catalog" open>
-          <summary>{locales[lang].playful.welcome.length} {en ? "opening lines" : "句开场白"}</summary>
+          <summary>{playful(lang).welcome.length} {en ? "opening lines" : "句开场白"}</summary>
           <p>{en ? "One random line per entry, with no automatic rotation. Each language has its own pool." : "每次进入随机一句，停留时不轮播。各语言独立维护词库。"}</p>
-          <ol>{locales[lang].playful.welcome.map(({ text }) => <li key={text}><span>{text}</span></li>)}</ol>
+          <ol>{playful(lang).welcome.map(({ text }) => <li key={text}><span>{text}</span></li>)}</ol>
         </details>
         <h2 id="comic-preview">语义规则 / Semantic grammar</h2>
         <p>{en ? "Open the tooltip to see the scene and its caption." : "打开提示，查看图示与文字说明。"}</p>

@@ -1,15 +1,40 @@
 import { debugTrack, debugTrackSample } from "../lib/debug-webrtc";
 import { debugSample, registerDebugCollector } from "../lib/debug";
+import { compileVerifiedWasm, sameOriginAssetUrl } from "../lib/verified-asset";
 import gateWorkletURL from "./voice-gate-worklet.ts?worker&url";
+import noiseWorkletURL from "./rnnoise-worklet.ts?worker&url";
+import { RNNOISE_FRAME_SIZE, RNNOISE_PROCESSOR } from "./rnnoise-frame";
 import { levelFromDbfs, SPEAKING_LEVEL, VOICE_GATE_PROCESSOR, type MicrophoneMode, type VoiceGateSettings } from "./voice-gate";
 
-const noiseWorkletURL = new URL('./rnnoise-worklet.js', import.meta.url).href;
+const noiseWasmURL = new URL("./rnnoise.wasm", import.meta.url).href;
+let cachedNoiseWasmModule: WebAssembly.Module | null = null;
+
+async function loadNoiseWasmModule(signal: AbortSignal): Promise<WebAssembly.Module> {
+  if (cachedNoiseWasmModule) return cachedNoiseWasmModule;
+  const compiled = await compileVerifiedWasm(noiseWasmURL, signal);
+  signal.throwIfAborted();
+  cachedNoiseWasmModule = compiled;
+  return compiled;
+}
+
 export function supportsStrongerSuppression(): boolean {
-  return typeof AudioContext !== 'undefined' && typeof AudioWorkletNode !== 'undefined' && 'audioWorklet' in AudioContext.prototype;
+  return typeof AudioContext !== "undefined" && typeof AudioWorkletNode !== "undefined"
+    && "audioWorklet" in AudioContext.prototype && typeof WebAssembly !== "undefined";
 }
 
 /** The suppression model's input rate; Web Audio resamples captured devices. */
 export const VOICE_INPUT_SAMPLE_RATE = 48_000;
+
+/**
+ * Opens a room-voice AudioContext at the suppressor's sample rate. When enhanced suppression
+ * is requested upfront, asks supporting browsers (Chromium 153+) for a 480-sample render quantum
+ * while keeping the default latencyHint; browsers without renderSizeHint ignore the dictionary member.
+ */
+export function createVoiceAudioContext(enhanced: boolean): AudioContext {
+  return new AudioContext((enhanced
+    ? { sampleRate: VOICE_INPUT_SAMPLE_RATE, renderSizeHint: RNNOISE_FRAME_SIZE }
+    : { sampleRate: VOICE_INPUT_SAMPLE_RATE }) as AudioContextOptions);
+}
 
 function retireWorklet(node: AudioWorkletNode): void {
   node.port.postMessage('close'); node.disconnect(); node.port.close();
@@ -52,6 +77,9 @@ export class MicrophoneInput {
       debugTrackSample(output, { role: "microphone-output", inputTrackId: input.id });
       debugSample("audio", "microphone-graph", () => ({ inputTrackId: input.id, outputTrackId: output.id,
         contextState: this.context.state, sampleRate: this.context.sampleRate,
+        baseLatency: this.context.baseLatency,
+        renderQuantumSize: (this.context as { renderQuantumSize?: number }).renderQuantumSize ?? 128,
+        enhanced: Boolean(this.suppressor),
         sourceNodeChannels: this.source.channelCount, sourceNodeCountMode: this.source.channelCountMode,
         gainNodeChannels: this.gain.channelCount, gainNodeCountMode: this.gain.channelCountMode,
         destinationNodeChannels: destination.channelCount, gain: this.gain.gain.value,
@@ -72,9 +100,12 @@ export class MicrophoneInput {
     if (captured === this.captured && enhanced === Boolean(this.suppressor)) return;
     let prepared: AudioWorkletNode | null = null;
     try {
-      if (enhanced && !this.suppressor) prepared = await this.worklet(noiseWorkletURL, 'NoiseSuppressorWorklet', {
+      // AudioWorklet.addModule has no SRI parameter and import maps do not cover
+      // worklets; keep these small scripts strictly same-origin.
+      if (enhanced && !this.suppressor) prepared = await this.worklet(sameOriginAssetUrl(noiseWorkletURL), RNNOISE_PROCESSOR, async () => ({
         numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit',
-      });
+        processorOptions: { wasmModule: await this.awaitActive(loadNoiseWasmModule(this.signal)) },
+      }));
       this.signal.throwIfAborted();
       if (captured.getAudioTracks()[0]?.readyState !== 'live') throw new Error('microphone_unavailable');
       const next = enhanced ? prepared ?? this.suppressor : null;
@@ -114,7 +145,7 @@ export class MicrophoneInput {
     if (current) { current.port.postMessage(this.gateSettings); return; }
     let prepared: AudioWorkletNode | null = null;
     try {
-      prepared = await this.worklet(gateWorkletURL, VOICE_GATE_PROCESSOR, { numberOfInputs: 1, numberOfOutputs: 1 });
+      prepared = await this.worklet(sameOriginAssetUrl(gateWorkletURL), VOICE_GATE_PROCESSOR, { numberOfInputs: 1, numberOfOutputs: 1 });
       this.signal.throwIfAborted();
       const node = prepared;
       node.port.onmessage = ({ data }) => { if (typeof data === "boolean") this.gateOpen = data; };
@@ -168,17 +199,22 @@ export class MicrophoneInput {
     void this.context.close().catch(() => {});
   }
 
-  /** Loads a worklet and waits until its processor runs. Closing the microphone aborts both waits. */
-  private async worklet(url: string, name: string, options: AudioWorkletNodeOptions): Promise<AudioWorkletNode> {
-    await new Promise<void>((resolve, reject) => {
+  private awaitActive<T>(pending: Promise<T>): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
       const abort = () => reject(new DOMException('Microphone closed', 'AbortError'));
       this.signal.addEventListener('abort', abort, { once: true });
-      this.context.audioWorklet.addModule(url).then(resolve, reject)
-        .finally(() => this.signal.removeEventListener('abort', abort));
+      pending.then(resolve, reject).finally(() => this.signal.removeEventListener('abort', abort));
       if (this.signal.aborted) abort();
     });
+  }
+
+  /** Loads a worklet and waits until its processor runs. Closing the microphone aborts both waits. */
+  private async worklet(url: string, name: string, options: AudioWorkletNodeOptions | (() => Promise<AudioWorkletNodeOptions>)): Promise<AudioWorkletNode> {
+    await this.awaitActive(this.context.audioWorklet.addModule(url));
     this.signal.throwIfAborted();
-    const node = new AudioWorkletNode(this.context, name, options);
+    const resolvedOptions = typeof options === 'function' ? await options() : options;
+    this.signal.throwIfAborted();
+    const node = new AudioWorkletNode(this.context, name, resolvedOptions);
     try {
       await new Promise<void>((resolve, reject) => {
         const abort = () => finish(new DOMException('Microphone closed', 'AbortError'));

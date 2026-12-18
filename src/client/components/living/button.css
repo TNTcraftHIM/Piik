@@ -1,6 +1,9 @@
 /* Shared control geometry and motion for the application and static website. */
 :root {
   --spring: cubic-bezier(.3, 1.45, .45, 1);
+  /* Changes of size and place start gently and settle without overshoot: Material 3's standard easing
+     (md.sys.motion.easing.standard). A control's own lift answers with the spring; opacity and colour use ease. */
+  --ease-standard: cubic-bezier(.2, 0, 0, 1);
   --motion-press: 70ms;
   --motion-feedback: 110ms;
   --motion-control: 150ms;
@@ -13,10 +16,15 @@
   --control-label-line: var(--type-label-line);
   --control-label-size: var(--type-label-size);
   --control-border-width: 2px;
+  --radius: 16px;
+  --c3-surface-radius: var(--radius);
   /* A key's corners: the radius of the fields and row highlights it sits among. */
   --control-radius: 12px;
   --control-hover-transform: translateY(-1px);
   --control-press-transform: translateY(1px);
+  /* A lead action keeps 2.x's travel. */
+  --control-lead-hover-transform: translateY(-2px);
+  --control-lead-press-transform: translateY(2px);
   --control-motion: transform var(--motion-control) var(--spring);
 }
 button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -44,9 +52,18 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 /* The pointer lifts a control; keyboard focus shows the ring and the hover fill and moves nothing, so stepping
    through controls with Tab never sets them bobbing. */
 .lr-btn:hover:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-hover-transform); }
+/* A touch screen keeps :hover on the control it tapped, so a lift there would stay. */
+@media (hover: none) { :root { --control-hover-transform: none; --control-lead-hover-transform: none; } }
 .lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: var(--control-hover); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: color-mix(in srgb, var(--control-hover) 88%, var(--ink)); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-press-transform); box-shadow: none; transition-duration: var(--motion-press); }
+/* A screen's lead action is its filled one. It travels as 2.x's controls did and settles on the surface beat, so the
+   spring's overshoot is seen. */
+.lr-btn.is-primary {
+  --control-hover-transform: var(--control-lead-hover-transform);
+  --control-press-transform: var(--control-lead-press-transform);
+  --control-motion: transform var(--motion-surface) var(--spring);
+}
 .lr-btn.is-primary { --primary-fill: var(--primary); border-color: var(--primary-fill); background: var(--primary-fill); color: var(--primary-ink); }
 .lr-btn.is-primary:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { --primary-fill: color-mix(in srgb, var(--primary) 88%, #000); }
 .lr-btn.is-primary:active:not(:disabled):not([aria-disabled="true"]) { --primary-fill: color-mix(in srgb, var(--primary) 76%, #000); }
@@ -111,6 +128,11 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   transform: var(--control-press-transform);
   transition-duration: var(--motion-press);
 }
+/* A filled split action is its screen's lead action, so the whole shape takes the lead press. */
+.lr-btn-split:has(.lr-btn.is-primary) {
+  --control-press-transform: var(--control-lead-press-transform);
+  --control-motion: transform var(--motion-surface) var(--spring);
+}
 .lr-btn-split .lr-btn {
   --control-hover-transform: none;
   --control-press-transform: none;
@@ -126,10 +148,10 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 }
 
 /* Embedded actions stay in place on hover and focus and inherit the shared press. */
-.lr-embedded-actions { --control-hover-transform: none; }
+.lr-embedded-actions { --control-hover-transform: none; --control-lead-hover-transform: none; }
 .lr-embedded-actions :is(.lr-btn, .lr-chip):focus-visible { outline-color: currentColor; outline-offset: -3px; }
 @media (prefers-reduced-motion: reduce) {
-  :root { --control-hover-transform: none; --control-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
+  :root { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
   .lr-btn { transform: none !important; transition: none !important; }
 }
-html[data-reduced-motion] { --control-hover-transform: none; --control-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
+html[data-reduced-motion] { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }

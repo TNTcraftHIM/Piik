@@ -248,6 +248,8 @@ pub(crate) enum RtcPairEvent {
         requests_sent: usize,
         /// Binding successes with an IPv4 mapping accepted by the transaction.
         responses_accepted: usize,
+        /// Distinct mapped IPv4 addresses on the original socket, regardless of port.
+        distinct_mapped_ips: usize,
         #[serde(skip_serializing_if = "Option::is_none")]
         send_os_error: Option<i32>,
     },

@@ -1,0 +1,192 @@
+.c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
+@media (height < 720px) { .c3-site-overview { padding-block: 12px; } }
+/* Both choices share the height available above Minimal's personal bar. */
+.c3-shell:not([data-minimal], [data-sidebars="phone"]) .c3-site-overview { margin-block-end: var(--personal-bar-height); }
+/* The entry and layout choice share available height. Keep the room controls usable as the scene shrinks. */
+.c3-room-home {
+  container: room-home / inline-size;
+  display: flex;
+  flex-direction: column;
+  justify-content: safe center;
+  gap: 12px;
+  block-size: 100%;
+  width: min(100%, 640px);
+  margin-inline: auto;
+}
+/* Both layouts reserve the same entry above the choices. The last room needs space for the channel mark,
+   heading, room card and Join. */
+.c3-room-entry {
+  --entry-least: 216px;
+  flex: 0 1 min(320px, 56cqi + 20px);
+  display: grid;
+  grid-template: minmax(var(--entry-least), auto) / minmax(0, 1fr);
+}
+.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 272px; }
+/* Scenery yields before pictures: a short overview gives up the channel mark and the greeting above the last room
+   so the room, its actions and the layout scenes keep their size. */
+@container channel-home (height < 32rem) {
+  .c3-room-home[data-last-room] > .c3-room-entry { grid-template-rows: minmax(calc(var(--entry-least) - 48px - var(--type-heading-line) - 2 * 8px), auto); }
+  .c3-room-home[data-last-room] :is(.c3-living-couch > .c3-identity-mark, .c3-living-couch-body > h2) { display: none; }
+}
+/* The layout choice comes after entering a room and also lives in the channel menu. An overview too short for its
+   smallest scenes leaves it out rather than show it without pictures: below the first-use entry (216px), the gap
+   and the choice's least height (191px). */
+@container channel-home (height < 26.25rem) {
+  .c3-room-home > .c3-layout-choice { display: none; }
+}
+.c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
+.c3-room-home .c3-quick-start { padding: 8px; }
+@container media-stage (width < 320px) {
+  .c3-tv-greeting { display: none; }
+  .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
+  .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
+}
+
+.c3-entry-swap {
+  --entry-shift: 8px;
+  display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  align-items: start;
+  justify-items: stretch;
+  width: 100%;
+  min-width: 0;
+}
+.c3-entry-swap:dir(rtl) { --entry-shift: -8px; }
+.c3-entry-swap > :is(.c3-entry-panel, .c3-room-join-step) { grid-area: 1 / 1; min-width: 0; }
+.c3-quick-start.c3-entry-swap { gap: 0; align-content: stretch; align-items: center; justify-items: stretch; }
+.c3-quick-start-body { display: grid; place-items: center; align-content: center; gap: 12px; min-width: 0; }
+.c3-quick-start-last-room { display: grid; justify-items: center; gap: 2px; min-width: 0; max-width: 100%; }
+.c3-quick-start-last-room > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-quick-start-last-room > p { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
+.c3-entry-panel {
+  opacity: 1;
+  translate: 0 0;
+  visibility: visible;
+  transition:
+    opacity var(--motion-surface) ease,
+    translate var(--workspace-pane-motion),
+    visibility 0s;
+}
+.c3-entry-panel[data-entry-hidden] {
+  opacity: 0;
+  translate: calc(-1 * var(--entry-shift)) 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-control) ease,
+    translate var(--motion-control) var(--ease-standard),
+    visibility 0s linear var(--motion-control);
+}
+
+.c3-living-couch, .c3-living-couch-body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; min-width: 0; text-align: center; }
+.c3-living-couch-body > h2,
+.c3-living-couch .c3-room-join-title { max-width: 24em; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; text-align: center; }
+/* The lead actions of an empty page or stage are capsules. */
+.c3-living-couch-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
+/* The join title takes the place of the entry heading, with Back beside the field. */
+.c3-room-join-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  align-self: start;
+  justify-self: stretch;
+  min-width: 0;
+  opacity: 1;
+  translate: 0 0;
+  transition:
+    opacity var(--motion-surface) ease,
+    translate var(--workspace-pane-motion);
+}
+.c3-room-join-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch; min-width: 0; }
+.c3-room-join-heading > .lr-btn { flex-shrink: 0; }
+.c3-room-join-heading .c3-room-join-title { min-width: 0; text-align: start; }
+.c3-quick-start .c3-room-join-step { align-self: center; gap: 10px; }
+.c3-quick-start .c3-room-join-title { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); text-align: center; }
+@container room-empty-stage (height < 160px) {
+  .c3-quick-start .c3-room-join-title { display: none; }
+}
+@starting-style {
+  .c3-room-join-step[data-entry-state="open"] {
+    opacity: 0;
+    translate: var(--entry-shift) 0;
+  }
+}
+.c3-room-join-step[data-entry-state="closing"] {
+  opacity: 0;
+  translate: var(--entry-shift) 0;
+  pointer-events: none;
+  transition:
+    opacity var(--motion-control) ease,
+    translate var(--motion-control) var(--ease-standard);
+}
+@media (prefers-reduced-motion: reduce) {
+  .c3-entry-panel, .c3-room-join-step { transition: none; translate: none; }
+}
+html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
+[data-comic-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step) {
+  transition: none;
+  translate: none;
+}
+.c3-room-join {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  align-self: stretch;
+  justify-self: stretch;
+  text-align: start;
+}
+/* Reserve room for wrapped errors before opening the form so the television stays in place. */
+@container room-home (width < 400px) {
+  .c3-room-home .c3-room-entry .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
+  .c3-room-join .c3-input { flex-basis: 30%; }
+  .c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
+}
+/* The last room is captioned in small type, as on Minimal's television, and the caption starts at the card's content. */
+.c3-overview-rooms {
+  display: grid;
+  align-self: stretch;
+  gap: 4px;
+  min-width: 0;
+  text-align: start;
+  grid-template-columns: minmax(0, 1fr);
+  > small { padding-inline: 16px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+  > .c3-room-list-item { min-width: 0; }
+  .c3-room-list-item > .c3-room-item {
+    grid-template-columns: 32px minmax(0, 1fr) var(--room-line);
+    grid-template-rows: max(32px, var(--room-line)) 1fr;
+    gap: 12px; height: 100%; padding: 16px;
+    border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--surface-frame);
+  }
+  .c3-room-item:is(:hover, :focus-within) { border-color: var(--action); }
+  .c3-room-list-item > .c3-room-item > .c3-room-label { grid-column: 1 / -1; }
+  .c3-room-list-item .c3-room-link.lr-btn { gap: 12px; color: var(--ink); }
+  .c3-room-link > strong { padding-inline-start: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+  .c3-room-manage { grid-column: 3; align-self: center; }
+  .c3-room-link > .c3-room-activity {
+    grid-column: 1 / -1; min-height: 28px; padding-inline-start: 0; gap: 8px; flex-wrap: wrap;
+  }
+  .c3-room-faces { --face-size: 26px; }
+  .c3-room-count { font-variant-numeric: tabular-nums; }
+  .c3-overview-enter { margin-inline-start: auto; color: var(--action); font-size: var(--type-label-size); }
+}
+/* The failure hangs below the button so the centred button does not move. */
+.c3-quick-start-action { --button-radius: 999px; --quick-start-gap: 8px; position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--quick-start-gap); }
+/* The empty television's lead action calls on the comic beat, as 2.x's did, twice once it can be used: both calls end
+   within five seconds, so the movement needs no pause control (WCAG 2.2.2). The ring travels the row's gap, so it
+   never reaches a neighbour, and pointing at the action hides it without restarting the calls. */
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) .c3-quick-start-action:not([data-comic-reduced-motion] *) > .lr-btn.is-primary:not(:disabled, [aria-disabled="true"])::after {
+    content: ""; position: absolute; inset: calc(-1 * var(--control-border-width)); border-radius: inherit;
+    outline: var(--control-border-width) solid var(--primary);
+    opacity: 0; pointer-events: none;
+    animation: c3-call-ring var(--comic-duration, 3.2s) ease-out 2;
+  }
+}
+.c3-quick-start-action > .lr-btn.is-primary:is(:hover, :focus-visible, :active)::after { visibility: hidden; }
+@keyframes c3-call-ring {
+  0% { opacity: 1; outline-offset: 0; }
+  45%, 100% { opacity: 0; outline-offset: var(--quick-start-gap); }
+}
+.c3-quick-start-action > .c3-settings-error { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; width: max-content; max-width: min(48ch, 80vw); margin: 0; font-size: 12px; text-align: center; }

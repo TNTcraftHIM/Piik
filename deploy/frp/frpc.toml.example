@@ -1,9 +1,10 @@
-# Run beside Piik; inject the same nonempty FRP_TOKEN into frpc and frps.
+# Run beside Piik with the same nonempty FRP_TOKEN as frps.
 # See docs/guide/frp.md for the public HTTPS proxy and frps setup.
 # This forwards HTTP/WebSocket only; media uses the runtime's ICE paths.
 serverAddr = "relay.example.com"
 serverPort = 7000
-auth.token = "{{ .Envs.FRP_TOKEN }}"
+# An unset or empty token leaves an invalid value so startup fails.
+auth.token = {{ with .Envs.FRP_TOKEN }}{{ printf "%q" . }}{{ end }}
 transport.tls.enable = true
 
 [[proxies]]

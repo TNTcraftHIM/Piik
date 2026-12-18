@@ -26,9 +26,10 @@ export function ChannelEntryPreview() {
     error: sample.error,
     connection: sample.value === "connecting" ? "connecting" as const : sample.value === "retrying" ? "reconnecting" as const : "closed" as const,
     reconnect: () => setAction("retry"),
+    canReplaceAttempt: () => true,
   };
   return <div className="lr-app sp-page">
-    <AppHeader appControl={null} diagnosticControl={null} homeHref="/__status-preview" />
+    <AppHeader appControl={null} diagnostics={false} homeHref="/__status-preview" />
     <div className="sp-main">
       <h1>{zh ? "频道连接" : "Channel connection"}</h1>
       <label className="sp-failure-choice">{zh ? "状态示例" : "Sample state"}

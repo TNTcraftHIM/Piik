@@ -130,8 +130,7 @@
   74% { opacity: .3; transform: translate(8px, 8px) scale(.5) rotate(-30deg); }
   82%, 100% { opacity: 0; transform: translate(11px, 11px) scale(.18) rotate(-42deg); }
 }
+/* In our own pages Piika is drawn in the text colour: the blue there means a control. The icons carry the blue. */
+.lr-brand-mark { color: var(--ink); }
 .lr-brand-sparkles { stroke: #d08a22; }
 :root:is([data-theme="dark"], .dark) .lr-brand-sparkles { stroke: #f4c14d; }
-@media (prefers-color-scheme: dark) {
-  :root[data-theme="system"] .lr-brand-sparkles { stroke: #f4c14d; }
-}

@@ -6,10 +6,12 @@ import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
 import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type LimitedWindow, type StatsAccumulator } from "../webrtc/stats";
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
+import { CHANNEL_EVENT_BYTES } from "../../shared/core-limits";
+import { hasPeerTransport } from "../webrtc/availability";
 import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
 import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ReceiveStage } from "./types";
 import { ChannelTransport, configuredScreenCopyCost, type OutgoingMedia, type ReplayCandidates } from "./transport";
-import { applyCaptureProfile, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
+import { applyCaptureProfile, QUALITY_PROFILES, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
 import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
 import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
@@ -67,7 +69,25 @@ export interface ReceiverHistory {
 
 export class CaptureQualityRollbackError extends AggregateError {}
 
+const isStandby = (plan: ChannelPair) => !plan.rooms.length && !plan.incoming.length && !plan.outgoing.length;
+
+// Cap both sides of a signaling interruption, including many tiny candidates.
+export const MAX_PENDING_SIGNALS = 256;
+
+// Covers the observed cold start on Windows while bounding how long a
+// speculative pair can wait on an unresponsive capability API.
+const STANDBY_PREPARATION_MS = 1_000;
+
+interface InitialStandby {
+  session?: { id: string; iceServers: RTCIceServer[] };
+  lifetime: AbortController;
+  signals: { pairId: string; peerId: string; payload: ChannelSignal }[];
+  remaining: number;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 export class ChannelMedia {
+  private initial?: InitialStandby;
   // A null runtime records a failed acquisition for a still-admitted pair.
   private peers = new Map<string, Peer | null>();
   private publications: ChannelSnapshot["publications"] = [];
@@ -219,12 +239,72 @@ export class ChannelMedia {
     stream?.getTracks().forEach(track => track.stop());
   }
 
-  update(sessionId: string, state: ChannelSnapshot): void {
+  // The first PeerConnection can block the renderer while the GPU reports
+  // encoder support. Ask asynchronously alongside channel startup. The result
+  // never chooses a codec or decides whether the person can join.
+  prepareStandby(): void {
+    if (this.initial || this.peers.size || !hasPeerTransport()) return;
+    const { resolution, maxFramerate, maxBitrate } = QUALITY_PROFILES["720p30"];
+    let capabilities: MediaCapabilities;
+    try {
+      capabilities = globalThis.navigator?.mediaCapabilities;
+      if (!capabilities?.encodingInfo) return;
+    } catch { return; }
+    const ready = () => {
+      if (this.initial === pending) this.startStandby();
+    };
+    const pending: InitialStandby = {
+      lifetime: new AbortController(), signals: [], remaining: CHANNEL_EVENT_BYTES,
+      timer: setTimeout(ready, STANDBY_PREPARATION_MS),
+    };
+    this.initial = pending;
+    void waitForConnectionOperation(pending.lifetime.signal, () => capabilities.encodingInfo({ type: "webrtc",
+      video: { contentType: "video/H264", ...resolution, framerate: maxFramerate, bitrate: maxBitrate } }))
+      .then(ready, ready);
+  }
+
+  cancelStandby(): void {
+    const pending = this.initial;
+    if (!pending) return;
+    this.initial = undefined;
+    clearTimeout(pending.timer);
+    pending.lifetime.abort();
+  }
+
+  private startStandby(): void {
+    const pending = this.initial;
+    if (!pending) return;
+    this.cancelStandby();
+    if (!pending.session) return;
+    this.syncPeers(pending.session.id, pending.session.iceServers);
+    for (const { pairId, peerId, payload } of pending.signals) {
+      const peer = this.peers.get(pairId);
+      if (peer?.plan.peerId === peerId) peer.transport.signal(payload);
+    }
+  }
+
+  update(sessionId: string, state: ChannelSnapshot, connected = true): void {
     this.rooms = state.channel.rooms;
     this.publications = state.publications;
     this.subscriptions = state.subscriptions;
     this.plans = state.pairs;
-    const plans = new Map(state.pairs.map(plan => [plan.id, plan]));
+    if (!connected) this.cancelStandby();
+    const pending = this.initial;
+    if (pending) {
+      pending.session = this.plans.length ? { id: sessionId, iceServers: state.iceServers } : undefined;
+      if (pending.signals.length) {
+        const peers = new Map(this.plans.map(plan => [plan.id, plan.peerId]));
+        pending.signals = pending.signals.filter(signal => peers.get(signal.pairId) === signal.peerId);
+      }
+      if (this.plans.every(isStandby)) this.refresh();
+      else this.startStandby();
+      return;
+    }
+    this.syncPeers(sessionId, state.iceServers, connected);
+  }
+
+  private syncPeers(sessionId: string, iceServers: RTCIceServer[], connected = true): void {
+    const plans = new Map(this.plans.map(plan => [plan.id, plan]));
     let released = false;
     for (const [id, peer] of this.peers) {
       if (!plans.has(id)) {
@@ -235,10 +315,13 @@ export class ChannelMedia {
         }
       }
     }
-    for (const plan of state.pairs) {
+    for (const plan of this.plans) {
       let peer = this.peers.get(plan.id);
       if (peer === null) continue;
       if (!peer) {
+        // Offline preference edits can update live peers, but cannot admit a
+        // missing one until Welcome confirms the current plan.
+        if (!connected) continue;
         this.recordAssignments(undefined, plan);
         let transport: ChannelTransport;
         try {
@@ -246,7 +329,7 @@ export class ChannelMedia {
             identity: { sessionId, pairId: plan.id, peerId: plan.peerId },
             receiverHistory: this.receiverHistory,
             polite: sessionId > plan.peerId,
-            iceServers: state.iceServers,
+            iceServers,
             canReceiveVideoLayers: plan.canReceiveVideoLayers,
             videoPool: this.videoPool,
             send: payload => this.send({ type: "signal", pairId: plan.id, payload }),
@@ -314,9 +397,8 @@ export class ChannelMedia {
       for (const room of peer.roomDataReady) if (!plan.rooms.includes(room)) peer.roomDataReady.delete(room);
       try {
         peer.transport.setRooms(plan.rooms);
-        const probe = !plan.rooms.length && !plan.incoming.length && !plan.outgoing.length;
         peer.transport.setInputEnabled([...plan.incoming, ...plan.outgoing].some(flow => flow.selected
-          && state.publications.some(publication => publication.id === flow.publicationId && publication.kind === "screen")), probe);
+          && this.publications.some(publication => publication.id === flow.publicationId && publication.kind === "screen")), isStandby(plan));
       } catch (error) {
         // Browser RTC setup is a pair failure, not an invalid Domain frame.
         debugError("webrtc", "peer-channels-failed", error, { sessionId, pairId: plan.id, peerId: plan.peerId });
@@ -358,7 +440,20 @@ export class ChannelMedia {
     }
   }
 
-  signal(pairId: string, payload: ChannelSignal): void {
+  signal(pairId: string, payload: ChannelSignal, wireBytes?: number): void {
+    const pending = this.initial;
+    if (pending) {
+      const plan = this.plans.find(plan => plan.id === pairId);
+      if (!plan) return;
+      // Bound all early offers and ICE together to one channel frame. On
+      // overflow start now and hand every signal to the usual negotiation queue.
+      if (wireBytes && wireBytes <= pending.remaining && pending.signals.length < MAX_PENDING_SIGNALS) {
+        pending.remaining -= wireBytes;
+        pending.signals.push({ pairId, peerId: plan.peerId, payload });
+        return;
+      }
+      this.startStandby();
+    }
     this.peers.get(pairId)?.transport.signal(payload);
   }
 
@@ -1080,6 +1175,7 @@ export class ChannelMedia {
   }
 
   reset(): void {
+    this.cancelStandby();
     this.senderRateSamples = new Map();
     this.plans = [];
     this.subscriptions = [];

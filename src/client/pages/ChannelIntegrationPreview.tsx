@@ -33,7 +33,7 @@ export function ChannelIntegrationPreview() {
       : state === "stopped" ? copy("OBS 已停止，等待重新推流", "OBS stopped; waiting for another stream")
         : state === "revoked" ? copy("输入许可已撤销", "Input permit revoked") : copy("尚未开启 OBS 输入", "OBS input is off");
   return <div className="lr-app c3-integration-preview">
-    <AppHeader appControl={null} diagnosticControl={null} />
+    <AppHeader appControl={null} diagnostics={false} />
     <main className="lr-room c3-integration-main">
       <header><p className="c3-integration-design-note" role="note">{copy("工具接入预览；连接值仅作示例", "Integration preview; connection values are examples")}</p>
         <h1>{copy("把你的工具接进来", "Bring your tools along")}</h1>

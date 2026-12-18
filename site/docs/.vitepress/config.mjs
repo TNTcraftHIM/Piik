@@ -1,10 +1,12 @@
 import { defineConfig } from 'vitepress';
 import { pages, documentLink, documentImage, repository, documentationBranch } from '../pages.mjs';
+import { collapseCjkSoftbreaks } from '../cjk-softbreaks.mjs';
 import { githubSlug } from '../../../scripts/markdown-slug.mjs';
 import { THEME_STORAGE_KEY } from '../../../src/client/ui/theme.ts';
 
 const editPattern = ({ frontmatter }) => frontmatter.editUrl;
 const base = process.env.PIIK_DOCS_BASE || '/docs/';
+const website = process.env.PIIK_WEBSITE_URL || 'https://piik.tv/';
 
 const sidebar = chinese => {
   const groups = new Map();
@@ -47,7 +49,7 @@ export default defineConfig({
       label: '简体中文', lang: 'zh-CN', description: 'Piik 使用教程、问题排查与自部署指南。',
       themeConfig: {
         sidebar: sidebar(true),
-        nav: [{ text: '官网', link: 'https://piik.tv/?lang=zh-CN' }],
+        nav: [{ text: '官网', link: `${website}?lang=zh-CN` }],
         outline: { level: [2, 3], label: '本页内容' },
         docFooter: { prev: '上一页', next: '下一页' },
         editLink: { pattern: editPattern, text: '在 GitHub 上改进此页' },
@@ -59,7 +61,7 @@ export default defineConfig({
   },
   themeConfig: {
     siteTitle: false,
-    nav: [{ text: 'Website', link: 'https://piik.tv/?lang=en' }],
+    nav: [{ text: 'Website', link: `${website}?lang=en` }],
     socialLinks: [{ icon: 'github', link: repository }],
     outline: [2, 3],
     editLink: {
@@ -99,6 +101,7 @@ export default defineConfig({
     headers: { slugify: githubSlug },
     toc: { slugify: githubSlug },
     config(md) {
+      collapseCjkSoftbreaks(md);
       md.core.ruler.after('inline', 'piik-document-links', state => {
         const page = pages.find(page => page.path === state.env.relativePath);
         if (!page) return;

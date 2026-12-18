@@ -1589,6 +1589,10 @@ impl RoomRuntime {
         }
     }
 
+    pub(crate) fn has_route_work(&self) -> bool {
+        !self.publications.is_empty() || !self.watch_activities.is_empty() || !self.files.is_empty()
+    }
+
     pub(crate) fn reconcile_with_pairs(
         &mut self,
         endpoints: &BTreeMap<Uuid, Endpoint>,
@@ -1667,6 +1671,12 @@ impl RoomRuntime {
             (peers.contains(&session) && peers.contains(&helper)
                 && (participating.contains(&session) || participating.contains(&helper))).then_some((session, helper))
         }).collect();
+        self.delivery_frontiers.clear();
+        if !self.has_route_work() {
+            self.failed_data_pairs.clear();
+            self.repair_at = None;
+            return;
+        }
         let requested: BTreeMap<_, _> = self
             .activity
             .keys()
@@ -1692,7 +1702,6 @@ impl RoomRuntime {
                 (endpoint.connected && routable.contains(session)).then_some(*session)
             })
             .collect();
-        self.delivery_frontiers.clear();
         let mut neighbors = BTreeMap::<Uuid, BTreeSet<Uuid>>::new();
         for &(a, b) in confirmed_pairs {
             if connected.contains(&a) && connected.contains(&b) {

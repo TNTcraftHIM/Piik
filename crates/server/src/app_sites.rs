@@ -1,8 +1,9 @@
 //! Local site permission and its data namespace. Domain credentials stay in memory.
 use crate::web::origin;
-use super::tunnel::Cooldown;
+use super::cloudflared::Cooldown;
 use anyhow::{bail, Result};
-use rusqlite::{params, Connection, OptionalExtension};
+use piik_core::storage::sqlite as sqlite_store;
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, num::NonZeroU16, path::Path};
 use std::time::{Duration, SystemTime};
@@ -82,6 +83,41 @@ struct LocalNamespace {
 }
 
 impl Sites {
+    // The database key stays stable across the public rename, including pending revocations.
+    pub fn tunnel(&self, server: &str) -> Result<Option<super::tunnel::Registration>> {
+        let value: Option<String> = self.0.query_row(
+            "SELECT value FROM app_setting WHERE key=?1",
+            [format!("relay:{server}")], |row| row.get(0),
+        ).optional()?;
+        value.map(|text| Ok(serde_json::from_str(&text)?)).transpose()
+    }
+
+    pub fn pending_retirements(&self) -> Result<Vec<(String, super::tunnel::Registration)>> {
+        let mut query = self.0.prepare(
+            "SELECT substr(key, instr(key, ':') + 1), value
+             FROM app_setting WHERE key GLOB 'relay:*'",
+        )?;
+        let mut rows = query.query([])?;
+        let mut pending = Vec::new();
+        while let Some(row) = rows.next()? {
+            if let Ok(record @ super::tunnel::Registration::Owned { retiring: true, .. }) =
+                serde_json::from_str(&row.get::<_, String>(1)?)
+            {
+                pending.push((row.get(0)?, record));
+            }
+        }
+        Ok(pending)
+    }
+
+    pub fn set_tunnel(&self, server: &str, record: &super::tunnel::Registration) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![format!("relay:{server}"), serde_json::to_string(record)?],
+        )?;
+        Ok(())
+    }
+
     pub fn tunnel_cooldown(&self) -> Result<Option<Cooldown>> {
         let saved: Option<String> = self.0.query_row(
             "SELECT value FROM app_setting WHERE key='tunnel_cooldown'", [], |row| row.get(0),
@@ -161,7 +197,7 @@ impl Sites {
         publication: &super::hosted::Publication,
         console_language: Option<&str>,
     ) -> Result<()> {
-        let write = self.0.unchecked_transaction()?;
+        let write = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
         {
             let mut set = write.prepare(
                 "INSERT INTO app_setting(key,value) VALUES(?1,?2)
@@ -179,10 +215,14 @@ impl Sites {
     pub fn open(directory: &Path) -> Result<Self> {
         std::fs::create_dir_all(directory)?;
         // Resolve the directory so SQLite can create journals beside long Windows paths.
-        let db = Connection::open(std::fs::canonicalize(directory)?.join("app.sqlite"))?;
+        let mut db = sqlite_store::open_canonical(&directory.join("app.sqlite"), OpenFlags::default())
+            .map_err(anyhow::Error::from_boxed)?;
+        db.busy_timeout(sqlite_store::BUSY_TIMEOUT)?;
         let version: u32 = db.query_row("PRAGMA user_version", [], |row| row.get(0))?;
         match version {
-            FORMAT_VERSION => {}
+            FORMAT_VERSION => {
+                sqlite_store::enable_wal_full(&db, false)?;
+            }
             0 => {
                 let tables: u32 = db.query_row(
                     "SELECT count(*) FROM sqlite_master WHERE type='table'",
@@ -195,16 +235,21 @@ impl Sites {
                          Keep this profile for the App build that created it, or start with a separate PIIK_APP_DATA_DIR."
                     );
                 }
-                db.execute_batch(&format!(
-                    "BEGIN IMMEDIATE;
-                     CREATE TABLE app_site (
+                sqlite_store::enable_wal_full(&db, false)?;
+                let write = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+                write.execute_batch(&format!(
+                    "CREATE TABLE app_site (
                        origin TEXT PRIMARY KEY, data_id TEXT NOT NULL, allowed INTEGER NOT NULL);
                      CREATE TABLE app_setting (key TEXT PRIMARY KEY, value TEXT NOT NULL);
                      CREATE TABLE app_bookmark (
                        id TEXT PRIMARY KEY, origin TEXT NOT NULL UNIQUE, name TEXT NOT NULL);
-                     PRAGMA user_version = {FORMAT_VERSION};
-                     COMMIT;"
+                     PRAGMA user_version = {FORMAT_VERSION};"
                 ))?;
+                write.execute(
+                    "INSERT INTO app_bookmark(id,origin,name) VALUES(?1,?2,?3)",
+                    params![Uuid::new_v4().to_string(), "https://demo.piik.tv", "Piik Demo"],
+                )?;
+                write.commit()?;
             }
             _ => bail!("unsupported_storage_version"),
         }
@@ -348,7 +393,9 @@ impl Sites {
                 StartupIntent::Owned => current_invitation,
                 StartupIntent::None => false,
             };
-        let transaction = self.0.transaction()?;
+        let transaction = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let previous: Option<String> = transaction
             .query_row(
                 "SELECT data_id FROM app_site WHERE origin = ?1",
@@ -380,6 +427,45 @@ impl Sites {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v1_registration_and_pending_retirement_reopen_by_server() -> Result<()> {
+        use super::super::{hosted::Mode, tunnel::Registration};
+        let directory = tempfile::tempdir()?;
+        let previous = "https://previous.example:8787";
+        let current = "https://current.example";
+        // Read the stored format directly so changing the writer cannot mask lost records.
+        let sites = Sites::open(directory.path())?;
+        let retiring = serde_json::json!({"Owned": {
+            "channel": Uuid::new_v4(),
+            "key": crate::tunnel_protocol::generate_channel_key()?,
+            "origin": "https://abcdefghijklmnop.previous.example:8787",
+            "retiring": true
+        }});
+        sites.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES
+                ('publication',?1), ('relay:https://current.example',?2),
+                ('relay:https://previous.example:8787',?3)",
+            params![
+                serde_json::json!({"mode":"relay","relayServer":current}).to_string(),
+                r#""Paused""#,
+                retiring.to_string(),
+            ],
+        )?;
+        drop(sites);
+
+        let sites = Sites::open(directory.path())?;
+        let saved = sites.publication()?.unwrap();
+        assert!(matches!(saved.mode, Mode::Tunnel));
+        assert_eq!(saved.tunnel_server.as_deref(), Some(current));
+        assert_eq!(serde_json::to_value(&saved)?, serde_json::json!({"mode":"tunnel","tunnelServer":current}));
+        assert!(matches!(sites.tunnel(current)?, Some(Registration::Paused)));
+        let pending = sites.pending_retirements()?;
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].0, previous);
+        assert!(serde_json::to_value(&pending[0].1)? == retiring);
+        Ok(())
+    }
 
     #[test]
     fn tunnel_cooldown_reopens_only_in_its_own_profile() -> Result<()> {
@@ -586,6 +672,26 @@ mod tests {
     }
 
     #[test]
+    fn demo_is_an_ordinary_bookmark_only_on_first_open() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        {
+            let sites = Sites::open(directory.path())?;
+            let mut bookmarks = sites.bookmarks()?;
+            assert_eq!(bookmarks.len(), 1);
+            let demo = bookmarks.first_mut().unwrap();
+            assert_eq!(demo.origin, "https://demo.piik.tv");
+            assert!(sites.approved()?.is_empty());
+            assert!(matches!(sites.startup()?, StartupIntent::None));
+            demo.name = "Friends".into();
+            assert!(sites.save_bookmark(demo)?);
+            assert!(sites.bookmarks()?[0] == *demo);
+            sites.delete_bookmark(demo.id)?;
+        }
+        assert!(Sites::open(directory.path())?.bookmarks()?.is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn bookmarks_reopen_edit_and_delete_without_changing_approval_or_startup() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let site = "https://friend.example";
@@ -596,6 +702,7 @@ mod tests {
         };
         let namespace = {
             let mut sites = Sites::open(directory.path())?;
+            sites.delete_bookmark(sites.bookmarks()?[0].id)?;
             assert!(sites.save_bookmark(&bookmark)?);
             assert!(sites.approved()?.is_empty());
             assert!(matches!(sites.startup()?, StartupIntent::None));
@@ -699,6 +806,36 @@ mod tests {
         assert!(matches!(sites.startup()?, StartupIntent::External(origin) if origin == site));
         assert_eq!(sites.domain_port()?.unwrap().get(), 31337);
         assert_eq!(sites.local_namespace()?, local_namespace);
+        Ok(())
+    }
+
+    #[test]
+    fn sites_open_uses_wal_full_and_preserves_future_version_bytes() -> Result<()> {
+        let future_dir = tempfile::tempdir()?;
+        let db_path = future_dir.path().join("app.sqlite");
+        {
+            let db = Connection::open(&db_path)?;
+            db.execute_batch("CREATE TABLE future_data(x INTEGER); PRAGMA user_version = 99;")?;
+        }
+        let before = std::fs::read(&db_path)?;
+        assert!(Sites::open(future_dir.path()).is_err());
+        assert_eq!(
+            std::fs::read(&db_path)?,
+            before,
+            "unknown future app.sqlite must remain byte-for-byte untouched without WAL mutation"
+        );
+        assert!(!future_dir.path().join("app.sqlite-wal").exists());
+
+        let fresh_dir = tempfile::tempdir()?;
+        let sites = Sites::open(fresh_dir.path())?;
+        let journal: String = sites
+            .0
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))?;
+        let sync: i64 = sites
+            .0
+            .pragma_query_value(None, "synchronous", |row| row.get(0))?;
+        assert_eq!(journal.to_ascii_lowercase(), "wal");
+        assert_eq!(sync, 2, "app.sqlite must use synchronous=FULL (2)");
         Ok(())
     }
 }

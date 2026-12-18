@@ -1,9 +1,20 @@
-import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_browser.js";
+import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, merge_restored_room_policy, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_browser.js";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../../../src/client/lib/debug";
+import { compileVerifiedWasm } from "../../../src/client/lib/verified-asset";
 export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, InputRouting, LimitedCopies, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation } from "../pkg/piik_browser.js";
+const browserWasmURL = new URL("../pkg/piik_browser_bg.wasm", import.meta.url).href;
 let initialization: Promise<void> | undefined;
 export function initializeRuntime(): Promise<void> {
-  return initialization ??= init().then(() => {}, error => {
+  return initialization ??= (async () => {
+    // A mirrored wrapper resolves init() relative to itself. Always use the
+    // verified loader there, including when this file has no mirror entry.
+    if (typeof window !== "undefined" && window.__PIIK_ASSETS__) {
+      const compiled = await compileVerifiedWasm(browserWasmURL);
+      await init({ module_or_path: compiled });
+    } else {
+      await init();
+    }
+  })().catch(error => {
     initialization = undefined;
     throw error;
   });
@@ -150,7 +161,7 @@ interface BackupMarker { seq: 0; stageId: string; roomId: string }
 class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
   readonly stageId = crypto.randomUUID();
   private closed: Promise<void> | undefined;
-  constructor(private db: IDBDatabase, readonly policy: string, readonly roomId: string, private readonly storedBindingId?: string) {}
+  constructor(private db: IDBDatabase, readonly policy: string, readonly roomId: string, private readonly storedBindingId?: string, private readonly storedPolicy?: string) {}
 
   private turn<T>(stores: string[], mode: IDBTransactionMode,
     start: (tx: IDBTransaction, abort: (error: Error) => void) => void,
@@ -213,14 +224,17 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
     return this.turn(["backup", "rooms", "messages"], "readwrite", (tx, abort) => {
       const rooms = tx.objectStore("rooms"), messages = tx.objectStore("messages");
       read<RoomRecord | undefined>(rooms.get(target.id), record => {
-        if (create ? record !== undefined : record?.bindingId !== this.storedBindingId) throw new Error("room_host_conflict");
+        if (create ? record !== undefined : record?.bindingId !== this.storedBindingId || record?.policy !== this.storedPolicy) {
+          throw new Error("room_host_conflict");
+        }
+        const policy = !create && record ? merge_restored_room_policy(target.policy, record.policy) : target.policy;
         if (!create) messages.delete(IDBKeyRange.bound([target.id], [target.id, Infinity]));
         let firstLive: number | undefined;
         let lastSeq = 0;
         read(tx.objectStore("backup").openCursor(IDBKeyRange.lowerBound(0, true)), cursor => {
           if (!cursor) {
             const clearedThrough = firstLive === undefined ? lastSeq : firstLive - 1;
-            const installed = { ...target, historyLineage: crypto.randomUUID(), clearedThrough };
+            const installed = { ...target, policy, historyLineage: crypto.randomUUID(), clearedThrough };
             // Retire the prior durable write binding in the same commit as the data.
             if (create) rooms.add(installed);
             else rooms.put(installed);
@@ -275,12 +289,12 @@ export class BrowserRoomHost implements HostedRoom {
       storedBindingId: this.storedBindingId ?? null, closing: this.closing };
   }
 
-  static async storedRoomIds(databaseName: string): Promise<string[]> {
+  static async storedRoomIds(databaseName: string, roomId?: string): Promise<string[]> {
     const db = await openDatabase(databaseName);
     try {
       let request: IDBRequest<IDBValidKey[]>;
       return await transaction(db, ["rooms"], "readonly", tx => {
-        request = tx.objectStore("rooms").getAllKeys();
+        request = tx.objectStore("rooms").getAllKeys(roomId);
       }, () => request.result.filter((key): key is string => typeof key === "string"));
     } finally { db.close(); }
   }
@@ -379,7 +393,8 @@ export class BrowserRoomHost implements HostedRoom {
       const opened = db = await openDatabase(databaseName);
       await transaction(opened, ["rooms", "backup"], "readwrite", (tx, abort) => {
         read<RoomRecord | undefined>(tx.objectStore("rooms").get(roomId), record => {
-          stage = new RoomBackup(opened, policy, roomId, record?.bindingId);
+          const effective = record ? merge_restored_room_policy(policy, record.policy) : policy;
+          stage = new RoomBackup(opened, effective, roomId, record?.bindingId, record?.policy);
           stage.initialize(tx);
         }, abort);
       }, () => {}, { roomId });

@@ -154,7 +154,7 @@ describe("Tier 1B frontend hygiene regressions", () => {
     vi.spyOn(conversation, "send").mockImplementation(async (command, requestId) => {
       pendingConversation.push({ ...command, requestId });
     });
-    const deliver = (value: unknown) => (initial as unknown as { receiveConversation(record: unknown): void }).receiveConversation(value);
+    const deliver = (value: unknown) => (initial as unknown as { chat: { receive(record: unknown): void } }).chat.receive(value);
 
     const root = createRoot(Object.assign(new EventTarget(), {
       nodeType: 1, tagName: "DIV", ownerDocument: doc,

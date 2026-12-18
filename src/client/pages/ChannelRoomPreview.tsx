@@ -9,13 +9,14 @@ import { useCopy } from "../ui/copy";
 import { screenVideoSettings } from "../media/quality";
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type ReceiveStage, type SourceTarget } from "../channel/types";
 import { LONG_WAIT_MS } from "../ui/long-wait";
+import { MAX_NAME_UNITS, MAX_USER_NAME_UNITS } from "../../shared/core-limits";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../channel/watch-page-media";
-import { roomCreationPolicySchema, type ChannelRoom, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
+import { roomCreationPolicySchema, type ChannelRoom, type HostingMode, type RoomCreationPolicy, type WatchActivity } from "../channel/protocol";
 import { WatchPlayer, watchPosition } from "../channel/watch-playback";
 import { HTMLVideoMedia, AppPageMedia, type WatchMedia, type WatchMediaState, type WatchMediaEvent } from "../channel/watch-media";
 import { useAnchoredPopover } from "../components/living/use-anchored-popover";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import type { TemporaryAddress } from "../native/temporary-address";
+import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 import type { AppDiscovery } from "../native/discovery";
 import "./channel-room-preview.css";
 
@@ -43,14 +44,14 @@ const watchSamples = [
   ["local-seek", "本地进度偏移", "Local seek"],
   ["native-owner", "同步网页里的视频", "Sync video on its webpage"], ["native-viewer", "观看网页视频", "Watch webpage video"],
   ["native-owner-thumbnail", "原网页与共享画面", "Original page and shared screen"],
-  ["website-failed", "浏览器播放失败", "Browser playback failed"],
+  ["website-failed", "浏览器播放失败", "Browser playback failed"], ["website-timeout", "等待视频数据超时", "Video data timed out"],
   ["live-owner", "直播分享者", "Live sharer"], ["live-viewer", "直播观看者", "Live viewer"],
   ["live-ended", "直播已结束", "Live ended"], ["live-expired", "直播位置已过期", "Live position expired"],
 ] as const;
 function sampleWatch(mode: string): WatchActivity | null {
   if (mode === "off") return null;
   const live = mode.startsWith("live-"), owner = mode.includes("owner") || mode === "live-ended";
-  const native = mode.startsWith("native-"), website = native || mode === "website-failed";
+  const native = mode.startsWith("native-"), website = native || mode.startsWith("website-");
   return { id: "sample-watch", roomId: "friday", viewers: [],
     userId: owner ? "sample-ada" : "sample-bo", sessionId: owner ? "sample-ada-session" : "sample-bo-session",
     source: website ? { kind: "website", url: "https://video.example/watch/evening?private=not-in-title" }
@@ -98,6 +99,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     return requested === "minimal" || requested === "full" ? requested : DEFAULT_ROOM_LAYOUT;
   });
   const [longNames, setLongNames] = useState(() => query.has("long-names"));
+  // `long-names=max` fills each long sample name to its limit without a space, the widest a name can be.
+  const atLimit = query.get("long-names") === "max";
+  const long = (text: string, units: number) => atLimit ? text.replaceAll(" ", "").repeat(units).slice(0, units) : text;
   const [roomCount, setRoomCount] = useState(() => firstUse || query.has("no-rooms") ? 0 : 2);
   const [emptyChat, setEmptyChat] = useState(() => query.has("empty-chat"));
   const unopened = (["unreadable", "unsupported_version", "installation_mismatch"] as const).find(value => value === query.get("unopened"));
@@ -113,7 +117,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const obsState = (["waiting", "live", "stopped", "error", "replace"] as const).find(state => state === query.get("obs"));
   const obsPublished = obsState === "live" || obsState === "stopped" || obsState === "replace";
   const obsId = "sample-obs";
-  const longShareTitle = zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name";
+  const longShareTitle = long(zh ? "周五和朋友一起看电影的共享画面" : "A shared evening with friends and a very long source name", MAX_NAME_UNITS);
   const [startedScreens, setStartedScreens] = useState<{ id: string; roomId: string; source: { kind: string; name: string | null } }[]>(() =>
     obsPublished ? [{ id: obsId, roomId: "friday", source: { kind: "screen", name: obsState === "replace" ? "A little place to stay" : "OBS" } }]
       : query.has("multi-share") ? [
@@ -151,7 +155,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   });
   const [watchPlayers, setWatchPlayers] = useState(new Map<string, WatchPlayer>());
   // watch=peer-wait holds a viewer on a peer that has not connected yet: the wait a round can be played in.
-  const peerWait = watchMode === "peer-wait", firstLoad = watchMode === "first-load" || peerWait;
+  // A first load, a peer wait and a timeout have had no picture yet.
+  const peerWait = watchMode === "peer-wait", firstLoad = watchMode === "first-load" || peerWait || watchMode === "website-timeout";
   const [joinedMode, setReceiveMode] = useState<"direct" | "peer">("direct");
   const receiveMode = peerWait ? "peer" : joinedMode;
   const [forwarding, setForwarding] = useState(query.has("forward"));
@@ -176,7 +181,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const [optionsOpen, setOptionsOpen] = useState(false);
   const optionsPanelRef = useAnchoredPopover(optionsTrigger, optionsPanel);
   const users = sample.channel.state!.users.map((user, index) => ({ ...user, name: longNames && index < 2 && !(unnamedGuest && index === 0)
-    ? ["一起看电影的阿达和她的小伙伴们", "Benjamin watching with friends tonight"][index] : user.name }));
+    ? long(["一起看电影的阿达和她的小伙伴们", "Benjamin watching with friends tonight"][index], MAX_USER_NAME_UNITS) : user.name }));
   const screenUsers = [users[1], users[2], users[0], ...users.slice(3)];
   const [selected, setSelected] = useState(() => invitedRoom === "studio" && roomCount > 1 ? invitedRoom : roomCount ? "friday" : ""), [count, setCount] = useState(() => {
     const value = Number(query.get("screens") ?? (watchMode === "native-owner-thumbnail" ? 1 : 0));
@@ -195,6 +200,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     throw new Error("request_timeout");
   };
   const actionFails = (name: string) => { if (query.get("fails") === name) throw new Error("request_timeout"); };
+  const [hostingMode, setHostingMode] = useState<HostingMode>(() => query.has("hosted") || siteForwarding ? "hosted" : "lightweight");
   const [streams, setStreams] = useState(new Map<string, MediaStream>());
   const [voicePlayback, setVoicePlayback] = useState(new Map<string, { volume: number; muted: boolean }>());
   const [unwatched, setUnwatched] = useState(() => offeredPictureSamples(picture));
@@ -375,6 +381,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     if (!firstLoad) void player.ready(new AbortController().signal).then(() => { if (prepared) return player.play(); }).catch(() => {});
     player.blockedReason = watchMode === "blocked" ? "autoplay" : watchMode === "local-seek" ? "local-seek" : null;
     if (watchMode === "website-failed") player.error = "watch_media_failed";
+    if (watchMode === "website-timeout") player.error = "watch_media_timeout";
     if (!recorded && !native && !firstLoad)
       void media.ready(new AbortController().signal).then(() => media.video.play()).catch(() => {});
     setWatchPlayers(new Map([[watchActivity.id, player]]));
@@ -407,6 +414,16 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       default: return undefined;
     }
   });
+  // A channel published through a tunnel node, with no room link while the node gives none:
+  // `tunnel-connecting`, `tunnel-offline`, `tunnel-join-key`, `tunnel-superseded` or `tunnel-version-retired`.
+  const tunnelSamples: Record<string, TunnelAddress> = {
+    "tunnel-connecting": { server: "https://piik.cc", state: "connecting" },
+    "tunnel-offline": { server: "https://piik.cc", state: "offline", url: "https://k7qmvxrw3nfpld5s.piik.cc" },
+    "tunnel-join-key": { server: "https://tunnel.example", state: "unavailable", reason: "join_key" },
+    "tunnel-superseded": { server: "https://piik.cc", state: "unavailable", url: "https://k7qmvxrw3nfpld5s.piik.cc", reason: "superseded" },
+    "tunnel-version-retired": { server: "https://piik.cc", state: "unavailable", url: "https://k7qmvxrw3nfpld5s.piik.cc", reason: "version_retired" },
+  };
+  const previewTunnel = tunnelSamples[addressSample ?? ""];
   const effectiveSiteURL = previewAddress
     ? (previewAddress.state === "published" ? `${previewAddress.origin}/` : null)
     : addressSample && addressSample !== "published" ? null : "https://friends.example/";
@@ -415,11 +432,11 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     channel: { ...sample.channel.state!.channel,
     id: unnamedGuest ? "sample-unnamed-guest" : sample.channel.state!.channel.id,
     ownerId: guestPreview ? "sample-bo" : sample.channel.state!.channel.ownerId, roomCreationPolicy,
-    hostingMode: query.has("hosted") || siteForwarding ? "hosted" as const : "lightweight" as const,
+    hostingMode, hostingModeChange: query.get("hosting-change") ?? undefined,
     can: [...(!guestPreview || roomCreationPolicy !== "owner_only" ? ["create_room"] : []), ...(guestPreview ? [] : ["manage_site"])],
     removableRooms,
     rooms: [...rooms.map(room => ({ ...room, ...(hostOffline && room.id === "friday" ? { available: false, delivery: undefined, serviceRelay: undefined, picture: undefined,
-      ...(query.has("offline-locked") ? { can: lockedCan } : {}) } : {}),
+      offlineReason: query.get("offline-reason") ?? undefined, ...(query.has("offline-locked") ? { can: lockedCan } : {}) } : {}),
       ...(query.has("required-forwarding") && room.id === "friday" && !hostOffline ? { serviceRelay: {
         required: query.has("mixed-forwarding") ? ["screen", "files"] : ["screen", "voice", "files"],
         enabled: sample.settingsByRoom[room.id]?.allowServiceRelay ?? query.get("required-forwarding") !== "declined",
@@ -428,7 +445,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       ...(privateMember && room.id === "friday" ? { creatorId: "sample-bo", access: "private" as const,
         hidden: true, can: hostOffline ? ["read"] : ["read", "leave"] } : {}),
       ...(rosterSample === "unadmitted" && room.id === "studio" ? { can: lockedCan, reading: false } : {}),
-      name: longNames && room.id === "friday" ? zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together" : room.name,
+      name: longNames && room.id === "friday" ? long(zh ? "周五一起看电影与交流的朋友们" : "Friday with friends: a shared evening together", MAX_NAME_UNITS) : room.name,
       fileActivity: fileSample && room.id === "friday" && !hostOffline ? [
         { sessionId: "sample-ada-session", sending: true, receiving: false },
         { sessionId: "sample-dora-session", sending: false, receiving: true },
@@ -532,6 +549,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
         retryTemporaryAddress: async () => setPreviewAddress(current => current?.state === "acquiring" ? { state: "acquiring", attempt: current.attempt + 1 } : current),
         replaceTemporaryAddress: async () => setPreviewAddress({ state: "acquiring", attempt: 1 }),
       } : {}),
+      ...(previewTunnel ? { tunnelAddress: previewTunnel, retryTunnelAddress: async () => {}, renewTunnelAddress: async () => {},
+        retireTunnelAddress: async () => {} } : {}),
     } : {}),
     ...(codes !== null && {
       issueRoomCode: async () => {
@@ -723,9 +742,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       await watchPlayers.values().next().value?.patch(patch);
     },
     loadProfiles: async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id)),
-    queryProfiles: query => queryPreviewProfiles(query.query?.trim()
-      ? [...profiles.values()]
-      : [...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
+    queryProfiles: query => queryPreviewProfiles([...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,
     // As in the App, your screens include an OBS input before its first picture.
@@ -792,7 +809,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     inputPolicy: async () => sample.received(), inputDecide: async () => sample.received(), inputSimultaneous: async () => sample.received(),
     inputShortcut: async () => { throw new Error("No input device in this preview"); },
     screenPresentation: () => {}, screenPlaybackError: () => undefined, voicePlaybackObservation: () => {},
-    screenPreviewFailure: () => undefined, clearScreenPreviewFailure: () => {}, reconnect: sample.received,
+    screenPreviewFailure: () => undefined, clearScreenPreviewFailure: () => {}, reconnect: sample.received, canReplaceAttempt: () => true,
     ...(query.get("connection") === "reconnecting" ? { connection: "reconnecting" as const } : {}),
     setMuted: async (roomId, muted) => { actionFails("voice"); await sample.channel.setMuted(roomId, muted); },
     setDeafened: async (roomId, deafened) => { actionFails("voice"); await sample.channel.setDeafened(roomId, deafened); },
@@ -800,6 +817,10 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     setVoiceVolume: (id, volume) => setVoicePlayback(previous => new Map(previous).set(id, { muted: previous.get(id)?.muted ?? false, volume })),
     updateProfile: sample.channel.updateProfile, updateDomain: sample.channel.updateDomain,
     setRoomCreationPolicy: async policy => setRoomCreationPolicy(policy),
+    setHostingMode: async mode => {
+      if (query.get("fails") === "hosting") throw new Error("hosting_mode_unavailable");
+      setHostingMode(mode);
+    },
     deleteRoom: async (roomId, deleteData) => {
       actionFails("room-delete");
       setRemovedRooms(previous => new Set(previous).add(roomId));

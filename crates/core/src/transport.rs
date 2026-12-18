@@ -105,6 +105,25 @@ struct Failure {
     was_confirmed: bool,
 }
 
+#[derive(Clone, Default, PartialEq)]
+struct PairIndex {
+    by_id: BTreeMap<Uuid, PairKey>,
+    // The primary map already indexes the first endpoint.
+    by_second: BTreeSet<PairKey>,
+}
+
+impl PairIndex {
+    fn insert(&mut self, id: Uuid, (a, b): PairKey) {
+        self.by_id.insert(id, (a, b));
+        self.by_second.insert((b, a));
+    }
+
+    fn remove(&mut self, id: Uuid) {
+        let (a, b) = self.by_id.remove(&id).unwrap();
+        self.by_second.remove(&(b, a));
+    }
+}
+
 /// Current physical attempts shared by flow, room and standby interests.
 #[derive(Clone, Default, PartialEq)]
 pub struct TransportBook {
@@ -113,6 +132,7 @@ pub struct TransportBook {
     rejected: BTreeMap<DiscoveryEdge, Failure>,
     next_required_retry: Option<u64>,
     pairs: BTreeMap<PairKey, Pair>,
+    index: PairIndex,
 }
 
 impl TransportBook {
@@ -209,6 +229,21 @@ impl TransportBook {
 
     pub(crate) fn admitted_pairs(&self) -> impl Iterator<Item = (Uuid, Uuid)> + '_ {
         self.pairs.keys().copied()
+    }
+
+    pub(crate) fn pairs_for(&self, endpoint: Uuid) -> impl Iterator<Item = PairKey> + '_ {
+        self.endpoint_pairs(endpoint).map(|(key, _)| key)
+    }
+
+    fn endpoint_pairs(&self, endpoint: Uuid) -> impl Iterator<Item = (PairKey, &Pair)> {
+        // Preserve PairKey order: smaller peers precede keys starting with this endpoint.
+        let smaller = self.index.by_second
+            .range((endpoint, Uuid::nil())..(endpoint, endpoint))
+            .map(move |&(_, peer)| ((peer, endpoint), &self.pairs[&(peer, endpoint)]));
+        let larger = self.pairs
+            .range((endpoint, Uuid::nil())..=(endpoint, Uuid::max()))
+            .map(|(&key, pair)| (key, pair));
+        smaller.chain(larger)
     }
 
     pub(crate) fn witnessed_sessions(&self, identity: &crate::identity::Identity) -> BTreeSet<Uuid> {
@@ -325,6 +360,7 @@ impl TransportBook {
                 return true;
             }
             changed.insert(*key);
+            self.index.remove(pair.id);
             false
         });
         let mut canceled_failures = Vec::new();
@@ -488,15 +524,18 @@ impl TransportBook {
     }
 
     fn release(&mut self, key: PairKey) {
-        self.pairs.remove(&key);
+        if let Some(pair) = self.pairs.remove(&key) {
+            self.index.remove(pair.id);
+        }
         self.discovery.remove(&key);
     }
 
     fn insert_pair(&mut self, key: PairKey, priority: Interest, flows: Directions) {
-        self.pairs.insert(
+        let id = Uuid::new_v4();
+        let replaced = self.pairs.insert(
             key,
             Pair {
-                id: Uuid::new_v4(),
+                id,
                 flows,
                 interest: priority,
                 confirmed_by: [None; 2],
@@ -504,20 +543,19 @@ impl TransportBook {
                 was_confirmed: false,
             },
         );
+        if let Some(old) = replaced {
+            self.index.remove(old.id);
+        }
+        self.index.insert(id, key);
     }
 
     pub fn peer(&self, endpoint: Uuid, id: Uuid) -> Option<Uuid> {
-        self.pairs.iter().find_map(|((first, second), pair)| {
-            if pair.id != id {
-                None
-            } else if *first == endpoint {
-                Some(*second)
-            } else if *second == endpoint {
-                Some(*first)
-            } else {
-                None
-            }
-        })
+        let &(first, second) = self.index.by_id.get(&id)?;
+        if first == endpoint {
+            Some(second)
+        } else {
+            (second == endpoint).then_some(first)
+        }
     }
 
     pub(crate) fn pair_id(&self, sender: Uuid, receiver: Uuid) -> Option<Uuid> {
@@ -525,33 +563,27 @@ impl TransportBook {
     }
 
     pub fn flow(&self, id: Uuid, flow_id: Uuid) -> Option<Flow> {
-        self.pairs.iter().find_map(|((first, second), pair)| {
-            if pair.id != id {
-                return None;
-            }
-            let (sender, receiver, binding) =
-                if let Some(binding) = pair.flows.forward.get(&flow_id) {
-                    (*first, *second, *binding)
-                } else {
-                    (*second, *first, *pair.flows.reverse.get(&flow_id)?)
-                };
-            Some(Flow {
-                id: flow_id,
-                publication_id: binding.publication_id,
-                input_flow_id: binding.input_flow_id,
-                sender,
-                receiver,
-                selected: binding.selected,
-                proof: None,
-                presentation: binding.presentation,
-            })
+        let &(first, second) = self.index.by_id.get(&id)?;
+        let flows = &self.pairs[&(first, second)].flows;
+        let (sender, receiver, binding) = if let Some(binding) = flows.forward.get(&flow_id) {
+            (first, second, binding)
+        } else {
+            (second, first, flows.reverse.get(&flow_id)?)
+        };
+        Some(Flow {
+            id: flow_id,
+            publication_id: binding.publication_id,
+            input_flow_id: binding.input_flow_id,
+            sender,
+            receiver,
+            selected: binding.selected,
+            proof: None,
+            presentation: binding.presentation,
         })
     }
 
     pub fn serves_room(&self, id: Uuid, room: &str) -> bool {
-        self.pairs
-            .values()
-            .any(|pair| pair.id == id && pair.flows.rooms.contains(room))
+        self.index.by_id.get(&id).is_some_and(|key| self.pairs[key].flows.rooms.contains(room))
     }
 
     /// Records a temporary disconnection from the caller's authenticated socket.
@@ -562,8 +594,9 @@ impl TransportBook {
         id: Uuid,
         disconnected: bool,
     ) -> bool {
-        let (&(a, _), pair) = self.pairs.iter_mut().find(|(_, p)| p.id == id).unwrap();
-        let side = if a == endpoint { 0 } else { 1 };
+        let key = self.index.by_id[&id];
+        let pair = self.pairs.get_mut(&key).unwrap();
+        let side = if key.0 == endpoint { 0 } else { 1 };
         let value = disconnected.then_some(socket);
         std::mem::replace(&mut pair.disconnected_by[side], value) != value
     }
@@ -576,9 +609,9 @@ impl TransportBook {
         peer_connection: Option<Uuid>,
         id: Uuid,
     ) -> bool {
-        let ((first, second), pair) =
-            self.pairs.iter_mut().find(|(_, pair)| pair.id == id).unwrap();
-        let side = if *first == endpoint { 0 } else { 1 };
+        let key = self.index.by_id[&id];
+        let pair = self.pairs.get_mut(&key).unwrap();
+        let side = if key.0 == endpoint { 0 } else { 1 };
         if pair.confirmed_by[side] == Some(connection) {
             return false;
         }
@@ -586,7 +619,7 @@ impl TransportBook {
         let confirmed = peer_connection.is_some() && pair.confirmed_by[1 - side] == peer_connection;
         pair.was_confirmed |= confirmed;
         if confirmed {
-            self.discovery.remove(&(*first, *second));
+            self.discovery.remove(&key);
         }
         confirmed
     }
@@ -625,7 +658,8 @@ impl TransportBook {
     }
 
     pub fn retire(&mut self, id: Uuid, identity: &crate::identity::Identity, now: u64) {
-        let (&endpoints, pair) = self.pairs.iter().find(|(_, pair)| pair.id == id).unwrap();
+        let endpoints = self.index.by_id[&id];
+        let pair = &self.pairs[&endpoints];
         // A pair proved only under earlier sockets is not an attempt of the current ones.
         let recovering = pair.was_confirmed && !pair.confirmed_for(endpoints, identity);
         if let Some(edge) = DiscoveryEdge::current(endpoints, identity).filter(|_| !recovering) {
@@ -647,18 +681,15 @@ impl TransportBook {
         udp_preparation: impl Fn(Uuid, Uuid) -> Option<UdpPreparation>,
         capabilities: impl Fn(Uuid) -> crate::identity::PeerCapabilities,
     ) -> Vec<PairInfo> {
-        self.pairs
-            .iter()
-            .filter_map(|((first, second), pair)| {
-                let (peer, outgoing, incoming) = if *first == endpoint {
-                    (*second, &pair.flows.forward, &pair.flows.reverse)
-                } else if *second == endpoint {
-                    (*first, &pair.flows.reverse, &pair.flows.forward)
+        self.endpoint_pairs(endpoint)
+            .map(|((first, second), pair)| {
+                let (peer, outgoing, incoming) = if first == endpoint {
+                    (second, &pair.flows.forward, &pair.flows.reverse)
                 } else {
-                    return None;
+                    (first, &pair.flows.reverse, &pair.flows.forward)
                 };
                 let capabilities = capabilities(peer);
-                Some(PairInfo {
+                PairInfo {
                     id: pair.id,
                     udp_preparation: udp_preparation(pair.id, peer),
                     peer_id: peer,
@@ -667,7 +698,7 @@ impl TransportBook {
                     rooms: pair.flows.rooms.iter().cloned().collect(),
                     outgoing: outgoing.values().copied().collect(),
                     incoming: incoming.values().copied().collect(),
-                })
+                }
             })
             .collect()
     }
@@ -700,6 +731,7 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
+                    room_code_retry_at: 0,
                     helper_session_id: None,
                     app_forwarding_limit: None,
                     app_forwarding_seq: 0,
@@ -755,6 +787,66 @@ mod tests {
         assert_eq!(book.pairs[&e.endpoints].disconnected_by, [Some(sa), None]);
         assert!(book.observe_disconnected(a, sa, id, false));
         assert!(!book.connected(a, sa, None, id));
+    }
+
+    #[test]
+    fn endpoint_snapshots_and_grants_follow_only_live_pair_ids() {
+        let mut book = TransportBook::default();
+        let [a, b, c, d, e] = [0, 1, 2, 3, u128::MAX].map(Uuid::from_u128);
+        let reverse = Flow {
+            id: Uuid::from_u128(21),
+            publication_id: Uuid::from_u128(22),
+            input_flow_id: None,
+            sender: c,
+            receiver: a,
+            selected: true,
+            proof: None,
+            presentation: false,
+        };
+        let reconcile = |book: &mut TransportBook, keys: &[PairKey]| {
+            book.reconcile_with_standby(
+                [reverse.clone()],
+                keys.iter().map(|&key| (key, "room".to_owned())),
+                &BTreeMap::new(),
+                &[],
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                &BTreeSet::new(),
+                0,
+            );
+        };
+        let snapshot = |book: &TransportBook, endpoint| {
+            book.snapshot(endpoint, |_, _| None, |_| PeerCapabilities::default())
+        };
+        let keys = [(c, e), (a, b), (b, c), (c, d), (a, c)];
+        reconcile(&mut book, &keys);
+        let pairs = snapshot(&book, c);
+        assert_eq!(book.pairs_for(c).collect::<Vec<_>>(), [(a, c), (b, c), (c, d), (c, e)]);
+        assert_eq!(pairs.iter().map(|p| p.peer_id).collect::<Vec<_>>(), [a, b, d, e]);
+        let old = pairs[0].id;
+        assert_eq!(book.peer(c, old), Some(a));
+        assert_eq!(book.peer(a, old), Some(c));
+        assert_eq!(book.peer(b, old), None);
+        assert!(book.serves_room(old, "room"));
+        assert!(!book.serves_room(old, "other"));
+        assert!(book.flow(old, reverse.id).unwrap() == reverse);
+        assert_eq!(pairs[0].outgoing[0].id, reverse.id);
+        assert_eq!(snapshot(&book, a)[1].incoming[0].id, reverse.id);
+
+        book.retire(old, &identity_for(&edge(0, 2)), 1);
+        assert_eq!(snapshot(&book, c).len(), 3);
+        reconcile(&mut book, &[(c, e), (a, c)]);
+        let live = snapshot(&book, c);
+        assert_eq!(live.len(), 2);
+        assert_ne!(live[0].id, old);
+        assert_eq!(live[1].id, pairs[3].id);
+        assert!(book.serves_room(live[0].id, "room"));
+        assert!(book.flow(old, reverse.id).is_none());
+        for removed in &pairs[..3] {
+            assert_eq!(book.peer(c, removed.id), None);
+            assert!(!book.serves_room(removed.id, "room"));
+        }
+        assert!(snapshot(&book, b).is_empty());
     }
 
     #[test]
@@ -997,6 +1089,7 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
+                    room_code_retry_at: 0,
                     helper_session_id: None,
                     app_forwarding_limit: None,
                     app_forwarding_seq: 0,

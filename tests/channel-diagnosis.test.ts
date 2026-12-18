@@ -190,8 +190,10 @@ describe("diagnosis using the current operation", () => {
       const labelKey = diagnosisGuideLabel(topic);
       expect(t("zh", labelKey).trim(), `zh ${topic}`).not.toBe("");
       expect(t("en", labelKey).trim(), `en ${topic}`).not.toBe("");
-      expect(diagnosisGuide(topic, "zh")).toContain(`/docs/zh/${page}.html`);
-      expect(diagnosisGuide(topic, "en")).toContain(`/docs/${page}.html`);
+      for (const lang of ["zh", "zh-Hant", "en", "ja", "ko"]) {
+        const prefix = lang === "zh" || lang === "zh-Hant" ? "zh/" : "";
+        expect(diagnosisGuide(topic, lang)).toBe(`https://piik.tv/docs/${prefix}${page}.html${anchor && `#${anchor}`}`);
+      }
     }
   });
 
@@ -233,14 +235,14 @@ describe("diagnosis using the current operation", () => {
     setCopy({ lang: "en" });
     const withHelp = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed" }));
     expect(withHelp).toContain('role="alert"');
-    expect(withHelp).toContain('href="/docs/troubleshooting.html#sharing-does-not-start-after-source-selection"');
+    expect(withHelp).toContain('href="https://piik.tv/docs/troubleshooting.html#sharing-does-not-start-after-source-selection"');
     expect(withHelp).toContain(t("en", "diagnosis.guide.shareStart"));
 
     const optedOut = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed", showHelp: false }));
     expect(optedOut).not.toContain("<a ");
   });
 
-  it("suppresses dead-origin /docs/ links when currentSiteResponds fails and preserves them otherwise", async () => {
+  it("keeps the official connection guide available even when the current site is unreachable", async () => {
     setCopy({ lang: "zh" });
     vi.stubGlobal("location", new URL("https://site.invalid/"));
     const fetchSpy = vi.fn().mockRejectedValue(new Error("unreachable"));
@@ -257,7 +259,7 @@ describe("diagnosis using the current operation", () => {
       expect(tempIdx).toBeGreaterThanOrEqual(0);
       expect(adminIdx).toBeGreaterThan(tempIdx);
       const deadLinks = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
-      expect(deadLinks).toEqual([]);
+      expect(deadLinks).toEqual(["https://piik.tv/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"]);
 
       fetchSpy.mockResolvedValueOnce(new Response("piik-channel", { status: 200 }));
       await act(async () => {
@@ -265,10 +267,10 @@ describe("diagnosis using the current operation", () => {
       });
       expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteResponded"));
       const liveLinks = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
-      expect(liveLinks).toContain("/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect");
+      expect(liveLinks).toContain("https://piik.tv/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect");
 
       const staticHelp = renderToStaticMarkup(createElement(SiteConnectionHelp, { checkSite: false, defaultOpen: true }));
-      expect(staticHelp).toContain('href="/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
+      expect(staticHelp).toContain('href="https://piik.tv/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect"');
     } finally {
       await act(() => root.unmount());
       vi.restoreAllMocks();
@@ -286,7 +288,7 @@ describe("diagnosis using the current operation", () => {
       state, roomId, sessionId, topology, metrics: limited,
     }));
     expect(html).toContain(t("en", "connection.qualityLimitedBandwidth"));
-    expect(html).toContain('href="/docs/troubleshooting.html#picture-blurs-stutters-or-stops"');
+    expect(html).toContain('href="https://piik.tv/docs/troubleshooting.html#picture-blurs-stutters-or-stops"');
 
     const clear = metrics.map(sample => ({ ...sample, metrics: { ...sample.metrics, qualityLimitationReason: "none" } }));
     const clearHtml = renderToStaticMarkup(createElement(ChannelConnectionReport, {
@@ -362,7 +364,7 @@ describe("diagnosis using the current operation", () => {
       expect(text).toContain(t("en", "diagnosis.roomAdmitted"));
       expect(text.split(t("en", "connection.udpUnsuccessful"))).toHaveLength(2);
       const links = Array.from(dialog.getElementsByTagName("a")).map(node => node.getAttribute("href"));
-      expect(links).toContain("/docs/network.html#campus-networks-and-strict-nat");
+      expect(links).toContain("https://piik.tv/docs/network.html#campus-networks-and-strict-nat");
     } finally {
       await act(() => root.unmount());
       vi.restoreAllMocks();
@@ -377,17 +379,17 @@ describe("diagnosis using the current operation", () => {
       onSelect: () => {}, onCommit: () => {}, onRefresh: () => {},
     }));
     expect(cameraHtml).toContain(t("en", "common.retry"));
-    expect(cameraHtml).toContain('href="/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable"');
+    expect(cameraHtml).toContain('href="https://piik.tv/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable"');
 
     const unreachableHtml = renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
       address: { state: "published", origin: "https://example.trycloudflare.com", reachable: false },
     }));
-    expect(unreachableHtml).toContain('href="/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
+    expect(unreachableHtml).toContain('href="https://piik.tv/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
 
     const unavailableHtml = renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
       address: { state: "unavailable", reason: "tunnel-exited", status: 1 },
     }));
-    expect(unavailableHtml).toContain('href="/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
+    expect(unavailableHtml).toContain('href="https://piik.tv/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033"');
   });
 
   it("surfaces PictureDeliveryHelp after LONG_WAIT_MS on connecting/connected waits and renders waitActions without WaitingGame", () => {
@@ -469,7 +471,7 @@ describe("diagnosis using the current operation", () => {
           theaterMode: false, onToggleTheater: vi.fn(), onPlaybackSettings: vi.fn(),
         })));
         const panel = Array.from(container.getElementsByTagName("div"))
-          .find(node => node.getAttribute("popover") === "auto" && node.getAttribute("aria-label") === t("en", "playback.more"))!;
+          .find(node => node.getAttribute("popover") === "auto" && node.getElementsByTagName("h3")[0]?.textContent === t("en", "playback.more"))!;
         expect(panel).toBeDefined();
         const toggleListener = vi.mocked(panel.addEventListener).mock.calls.find(([name, , capture]) => name === "toggle" && !capture)?.[1]
           ?? vi.mocked(container.addEventListener).mock.calls.find(([name, , capture]) => name === "toggle" && !capture)?.[1];
@@ -488,13 +490,13 @@ describe("diagnosis using the current operation", () => {
 
     const silent = await renderPopover(false);
     expect(silent.text).toContain(t("en", "playback.noAudio"));
-    expect(silent.links).toContain("/docs/troubleshooting.html#picture-but-no-source-sound");
-    expect(silent.links).toContain("/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
+    expect(silent.links).toContain("https://piik.tv/docs/troubleshooting.html#picture-but-no-source-sound");
+    expect(silent.links).toContain("https://piik.tv/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
 
     const audible = await renderPopover(true);
     expect(audible.text).not.toContain(t("en", "playback.noAudio"));
-    expect(audible.links).toContain("/docs/troubleshooting.html#picture-but-no-source-sound");
-    expect(audible.links).toContain("/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
+    expect(audible.links).toContain("https://piik.tv/docs/troubleshooting.html#picture-but-no-source-sound");
+    expect(audible.links).toContain("https://piik.tv/docs/troubleshooting.html#picture-blurs-stutters-or-stops");
   });
 
   it("keeps explicit voice.play caption in rail density and exposes voiceAudio help in Audio & voice settings", async () => {
@@ -564,7 +566,7 @@ describe("diagnosis using the current operation", () => {
           entry: { section: "audio", trigger: {} as HTMLButtonElement }, onClose: vi.fn(),
         }))));
       const links = Array.from(container.getElementsByTagName("a")).map(node => node.getAttribute("href"));
-      expect(links).toContain("/docs/zh/troubleshooting.html#cannot-hear-someone-speaking");
+      expect(links).toContain("https://piik.tv/docs/zh/troubleshooting.html#cannot-hear-someone-speaking");
     } finally {
       await act(() => root.unmount());
       vi.restoreAllMocks();

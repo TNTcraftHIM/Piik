@@ -1,0 +1,11 @@
+.c3-member-card { position: fixed; inset: auto; margin: 0; width: min(264px, calc(100vw - 16px)); padding: 8px; overflow: auto; }
+/* The card is where a member is identified, so their name and their rooms' names wrap in full instead of clipping
+   (visual language, Typography). */
+.c3-member-card .c3-person-name { white-space: normal; overflow-wrap: anywhere; }
+.c3-member-card > :is(button, span) { display: flex; width: 100%; height: auto; min-height: var(--control-compact-size); align-items: center; gap: 8px; justify-content: start; padding: 6px 10px; white-space: normal; text-align: start; }
+.c3-member-card > :is(button, span) > span { min-width: 0; overflow-wrap: anywhere; }
+/* What anyone does with the person stands apart from where they are, by the card's own inset (visual language,
+   Grouping: navigation apart from commands). */
+.c3-member-card > .c3-member-card-action { margin-top: 8px; }
+/* The mention keeps the at sign of a message's own mention, at the size of the marks above it. */
+.c3-member-card-mention > [aria-hidden] { flex: none; inline-size: var(--control-icon-size); font-size: var(--control-icon-size); line-height: 1; text-align: center; }

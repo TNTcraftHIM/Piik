@@ -76,6 +76,17 @@ The selected mode belongs to the saved channel and survives restarts.
 Restore a hosted channel backup on a standalone Server. App starts and restores
 lightweight channels.
 
+If either environment variable differs from the saved value, the Server
+prints a warning with both values and starts with the saved settings.
+You can remove these two variables after the first startup.
+
+The channel owner can switch hosting mode in channel settings while the
+Server is running. An empty channel can switch immediately once its room
+service connects. Existing rooms must all belong to the channel owner and
+run on this Server. Their data stays in place. Pending room changes and
+retained restoration rights can prevent a switch. Switching to `hosted`
+is also unavailable while room-scoped presence is active.
+
 A new Server channel with `invite_only` starts empty. With `ordinary` or
 `owner_only`, the Server creates and hosts three public rooms named Living room,
 Studio and Quiet corner. The channel's hosting mode assigns the host for rooms
@@ -319,12 +330,209 @@ by the devices, or use the App's Local-network HTTPS entry. The Rust Server does
 not implement the 2.x `TLS_SELF_SIGNED` option. Its standalone loopback HTTP
 entry is suitable for a local trial.
 
+Standalone Server serves all frontend assets from its own origin by default
+(`PIIK_ASSET_BASE=self`). Set `PIIK_ASSET_BASE=piik` to serve a local HTML shell
+(`index.external.html`) that loads verified files from
+`https://assets.piik.tv/<tag>/` for stable releases (`vMAJOR.MINOR.PATCH`).
+For a custom mirror, set `PIIK_ASSET_BASE` to an HTTPS base URL without
+credentials, query parameters or a fragment (loopback
+`http://` URLs are allowed for local testing). Pre-release and `development`
+builds stay on the channel’s own origin under `PIIK_ASSET_BASE=piik`. The
+server sends `Referrer-Policy: no-referrer` on injected HTML shells and keeps
+`index.external.html` inaccessible as a static file. Browsers load verified
+scripts (`importmap.integrity`), the entry stylesheet (`<link integrity>`) and
+streamed WebAssembly modules (WebCrypto SHA-384 with `wasmSizes` raw byte
+limits) from the mirror only when they support integrity enforcement and
+writable tab `sessionStorage`, and are not opening the page on loopback; missing
+manifests, timeouts, verification failures or unavailable storage fall back
+automatically to the channel’s own origin, and dynamic CSS chunks,
+AudioWorklets, APIs, `/channel` WebSocket and media traffic always stay on the
+channel’s origin. A custom mirror must serve `assets/*` under the configured
+base URL (including any subpath) with CORS headers such as
+`Access-Control-Allow-Origin: *` and matching file digests.
+
 Check `/healthz` locally and through the public origin; the current response is
 `piik-channel`. Then verify picture and sound between two devices in a
 Server-hosted room. A successful webpage or health response does not prove the
 UDP media path. When updating, keep the complete data directory and replace the
 executable and its matching Web bundle together;
 [deployment and recovery](../../docs/deployment.md) owns the release procedure.
+
+### Piik Tunnel
+
+Piik provides a default optional preset (`https://piik.cc` in the App launcher),
+and anyone can run their own `piik-server tunnel` (public `v1` contract) behind
+a wildcard HTTPS reverse proxy:
+
+```sh
+PIIK_TUNNEL_DOMAIN=example.com PIIK_DATA_DIR=/var/lib/piik-tunnel \
+  PIIK_BIND_ADDRESS=127.0.0.1 PIIK_PORT=8789 piik-server tunnel
+```
+
+The tunnel server binds `PIIK_BIND_ADDRESS` (default `127.0.0.1`) and
+`PIIK_PORT` (default `8787`), raises its open-file limit on Unix, and owns its
+own `PIIK_DATA_DIR` (`relay.lock` enforces a single process and `relay.sqlite`
+in SQLite `WAL + synchronous=FULL` mode stores `channel(id, key_digest)` and
+permanent `retired_channel(id, key_digest)` tombstones—those filenames remain
+`relay.lock` and `relay.sqlite` for storage compatibility). Do not share a
+`PIIK_DATA_DIR` or listening port with a channel `piik-server`. The tunnel
+server ignores `PIIK_WEB_DIR`, `PIIK_WEB_ORIGIN` and `PIIK_OWNER_KEY`, exposes
+`GET`/`HEAD /healthz` (`200` `piik-tunnel`, `503` while shutting down) on the
+control host (visitor subdomains forward `/healthz` to the connected channel),
+and handles no room data or media forwarding. Unless `--web-dir` /
+`PIIK_TUNNEL_WEB_DIR` is set, it also ignores `PIIK_ASSET_BASE`.
+
+Configure `piik-server tunnel` with environment variables (and optional CLI flags):
+
+- `PIIK_TUNNEL_DOMAIN` (required): base DNS domain for visitor channel
+  subdomains (`https://<label>.<domain>`; `trycloudflare.com` is rejected).
+  The node starts with six random characters and tries longer labels on
+  collision. Existing labels keep working. The address identifies a channel.
+  Room access still follows its invitation and password settings.
+- `PIIK_TUNNEL_CONTROL_HOST` (optional): hostname serving `/healthz` and `/v1/*`
+  control routes (defaults to `PIIK_TUNNEL_DOMAIN`, keeping the control host
+  isolated from visitor origins by `:authority` / `Host`).
+- `PIIK_TUNNEL_PUBLIC_SCHEME` / `PIIK_TUNNEL_PUBLIC_PORT` (optional): advertise a
+  non-default scheme or port (`http` is permitted only for `localhost` testing).
+- `PIIK_TUNNEL_JOIN_KEY` (optional): admission secret verified in constant time
+  against the JSON request body `{"joinKey":"..."}` on `POST /v1/channel`;
+  checked only for new registrations (idempotent retries for an existing channel
+  key skip the check).
+- `PIIK_TUNNEL_TRUSTED_PROXIES` (optional, or `--trusted-proxies <ip[,ip...]>`):
+  comma-separated exact reverse-proxy IP addresses trusted for `X-Forwarded-For`
+  on registration rate limits (defaults to empty, ignoring forwarding headers).
+  The CLI flag overrides the environment variable and walks merged
+  `X-Forwarded-For` hops right-to-left, falling back to the direct peer IP on
+  malformed values.
+- `PIIK_TUNNEL_MAX_TUNNELS` (optional): maximum concurrent active tunnels
+  (default: unlimited).
+- `PIIK_TUNNEL_REGISTER_RATE` (optional): per-IP registration limit per minute on
+  `POST /v1/channel`, evaluated before credential or join-key checks (default:
+  `10`, with a `4×` aggregate cap per IPv6 `/48` prefix).
+- `PIIK_TUNNEL_WEB_DIR` (optional, or `--web-dir <dir>`): static Web UI directory
+  served directly by the tunnel server for online channels (matching the `web/`
+  bundle validated with `web::frontend_with_assets` and optional `PIIK_ASSET_BASE`).
+  When set, static routes (`/`, `/assets/*`, etc.) never enter the tunnel and
+  only `GET /channel` (WebSocket upgrade), `/healthz` and `/channel/*` data
+  requests reach the connected channel; offline or retired channels still receive
+  the `404` offline page. Unconfigured tunnel servers remain passthrough.
+- `PIIK_TUNNEL_URLS` (optional JSON array) or repeatable CLI `--tunnel-url
+  <[title=|404=]url-or-file>`: fixed operator links and an optional custom
+  `404` offline page. Passing `--tunnel-url` overrides `PIIK_TUNNEL_URLS`.
+  - **Menu links** (at most `5`): `--tunnel-url "Title=https://..."` /
+    `--tunnel-url "./notice.html"` or JSON `{"url":"...","title":"..."}`.
+    `title` is an optional single-line plain-text label up to `80` characters;
+    when omitted, remote URLs fall back to their target host and local files
+    fall back to their filename stem (prefix local paths containing `=` with
+    `./` or an explicit directory prefix such as `./docs/a=b.html` so they are
+    not split on `=`). Each source may be a remote
+    `https://` URL (or loopback `http://` when `PIIK_TUNNEL_PUBLIC_SCHEME=http`,
+    with no embedded credentials or control characters) or a non-blank UTF-8
+    `.html`/`.htm` file up to `256 KiB` loaded into memory at startup and served
+    read-only on the control origin at `https://<control_host>/_pages/<idx>`
+    (`no-store`, `nosniff`, `no-referrer`, `noindex, nofollow`, and static
+    no-script CSP)—never on `<id>.<domain>`. When configured, these links appear
+    at the bottom of the built-in offline `404` page and, in `--web-dir` mode,
+    are injected as `<script type="application/json"
+    id="piik-tunnel">{"tunnelDomain":"...","links":[{"title":"...","url":"..."}]}</script>`
+    into online HTML documents (grouped at the top of **More options** under
+    **From the `<domain>` tunnel**, skipping duplicates of Piik’s official help
+    or home links and passing no channel, room or invitation parameters). For
+    public tunnel servers, include what the service does and how visitors can
+    report an abusive channel hostname and time so the operator can run
+    `piik-server tunnel revoke <channel-id-or-origin>`.
+  - **Custom offline `404` page** (at most `1`): `--tunnel-url "404=./404.html"`
+    / `--tunnel-url "404=https://..."` or JSON `{"kind":"404","url":"..."}`
+    (without `title`). Local non-blank `.html`/`.htm` files are loaded at
+    startup; remote `https://` sources are snapshotted once in the background
+    after startup (`5 s` timeout, up to `256 KiB`, `text/html` UTF-8, no
+    redirects, with brief retries only for transient startup/transport errors and
+    immediate fallback on invalid content) without blocking startup. The custom
+    page is returned directly with HTTP `404` (never redirected) without
+    appending the built-in link footer.
+
+Control and tunnel endpoints (`v1` wire contract):
+
+- **`POST /v1/channel`:** Authenticates the channel’s 32-byte key via
+  `Authorization: Bearer <key>`, reads up to a `4 KiB` JSON body (`{"joinKey"}`
+  or `{}`, ignoring unknown fields), and returns `201 Created` (new) or `200 OK`
+  (existing key) with `{"origin": "https://<id>.<domain>"}`.
+- **`DELETE /v1/channel`:** Authenticates via `Authorization: Bearer <key>`,
+  permanently moves the channel’s `id` and `key_digest` into `retired_channel`,
+  disconnects any active tunnel, and returns `204 No Content` (idempotent if
+  already retired; returns `401` `credential` if a valid Bearer key is unknown).
+- **`GET /v1/tunnel`:** Upgrades over WebSocket carrying binary frames up to
+  `64 KiB` (non-binary text closes with `1003`; oversized messages close with
+  `1009`) for one native HTTP/2 connection (`RFC 9113`) with `RFC 8441` Extended
+  `CONNECT` (`:protocol = websocket`) for visitor WebSockets. The tunnel server
+  verifies `SETTINGS_ENABLE_CONNECT_PROTOCOL=1` and replaces any existing tunnel
+  for the same channel atomically (`GOAWAY` + WebSocket close `4409`), then
+  sends `HEAD https://<control_host>/v1/tunnel` (`204`) over that tunnel as the
+  one-shot readiness confirmation. Control shutdown emits `GOAWAY` + close `1001`.
+- **Errors and backoff:** Tunnel errors use `application/problem+json` (`RFC 9457`)
+  with named `type` URIs under `https://piik.tv/problems/tunnel/` (`join-key` `403`,
+  `credential` `401`, `retired` `410`, `version-retired` `410`) or `about:blank`.
+  Non-`problem+json` HTTP responses (for example proxy HTML pages) are retried as
+  transient transport failures. `429` and `503` include jittered `Retry-After`
+  seconds. Unrecognized hosts or mismatched public ports return `421`.
+
+Local operator revocation runs on the tunnel host under the same user and
+`PIIK_DATA_DIR`:
+
+```sh
+piik-server tunnel revoke <channel-id-or-origin>
+```
+
+When the tunnel server is running, `revoke` sends the request over a private
+operator IPC socket (`0700` `.operator/*.sock` on Unix, SDDL Named Pipe on
+Windows) to tombstone the channel and sever active streams; when offline, it
+acquires `relay.lock` and writes the tombstone directly to `relay.sqlite`.
+
+Put a trusted HTTPS reverse proxy in front of `piik-server tunnel` with a
+certificate covering both `<control_host>` and `*.<domain>` (for example,
+Cloudflare proxied DNS with a Cloudflare Origin CA certificate, or Caddy v2 with
+Cloudflare DNS-01):
+
+- Forward control routes (`/healthz`, `POST`/`DELETE /v1/channel`, WebSocket
+  upgrade on `GET /v1/tunnel`) and all `<id>.<domain>` visitor traffic with the
+  original `Host` header, `Authorization` header, HTTP/1.1 WebSocket upgrade
+  headers, buffering disabled, and generous WebSocket timeouts (for example,
+  `3600 s` in Nginx; Caddy v2 forwards `Host` and WebSockets by default). Note
+  that Caddy’s default reload closes active WebSocket connections unless
+  `stream_close_delay` or a scheduled maintenance window is used. An external
+  `301` redirect on root `GET`/`HEAD /` on the control host must leave
+  `/healthz`, `/v1/*` and visitor subdomains intact.
+- Only configure `PIIK_TUNNEL_TRUSTED_PROXIES` (for example `127.0.0.1,::1`)
+  when the tunnel server listens privately behind a controlled proxy that writes
+  or strictly validates the real client IP in `X-Forwarded-For`
+  (`piik-server tunnel` reads only `X-Forwarded-For`, not `CF-Connecting-IP`
+  directly—for example, copy `CF-Connecting-IP` or enable strict
+  `trusted_proxies_strict` in the proxy).
+- Visitor traffic terminates TLS at the tunnel/proxy and flows over HTTP/2 to the
+  host App (`20 s` control requests and tunnel setup, `15 s` upstream response
+  headers, `30 s` upload idle timeout, `25 s` / `15 s` ping/pong, `2 s` graceful
+  close). `VisitorGuard` checks exact `:scheme`, `:authority`, optional `Host`,
+  and optional `Origin` against the channel’s visitor origin, rejects
+  `Connection`-nominated `Origin`/`Host`, and strips `Cookie`/`Set-Cookie`,
+  hop-by-hop headers, and edge/forwarding IP headers in both directions.
+  In `--web-dir` mode, data requests require same-origin non-navigation Fetch
+  Metadata (`Sec-Fetch-Site: same-origin`, non-`navigate`, `Sec-Fetch-Dest:
+  empty`, or a non-HTML `Accept` header when Fetch Metadata is absent), and
+  tunneled non-101 HTTP responses enforce `Cache-Control: no-store`,
+  `X-Content-Type-Options: nosniff`, `Content-Security-Policy: default-src
+  'none'; sandbox`, reject `3xx` / non-`identity` encodings / HTML or active
+  content types with `502`, normalize backup `Content-Disposition` filenames
+  (`piik-channel-backup.zip` / `piik-room-backup.zip`), and never replay failed
+  restore requests.
+- Unknown, offline or retired subdomains return an HTML `404` offline page in
+  place (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
+  `X-Robots-Tag: noindex, nofollow`): by default a five-language page matched to
+  `Accept-Language` (`Vary: Accept-Language`) with a strict SHA-256 style and
+  reload-button script CSP (preserving any `?query#fragment` invitation link),
+  or the operator’s `404=` HTML with a strict no-script, no-external-request
+  CSP. Because neither `key_digest` nor its tombstone is ever deleted, never
+  roll back `relay.sqlite` to an older snapshot that would revive a retired
+  channel key or label.
 
 ## Local App Link
 
@@ -372,7 +580,9 @@ Rejecting, closing or pressing Esc denies only the current request. Closing the
 requesting window cancels its pending requests without saving a denial.
 The App menu opens **My channels** without leaving the current page. One
 list combines saved destinations and approved exact origins; each channel's details
-separate its bookmark, App consent and startup preference. Bookmarks store a
+separate its bookmark, App consent and startup preference. A fresh App profile starts
+with one ordinary bookmark for `Piik Demo` (`https://demo.piik.tv`) without automatic
+approval or startup; removing it does not restore it. Bookmarks store a
 channel address and optional name separately from device approval. Editing or
 removing a bookmark does not grant or revoke access. A changed invitation address
 can be updated manually; saved bookmarks contain no room invitation key.
@@ -398,30 +608,66 @@ enters the new ready owner address, rather than reopening an expired invitation.
 Ownership follows the running App's exact local and invitation origins, not a
 hostname pattern. This preference grants no access to the web address or capture permission;
 its launcher checkbox clears it, as does revoking its current origin.
-The shared launcher offers **Local network** and **Public address**. Local uses a
-temporary certificate on the selected IPv4 or IPv6 address, including a virtual-LAN
-adapter. See [browser certificate warnings](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning) for LAN invitations.
-To join a friend’s channel, paste the full link into **Open a channel or invitation**.
+The shared launcher offers **Public access** (**Automatic** or **Your own**) and
+**Local network**. Local uses a temporary certificate on the selected IPv4 or
+IPv6 address, including a virtual-LAN adapter. See
+[browser certificate warnings](../../docs/guide/troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning)
+for LAN invitations. To join a friend’s channel, paste the full link into
+**Open a channel or invitation**.
 
-Public address uses Cloudflare Quick
-Tunnel by default. **Public address → Your own address** accepts an HTTPS
-web origin for an already configured reverse proxy, such as frp. Forward that
-proxy's HTTP and WebSocket traffic to the displayed **Local forwarding target**,
-not the separate App management port. The address must be a web origin without
-a path, query or invitation fragment. TLS and the proxy remain operator-owned;
-frp's [HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/) describes
+Under **Public access → Automatic**, **Address provider** selects between
+**Piik Tunnel** (prefilled with `https://piik.cc` until another tunnel server
+is used, or set to a self-hosted `piik-server tunnel` with an optional join key)
+and **Temporary tunnel** (`Cloudflare` Quick Tunnel). **Public access → Your own**
+accepts an HTTPS web origin for an already configured reverse proxy, such as
+frp. Forward that proxy's HTTP and WebSocket traffic to the displayed
+**Local forwarding target**, not the separate App management port. The address
+must be a web origin without a path, query or invitation fragment. TLS and the
+proxy remain operator-owned; frp's
+[HTTPS-to-HTTP example](https://gofrp.org/en/docs/examples/https2http/) describes
 that proxy side. No frp process or credentials are managed by Piik.
 
-In public address mode, the local owner entry opens on loopback and remains
+In public access mode, the local owner entry opens on loopback and remains
 available while the public address is acquired, replaced or withdrawn. The
 local entry and current exact public origin reach the same room authority.
-Current room invitations use the public origin when available. In temporary
-address mode, the launcher can check reachability from the network running the App or
-request a replacement. A failed check reports reachability without withdrawing
-the address. Tunnel process exit or replacement withdraws the old public origin
-while local rooms continue. Automatic startup saves the selected mode and any
-configured existing address. An existing address requires its own device
-approval. This HTTP/WSS entry carries web and signaling traffic.
+Current room invitations use the public origin when available. In **Temporary
+tunnel** (`Cloudflare`) mode, the launcher can check reachability from the
+network running the App or request a replacement. A failed check reports
+reachability without withdrawing the address. Tunnel process exit or replacement
+withdraws the old public origin while local rooms continue. In **Piik Tunnel**
+mode, once the tunnel is active, the App runs a non-blocking `/healthz`
+reachability self-check (`verified`, `different_channel`, or `unverified`)
+without delaying publication or disabling copy. Automatic startup saves the
+selected mode, provider and tunnel server (never persisting or echoing
+`tunnelJoinKey`), or any configured existing address. An existing address
+requires its own device approval. This HTTP/WSS entry carries web and signaling
+traffic.
+
+Piik App serves its own Web files in every publication mode by default.
+Set `PIIK_ASSET_BASE` explicitly to opt into a mirror. A tunnel node running
+with `--web-dir` supplies its own Web files to visitors and controls its own
+asset settings.
+
+Use **Stop channel** on the launcher to end local hosting before changing the
+publication settings. This interrupts the channel's rooms and calls. It keeps
+the saved settings and any fixed tunnel address. If the tunnel operator
+requires a join key, enter it when the node asks and retry.
+
+The App stores each tunnel server's generated channel key and assigned origin
+(under the preserved `relay:<server>` key) in `app.sqlite`. Back up this file
+privately. An unconfirmed revocation marks the record `retiring` and retries on
+restart; a confirmed revocation or permanent `retired` / `credential` rejection
+writes `Paused` and clears the URL so the dead address cannot reappear across
+stops or restarts until the owner explicitly requests **Get a new address**
+(`renew`) while running in Piik Tunnel mode. If another device replaces the
+active tunnel (WebSocket close `4409`), the displaced App stops reconnecting and
+offers **Use here** (`retry`). If a tunnel server rejects `v1`
+(`version_retired`), the App shows the update guidance without retrying. Backoff
+resets after `60 s` of stable tunnel operation and uses full jitter with
+`Retry-After` honored. The launcher diagnostic snapshot records the link state
+without its URL or key. See the
+[App guide](../../cmd/piik-app/README.md#public-access) for tunnel states,
+revocation and what visitors keep when the address changes.
 
 The development command explicitly selects `cloudflared` from PATH;
 `PIIK_CLOUDFLARED` can instead name an installed executable.
@@ -539,14 +785,14 @@ The App uses the platform's local application-data directory under `Piik/channel
 `PIIK_APP_DATA_DIR` selects isolated development data. One process owns
 that directory. `PIIK_APP_PORT` may select a loopback port instead of the
 normal discovery range; a launch URL can supply the non-secret `piik-app-port`
-query parameter. `PIIK_APP_WEB_DIR` selects the built frontend and
-`PIIK_APP_NO_BROWSER=1` (also `true` or `yes`) suppresses browser opening for automated checks.
+query parameter. `PIIK_APP_WEB_DIR` selects the built frontend,
+and `PIIK_APP_NO_BROWSER=1` (also `true` or `yes`) suppresses browser opening for automated checks.
 
 ## Local OBS input
 
 The [sharing guide](../../docs/guide/sharing.md#share-from-obs)
 gives the OBS steps. This input is local to the App's computer and works with
-either Local network or Public address mode. The receiving page, room admission
+either **Local network** or **Public access** mode. The receiving page, room admission
 and ordinary viewer routes remain the existing owners.
 
 Configure input picture and sound in OBS. Piik retains automatic delivery
@@ -624,8 +870,8 @@ share ends the activity; closing a viewer's window only ends that viewer's watch
 ## App diagnostics
 
 The App service keeps a bounded technical history in process memory on desktop
-and Android. Restarting the service in the same process preserves it. Choose
-**More options → Diagnostic report** on the local launcher to download an App ZIP.
+and Android. Restarting the service in the same process preserves it. Choose **More options → Report a problem** on the local launcher and select
+**Export diagnostic report** to download an App ZIP.
 The terminal also provides App export. The ZIP includes build metadata, recent
 events and the latest stages of up to 256 connection pairs.
 
@@ -663,7 +909,7 @@ Windows window-loop queue delay. The maximum reports sampled delay. Timer
 granularity affects the interval, and one in-flight probe bounds the backlog.
 
 Each Browser page keeps up to 512 events per kind and 8 MiB of event data in
-memory until reload or close. Open **More options → Diagnostic report** and
+memory until reload or close. Open **More options → Report a problem** and
 select **Export diagnostic report** to collect recent history and sample current media and
 connections. With a linked App, a local launcher page collects an App ZIP scoped
 to the approved requesting origin, includes `page-report.json`, and uses the
@@ -827,7 +1073,7 @@ uses the separate App connection.
 ### ICE server configuration
 
 **Local network** supplies only App's STUN listener on the selected network.
-**Public address** and standalone Server use public STUN services by default.
+**Public access** and standalone Server use public STUN services by default.
 `PIIK_ICE_SERVERS` replaces that list with an ICE-server JSON array.
 Use `[]` to disable configured ICE servers for isolated loopback checks.
 The channel sends the configured URLs and credentials to Browser and Native
@@ -838,7 +1084,7 @@ background Browser service.
 The following example is for source builds with Native TURN over TCP/TLS. If you
 already have a TURN service reachable from the network that blocks outbound UDP,
 set `PIIK_ICE_SERVERS` to the JSON below. Set it in the desktop App's
-process environment before starting App in **Public address** mode, or in the
+process environment before starting App in **Public access** mode, or in the
 Server's service environment before restarting Server. Use the hostname, port
 and participant credentials from your TURN service, then have participants
 reconnect and retry from the affected network.
@@ -868,7 +1114,11 @@ different real directory; point it at an existing source-run directory to reuse
 that data. Only one running instance can use a channel data directory at a time.
 After it shuts down, another instance can reopen the same directory.
 The domain checkpoint stores catalog summaries, identities and its
-owner admission key. Room files under `rooms/<domainId>/<ownerId>/`
+owner admission key. Both the Domain and Room SQLite databases run in `WAL` mode
+with `synchronous = FULL`; while an active read snapshot is held, truncating and
+reclaiming old WAL frames may wait until that snapshot finishes (and closing or
+reclaiming an explicitly busy WAL reports `wal_checkpoint_busy` without deleting
+untruncated WAL files). Room files under `rooms/<domainId>/<ownerId>/`
 store each room's policy, grants and confirmed history. On restart, the Server reopens
 existing files without creating default rooms. A new App channel starts with an
 empty room list. Users create rooms through the shared interface. A domain-only
@@ -913,10 +1163,23 @@ and retires old connections. Server bootstrap and the App owner entry then use
 the restored owner key. HTTP entries, tunnels and STUN retain their service lifetime;
 neither room histories nor participant retained files belong in a domain archive.
 
+Through an App's tunnel address you can restore a backup of the same channel
+and owner. The tunnel stays connected to return the restore result. To replace
+the channel or its owner, use the local channel on the hosting device. A tunneled
+request for that replacement returns HTTP 409 before the App stops any hosts.
+
 Room settings → Records separates personal text export, a full room backup and
 a room copy. The room creator can use both archive actions when Server hosts the writer.
-In either hosting mode, load a room copy from Create room and choose the new
-room's access settings. The creator can restore a Server-hosted room
+A room backup exported by a creator other than the channel owner carries that
+creator’s sign-in credential (`ownCredential`); backups exported by the channel
+owner (or when channel ownership is unknown) omit it. Keep room backups private
+and share a room copy instead. Restoring a backup onto an existing room keeps
+the room’s current access permissions (`access`, `hidden`, `grants`,
+`invite_key`, `password_hash`) while applying the backup’s settings and chat
+history; only importing onto a host with no existing copy of that room
+initializes access settings from the backup. In either hosting mode, load a
+room copy from Create room and choose the new room's access settings.
+The creator can restore a Server-hosted room
 from Records even when it is offline. On a new browser, an offline room
 still in the channel directory can be recovered with its creator's backup
 from Create room, if the channel permits creation. The

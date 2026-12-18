@@ -30,6 +30,7 @@ const CALLBACK: u32 = WM_APP + 0x425;
 const HIDE: u32 = 0x1230;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
+const OPEN_IN_BROWSER: u32 = 3;
 const ICON: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -58,23 +59,39 @@ pub(super) fn event(message: u32, wparam: WPARAM, lparam: LPARAM) -> Option<Even
 struct Labels {
     hide: PCWSTR,
     open: PCWSTR,
+    open_in_browser: PCWSTR,
     exit: PCWSTR,
 }
 
 fn labels(language: Language) -> Labels {
-    let (hide, open, exit) = match language {
-        Language::En => (w!("Hide to tray"), w!("Open Piik"), w!("Quit Piik")),
-        Language::Zh => (w!("收起到托盘"), w!("打开 Piik"), w!("退出 Piik")),
-        Language::ZhHant => (w!("收起到系統匣"), w!("開啟 Piik"), w!("結束 Piik")),
-        Language::Ja => (w!("トレイにしまう"), w!("Piik を開く"), w!("Piik を終了")),
-        Language::Ko => (w!("트레이로 숨기기"), w!("Piik 열기"), w!("Piik 종료")),
+    let (hide, open, open_in_browser, exit) = match language {
+        Language::En => (w!("Hide to tray"), w!("Open Piik"), w!("Open in browser"), w!("Quit Piik")),
+        Language::Zh => (w!("收起到托盘"), w!("打开 Piik"), w!("在浏览器中打开"), w!("退出 Piik")),
+        Language::ZhHant => (w!("收起到系統匣"), w!("開啟 Piik"), w!("在瀏覽器中開啟"), w!("結束 Piik")),
+        Language::Ja => (w!("トレイにしまう"), w!("Piik を開く"), w!("ブラウザーで開く"), w!("Piik を終了")),
+        Language::Ko => (w!("트레이로 숨기기"), w!("Piik 열기"), w!("브라우저에서 열기"), w!("Piik 종료")),
     };
-    Labels { hide, open, exit }
+    Labels { hide, open, open_in_browser, exit }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Open,
+    OpenInBrowser,
     Exit,
+}
+
+fn menu_choice(command: u32) -> Option<Choice> {
+    match command {
+        OPEN => Some(Choice::Open),
+        OPEN_IN_BROWSER => Some(Choice::OpenInBrowser),
+        EXIT => Some(Choice::Exit),
+        _ => None,
+    }
+}
+
+fn menu_commands(has_workspace: bool) -> &'static [u32] {
+    if has_workspace { &[OPEN, OPEN_IN_BROWSER, EXIT] } else { &[OPEN_IN_BROWSER, EXIT] }
 }
 
 pub(super) struct Tray {
@@ -170,7 +187,7 @@ impl Tray {
         };
     }
 
-    pub(super) fn menu(&self, language: Language) -> Result<Option<Choice>> {
+    pub(super) fn menu(&self, language: Language, has_workspace: bool) -> Result<Option<Choice>> {
         let hwnd = self.data.hWnd;
         let identifier = NOTIFYICONIDENTIFIER {
             cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
@@ -192,8 +209,15 @@ impl Tray {
                 }
             };
             let menu = CreatePopupMenu()?;
-            let result = AppendMenuW(menu, MF_STRING, OPEN as usize, labels.open)
-                .and_then(|_| AppendMenuW(menu, MF_STRING, EXIT as usize, labels.exit));
+            let result = menu_commands(has_workspace).iter().try_for_each(|&command| {
+                let label = match command {
+                    OPEN => labels.open,
+                    OPEN_IN_BROWSER => labels.open_in_browser,
+                    EXIT => labels.exit,
+                    _ => unreachable!(),
+                };
+                AppendMenuW(menu, MF_STRING, command as usize, label)
+            });
             let choice = result.map(|_| {
                 let _ = SetForegroundWindow(hwnd);
                 let flags = TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN;
@@ -205,14 +229,11 @@ impl Tray {
             let _ = DestroyMenu(menu);
             choice?
         };
-        Ok(match choice {
-            OPEN => Some(Choice::Open),
-            EXIT => Some(Choice::Exit),
-            _ => {
-                let _ = unsafe { Shell_NotifyIconW(NIM_SETFOCUS, &self.data) };
-                None
-            }
-        })
+        let choice = menu_choice(choice);
+        if choice.is_none() {
+            let _ = unsafe { Shell_NotifyIconW(NIM_SETFOCUS, &self.data) };
+        }
+        Ok(choice)
     }
 }
 
@@ -255,5 +276,22 @@ mod tests {
             None
         );
         assert_eq!(event(WM_NULL, WPARAM(0), LPARAM(0)), None);
+    }
+
+    #[test]
+    fn tray_menu_maps_open_browser_and_exit_choices_with_localized_labels() {
+        assert_eq!(menu_commands(true), &[OPEN, OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_commands(false), &[OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_choice(OPEN), Some(Choice::Open));
+        assert_eq!(menu_choice(OPEN_IN_BROWSER), Some(Choice::OpenInBrowser));
+        assert_eq!(menu_choice(EXIT), Some(Choice::Exit));
+        assert_eq!(menu_choice(0), None);
+        assert_eq!(menu_choice(99), None);
+
+        for language in [Language::En, Language::Zh, Language::ZhHant, Language::Ja, Language::Ko] {
+            let localized = labels(language);
+            let text = unsafe { localized.open_in_browser.to_string() }.unwrap();
+            assert!(!text.trim().is_empty());
+        }
     }
 }

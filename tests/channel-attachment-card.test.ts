@@ -3,6 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelAttachment } from "../src/client/channel/components/ChannelAttachment";
 import { ChannelAttachments } from "../src/client/channel/attachments";
+import type { ImageRendition } from "../src/client/channel/protocol";
 import * as download from "../src/client/lib/download";
 import { setCopy, t } from "../src/client/ui/copy";
 import { SurfaceDocument } from "../src/client/ui/panel-window";
@@ -10,7 +11,8 @@ import { mountReactDOM } from "./fixtures/react-dom";
 
 beforeEach(() => setCopy({ lang: "zh" }));
 
-function renderCard(availability: boolean | undefined, busy = false, error: string | null = null, mediaType = "image/png", savedCopy = false) {
+function renderCard(availability: boolean | undefined, busy = false, error: string | null = null, mediaType = "image/png", savedCopy = false,
+  inlineImage?: ImageRendition) {
   const client = {
     subscribe: () => () => {},
     status: () => ({ busy, error }),
@@ -23,12 +25,21 @@ function renderCard(availability: boolean | undefined, busy = false, error: stri
     roomId: "room",
     messageSeq: 10,
     file: { id: "image", name: "room.png", mediaType, size: 1024, sha256: "0".repeat(64) },
+    inlineImage,
   });
   const value = savedCopy ? { defaultView: { piikRevealDownload: async () => "revealed" } } as unknown as Document : null;
   return renderToStaticMarkup(createElement(SurfaceDocument.Provider, { value }, card));
 }
 
 describe("attachment original availability", () => {
+  it("draws an image with its rendition alone and leaves the original's state to the viewer", () => {
+    const markup = renderCard(false, false, null, "image/png", false, { data: "", mediaType: "image/png", width: 1280, height: 720 });
+    expect(markup).toContain('class="c3-attachment is-image"');
+    expect(markup.match(/<button\b/g)).toHaveLength(1);
+    expect(markup).not.toContain("1 KiB");
+    expect(markup).not.toContain(t("zh", "channel.attachment.sourceUnavailable"));
+  });
+
   it("offers the ordinary download for an unfamiliar image subtype", () => {
     const markup = renderCard(true, false, null, "image/x-piik-test");
     expect(markup.match(/<button\b/g)).toHaveLength(1);

@@ -55,8 +55,10 @@ admission. Keep this entry point readable across compatible upgrades.
 The client sends `enter_room_code` only when the Domain advertises
 `channel.roomInviteCodes`. Reading the code with `issue_room_code` also requires
 `room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
-string, preserving leading zeros. A derived code omits `validForMs`. When a
-peer supplies this field, it is the remaining lifetime in milliseconds.
+string, preserving leading zeros. Reading the code does not rotate it or
+start an expiry timer. After a missing or ambiguous code, the Domain limits
+further code lookups on that session for the password retry interval. A
+password prompt allows immediate entry with the password.
 The room's password governs code entry. The request's `requirePassword` field
 cannot change that policy. Clients use the full invitation link when code
 entry is unsupported or ambiguous. Existing
@@ -243,6 +245,12 @@ Runtime descriptions remain scoped to the current runtime.
 
 A change is additive only once released readers and new producers have run
 against each other in both directions, including a peer with a higher minor.
+Before releasing a new wire field or capability flag, identify its real sender
+and the observable behavior its receiver produces from it, and exercise both
+its omitted or default value and an explicit value: merely deserializing or
+ignoring an incoming field is not consumption. When removing an existing wire
+field, verify both directions against published reader and writer contracts
+rather than assuming a currently unused field is safe to delete.
 [Remaining baseline checks](../todo.md)
 
 Native discovery distinguishes an incompatible Piik App from an absent App. The source picker

@@ -117,8 +117,8 @@ impl Console {
     }
 
     /// A site that stays up says in its terminal when it has a public address and when it has none.
-    pub fn invitation(&self, address: &super::tunnel::Address) {
-        use super::tunnel::Address;
+    pub fn invitation(&self, address: &super::cloudflared::Address) {
+        use super::cloudflared::Address;
         match address {
             Address::Published { origin, .. } => {
                 eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));

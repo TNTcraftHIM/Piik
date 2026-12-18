@@ -1,0 +1,74 @@
+name: App assets
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: app-assets
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  mirror:
+    if: >-
+      github.repository == 'TNTcraftHIM/Piik' && github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: github-pages
+    steps:
+      - uses: actions/checkout@v6
+        if: vars.CLOUDFLARE_ASSETS_PROJECT != ''
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        if: vars.CLOUDFLARE_ASSETS_PROJECT != ''
+        with:
+          node-version-file: .node-version
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci --ignore-scripts
+        if: vars.CLOUDFLARE_ASSETS_PROJECT != ''
+      # A failed container push can follow a successful package publication.
+      # Only the CI run that published the current stable release can trigger a sync.
+      - name: Resolve the published packages
+        if: vars.CLOUDFLARE_ASSETS_PROJECT != ''
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: node scripts/release-mirror-source.mjs "$RUN_ID"
+      - name: Verify and stage the release assets
+        if: steps.source.outputs.mirror == 'true'
+        id: staged
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ steps.source.outputs.version }}
+          REVISION: ${{ steps.source.outputs.revision }}
+        run: |
+          node scripts/stage-app-assets.mjs --github-repo "$GITHUB_REPOSITORY" --out build/app-assets --limit 10 --tag "$RELEASE"
+          cp deploy/cloudflare/app-assets/{_headers,404.html} build/app-assets/
+          current=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '[.tag_name, .target_commitish] | join("@")')
+          if [[ "$current" != "$RELEASE@$REVISION" ]]; then
+            echo "Skipped a superseded release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          echo "deploy=true" >> "$GITHUB_OUTPUT"
+      - name: Upload the App assets
+        if: steps.staged.outputs.deploy == 'true'
+        uses: ./.github/actions/cloudflare-pages
+        with:
+          directory: build/app-assets
+          project: ${{ vars.CLOUDFLARE_ASSETS_PROJECT }}
+          other-project: ${{ vars.CLOUDFLARE_PAGES_PROJECT }}
+          account: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          token: ${{ secrets.CLOUDFLARE_API_TOKEN }}

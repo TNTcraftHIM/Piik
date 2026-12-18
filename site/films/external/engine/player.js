@@ -46,7 +46,7 @@ export class PiikPromo extends HTMLElement {
     root.innerHTML = '<style>' + CONTROL_CSS + UI_CSS + '</style><style class="film"></style>' +
       '<div class="pk-frame"><div id="wrap"></div></div><div class="pk-loading" role="status"></div>' +
       '<div class="pk-cover" hidden><button type="button" class="lr-btn pk-big">' + ICON.play + '</button></div>' +
-      '<div class="pk-bar lr-media-toolbar lr-media-controls" part="controls" role="group">' +
+      '<div class="pk-bar lr-media-toolbar lr-media-controls lr-media-overlay" part="controls" role="group">' +
       '<button type="button" class="lr-btn pk-pp"></button><button type="button" class="lr-btn pk-snd"></button>' +
       '<input class="pk-track" type="range" min="0" max="0" step="0.01" value="0">' +
       '<span class="pk-time">0:00 / 0:00</span><button type="button" class="lr-btn pk-lang"></button>' +

@@ -1,13 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 128 128" fill="none">
-  <defs>
-    <linearGradient id="ink" x1="16" y1="12" x2="112" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#3574f0"/><stop offset="1" stop-color="#2055c7"/></linearGradient>
-    <linearGradient id="ink-dark" x1="16" y1="12" x2="112" y2="122" gradientUnits="userSpaceOnUse"><stop stop-color="#9cc4ff"/><stop offset="1" stop-color="#69a2ff"/></linearGradient>
-    <linearGradient id="gold" x1="100" y1="2" x2="124" y2="26" gradientUnits="userSpaceOnUse"><stop stop-color="#ffe266"/><stop offset=".55" stop-color="#ffc33b"/><stop offset="1" stop-color="#efa020"/></linearGradient>
-  </defs>
   <style>
-    .mascot{stroke:url(#ink)}
-    .eye{fill:url(#ink)}
-    @media(prefers-color-scheme:dark){.mascot{stroke:url(#ink-dark)}.eye{fill:url(#ink-dark)}}
+    .mascot{stroke:#245ed6}
+    .eye{fill:#245ed6}
+    @media(prefers-color-scheme:dark){.mascot{stroke:#90b6ff}.eye{fill:#90b6ff}}
     /* Chrome rasterizes a favicon once at 32 px and scales it down for smaller tabs. */
     @media(max-width:32px){.mascot{stroke-width:11.6}.eye{r:10.6px}.sparkle{display:none}}
   </style>
@@ -18,5 +13,5 @@
     <path d="M75.5 73C82 64.2 91.5 64.2 98 73"/>
   </g>
   <circle class="eye" cx="43.5" cy="69.5" r="8.6"/>
-  <path class="sparkle" d="M113 3Q115.2 10.2 122.4 12.4Q115.2 14.6 113 21.8Q110.8 14.6 103.6 12.4Q110.8 10.2 113 3Z" fill="url(#gold)"/>
+  <path class="sparkle" d="M113 3Q115.2 10.2 122.4 12.4Q115.2 14.6 113 21.8Q110.8 14.6 103.6 12.4Q110.8 10.2 113 3Z" fill="#f4c14d"/>
 </svg>

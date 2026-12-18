@@ -9,24 +9,22 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ### 3.0 maintenance
 
+- [ ] **Self-hosted tunnel addresses.** Let a host choose an independent
+  tunnel server and share a stable HTTPS origin per channel. Verify entry, chat and
+  reconnection with Quick Tunnel unreachable on both sides. Check separation
+  between channels, credential rejection, permanent retirement, App restarts
+  and tunnel server restarts. Keep existing addresses and Quick Tunnel available.
 - [ ] **Room communication under load.** Monitor creation, invitations and
   voice during sharing. Include simultaneous private-room joins and changes
   to access during a share. Separate server queue age, the lightweight host's
-  response and actual playback. Measure repeated member data within one
-  busy room before changing its delivery. Measure queued bytes across
-  connections, runtime scheduling delay and the cost of saving a new profile
-  as the number of offline rooms grows. Keep baseline clients, permission
-  changes, replies and empty-list clears working.
-- [ ] **Restart under load.** Measure shutdown, admission and health checks
-  on one CPU with hundreds of returning sessions and a populated directory.
-  Compare cold starts with a live writer reconnecting during a call. Include
-  repeated disconnects under steady load while checking both HTTP health
-  and room replies from outside the server process. Check
-  that each viewer retains exactly their room access and that repeated
-  connection failures spread out without delaying a manual retry.
+  response and actual playback. Extend the [repeated room update checks](./verification-status.md#current-evidence)
+  to live media and slow receivers. Measure retained memory and encoding
+  cost with mixed clients, images and large rooms. Check the cost of
+  saving a new profile as the number of offline rooms grows.
+- [ ] **Restart under load.** Extend the [one-CPU call recovery checks](./verification-status.md#current-evidence)
+  to separate networks and slow receivers. Check the spread of automatic
+  retries across clients and immediate manual retry under packet loss.
 - [ ] **Concurrent media setup.** Check WebKit on a device with WebRTC.
-  Verify two-way delivery on a connected Firefox and Native pair when
-  Firefox adds voice after a Native video offer. Record the initial offerer.
   [Current coverage](./verification-status.md#current-evidence)
 - [ ] **Mobile entry and viewing.** On an affected iPad, separate HTML delivery,
   script startup, browser support and channel admission. Check the first
@@ -328,8 +326,8 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   device's ordinary-browser result. The error alone does not establish expiry.
   Field-test direct entry after host and App restarts for self-signed HTTPS IP
   invitations on the reporting devices, including the Native connection.
-  Field-test external addresses behind reverse proxies without NAT loopback
-  or with custom health check routing.
+  Field-test [external addresses with frp](./guide/frp.md) and reverse proxies
+  without NAT loopback or with custom health check routing on separate networks.
   Retest the reported Cloudflare startup exit using the new diagnostic stage
   on the affected network. For error 1033 after sharing starts, correlate
   the connector's last registration and exit with capture and room state.
@@ -362,6 +360,9 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Webpage startup and seek delays.** On the reporting source, identify the
   delivery path and measure time to the first read, connection and picture.
   Trace stalls and position realignment after seeking through Sync watching.
+  Correlate audience joins and departures with the sharer's buffer waits,
+  changes to the shared clock and upstream route, and segment delivery to
+  existing viewers on a constrained link.
   Define the delivery owner's outcome for a completed route search before adding
   a terminal Watch state; a missing upstream alone also covers pending attempts
   and capacity that can become available.
@@ -523,15 +524,24 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   [invariants](../AGENTS.md#invariants).
 - [ ] **Public Demo capacity.** Compare peak traffic with the
   [isolated recovery test](./verification-status.md#current-evidence).
-  Vary retained identities, offline rooms and active writers independently.
-  Measure wait, directory encoding, SQLite commit, delivery and time to
-  first usable media. Compare the current directory checkpoint with grouped
-  commits and per-room storage. Exercise write failure, restart, revocation,
-  invitation reset and backup restore before choosing a storage change.
-  Define recovery that preserves newer grants and revocations.
+  Time the queue, directory encoding, SQLite commit, delivery and first
+  usable media separately. Check smaller directories with
+  many simultaneous reconnects and compare grouped commits if durable
+  writes still dominate. Check recovery after power loss and other platforms
+  against the [Windows upgrade evidence](./verification-status.md#current-evidence).
+- [ ] **First Browser peer.** Measure cold invitation opens, early offers,
+  chat responsiveness and time to first media on mobile WebViews and
+  Safari. Check the [standby path](./research/channel-network-design.md#one-owner-for-actual-connections)
+  when a call or transfer starts immediately.
 - [ ] **Physical camera orientation.** Check portrait capture on a phone through
   Native and pooled Browser paths. Compare the orientation of the source and
   the decoded viewer picture after a device rotation.
+- [ ] **Android landscape margins and media fullscreen.** On physical Android
+  devices with display cutouts, verify system-bar and cutout safe areas in
+  ordinary rooms, light/dark wall-color alignment across system and page themes,
+  short-window edge-to-edge layout (`channel-living.css`), cutout-spanning
+  media fullscreen, rotation and split-screen resizing, and Back dismissal
+  (`WebViewActivity.java`, `AppWebView.java`).
 
 ### Upstream and publication
 
@@ -582,13 +592,30 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   starting with source selection, live share controls and webpage playback.
   Keep one owner for each pending action. Check cancellation, source changes
   and closing a panel while an action is in flight.
-- [ ] **Original files held by the App.** The linked Native helper relays live
-  file transfers but does not originate a readable file; the uploader page
-  currently supplies the original. Implement App origination through an explicit
-  uploader-granted file lifetime and the existing room offer/read contract.
-  Verify another member can download while that App still holds the authorized
-  original after its upload page closes. Linking alone grants no file read,
-  and recipients' saved or cached copies remain local-use only.
+- [ ] **Frontend cleanup and single ownership.** Trim unreachable branches in
+  `self-check.ts` (unused `checkApp` probe, unreachable launcher branch,
+  threshold-excluded hints and duplicate timeout around `currentSiteResponds`);
+  keep one trigger element in `LanguageControl` and return focus directly per
+  APG menu-button rules without async coordination after a keyboard walkthrough;
+  stop validating build constants as untrusted input in `feedback-issue.ts` and
+  unify OS/browser detection across UA-CH and UA strings against real UA
+  outputs; consolidate `MemberCard` onto one page-level host driven through
+  `MemberCardActions`; represent recovering rooms as ordinary session rows
+  instead of seven special-case branches; and retain `lastAppPort` in session
+  alongside `diagnosticAppPort` instead of duplicating it on the page.
+- [ ] **Windows browser handoff lifecycle.** Collapse `pending_quit`,
+  `NativeQuitConfirm`, `deferred_crash` and `BrowserTarget::InitialEntry`
+  across `crates/server/src/app.rs` and `crates/server/src/app_windows.rs` back
+  into a single owner in `app_windows.rs`.
+- [ ] **Native room maintenance permit.** Replace the dual opposing-lock-order
+  maintenance paths and test-only counters in
+  `crates/native/src/session/room_owner.rs` and `session.rs` with a single
+  unidirectional permit.
+- [ ] **Tunnel transport wrapper and passthrough write timeout.** Consolidate
+  `WsIo` traits and handles in `crates/server/src/tunnel_protocol.rs`, and add
+  a write timeout in passthrough mode (`crates/server/src/tunnel_server.rs`)
+  when `--web-dir` is unset so slow-reading responses cannot hold
+  `active.permits` indefinitely.
 - [ ] **Native proxy platform acceptance.** Verify the supported environment
   proxy routes on the matching Linux and Android packages. Windows signaling,
   media reads and App-owned listener controls have passed; the
@@ -705,37 +732,62 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   [#552](https://github.com/TNTcraftHIM/Piik/issues/552) ·
   [Device evidence](./verification-status.md#device-evidence-boundary) ·
   [Local OBS input](../crates/server/README.md#local-obs-input)
-- [ ] **Microphone suppression on physical devices (#518).** Compare default
-  processing, the synchronous RNNoise v0.1 model shared by Browser and App
-  WebView, and a newer experimental RNNoise build. Use the same speech and
-  fan noise at matched levels. Compare residual noise, speech clarity,
-  acoustic echo, processing time and mobile runtime cost.
+- [ ] **Microphone suppression on physical devices (#518).** In Browser and App
+  WebView, compare default microphone processing with RNNoise enhancement.
+  Use the same speech and fan noise at matched levels. Compare residual noise,
+  speech clarity, acoustic echo, processing time and mobile runtime cost.
   [Microphone assessment](./research/media-fidelity.md#stronger-microphone-suppression)
+- [ ] **Local TLS files for DDNS hosts.** Evaluate whether DDNS hosts who already
+  manage trusted `cert.pem`/`key.pem` files locally need a direct TLS file
+  option in `piik-server` without embedding an ACME or DNS-API client.
 
 ### Non-blocking interface refinement
 
-- [ ] **Transparent background for pinned room windows.** Verify per-pixel
-  composition with WebView2 on Windows. Keep names, avatars and microphone
-  indicators readable over light and dark content. Check click-through,
-  unlocking and opacity on the same window.
-- [ ] **Images in chat.** Review inline images and previews of attachments
-  and links in the message flow, including mobile layout, consent to load
-  external resources and what remains available after the sender leaves.
+- [ ] **Remote control discovery, data-channel status and approval alerts.**
+  Investigate why viewers sometimes see no remote-control button at all (notably
+  when `RemoteControl` hides the control until the WebRTC `input` data channel
+  is open or before the sharer enables remote control), make sharer/viewer
+  controls discoverable (evaluate a source-picker toggle, clear labels or
+  disabled explanations instead of hidden or icon-only controls), and add sharer
+  approval alerts (a request cue through `channel-feedback`, a prominent
+  in-room approval banner and desktop App background notifications).
+- [ ] **Landscape phone sidebar clipping.** On short landscape phone viewports
+  (`840×390`), keep the lower half of the left sidebar—including **Start
+  sharing**, the user avatar and settings—reachable without clipping.
+- [ ] **Pinned room windows on the Windows desktop.** Check names, avatars
+  and microphone indicators over light and dark applications at minimum and
+  maximum backing opacity. Verify that a click reaches the intended application,
+  then unlock and interact with the same window again.
+- [ ] **Images in chat.** Reuse the prepared thumbnail while sending without
+  replaying the message animation or losing cancellation. When the viewer or
+  sender already has the verified original cached locally, open it directly
+  across reloads instead of resetting to the static thumbnail, and evaluate safe
+  animated inline playback for small GIFs within history limits. Review grouped
+  pictures, navigation between originals and consent before loading link previews.
+- [ ] **Launcher and home flow simplification (#609).** Streamline the path
+  between the launcher, startup configuration, channel overview and rooms so
+  returning home and changing hosting settings feel cohesive. Split the launcher
+  sidebar by semantic layer—**Saved** channels (user-pinned favorites),
+  **Recent** visits (lightweight with one-click pinning) and **Approved** sites
+  (moved to permission management unless saved)—and reuse locally obtained
+  channel icons on visited launcher bookmark rows without fetching favicons
+  for unvisited bookmarks.
+  [#609](https://github.com/TNTcraftHIM/Piik/issues/609)
+- [ ] **Message drafts, lightbox and alignment polish.** Show image thumbnails
+  in message drafts, scale small thumbnails proportionally in the image
+  lightbox, align the feedback dialog footer GitHub link with its content line,
+  and normalize invitation-card description line height and mixed status font
+  sizes.
 - [ ] **Wide-screen sharing settings.** Evaluate a settings drawer beside
   the source preview. Verify that resizing preserves the selected source
   and settings, controls stay reachable and closing returns keyboard focus.
-- [ ] **Announcements and pinned messages.** Support more than one pin
-  without crowding the conversation. Distinguish a channel announcement
-  from a room pin, including who may post, dismiss or remove it.
 - [ ] **Public notices and private feedback.** Evaluate a hosted room where
   only designated moderators publish announcements. A visitor and those
   moderators can read and reply to the visitor's feedback. State the audience
   before sending. Enforce it in live delivery, history, quotes, attachments,
   reactions and notifications. Keep visitor media publishing off. Check
   moderation access, revocation and retention before a public trial.
-- [ ] **Member discovery and actions.** Search the permitted member directory
-  beyond the loaded page. Use the same visibility rules for results, mentions
-  and profiles. Specify when an avatar opens a profile, a larger picture, or
+- [ ] **Member actions.** Specify when an avatar opens a profile, a larger picture, or
   interactions in chat, lists and on the couch. Separate self edits and common
   actions from room and channel moderation. Before offering removal, identify
   the affected person and scope and distinguish it from hiding an offline row.
@@ -765,6 +817,12 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 
 ## Held By Owner
 
+- [ ] **Automatic App installation of updates.** Keep the current update
+  check and download links. Revisit automatic replacement only after trusted
+  code signing is available.
+- [ ] **App takeover of uploaded files.** Closing the uploader page ends
+  its offer. A linked App can relay a live transfer. It does not take over
+  the original after the page closes. [File sources](./research/channel-storage-and-identity.md#file-sources-and-reachability)
 - [ ] **Browser/App pairing codes.** The owner declined a separate
   first-connection pairing step. App discovery is automatic and approval is
   per site.

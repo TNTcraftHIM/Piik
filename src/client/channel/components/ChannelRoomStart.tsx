@@ -1,7 +1,6 @@
-import { locales } from "../../locales";
 import { useRotatingText } from "../../ui/use-text-rotation";
 import { ChannelIdentityMark } from "./ChannelIdentity";
-import { useCopy } from "../../ui/copy";
+import { playful, useCopy } from "../../ui/copy";
 
 export type ChannelEntry = { kind: "entry" | "site" };
 
@@ -18,6 +17,6 @@ export function ChannelRoomStart({ entry }: { entry: ChannelEntry }) {
 
 export function ChatGreeting() {
   const { lang, t } = useCopy();
-  const line = useRotatingText(locales[lang].playful.chat, lang, { rotate: false });
+  const line = useRotatingText(playful(lang).chat, lang, { rotate: false });
   return line ?? t("channel.roomStart.noMessagesYet");
 }

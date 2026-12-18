@@ -40,6 +40,14 @@ pub fn create_room_policy(input: &str) -> Result<String, JsValue> {
 }
 
 #[wasm_bindgen]
+pub fn merge_restored_room_policy(incoming: &str, current: &str) -> Result<String, JsValue> {
+    let mut incoming: RoomState = parse(incoming)?;
+    let current: RoomState = parse(current)?;
+    incoming.preserve_authority_from(&current).map_err(error)?;
+    encode(&incoming)
+}
+
+#[wasm_bindgen]
 pub fn backup_metadata(input: &str) -> Result<String, JsValue> {
     let metadata = Metadata::parse(input.as_bytes()).map_err(error)?;
     encode(&metadata)

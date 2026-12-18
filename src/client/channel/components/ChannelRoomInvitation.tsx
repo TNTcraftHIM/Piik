@@ -1,8 +1,8 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, Btn } from "../../components/living/primitives";
-import { LauncherTemporaryAddress } from "../../components/living/LauncherForm";
-import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
+import { LauncherTunnelAddress, LauncherTemporaryAddress } from "../../components/living/LauncherForm";
 import { joinCompleteSentences, useCopy } from "../../ui/copy";
+import { absoluteURL, isLoopbackHost } from "../../lib/absolute-url";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
 import { roomAddress, roomHash, withRoomLayout } from "../navigation";
@@ -17,19 +17,17 @@ import { ChannelInviteQrCode } from "./ChannelInviteQrCode";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import "./channel-room-invitation.css";
 import { can } from "../protocol";
+import { TitledCard } from "../../components/living/TitledCard";
 
 export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onManageAccess, openRequested, onOpened }: {
-  channel: ChannelController; room: ChannelRoom; onManageAccess?(): void;
+  channel: ChannelController; room: ChannelRoom | null; onManageAccess?(): void;
   incomingURL?: string; layout?: RoomLayout;
   openRequested?: boolean; onOpened?(): void;
 }) {
   const { t } = useCopy();
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
-  const scrollContent = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
-  const heading = "invite.room.heading";
-  const label = t("invite.room.title", { name: room.name });
-  const panelRef = useAnchoredPopover(trigger, panel, { phoneSheet: true, align: "start", scrollContent });
+  const label = room ? t("invite.room.title", { name: room.name }) : t("invite.channel.title");
   useLayoutEffect(() => {
     if (!openRequested) return;
     const source = trigger.current?.querySelector("button");
@@ -42,22 +40,76 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
   return <span className="c3-room-invitation-entry" ref={trigger}>
     <Btn icon="link" title={{ text: label }} cap="invite.room.short" textTooltip className="is-tonal" size="dense"
       expanded={open} controls={id} popoverTarget={id} />
-    <div id={id} ref={panelRef} popover="auto" role="dialog" aria-label={label}
-      className="lr-anchored-card lr-anchored-dialog c3-room-invitation" onToggle={event => {
-        if (event.target !== event.currentTarget) return;
-        setOpen(event.newState === "open");
-        if (event.newState === "open" && openRequested) onOpened?.();
+    <TitledCard id={id} panel={panel} anchor={trigger} placement={{ phoneSheet: true, align: "start" }}
+      title={t(room ? "invite.room.heading" : "invite.channel.heading")} label={label} className="c3-room-invitation" onOpenChange={opened => {
+        setOpen(opened);
+        if (opened && openRequested) onOpened?.();
       }}>
-      <header className="lr-anchored-dialog-heading"><h3>{t(heading)}</h3>
-        <ChannelAction icon="x" iconOnly quiet textTooltip label={t("common.close")} onClick={close} />
-      </header>
-      <div className="lr-anchored-dialog-body">
-        <div ref={scrollContent} className="c3-room-invitation-content">
-          {open && <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />}
-        </div>
+      <div className="c3-room-invitation-content">
+        {open && (room
+          ? <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
+          : <ChannelInvitation channel={channel} />)}
       </div>
-    </div>
+    </TitledCard>
   </span>;
+}
+
+function ChannelInvitation({ channel }: { channel: ChannelController }) {
+  const { t } = useCopy();
+  // Keep the channel's published path. A visitor's current address and room invitation never enter this link.
+  const site = channel.siteURL && absoluteURL(channel.siteURL);
+  if (!site || !["http:", "https:"].includes(site.protocol)) return <InvitationAddressStatus channel={channel} />;
+  const host = site.hostname.replace(/\.$/, "");
+  if (isLoopbackHost(host) || host.endsWith(".localhost") || /^127\.\d+\.\d+\.\d+$/.test(host)
+      || host === "0.0.0.0" || host === "[::]") return <InvitationAddressStatus channel={channel} />;
+  const link = site.origin + site.pathname;
+  return <>
+    <InvitationValue primary className="c3-invitation-link" glyph="link" value={link}
+      label={t("invite.room.link")} copyLabel={t("invite.room.copyInvitation")} />
+    <InvitationMore link={link} />
+  </>;
+}
+
+function InvitationMore({ link, group, children }: { link?: string; group?: string; children?: ReactNode }) {
+  const { t } = useCopy();
+  const [open, setOpen] = useState(false);
+  return <details name={group} className="c3-settings-details c3-invitation-more"
+    onToggle={event => setOpen(event.currentTarget.open)}>
+    <DisclosureSummary>{t("invite.room.more")}</DisclosureSummary>
+    {open && link && <ChannelInviteQrCode url={link} label={t("channel.invitationLink.qrCode")} />}
+    {children}
+  </details>;
+}
+
+function InvitationAddressStatus({ channel }: { channel: ChannelController }) {
+  const { t } = useCopy();
+  const { error, run } = useSettingsAction(true, channel.sessionId ?? undefined);
+  const reconnectApp = !channel.appConnected && isLoopbackPage();
+  const managedAddress = channel.canManageSiteAddress ? channel.temporaryAddress : undefined;
+  const managedTunnel = channel.canManageSiteAddress ? channel.tunnelAddress : undefined;
+  const applying = managedAddress?.state === "acquiring"
+    || channel.state?.invitationStatus === "preparing"
+    || channel.state?.invitationStatus === "retrying";
+  if (managedAddress && managedAddress.state !== "published") {
+    return <LauncherTemporaryAddress address={managedAddress}
+      onRetry={channel.retryTemporaryAddress}
+      onReplace={channel.replaceTemporaryAddress}
+      onCancel={channel.cancelTemporaryAddress} />;
+  }
+  // A channel published through a tunnel node says what the node is doing, as the launcher does.
+  if (managedTunnel) {
+    return <LauncherTunnelAddress tunnel={managedTunnel} onRetry={channel.retryTunnelAddress} onRenew={channel.renewTunnelAddress} />;
+  }
+  const status = channel.state?.invitationStatus;
+  const note = <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
+    : status === "retrying" ? "invite.room.addressRetrying"
+    : channel.canManageSiteAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>;
+  // Stop shares the state's line, as it does when the App reports the request itself.
+  return <>{applying && channel.cancelTemporaryAddress ? <div className="lr-launcher-address-request">{note}
+    <ChannelAction icon="x" quiet label={t("client.launch.address.cancel")}
+      onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} /></div> : note}
+    {reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}
+    <ChannelSettingsError error={error} /></>;
 }
 
 function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageAccess }: {
@@ -72,8 +124,9 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const [includeInvite, setIncludeInvite] = useState(manage);
   const available = channel.connection === "connected" && room.available;
   // A room has one code: a public room's, a private room's made from its invitation, or a password room's that also
-  // asks for the password. The channel says whether this room has one.
-  const supportsCode = manage && available && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode;
+  // asks for the password. The channel says whether this room has one. A code is typed on the channel's home, so it is
+  // given only while the channel has an address friends can open.
+  const supportsCode = !!channel.siteURL && manage && available && channel.state?.channel.roomInviteCodes && room.capabilities.inviteCode;
   const codeRequiresPassword = room.access === "private" && room.hasPassword;
   const codeFromInvitation = room.access === "private" && !room.hasPassword;
   const codeOwner = JSON.stringify([channel.sessionId, channel.self?.id, room.id, room.delivery?.bindingId]);
@@ -88,12 +141,12 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
     if (waiting) return;
     let current = true;
     setInvitation({ state: "loading" });
-    if (room.access === "private" && manage && available && (channel.siteURL || supportsCode)) {
+    if (room.access === "private" && manage && available && channel.siteURL) {
       void getRoomInvite(room.id).then(value => { if (current) setInvitation(value); },
         () => { if (current) setInvitation({ state: "failed" }); });
     }
     return () => { current = false; };
-  }, [owner, waiting, getRoomInvite, retry, supportsCode]);
+  }, [owner, waiting, getRoomInvite, retry]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
   if (roomURL) roomURL.hash = roomHash(room.id);
   // A guest may forward the link they actually received, never fetch the owner's current key.
@@ -107,11 +160,6 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   const passwordLink = room.access === "private" && room.hasPassword && !includeInvite;
   const invite = room.access === "public" || passwordLink || received ? roomURL?.href ?? ""
     : manage && available && !busy && invitation.state === "available" ? invitation.url : "";
-  const reconnectApp = !channel.appConnected && isLoopbackPage();
-  const managedAddress = channel.canManageSiteAddress ? channel.temporaryAddress : undefined;
-  const applying = managedAddress?.state === "acquiring"
-    || channel.state?.invitationStatus === "preparing"
-    || channel.state?.invitationStatus === "retrying";
   const generate = () => {
     setWriting(owner);
     void run(async signal => {
@@ -122,37 +170,19 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
       }
     }, url => setInvitation({ state: "available", url })).finally(() => setWriting(undefined));
   };
-  const addressStatus = () => {
-    if (managedAddress && managedAddress.state !== "published") {
-      return <LauncherTemporaryAddress address={managedAddress}
-          onRetry={channel.retryTemporaryAddress}
-          onReplace={channel.replaceTemporaryAddress}
-          onCancel={channel.cancelTemporaryAddress} />;
-    }
-    const status = channel.state?.invitationStatus;
-    const note = <p role="status">{t(status === "preparing" ? "invite.room.addressPreparing"
-      : status === "retrying" ? "invite.room.addressRetrying"
-      : channel.canManageSiteAddress || reconnectApp ? "client.launch.address.unavailable" : "invite.room.noAddress")}</p>;
-    // Stop shares the state's line, as it does when the App reports the request itself.
-    return <>{applying && channel.cancelTemporaryAddress ? <div className="lr-launcher-address-request">{note}
-      <ChannelAction icon="x" quiet label={t("client.launch.address.cancel")}
-        onClick={() => { void run(() => channel.cancelTemporaryAddress!()); }} /></div> : note}
-      {reconnectApp && <p>{t("invite.room.connectAppForAddress")}</p>}</>;
-  };
-  if (!roomURL && !supportsCode) return <>{addressStatus()}<ChannelSettingsError error={error} /></>;
+  if (!roomURL) return <InvitationAddressStatus channel={channel} />;
 
   const link = invite ? withRoomLayout(invite, layout) : undefined;
   const chooseAccess = room.access === "private" && room.hasPassword && manage;
   const showCode = supportsCode && !busy && (!codeFromInvitation || invitation.state === "available");
-  // A reset stands after everything it replaces: beside the one value it replaces, or after the link and the code
-  // together when the code is made from the invitation.
-  const resetsBoth = !!link && supportsCode && codeFromInvitation;
+  // A reset stands beside the link it replaces, and names the code too when the code is made from the invitation.
+  const resetsBoth = !!supportsCode && codeFromInvitation;
   const reset = room.access === "private" && !passwordLink && manage && available && !busy && invitation.state === "available" &&
-    <ChannelInlineConfirm key={owner} icon="refresh" size={resetsBoth ? "compact" : "dense"} quiet
+    <ChannelInlineConfirm key={owner} icon="refresh" size="dense" quiet
       label={t(resetsBoth ? "invite.room.resetBoth" : "invite.room.reset")} confirmLabel={t("invite.room.confirmReset")}
-      question={t(supportsCode && codeFromInvitation ? "invite.room.resetNoteCode" : "invite.room.resetNote")} onConfirm={generate} />;
+      question={t(resetsBoth ? "invite.room.resetNoteCode" : "invite.room.resetNote")} onConfirm={generate} />;
   return <>
-    {link && <InvitationValue primary className="c3-invitation-link" action={!resetsBoth && reset} glyph="link" value={link} label={t(passwordLink ? "invite.room.passwordLink"
+    {link && <InvitationValue primary className="c3-invitation-link" action={reset} glyph="link" value={link} label={t(passwordLink ? "invite.room.passwordLink"
       : room.access === "private" && room.hasPassword ? "invite.room.invitationLink" : "invite.room.link")}
       copyLabel={t(received ? "invite.room.forward" : "invite.room.copyInvitation")} />}
     {room.access === "private" && !passwordLink && (!manage ? <p>{t(received ? "invite.room.received" : "invite.room.askOwner")}</p>
@@ -163,16 +193,13 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
             <ChannelAction icon="refresh" quiet label={t("common.retry")} onClick={() => setRetry(value => value + 1)} /></>}
           {invitation.state === "missing" && <ChannelAction icon="link" label={t("invite.room.generate")} busy={busy} onClick={generate} />}
         </>)}
-    {/* A room code only joins rooms inside this channel, so keep it collapsed when the universal invite link is available. */}
-    {showCode && <details name={detailsGroup} className="c3-settings-details c3-room-code-details" open={!link || undefined}>
-      <DisclosureSummary>{t(codeRequiresPassword ? "invite.room.passwordCode" : "invite.room.code")}</DisclosureSummary>
-      <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
-        requirePassword={codeRequiresPassword} action={!link && codeFromInvitation && reset} />
-      <p className="c3-room-code-note">{t("invite.room.codeScopeNote")}</p>
-    </details>}
-    {resetsBoth && reset}
-    {link && <ChannelInviteQrCode url={link} group={detailsGroup} label={t("channel.invitationLink.qrCode")} />}
-    {!roomURL && !link && addressStatus()}
+    {/* The other ways in fold behind the link, by how far they reach: first the link as a picture, drawn once the fold
+        opens, and last the room code, which works only on this channel's home that friends reach by the link. */}
+    {(showCode || link) && <InvitationMore group={detailsGroup} link={link}>
+      {showCode && <RoomInviteCode key={JSON.stringify([codeOwner, codeFromInvitation && invite])} channel={channel} roomId={room.id}
+        requirePassword={codeRequiresPassword} />}
+      {showCode && <p className="c3-room-code-note">{t("invite.room.codeScopeNote")}</p>}
+    </InvitationMore>}
     {passwordLink && !manage && <p>{t("invite.room.passwordLinkNote")}</p>}
     {manage && (chooseAccess || onManageAccess) &&
       <details name={detailsGroup} className="c3-settings-details c3-invitation-options">

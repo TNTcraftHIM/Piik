@@ -87,26 +87,51 @@ Browser AEC/AGC and replaces Browser noise suppression. Turning it off restores
 ordinary capture processing; screen/system audio does not use this option.
 
 Room voice requests a 48 kHz input context for both ordinary and enhanced
-processing, and ordinary processing does not load the noise suppression
-worklet. Enhancement requires AudioWorklet support: without it, enabling
-enhancement fails, and the UI explains how to turn enhancement off or rejoin
-with default processing. Preparation and device replacement commit only after
-readiness; the last microphone consumer cancels pending preparation and retires
-its capture/context.
+processing, keeping the default `latencyHint`, and ordinary processing does not
+load the noise suppression worklet or WASM binary. When enhancement is already
+enabled at microphone open, `createVoiceAudioContext` also passes
+`renderSizeHint: 480` (ignored by browsers that do not implement it) to match
+RNNoise's 480-sample frame directly; runtime toggling reuses the existing
+context and outgoing track and frames whatever actual render quantum size the
+context delivers. Enhancement requires AudioWorklet and WebAssembly support:
+without them, enabling enhancement fails, and the UI explains how to turn
+enhancement off or rejoin with default processing. Preparation and device
+replacement commit only after readiness; the last microphone consumer cancels
+pending preparation and retires its capture/context.
 
-The bundled [Jitsi synchronous module](https://github.com/jitsi/rnnoise-wasm/tree/76193e87d99f1ae45b81ba2ba351ea6aa3c56b22)
-uses Xiph library 9acc1e5 with the official v0.1 in-tree model. Its weight arrays
-match [v0.1 source](https://github.com/xiph/rnnoise/tree/cdf196b1e9de2f8ff1003328ebf9a4316477429d),
-covered by that release's BSD license; the Jitsi adapter is Apache-2.0. Packaged
-attribution is served at /rnnoise-NOTICE.txt. The worklet is about 174 kB and
-starts a 16 MiB WASM heap only when enabled, once per shared microphone rather
-than per room. It processes 480 samples at 48 kHz; the Browser owns reclamation.
+The bundled [Jitsi rnnoise-wasm v0.2.1 binary](https://github.com/jitsi/rnnoise-wasm/tree/cb529a59a8478fe604e57986fc96afdaecfa6fb7)
+(`rnnoise.wasm`, 1,440,118 bytes, SHA-256 `4f513a50613de74378331237886138eab52fa2650e8b1a41eb587d932d9b8850`)
+wraps Xiph RNNoise [v0.2](https://github.com/xiph/rnnoise/tree/372f7b4b76cde4ca1ec4605353dd17898a99de38)
+(`rnnoise_data-0b50c45.tar.gz`, SHA-256 `4ac81c5c0884ec4bd5907026aaae16209b7b76cd9d7f71af582094a2f98f4b43`,
+trained on public datasets under BSD-3-Clause; the Jitsi wrapper is Apache-2.0).
+Packaged attribution is served at `/rnnoise-NOTICE.txt`. The main thread fetches
+and compiles `rnnoise.wasm` asynchronously once per page (~1.17 MB brotli, ~11.6 ms
+compile in Chrome 160) only when enhancement is enabled and transfers the
+compiled `WebAssembly.Module` via `processorOptions` into Piik's zero-allocation
+worklet (`rnnoise-worklet.ts`, ~3.4 kB). It allocates a 16 MiB WASM heap once
+per shared microphone; the Browser owns reclamation.
 
-A controlled licensed speech/noise comparison found lower pause noise but lower
-normal/quiet voice-waveform correlation than Browser default, with about 20.7 ms
-added delay. This does not establish universally clearer speech, and main-thread
-CPU throttling did not slow the AudioWorklet, so low-end phone headroom is
-unmeasured. Enhancement therefore stays optional.
+Replacing the previous Jitsi v0.1 worklet removes a deterministic 128-sample
+zero-gap on startup quantum 6 and ~500 per-second `subarray` allocations in
+`process()`. On the licensed 32 kHz WebRTC speech sample resampled to 48 kHz
+mixed with synthetic fan and keyboard noise (Ryzen 7 9700X, Node 24), v0.2
+improved pause suppression from 26.3 to 36.2 dB (fan) and from 22.8 to 38.9 dB
+(fan + keyboard), and improved 0.25x quiet-speech frame survival under fan noise
+from 61.2% (VAD 0.486) to 81.6% (VAD 0.960) at 0.23–0.39 ms per 10 ms frame.
+
+In Chrome 160 on Windows against the built production assets (`sampleRate = 48000`,
+`baseLatency = 10 ms`), end-to-end added delay through the suppressor and voice
+gate was **19.35 ms** (929 samples, `renderQuantumSize = 480`) and **30.02 ms**
+(1,441 samples, `renderQuantumSize = 128`), with zero dropped chunks during
+continuous signal and an unchanged outgoing track across runtime off/on/off
+toggles. Under synthetic single-core contention plus Windows EcoQoS applied to
+the test renderer, 128-sample framing spiked to 10 ms WebRTC jitter while
+480-sample framing held 1 ms jitter with zero concealment. Browser code cannot
+override OS-level background throttling (Windows Efficiency Mode on minimized
+tabs under full-screen games, cf. [Jitsi #14125](https://github.com/jitsi/jitsi-meet/issues/14125)),
+and real low-end hardware game-load reproduction remains pending user evidence;
+enhancement therefore stays optional, and troubleshooting advises keeping the
+window unminimized or turning off enhanced suppression.
 
 ## Windows Output Routing
 

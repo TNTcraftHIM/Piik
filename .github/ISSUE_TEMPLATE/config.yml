@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Discussions / 交流与问答
+    url: https://github.com/TNTcraftHIM/Piik/discussions
+    about: Ask for help, discuss ideas or share your setup / 提问求助、讨论想法或分享你的配置
+  - name: Troubleshooting guide / 疑难解答
+    url: https://piik.tv/docs/troubleshooting.html
+    about: Check common connection, screen share, audio and App fixes / 查看常见连接、画面、声音与 App 排障指引

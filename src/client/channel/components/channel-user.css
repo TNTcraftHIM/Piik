@@ -1,0 +1,26 @@
+.c3-user { min-width: 0; padding: 9px 6px; }
+.c3-person { display: flex; align-items: center; gap: 4px 10px; min-width: 0; flex-wrap: wrap; }
+.c3-person-identity > .lr-comic-tip-wrap:has(.c3-avatar-preview) { flex: none; }
+.c3-person-identity > svg, .c3-person .c3-avatar-preview > svg { flex: none; width: 30px; height: 38px; }
+.c3-person-identity { display: flex; align-items: center; gap: inherit; min-width: 0; max-width: 100%; flex: 1 1 8rem; }
+.c3-person-copy { min-width: 0; }
+.c3-member-trigger { border: 0; padding: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: var(--c3-inset-radius); }
+.c3-member-trigger:hover { background: var(--control-hover); }
+.c3-member-trigger:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
+.c3-member-trigger .c3-person-name { min-width: 0; }
+.c3-person strong > .lr-comic-tip-wrap { display: block; min-width: 0; max-width: 100%; }
+.c3-person-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-person-actions { display: flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto; }
+.c3-person-actions .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+.c3-person strong { display: flex; align-items: baseline; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+:is(.c3-person, .lr-quick-reactions-heading) { --person-role-gap: 3px; }
+.c3-person small { display: block; margin-top: var(--person-role-gap); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-you { flex: none; font-weight: var(--type-weight-regular); color: var(--muted); }
+.c3-user.is-offline .c3-person-identity > svg, .c3-user.is-offline .c3-avatar-preview > svg { opacity: .5; }
+@media (any-pointer: coarse) {
+  .c3-person-actions .lr-btn { --button-size: var(--control-compact-size); }
+  :is(.c3-people-panel, .c3-room-people) .c3-participant-status {
+    min-width: var(--control-compact-size);
+    min-height: var(--control-compact-size);
+  }
+}

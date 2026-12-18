@@ -33,7 +33,7 @@ vi.mock("node:child_process", () => ({
 const identity = { version: "v3.0.0-beta.31", revision: "a".repeat(40) };
 function webFixture(directory: string, revision = identity.revision) {
   mkdirSync(join(directory, "assets"), { recursive: true });
-  writeFileSync(join(directory, "index.html"), '<script src="/assets/index-current.js"></script><link rel="modulepreload" href="/assets/shared.js"><link rel="stylesheet" href="/assets/theme.css"><link rel="icon" href="/favicon.svg">');
+  writeFileSync(join(directory, "index.html"), '<!doctype html><html><head><script src="/assets/index-current.js"></script><link rel="modulepreload" href="/assets/shared.js"><link rel="stylesheet" href="/assets/theme.css"><link rel="icon" href="/favicon.svg"></head><body></body></html>');
   writeFileSync(join(directory, "assets/index-current.js"), "export{};");
   writeFileSync(join(directory, "assets/shared.js"), 'const revision="' + revision + '"');
   writeFileSync(join(directory, "assets/theme.css"), "body{color:black}");
@@ -82,6 +82,8 @@ it("records final compressed output after the ordinary builder completes", () =>
     expect(verifyChannelWeb(output, identity)).toBe(output);
     const paths = JSON.parse(readFileSync(`${output}.build.json`, "utf8")).files.map((file: { path: string }) => file.path);
     expect(paths).toContain("docs/sharing.html");
+    expect(paths).toContain("asset-integrity.json");
+    expect(paths).toContain("index.external.html");
     expect(paths).toContain("assets/runtime.wasm.br");
     expect(paths).toContain("assets/shared.js.gz");
   } finally { rmSync(root, { recursive: true, force: true }); }

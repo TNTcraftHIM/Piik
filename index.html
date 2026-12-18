@@ -3,8 +3,9 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#1b2029" media="(prefers-color-scheme: dark)" />
-    <meta name="theme-color" content="#f3f5f8" media="(prefers-color-scheme: light)" />
+    <!-- The palette's --wall for the first paint; main.tsx then follows the theme the page shows. -->
+    <meta name="theme-color" content="#171e2b" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#eff3fa" media="(prefers-color-scheme: light)" />
     <!-- With 32x32 declared, Chrome prefers the SVG, which follows the dark scheme; without sizes, or with 16x16 listed, it keeps this light-only ICO. -->
     <link rel="icon" href="/favicon.ico" sizes="32x32" />
     <link rel="icon" type="image/png" sizes="96x96" href="/favicon.png" />
@@ -31,26 +32,54 @@
     <div id="root"></div>
     <main id="entry-failure" hidden style="margin: 20vh auto; padding: 1rem; text-align: center; font: 1rem system-ui">
       <p role="alert"></p>
-      <button type="button" style="font: inherit; padding: .6em 1em"></button>
+      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem">
+        <button type="button" style="font: inherit; padding: .6em 1em"></button>
+        <button type="button" id="entry-home" hidden style="font: inherit; padding: .6em 1em"></button>
+        <a id="entry-guide" target="_blank" rel="noopener noreferrer" style="padding: .6em 1em"></a>
+        <a id="entry-browser" hidden style="padding: .6em 1em"></a>
+      </div>
     </main>
     <script>
-      // The deferred entry removes this fallback before DOMContentLoaded, even on a slow connection.
-      document.addEventListener("DOMContentLoaded", function () {
+      // The deferred entry removes this fallback only when it can render a styled page.
+      window.__piikShowEntryFailure = function () {
         var panel = document.getElementById("entry-failure");
         if (!panel) return;
         var lang = navigator.language || "en";
         try { lang = localStorage.getItem("piik:ui-lang") || lang; } catch (e) {}
-        var copy = /^zh-(Hant|TW|HK|MO)/i.test(lang) ? ["zh-Hant", "頁面未能載入", "重新整理頁面"]
-          : /^zh/i.test(lang) ? ["zh", "页面未能加载", "刷新页面"]
-          : /^ja/i.test(lang) ? ["ja", "ページを読み込めませんでした", "ページを再読み込み"]
-          : /^ko/i.test(lang) ? ["ko", "페이지를 불러오지 못했어요", "페이지 새로고침"]
-          : ["en", "Page couldn’t load", "Refresh page"];
+        var copy = /^zh-(Hant|TW|HK|MO)/i.test(lang) ? ["zh-Hant", "頁面無法載入", "重新整理頁面", "返回啟動頁", "在瀏覽器中開啟", "疑難排解"]
+          : /^zh/i.test(lang) ? ["zh", "页面没能加载", "刷新页面", "返回启动页", "在浏览器中打开", "问题排查"]
+          : /^ja/i.test(lang) ? ["ja", "ページを読み込めませんでした", "ページを再読み込み", "起動ページに戻る", "ブラウザーで開く", "トラブルシューティング"]
+          : /^ko/i.test(lang) ? ["ko", "페이지를 불러오지 못했어요", "페이지 새로고침", "시작 페이지로 돌아가기", "브라우저에서 열기", "문제 해결"]
+          : ["en", "Page couldn’t load", "Reload page", "Return to launcher", "Open in browser", "Troubleshooting"];
         panel.lang = copy[0];
         panel.querySelector("p").textContent = copy[1];
         var retry = panel.querySelector("button");
         retry.textContent = copy[2];
         retry.onclick = function () { location.reload(); };
+        // No entry module is available. The host still validates the current document and gesture.
+        var launcher = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^\/app\/?$/.test(location.pathname);
+        var guide = panel.querySelector("#entry-guide");
+        guide.textContent = copy[5];
+        guide.href = "https://piik.tv/docs/" + (copy[0].indexOf("zh") === 0 ? "zh/" : "") + "troubleshooting.html#" +
+          (launcher ? "app-startup-fails-or-no-page-opens" : "the-page-opens-but-the-site-will-not-connect");
+        if (window.top === window && launcher && (window.piikNativeWindow === "integrated" || window.piikAndroidPickerHandoff)) {
+          var browser = panel.querySelector("#entry-browser");
+          browser.href = "piik://open-browser";
+          browser.textContent = copy[4];
+          browser.hidden = false;
+        } else if (window.top === window && !launcher && (window.piikAndroidLauncher || (window.piikReturnToLauncher && window.ipc))) {
+          var home = panel.querySelector("#entry-home");
+          home.textContent = copy[3];
+          home.onclick = function () {
+            if (window.piikAndroidLauncher) location.assign("piik://launcher");
+            else window.ipc.postMessage('{"kind":"launcher"}');
+          };
+          home.hidden = false;
+        }
         panel.hidden = false;
+      };
+      document.addEventListener("DOMContentLoaded", function () {
+        if (!window.__piikBooting) window.__piikShowEntryFailure();
       });
     </script>
     <script type="module" src="/src/client/main.tsx"></script>

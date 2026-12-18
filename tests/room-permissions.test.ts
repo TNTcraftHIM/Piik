@@ -65,7 +65,7 @@ test("what the site lets a viewer remove without a row is a name where it has on
 test("a listed room one may remove and not read keeps its settings entry", () => {
   setCopy({ lang: "en" });
   const channel = controller(listed, "lightweight");
-  const row = (room: ChannelRoom) => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: false, settingsOpen: false, onSelect() {}, onManage() {} }));
+  const row = (room: ChannelRoom) => renderToStaticMarkup(createElement(ChannelRoomListItem, { channel, room, selected: false, settingsOpen: false, onOpenRoom() {}, onManage() {} }));
   expect(row(listed)).toContain(t("en", "room.item.settings", { name: "Den" }));
   expect(row({ ...listed, can: [] })).not.toContain(t("en", "room.item.settings", { name: "Den" }));
 });

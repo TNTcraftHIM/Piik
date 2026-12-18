@@ -10,7 +10,8 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { participantColor } from "../../components/living/participant-color";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type Copy, type CopyKey } from "../../ui/copy";
-import { ChannelVideo, ChannelWatchVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, useScreenStageLongWait, WatchPeerAction, type ScreenStageStatus, type WatchReceiving } from "./ChannelMedia";
+import { ChannelVideo, PictureComic, PictureFailure, ScreenStageCaption, screenStageComic, useScreenStageLongWait, type ScreenStageStatus } from "./ChannelMedia";
+import { ChannelWatchVideo, WatchPeerAction, type WatchReceiving } from "./ChannelWatchVideo";
 import { ChannelAction } from "./ChannelAction";
 import type { ChannelActions, ChannelScreenInput } from "../types";
 import type { ScreenPlaybackError } from "../../media/viewer-playback";
@@ -38,13 +39,12 @@ import { ChannelSettingsDialog, ChannelSettingsError } from "./ChannelSettingsDi
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { observeTitleFit } from "../../ui/title-fit";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
-import { DiagnosticsButton } from "../../components/living/Header";
 import { diagnoseChannelFact, type ChannelDiagnosis } from "../../ui/diagnosis";
 import { Comic, type ComicKind } from "../../components/living/Comic";
 
-function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, needsAttention, stage, diagnosticAppPort, onRetry, onOpenRoomRelay, onOpenConnections, onConnectApp }: {
+function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed, needsAttention, stage, onRetry, onOpenRoomRelay, onOpenConnections, onConnectApp }: {
   diagnosis: ChannelDiagnosis; admitted: boolean | undefined; playbackFailed: boolean; routeFailed: boolean; needsAttention: boolean;
-  stage?: ScreenStageStatus; diagnosticAppPort?: number;
+  stage?: ScreenStageStatus;
   onRetry?: () => void; onOpenRoomRelay?: () => void; onOpenConnections?: () => void; onConnectApp?: () => void;
 }) {
   const { t } = useCopy();
@@ -80,21 +80,20 @@ function PictureDeliveryHelp({ diagnosis, admitted, playbackFailed, routeFailed,
             title="diagnosis.enableForwarding" cap="diagnosis.enableForwarding"
             onClick={() => { setOpen(false); onOpenRoomRelay(); }} />}
         </div>}
-        <div className="c3-diagnosis-secondary-actions">
-          {onOpenConnections && <Btn icon="gauge" size="dense" quiet
+        {onOpenConnections && <div className="c3-diagnosis-secondary-actions">
+          <Btn icon="gauge" size="dense" quiet
             title="host.details" cap="host.details"
-            onClick={() => { setOpen(false); onOpenConnections(); }} />}
-          <DiagnosticsButton appPort={diagnosticAppPort} size="dense" quiet />
-        </div>
-        <ChannelDiagnosisHelp diagnosis={effectiveDiagnosis} details={details.length ? details : undefined} />
+            onClick={() => { setOpen(false); onOpenConnections(); }} />
+        </div>}
+        <ChannelDiagnosisHelp diagnosis={effectiveDiagnosis} details={details.length ? details : undefined} report />
       </div>
     </ChannelSettingsDialog>}
   </>;
 }
 
-function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFailed, failed, retryable, selectedRoomId, diagnosticAppPort, onRetryPicture, onOpenConnections }: {
+function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFailed, failed, retryable, selectedRoomId, onRetryPicture, onOpenConnections }: {
   source: ScreenStageSource; canSubscribe: boolean; waitingForInput: boolean; playbackFailed: boolean; failed: boolean; retryable: boolean;
-  selectedRoomId?: string; diagnosticAppPort?: number; onRetryPicture?: (id: string) => void; onOpenConnections?: () => void;
+  selectedRoomId?: string; onRetryPicture?: (id: string) => void; onOpenConnections?: () => void;
 }) {
   const stage = source.stage;
   const waiting = stage?.step === "routing" || stage?.step === "connecting" || stage?.step === "connected";
@@ -118,7 +117,6 @@ function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFail
     {help && <span className="c3-wait-help" data-later={slowLater || undefined} inert={slowLater || undefined}><PictureDeliveryHelp
       key={source.deliveryScope} diagnosis={diagnosis} admitted={source.roomAdmitted} playbackFailed={playbackFailed}
       routeFailed={!playbackFailed && !!source.deliveryFailed} needsAttention={failed || slowWait || slowLater} stage={stage}
-      diagnosticAppPort={diagnosticAppPort}
       onRetry={onRetryPicture && retryable && !retryDisabled ? () => onRetryPicture(source.id) : undefined}
       onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
       onConnectApp={source.onConnectApp}
@@ -389,7 +387,6 @@ export interface ChannelStageProps {
   hasPublishedShare?: boolean;
   focusedId: string | null;
   canSubscribe: boolean;
-  diagnosticAppPort?: number;
   selectedRoomId?: string;
   onOpenConnections?(): void;
   onFocus: (id: string | null) => void;
@@ -417,7 +414,7 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
-export function ChannelStage({ companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, diagnosticAppPort, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
+export function ChannelStage({ companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
   const { lang, t } = useCopy();
   const retained = sources.filter(source => source.kind === "waiting" || source.owned || source.subscribed || source.kind === "screen" && source.stage?.step === "requesting");
@@ -521,7 +518,7 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
       // A numbered title truncates its name before its number.
       const title = row.querySelector<HTMLElement>(".c3-monitor-source .c3-share-title-base") ?? row.querySelector<HTMLElement>(".c3-monitor-source strong");
       const actions = row.querySelector<HTMLElement>(".c3-monitor-tile-actions");
-      return title && actions ? [[row, title, actions] as const] : [];
+      return title && actions ? [[row, [title], actions] as const] : [];
     });
     return observeTitleFit(view, rows, [["closeIcon", false]]);
   }, [layoutSources, focused?.id, theater, titles]);
@@ -636,14 +633,14 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
           const waitActions = !waiting && !source.paused && !source.owned && !source.localSource && (
             <ScreenWaitActions source={source} canSubscribe={canSubscribe} waitingForInput={waitingForInput}
               playbackFailed={playbackFailed} failed={failed} retryable={retryable}
-              selectedRoomId={selectedRoomId} diagnosticAppPort={diagnosticAppPort}
+              selectedRoomId={selectedRoomId}
               onRetryPicture={onRetryPicture} onOpenConnections={onOpenConnections} />
           );
           // The share's sound and commentary microphone; a compact tile keeps them in its settings card.
           const publishingActions: PublicationActions = resultHost => !waiting && source.owned && <>
             {source.sourceAudio && <SourceSound sound={source.sourceAudio} title={title} resultHost={resultHost} />}
             {microphone && <VoiceMicrophoneButton title="host.commentary.device" cap="host.commentary.device" capOverflowTooltip
-              draw="voice-microphone" active={microphone.enabled} quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
+              active={microphone.enabled} quiet busy={microphone.busy && !(microphone.enabled && microphone.canDisable)}
               disabled={(microphone.disabled || microphone.busy) && !(microphone.enabled && microphone.canDisable)}
               onClick={() => microphone.onEnabled(!microphone.enabled)} />}
           </>;

@@ -1,11 +1,14 @@
-//! Physical WebSocket image transfer. Domain state remains a complete Snapshot.
-use crate::wire::{Event, Snapshot, CHANNEL_MESSAGE_BYTES};
+//! Per-WebSocket snapshot encoding. Domain state remains a complete Snapshot.
+use crate::wire::{Command, Event, Snapshot, SnapshotForm, CHANNEL_MESSAGE_BYTES};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
+mod patch;
+
 #[derive(Default)]
 struct Images {
+    channel: Option<uuid::Uuid>,
     site: Option<Value>,
     rooms: BTreeMap<String, Value>,
 }
@@ -13,12 +16,13 @@ struct Images {
 impl Images {
     fn from_snapshot(state: &Snapshot) -> Self {
         Self {
+            channel: Some(state.channel.id),
             site: Some(serde_json::to_value(&state.channel.icon).unwrap()),
             rooms: state
                 .channel
                 .rooms
                 .iter()
-                .filter(|room| room.available && room.reads() && room.reading)
+                .filter(|room| room.shows_picture())
                 .filter_map(|room| {
                     let picture = room.picture.as_ref()?;
                     Some((room.id.clone(), Value::String(picture.clone())))
@@ -109,6 +113,38 @@ fn snapshot(event: &Event) -> Option<&Snapshot> {
     }
 }
 
+/// Each physical sender owns the baseline for its negotiated encoding.
+#[derive(Default)]
+pub struct SocketEncoder {
+    patch: Option<patch::Baseline>,
+    images: StateImageEncoder,
+}
+
+impl SocketEncoder {
+    pub fn for_join(command: &Command) -> Self {
+        let Command::Join { snapshot_form: SnapshotForm::Full, can_patch_state, .. } = command else {
+            return Self::default();
+        };
+        Self {
+            patch: can_patch_state.then(patch::Baseline::default),
+            ..Self::default()
+        }
+    }
+
+    pub fn patches_state(&self) -> bool {
+        self.patch.is_some()
+    }
+
+    /// None means the visible view did not change. Close the socket after
+    /// any encode or delivery failure, since the next update depends on it.
+    pub fn encode(&mut self, event: Event) -> Result<Option<String>, serde_json::Error> {
+        if let Some(patch) = &mut self.patch {
+            return patch.encode(event);
+        }
+        self.images.encode(&event).map(Some)
+    }
+}
+
 #[derive(Default)]
 pub struct StateImageEncoder(Images);
 
@@ -119,8 +155,8 @@ impl StateImageEncoder {
             return serde_json::to_string(event);
         };
         let previous = match event {
-            Event::Welcome { .. } => &Images::default(),
-            _ => &self.0,
+            Event::State { .. } if self.0.channel == Some(state.channel.id) => &self.0,
+            _ => &Images::default(),
         };
         // A previous room picture can require an explicit null even on an image-free frame.
         if previous.rooms.is_empty()
@@ -194,6 +230,104 @@ mod tests {
         let mut core = Authority::new("owner".into(), vec![]).unwrap();
         core.handle(Uuid::new_v4(), Request::parse(&json!({"type":"join","major":PRODUCT_VERSION.major,"minor":PRODUCT_VERSION.minor,"canUsePeerTransport":false,"name":"Owner","ownerKey":"owner"}).to_string()).unwrap(), 0)
             .events.into_iter().find_map(|(_, event)| matches!(event, Event::Welcome { .. }).then_some(event)).unwrap()
+    }
+
+    fn frame(encoder: &mut SocketEncoder, event: Event) -> Value {
+        serde_json::from_str(&encoder.encode(event).unwrap().unwrap()).unwrap()
+    }
+
+    fn patch_socket(form: &str) -> SocketEncoder {
+        let join = json!({"type":"join", "major":PRODUCT_VERSION.major, "minor":0, "name":"Friend",
+            "canPatchState":true, "snapshotForm":form});
+        SocketEncoder::for_join(&Request::parse_first(&join.to_string()).ok().unwrap().command)
+    }
+
+    #[test]
+    fn patches_follow_each_socket_and_restart_with_a_complete_visible_state() {
+        let mut greeting = welcome();
+        let Event::Welcome { state, .. } = &mut greeting else { panic!() };
+        let user = state.users[0].id;
+        let policy = crate::RoomState::new("room".into(), "Room".into(), Default::default(), user,
+            crate::wire::RoomAccess::Public, false, None).unwrap();
+        let mut room = crate::RoomRuntime::new(policy)
+            .snapshot(crate::identity::Member { user_id: user }, user).unwrap().room;
+        room.picture = Some("data:image/png;base64,QUJD".into());
+        room.reading = false;
+        state.channel.rooms.push(room);
+        let mut state = state.clone();
+        let mut a = patch_socket("full");
+        let mut b = patch_socket("full");
+        assert!(a.patches_state() && !patch_socket("conversation").patches_state());
+        let update = |s: &Snapshot| Event::State { state: s.clone() };
+        for encoder in [&mut a, &mut b] {
+            let initial = frame(encoder, greeting.clone());
+            assert!(initial["state"]["channel"]["rooms"][0].get("picture").is_none());
+            assert!(initial["state"]["users"].is_array());
+            assert!(encoder.encode(update(&state)).unwrap().is_none());
+        }
+        state.channel.rooms[0].reading = true;
+        let picture = "/channel/rooms/0/picture";
+        let first = frame(&mut a, update(&state));
+        assert_eq!(first["type"], "state_patch");
+        assert!(first["patch"].as_array().unwrap().contains(
+            &json!({"op":"add","path":picture,"value":state.channel.rooms[0].picture})));
+        state.channel.rooms[0].available = false;
+        let denied = frame(&mut a, update(&state));
+        assert!(denied["patch"].as_array().unwrap().contains(&json!({"op":"remove","path":picture})));
+        assert!(!denied.to_string().contains("base64"));
+        state.channel.rooms[0].available = true;
+        assert_eq!(first, frame(&mut b, update(&state)));
+        state.channel.rooms[0].picture = None;
+        assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"remove","path":picture}]));
+        state.users[0].name = "Renamed".into();
+        assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"replace","path":"/users/0/name","value":"Renamed"}]));
+        state.channel.id = Uuid::new_v4();
+        assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"replace","path":"","value":state}]));
+        assert!(b.encode(update(&state)).unwrap().is_none());
+        assert_eq!(frame(&mut b, greeting)["type"], "welcome");
+    }
+
+    #[test]
+    fn a_large_patch_is_replaced_at_the_root_and_an_oversized_state_is_rejected() {
+        let greeting = welcome();
+        let mut state = snapshot(&greeting).unwrap().clone();
+        let mut sender = patch_socket("full");
+        frame(&mut sender, greeting);
+        state.subscriptions = vec![Uuid::nil(); 128];
+        let full = frame(&mut sender, Event::State { state: state.clone() });
+        assert_eq!(full["patch"], json!([{"op":"replace","path":"","value":state}]));
+        state.channel.icon = "x".repeat(CHANNEL_MESSAGE_BYTES);
+        assert!(sender.encode(Event::State { state }).is_err());
+    }
+
+    #[test]
+    fn full_frames_keep_members_and_scope_images_to_the_socket_and_channel() {
+        let mut greeting = welcome();
+        let Event::Welcome { state, .. } = &mut greeting else { panic!() };
+        state.channel.icon = "data:image/png;base64,QUJD".to_owned();
+        let mut state = state.clone();
+        let mut first = SocketEncoder::default();
+        let mut second = SocketEncoder::default();
+        frame(&mut first, greeting.clone());
+        frame(&mut second, greeting);
+        let same = frame(&mut first, Event::State { state: state.clone() });
+        assert_eq!(same["state"]["users"], json!(state.users));
+        assert_eq!(same["state"]["sessions"], json!(state.sessions));
+        assert!(same["state"]["channel"].get("icon").is_none());
+        state.channel.icon = "data:image/png;base64,REVG".to_owned();
+        let changed = frame(&mut first, Event::State { state: state.clone() });
+        assert_eq!(changed["state"]["channel"]["icon"], state.channel.icon);
+        state.channel.id = Uuid::new_v4();
+        let different_channel = frame(&mut first, Event::State { state: state.clone() });
+        assert_eq!(different_channel["state"]["channel"]["icon"], state.channel.icon);
+        let independent = frame(&mut second, Event::State { state: state.clone() });
+        assert_eq!(independent["state"]["channel"]["icon"], state.channel.icon);
+        state.users[0].name = "Renamed".into();
+        for encoder in [&mut first, &mut second] {
+            let full = frame(encoder, Event::State { state: state.clone() });
+            assert_eq!(full["state"]["users"][0]["name"], "Renamed");
+            assert!(full["state"]["channel"].get("icon").is_none());
+        }
     }
 
     #[test]

@@ -3,12 +3,17 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { ChannelSession } from "../src/client/channel/session";
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
+import { MemberCardActions, type PersonActions } from "../src/client/channel/components/MemberCard";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/shared/core-limits";
 import { setCopy } from "../src/client/ui/copy";
 import type { ChannelController } from "../src/client/channel/types";
 import type { ChannelSnapshot, ChannelUser } from "../src/client/channel/protocol";
-import { mountReactDOM } from "./fixtures/react-dom";
+// React detects text-input events when the DOM client loads.
+vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
+vi.stubGlobal("window", { document });
+const { mountReactDOM } = await import("./fixtures/react-dom");
+vi.unstubAllGlobals();
 
 const profileVersion = "0".repeat(64);
 
@@ -140,7 +145,10 @@ describe("Offline-list directory cleanup", () => {
     const { root, container, dispatch } = mountReactDOM();
     const create = vi.mocked(document.createElement).getMockImplementation()!;
     const showPopover = vi.fn();
-    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { showPopover, isConnected: true }));
+    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { showPopover, getClientRects: () => [{}] }));
+    // The card opens in the page's body.
+    const body = document.createElement("body");
+    Object.assign(document, { body });
     const state = makeSnapshot({ channelId: "channel", ownerId: "me", onlineId: "friend", sessionId: "mine",
       userCount: 2, directoryVersion: 1, canManage: false });
     state.channel.rooms[0].participantSessionIds.push(state.sessions[1].id);
@@ -155,9 +163,8 @@ describe("Offline-list directory cleanup", () => {
       profiles: new Map([["friend", { ...state.users[1], avatar: "data:image/png;base64,AAAA" }]]),
       streams: new Map([["voice", {}]]), voicePlaybackByUser: new Map(), setVoiceMuted, setVoiceVolume,
     } as unknown as ChannelController;
-    const render = (active: boolean) => act(() => root.render(createElement(ChannelPeople, {
-      channel, roomId: "room-1", active, onOpenRoom,
-    })));
+    const render = (active: boolean) => act(() => root.render(createElement(MemberCardActions.Provider, { value: { openRoom: onOpenRoom } },
+      createElement(ChannelPeople, { channel, roomId: "room-1", active }))));
     const buttons = () => Array.from(container.getElementsByTagName("button")).filter(button => button.getAttribute("aria-haspopup") === "dialog");
     try {
       for (const [index, name] of ["Owner", "OnlineFriend"].entries()) {
@@ -165,7 +172,7 @@ describe("Offline-list directory cleanup", () => {
         expect(buttons()).toHaveLength(2);
         await act(() => dispatch("click", buttons()[index]));
         expect(showPopover).toHaveBeenCalledTimes(index + 1);
-        const dialog = Array.from(container.getElementsByTagName("div")).find(el => el.getAttribute("role") === "dialog");
+        const dialog = Array.from(body.getElementsByTagName("div")).find(el => el.getAttribute("role") === "dialog");
         expect(dialog?.textContent).toContain(name);
         const preview = Array.from(dialog!.getElementsByTagName("button")).some(button => button.getAttribute("aria-haspopup") === "dialog");
         expect(preview).toBe(index === 1);
@@ -176,8 +183,56 @@ describe("Offline-list directory cleanup", () => {
         expect(setVoiceMuted).not.toHaveBeenCalled();
         expect(setVoiceVolume).not.toHaveBeenCalled();
         await render(false);
-        expect(container.textContent).not.toContain(name);
+        expect(container.textContent + body.textContent).not.toContain(name);
       }
+    } finally { await act(() => root.unmount()); }
+  });
+
+  test("a member card edits one's own profile and mentions anyone else, each while it can be done", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { showPopover: vi.fn(), getClientRects: () => [{}] }));
+    const body = document.createElement("body");
+    Object.assign(document, { body });
+    const state = makeSnapshot({ channelId: "channel", ownerId: "me", onlineId: "friend", sessionId: "mine",
+      userCount: 2, directoryVersion: 1, canManage: true });
+    const channel = { state, self: state.users[0], sessionId: "mine", connection: "connected", pending: new Set<string>(),
+      profiles: new Map(), streams: new Map(), voicePlaybackByUser: new Map(),
+    } as unknown as ChannelController;
+    const mention = vi.fn(), editProfile = vi.fn();
+    const render = (actions: PersonActions) => act(() => root.render(createElement(MemberCardActions.Provider, { value: actions },
+      createElement(ChannelPeople, { channel, roomId: "room-1", active: true }))));
+    const card = () => Array.from(body.getElementsByTagName("div")).find(node => node.getAttribute("role") === "dialog");
+    const open = async (name: string) => {
+      const person = Array.from(container.getElementsByTagName("button"))
+        .find(button => button.getAttribute("aria-haspopup") === "dialog" && button.textContent?.includes(name));
+      await act(() => dispatch("click", person));
+      return card()!;
+    };
+    const action = (label: string) => Array.from(card()!.getElementsByTagName("button")).find(button => button.textContent?.includes(label));
+    try {
+      await render({ mention, editProfile });
+      // One's own card offers one's profile and nothing to mention.
+      expect((await open("Owner")).textContent).not.toContain("Mention");
+      await act(() => dispatch("click", action("Edit profile")));
+      expect(editProfile).toHaveBeenCalledTimes(1);
+      expect(card()).toBeUndefined();
+
+      // Anyone else's card mentions them.
+      expect((await open("OnlineFriend")).textContent).not.toContain("Edit profile");
+      await act(() => dispatch("click", action("Mention OnlineFriend")));
+      expect(mention).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "friend", name: "OnlineFriend" }));
+      expect(card()).toBeUndefined();
+
+      // Where the page offers neither, a card is the person and the rooms they are in.
+      await render({});
+      expect((await open("OnlineFriend")).textContent).not.toContain("Mention");
+      await act(() => root.render(null));
+      await render({ editProfile });
+      expect((await open("Owner")).textContent).toContain("Edit profile");
+      await render({});
+      expect(card()?.textContent).not.toContain("Edit profile");
     } finally { await act(() => root.unmount()); }
   });
 
@@ -441,6 +496,55 @@ describe("Offline-list directory cleanup", () => {
       expect(loadProfiles).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("RecoveringFriend");
       expect(Array.from(container.getElementsByTagName("div")).filter(node => node.hasAttribute("data-user-id"))).toHaveLength(2);
+    } finally {
+      await act(() => root.unmount());
+    }
+  });
+
+  test("ChannelPeople searches the directory beyond the loaded page and returns to the list on Escape", async () => {
+    setCopy({ lang: "en" });
+    const { root, container, dispatch } = mountReactDOM();
+    Object.assign(window, {
+      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
+      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+    });
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+    const channelId = crypto.randomUUID(), ownerId = crypto.randomUUID(), onlineId = crypto.randomUUID();
+    const farId = crypto.randomUUID(), sessionId = crypto.randomUUID();
+    const owner: ChannelUser = { id: ownerId, name: "Owner", avatar: null, version: profileVersion };
+    const far: ChannelUser = { id: farId, name: "FarAway", avatar: null, version: profileVersion };
+    const queryProfiles = vi.fn(async ({ query }: { after?: string; query?: string }) => query
+      ? { profiles: [far], total: 1, nextCursor: null }
+      : { profiles: [owner], total: 40, nextCursor: ownerId });
+    const channel = {
+      state: makeSnapshot({ channelId, ownerId, onlineId, sessionId, canManage: false, userCount: 40, directoryVersion: 0 }),
+      self: owner, sessionId, connection: "connected", pending: new Set<string>(),
+      profiles: new Map([[ownerId, owner], [farId, far]]), streams: new Map(), voicePlaybackByUser: new Map(),
+      setVoiceVolume: () => {}, setVoiceMuted: () => {},
+      loadProfiles: async () => [], queryProfiles, hideOfflineMember: async () => {},
+    } as unknown as ChannelController;
+    try {
+      await act(async () => {
+        root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true }));
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("OnlineFriend");
+      expect(container.textContent).not.toContain("FarAway");
+      // Only part of the directory is here, so the search asks the server.
+      const input = container.getElementsByTagName("input")[0];
+      await act(async () => {
+        dispatch("change", Object.assign(input, { type: "search", value: "far" }));
+        await Promise.resolve();
+      });
+      expect(queryProfiles).toHaveBeenLastCalledWith({ query: "far" }, expect.anything());
+      expect(container.textContent).toContain("FarAway");
+      expect(container.textContent).not.toContain("OnlineFriend");
+      await act(async () => {
+        dispatch("keydown", input, "Escape");
+        await Promise.resolve();
+      });
+      expect(container.textContent).toContain("OnlineFriend");
+      expect(container.textContent).not.toContain("FarAway");
     } finally {
       await act(() => root.unmount());
     }

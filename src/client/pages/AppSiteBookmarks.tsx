@@ -51,7 +51,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [address, setAddress] = useState(entry.startup ?? "");
   const [externalOpen, setExternalOpen] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [pending, setPending] = useState<URL | "launcher">();
-  const [openError, setOpenError] = useState<CopyKey>();
+  const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? "client.bookmarks.invalidAddress" : undefined);
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
   const launcherReturn = useRef<HTMLDivElement>(null);
@@ -68,7 +68,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const confirmSwitch = windowNavigation && !!activeSite;
   const returning = pending === "launcher";
   const externalURL = externalOpen ? siteEntryURL(externalOpen) : null;
-  const externalApproved = Boolean(externalURL && (externalURL.origin === access.localSite || access.sites.includes(externalURL.origin)));
+  const approved = (url: URL) => url.origin === access.localSite || access.sites.includes(url.origin);
+  const externalApproved = externalURL && approved(externalURL);
   const openAction = openError ? "common.retry" : returning ? "client.bookmarks.returnLauncher"
     : windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite";
   const invalidAddress = openError === "client.bookmarks.invalidAddress";
@@ -171,7 +172,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     setExternalOpen(undefined);
     if (closeOnOpen) window.close();
   }
-  async function open(target = returning ? new URL("/app", location.origin).href : pending?.href ?? externalOpen): Promise<void> {
+  async function open(target = returning ? new URL("/app", location.origin).href : pending?.href ?? externalURL?.href): Promise<void> {
     if (!target || busy || openRequest.current) return;
     const controller = openRequest.current = new AbortController();
     const { signal } = controller;
@@ -250,7 +251,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         <div className="lr-client-approval-actions">
           <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancelExternalOpen} />
           <Btn icon={openError ? "refresh" : "arrowRight"} tone="primary" title={openAction}
-            cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open(externalOpen)} />
+            cap={openAction} busy={opening} disabled={busy || opening} onClick={() => void open()} />
         </div>
       </section>
       : <section className="c3-settings-dialog lr-site-bookmark-manager" data-app-shell aria-labelledby="site-bookmarks-title">
@@ -271,7 +272,10 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     {pending && <ChannelSettingsDialog compact alert describedBy={!opening ? `${originId} ${promptId}` : originId}
       title={t(returning ? "client.bookmarks.returnLauncher" : "client.bookmarks.switchTitle")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{returning ? activeSite : pending.origin}</strong>
-        {opening ? <p role="status">{t(returning ? "common.loading" : "channel.siteEntry.checkingSite")}</p> : <p id={promptId}>{t("client.bookmarks.switchHint")}</p>}
+        {opening ? <p role="status">{t(returning ? "common.loading" : "channel.siteEntry.checkingSite")}</p> : <div id={promptId}>
+          <p>{t("client.bookmarks.switchHint")}</p>
+          {!returning && <p>{t(approved(pending) ? "client.sites.allowed" : "client.sites.appHint")}</p>}
+        </div>}
         {openError && <p role="alert">{t(openError)}</p>}
       </div>
       <ChannelSettingsActions>

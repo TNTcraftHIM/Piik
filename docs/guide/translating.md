@@ -41,7 +41,7 @@ personal content. You can send a suggestion without setting up development tools
 
 | Surface | Editable source |
 | --- | --- |
-| App launcher, shared Browser/App UI and 3.0 channel and room UI, including tooltips and accessible labels | [Locale registry](../../src/client/locales/index.ts): [English](../../src/client/locales/en.ts), [Simplified Chinese](../../src/client/locales/zh.ts), [Traditional Chinese](../../src/client/locales/zh-Hant.ts), [Japanese](../../src/client/locales/ja.ts), [Korean](../../src/client/locales/ko.ts) |
+| App launcher, shared Browser/App UI and 3.0 channel and room UI, including tooltips and accessible labels | [Startup copy](../../src/client/locales/startup.ts) (15 entry/loading messages bundled for offline and load-failure views) plus per-language chunks listed in [locale metadata](../../src/client/locales/meta.ts) and [the full registry](../../src/client/locales/index.ts): [English](../../src/client/locales/en.ts), [Simplified Chinese](../../src/client/locales/zh.ts), [Traditional Chinese](../../src/client/locales/zh-Hant.ts), [Japanese](../../src/client/locales/ja.ts), [Korean](../../src/client/locales/ko.ts) |
 | Welcome lines and waiting captions | Playful pools in each locale file; website welcome lines reuse the English and Simplified Chinese pools |
 | Website | [Page markup](../../site/index.html) and [interactive labels](../../site/main.js); text is paired by `en` and `zh-CN` |
 | Introduction film | [Film sources](../../site/film/README.md); captions, artwork and playback labels have their own bilingual text |
@@ -93,30 +93,45 @@ Search existing issues and PRs for the language first. For a larger translation,
 start an issue with its language tag, intended coverage and any terminology or
 layout questions, so contributors can coordinate work and review.
 
-1. Copy `src/client/locales/en.ts` to a file such as `fr.ts`. Translate the
-   messages, write natural [playful entries](#playful-copy), and
-   rename the two exports. Use `satisfies Partial<Record<CopyKey, string>>` for
-   the message object, and retain the `CopyKey` and `PlayfulCatalog` type imports from `zh.ts`.
-   See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
-   Chinese defines the key set; English fallback covers keys added in later updates.
-2. Import the exports in [locales/index.ts](../../src/client/locales/index.ts)
-   and add one registry entry. For example, **after translating** the catalogs:
+1. Register the language metadata in [locales/meta.ts](../../src/client/locales/meta.ts)
+   under `localeMeta`, and add its 15 entry/loading messages in
+   [locales/startup.ts](../../src/client/locales/startup.ts) so startup errors
+   and load failures render before a language chunk finishes loading:
 
    ```ts
-   fr: { name: "Français", short: "FR", tag: "fr", copy: fr, playful: frPlayful },
+   // meta.ts
+   fr: { name: "Français", short: "FR", tag: "fr" },
    ```
 
    Use an ASCII filename/key, the language's native name in `name`, a short
    recognizable button label in `short`, and a matching language tag in `tag`.
    Distinguish coexisting regional/script variants.
+2. Copy `src/client/locales/en.ts` to a file such as `fr.ts`. Replace
+   `...startupCopy.en` with `...startupCopy.fr`, translate the remaining
+   messages, write natural [playful entries](#playful-copy), and rename the
+   two exports. Use `satisfies Partial<Record<CopyKey, string>>` for the
+   message object, and retain the `CopyKey` and `PlayfulCatalog` type imports
+   from `zh.ts`. See the [contribution criteria](../../CONTRIBUTING.md#ways-to-help).
+   Chinese defines the key set; English fallback covers keys added in later updates.
+3. Add a dynamic chunk importer in [locales/loader.ts](../../src/client/locales/loader.ts),
+   and import the exports in [locales/index.ts](../../src/client/locales/index.ts)
+   for build scripts and catalog tests (only **after translating** the catalogs):
+
+   ```ts
+   // loader.ts
+   fr: () => import("./fr").then((m) => ({ copy: m.fr, playful: m.frPlayful })),
+   // index.ts
+   fr: { ...localeMeta.fr, copy: fr, playful: frPlayful },
+   ```
+
    Extra languages appear in the third, shared dropdown after the Chinese and
    English shortcuts. Check language
    selection, saved preferences and App handoff against the
    [system-language policy](../standards/naming.md#interface-languages).
-3. Check complete screens and the launch flow, including launcher, room and error
+4. Check complete screens and the launch flow, including launcher, room and error
    states; the [module map](../standards/engineering.md#module-map) shows where
    each surface lives.
-4. State coverage in the PR. The UI sets no right-to-left text direction today,
+5. State coverage in the PR. The UI sets no right-to-left text direction today,
    so a right-to-left script includes that layout work.
 
 Windows window controls and permission prompts take their labels from

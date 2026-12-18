@@ -29,6 +29,16 @@ The channel keeps its own identity, picture, member identities and the room bind
 
 The shared lobby lists reachable, discoverable rooms. Publish a room after its host is bound and can serve it. When that host goes offline, withdraw its public entry. A known room link or a member's own local room can show a scoped “room offline” status. The operator can manage bindings by identifier even when the room is offline. A hosted room is still online when its human creator leaves. A lightweight channel can carry room messages over signaling while the room host confirms and saves them.
 
+For a room already visible to the viewer, the channel can explain why hosting
+ended. A lost connection remains a disconnect after the session expires.
+An explicit departure by the hosting session counts as a stop, as does a
+writer shutting down after a storage failure. Once a policy allows the room
+again, hosting stays stopped until the host reopens it. Accepting a replacement
+copy retires the previous one. If registration is interrupted, the accepted
+copy can still register while the previous copy remains ineligible.
+The channel forgets the reason on registration or restart.
+While a new writer prepares its first view, the room can still be unavailable.
+
 An unreachable direct route can use a relay to the same room host. When that process stops, the channel has no copy of the guest's room history to take over. A lightweight room's host can retain its settings, history and thumbnails in its own App data or the originating browser profile. Server-hosted channels retain these records centrally for every room. In both modes the channel owner's authority to remove a room is independent of admission to that room.
 
 ### Guest creation and the public Demo

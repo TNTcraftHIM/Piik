@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test } from "vitest";
 import { useChannelGuideSample } from "../src/client/pages/ChannelGuidePreview";
-import { WatchSourceDialog } from "../src/client/channel/components/ChannelShareControl";
+import { WatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
 
 test("the guide sample owns the embedded-source methods used when opening the watch dialog", () => {
   function SampleDialog() {

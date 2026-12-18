@@ -4,9 +4,7 @@
 :where(.c3-shell) :is(h1,h2,h3,p) { margin: 0; }
 .c3-shell button { cursor: pointer; }
 .c3-shell button:disabled { cursor: default; }
-.c3-room-sidebar, .c3-room-list-surface { display: contents; }
-.c3-sidebar { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; padding-block-end: var(--room-list-padding-end); }
-.c3-sidebar-browse { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; }
+.c3-room-sidebar { display: contents; }
 .c3-site-bar { grid-column: 1 / -1; grid-row: 1; display: flex; flex-wrap: wrap; align-content: center; align-items: center; gap: 4px 16px; min-width: 0; min-height: 58px; padding: 6px 16px; background: var(--wall); container: channel-site-bar / inline-size; }
 .c3-site-identity {
   display: grid;
@@ -18,271 +16,14 @@
   flex: 1 1 min-content;
   max-width: 400px;
 }
-/* One place menu: the mascot sits where the rail's controls are centred, then the channel and the chevron. */
 .c3-site-identity > .lr-comic-tip-wrap { min-width: 0; }
-.c3-site-name-action.lr-btn {
-  --brand-mark-size: 30px;
-  --button-edge: calc((var(--button-size) - var(--brand-mark-size)) / 2);
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: var(--workspace-heading-gap);
-  min-width: 0;
-  max-width: 100%;
-  padding-inline: calc((var(--button-size) - 2 * var(--control-border-width) - var(--brand-mark-size)) / 2) 8px;
-  text-align: start;
-}
-/* The mascot is centred in the heading's square on the rail line, so the channel starts after the square and the
-   heading's gap: on the label line, as the heading's title and the rooms' names do. */
-.c3-site-name-action > .c3-site-name { margin-inline-start: calc((var(--button-size) - var(--brand-mark-size)) / 2); }
-.c3-site-name-action.lr-btn:not(:has(.c3-site-name)) { grid-template-columns: auto auto; gap: 2px; padding-inline-end: calc(var(--button-edge) - var(--control-border-width)); }
-.c3-site-name-action > .lr-glyph:last-child { color: var(--muted); }
-.c3-site-name, .c3-channel-menu-heading { display: flex; align-items: center; gap: 6px; min-width: 0; }
-:is(.c3-site-name, .c3-channel-menu-heading) > strong { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-site-name-action:not(.is-on) .c3-site-name > strong { color: var(--ink); }
-/* The layout choices and the group's name start where the other items' words do: after the row's inset, the 18 px
-   icon column and the row's 10 px gap. */
-.c3-channel-menu { --menu-label-start: calc(var(--menu-row-inset) + 18px + 10px); width: min(300px, calc(100vw - 16px)); }
-.c3-channel-menu .lr-choice-menu-item { grid-template-columns: 18px minmax(0, 1fr); }
-.c3-channel-menu .lr-choice-menu-item[role="menuitemradio"] { grid-template-columns: minmax(0, 1fr) 16px; padding-inline-start: var(--menu-label-start); }
-.c3-channel-menu-group { display: grid; gap: 4px; }
-.c3-channel-menu-group-label { padding: 4px var(--menu-row-inset) 0 var(--menu-label-start); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-channel-menu-heading { padding: 6px var(--menu-row-inset); color: var(--ink); }
-.c3-channel-menu-heading > .c3-identity-mark { flex: none; }
-.c3-room-navigation { padding-inline: 12px; }
-.c3-site-overview { flex: 1; min-height: 0; overflow-y: auto; padding: clamp(14px, 3vw, 28px); container: channel-home / size; }
-@media (height < 720px) { .c3-site-overview { padding-block: 12px; } }
-/* Both choices share the height available above Minimal's personal bar. */
-.c3-shell[data-layout="living"]:not([data-minimal], [data-sidebars="phone"]) .c3-site-overview { margin-block-end: var(--personal-bar-height); }
-/* The entry and layout choice share available height. Keep the room controls usable as the scene shrinks. */
-.c3-room-home {
-  container: room-home / inline-size;
-  display: flex;
-  flex-direction: column;
-  justify-content: safe center;
-  gap: 12px;
-  block-size: 100%;
-  width: min(100%, 640px);
-  margin-inline: auto;
-}
-/* Both layouts reserve the same entry above the choices. The last room needs space for the channel mark,
-   heading, room card and Join. */
-.c3-room-entry {
-  --entry-least: 216px;
-  flex: 0 1 min(320px, 56cqi + 20px);
-  display: grid;
-  grid-template: minmax(var(--entry-least), auto) / minmax(0, 1fr);
-}
-.c3-room-home[data-last-room] > .c3-room-entry { --entry-least: 272px; }
-/* Scenery yields before pictures: a short overview gives up the channel mark and the greeting above the last room
-   so the room, its actions and the layout scenes keep their size. */
-@container channel-home (height < 32rem) {
-  .c3-room-home[data-last-room] > .c3-room-entry { grid-template-rows: minmax(calc(var(--entry-least) - 48px - var(--type-heading-line) - 2 * 8px), auto); }
-  .c3-room-home[data-last-room] :is(.c3-living-couch > .c3-identity-mark, .c3-living-couch-body > h2) { display: none; }
-}
-/* The layout choice comes after entering a room and also lives in the channel menu. An overview too short for its
-   smallest scenes leaves it out rather than show it without pictures: below the first-use entry (216px), the gap
-   and the choice's least height (191px). */
-@container channel-home (height < 26.25rem) {
-  .c3-room-home > .c3-layout-choice { display: none; }
-}
-.c3-site-overview .c3-room-entry > .c3-living-tv { padding: 0; }
-.c3-room-home .c3-quick-start { padding: 8px; }
-@container media-stage (width < 320px) {
-  .c3-tv-greeting { display: none; }
-  .c3-room-home .c3-quick-start-action .lr-btn { padding-inline: 8px; }
-  .c3-room-home .c3-quick-start-action #c3-join-room > svg { display: none; }
-}
-
-.c3-entry-swap {
-  --entry-shift: 8px;
-  display: grid;
-  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
-  align-items: start;
-  justify-items: stretch;
-  width: 100%;
-  min-width: 0;
-}
-.c3-entry-swap:dir(rtl) { --entry-shift: -8px; }
-.c3-entry-swap > :is(.c3-entry-panel, .c3-room-join-step) { grid-area: 1 / 1; min-width: 0; }
-.c3-quick-start.c3-entry-swap { gap: 0; align-content: stretch; align-items: center; justify-items: stretch; }
-.c3-quick-start-body { display: grid; place-items: center; align-content: center; gap: 12px; min-width: 0; }
-.c3-quick-start-last-room { display: grid; justify-items: center; gap: 2px; min-width: 0; max-width: 100%; }
-.c3-quick-start-last-room > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-quick-start-last-room > p { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
-.c3-entry-panel {
-  opacity: 1;
-  translate: 0 0;
-  visibility: visible;
-  transition:
-    opacity var(--motion-surface) ease,
-    translate var(--workspace-pane-motion),
-    visibility 0s;
-}
-.c3-entry-panel[data-entry-hidden] {
-  opacity: 0;
-  translate: calc(-1 * var(--entry-shift)) 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition:
-    opacity var(--motion-control) ease,
-    translate var(--motion-control) ease,
-    visibility 0s linear var(--motion-control);
-}
-
-.c3-living-couch, .c3-living-couch-body { display: flex; flex-direction: column; align-items: center; justify-content: safe center; gap: 8px; min-width: 0; text-align: center; }
-.c3-living-couch-body > h2,
-.c3-living-couch .c3-room-join-title { max-width: 24em; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); text-wrap: balance; text-align: center; }
-/* The lead actions of an empty page or stage are capsules. */
-.c3-living-couch-actions { --button-radius: 999px; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; }
-/* The join title takes the place of the entry heading, with Back beside the field. */
-.c3-room-join-step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 12px;
-  align-self: start;
-  justify-self: stretch;
-  min-width: 0;
-  opacity: 1;
-  translate: 0 0;
-  transition:
-    opacity var(--motion-surface) ease,
-    translate var(--workspace-pane-motion);
-}
-.c3-room-join-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; align-self: stretch; min-width: 0; }
-.c3-room-join-heading > .lr-btn { flex-shrink: 0; }
-.c3-room-join-heading .c3-room-join-title { min-width: 0; text-align: start; }
-.c3-quick-start .c3-room-join-step { align-self: center; gap: 10px; }
-.c3-quick-start .c3-room-join-title { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); text-align: center; }
-@container room-empty-stage (height < 160px) {
-  .c3-quick-start .c3-room-join-title { display: none; }
-}
-@starting-style {
-  .c3-room-join-step[data-entry-state="open"] {
-    opacity: 0;
-    translate: var(--entry-shift) 0;
-  }
-}
-.c3-room-join-step[data-entry-state="closing"] {
-  opacity: 0;
-  translate: var(--entry-shift) 0;
-  pointer-events: none;
-  transition:
-    opacity var(--motion-control) ease,
-    translate var(--motion-control) ease;
-}
-@media (prefers-reduced-motion: reduce) {
-  .c3-entry-panel, .c3-room-join-step { transition: none; translate: none; }
-}
-html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
-[data-comic-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step) {
-  transition: none;
-  translate: none;
-}
-.c3-room-join {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: start;
-  gap: 8px;
-  align-self: stretch;
-  justify-self: stretch;
-  text-align: start;
-}
-.c3-room-link-form { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; width: 100%; min-width: 0; }
-/* A field takes what its actions leave, so the button keeps its label on the field's row; below 8em, a
-   usable field, the actions move to a row of their own. */
-.c3-room-link-form .c3-input { flex: 1 1 8em; min-width: 0; text-overflow: ellipsis; }
-@container channel-living (width < 360px) {
-  .c3-room-link-form [type="submit"]:not([aria-busy]) > svg { display: none; }
-}
-/* Reserve room for wrapped errors before opening the form so the television stays in place. */
-@container room-home (width < 400px) {
-  .c3-room-home .c3-room-entry .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: auto; min-height: calc(100cqb - var(--tv-frame-block)); }
-  .c3-room-join .c3-input { flex-basis: 30%; }
-  .c3-room-join .c3-room-link-form .lr-btn:not([aria-busy]) > svg { display: none; }
-}
-.c3-room-link-form > :is([role="alert"], .c3-settings-error) {
-  flex-basis: 100%;
-  margin: 0;
-  color: var(--danger-ink);
-  font-size: var(--type-label-size);
-  line-height: var(--type-label-line);
-}
-/* A message with a guide keeps the link on its line when both fit. */
-.c3-room-link-form > div.c3-settings-error {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 8px;
-  & > p { margin: 0; }
-}
-/* The last room is captioned in small type, as on Minimal's television, and the caption starts at the card's content. */
-.c3-overview-rooms {
-  display: grid;
-  align-self: stretch;
-  gap: 4px;
-  min-width: 0;
-  text-align: start;
-  grid-template-columns: minmax(0, 1fr);
-  > small { padding-inline: 16px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-  > .c3-room-list-item { min-width: 0; }
-  .c3-room-list-item > .c3-room-item {
-    grid-template-columns: 32px minmax(0, 1fr) var(--room-line);
-    grid-template-rows: max(32px, var(--room-line)) 1fr;
-    gap: 12px; height: 100%; padding: 16px;
-    border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--surface-frame);
-  }
-  .c3-room-item:is(:hover, :focus-within) { border-color: var(--action); }
-  .c3-room-list-item > .c3-room-item > .c3-room-label { grid-column: 1 / -1; }
-  .c3-room-list-item .c3-room-link.lr-btn { gap: 12px; color: var(--ink); }
-  .c3-room-link > strong { padding-inline-start: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
-  .c3-room-manage { grid-column: 3; align-self: center; }
-  .c3-room-link > .c3-room-activity {
-    grid-column: 1 / -1; min-height: 28px; padding-inline-start: 0; gap: 8px; flex-wrap: wrap;
-  }
-  .c3-room-faces { --face-size: 26px; }
-  .c3-room-count { font-variant-numeric: tabular-nums; }
-  .c3-overview-enter { margin-inline-start: auto; color: var(--action); font-size: var(--type-label-size); }
-}
 .c3-site-identity .lr-leds-label { display: none; }
-.c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
-.c3-room-list-heading { flex: none; }
-.c3-sidebar[hidden] { display: none; }
-.c3-room-list-actions { display: flex; align-items: center; gap: 2px; }
-.c3-room-list-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-.c3-rooms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-block-start: var(--room-list-gap); }
-.c3-room-group-heading { justify-content: flex-start; align-items: baseline; min-height: 0; margin: 0; }
-.c3-room-group-heading:not(:first-child) { margin-top: 12px; }
-.c3-room-group-heading > span { font-weight: var(--type-weight-regular); }
-.c3-room-list-empty { padding: 16px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-personal { grid-column: 1; grid-row: 4; min-width: 0; background: var(--paper); padding-top: 8px; }
-.c3-identity { display: flex; align-items: center; gap: 8px; padding: 12px; }
-.c3-identity > .lr-comic-tip-wrap { flex: none; }
-.c3-voice-entry { display: flex; align-items: center; gap: 8px; padding: 12px; }
-.c3-voice-entry:empty { display: none; }
-.c3-voice-entry > div { flex: 1; min-width: 0; }
-.c3-voice-entry small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-bottom: 4px; }
-.c3-voice-entry strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-voice-entry > .lr-comic-tip-wrap { flex: none; }
-/* A join failure takes its own line under the row it belongs to. */
-:is(.c3-voice-entry, .c3-room-tool-entry):has(> .c3-settings-error) { flex-wrap: wrap; }
-:is(.c3-voice-entry, .c3-room-tool-entry) > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-room-tool-entry > .c3-settings-error { text-align: center; }
 .c3-main { display: contents; }
-/* Heading items share one control height and align at the top, so a status line under one control leaves the others in place. */
-.c3-room-heading { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 8px 16px; min-width: 0; min-height: var(--c3-heading-height); padding: 11px 20px; }
-.c3-room-name { min-width: 0; min-height: var(--control-compact-size); display: flex; align-items: center; gap: 10px; flex: 1 1 16ch; }
-.c3-room-name .c3-room-title { min-width: 0; }
-.c3-room-name h2 { min-width: 0; font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-room-name > .c3-room-invitation-entry { border-inline-start: 1px solid var(--line); padding-inline-start: 8px; }
-.c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }
 /* Stable content slots also move into the room tool without recreating players. */
 .c3-main-body { grid-column: 2 / 3; grid-row: 3; min-width: 0; min-height: 0; display: flex; flex-direction: column; container: channel-room / size; }
-.c3-shell[data-companion="none"] :is(.c3-main-body, .c3-room-presence) { grid-column-end: 4; }
-.c3-shell[data-overview] .c3-main-body { grid-row: 3 / 5; }
 .c3-workspace { flex: 1; min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
 .c3-room-return { margin: auto; padding: 16px; display: grid; justify-items: center; gap: 8px; text-align: center; overflow-wrap: anywhere; }
-.c3-room-return p, .c3-popout-voice { color: var(--muted); }
-.c3-popout-voice { min-width: 0; overflow-wrap: anywhere; }
+.c3-room-return p { color: var(--muted); }
 .c3-workspace[hidden] { display: none; }
 .c3-workspace > .c3-monitor, .c3-workspace :is(.c3-conversation, .c3-locked-room) { grid-column: 1; grid-row: 1; min-height: 0; }
 .c3-chat-panel, .c3-connections-panel { display: flex; min-width: 0; min-height: 0; }
@@ -292,66 +33,10 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 .c3-workspace:not(.has-screens):has(> .c3-monitor:not([hidden])) { grid-template-rows: auto minmax(0, 1fr); }
 .c3-workspace:not(.has-screens) > .c3-monitor { max-height: 180px; border-bottom: 1px solid var(--line); }
 .c3-workspace:not(.has-screens):has(> .c3-monitor:not([hidden])) :is(.c3-conversation, .c3-locked-room) { grid-row: 2; }
-.c3-other-activities { flex: none; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; margin: 12px 16px; padding: 4px 10px; border-radius: var(--c3-inset-radius); background: var(--wall); }
-.c3-other-activity { display: flex; align-items: center; gap: 8px; min-width: 0; padding-block: 4px; }
-.c3-activity-description > .c3-settings-error { grid-column: 1 / -1; }
-.c3-other-activity > svg, .c3-other-activity > .lr-btn { flex: none; }
-.c3-other-activity > .c3-activity-description { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 6px; align-items: baseline; flex: 1; min-width: 0; }
-.c3-other-activity small, .c3-activity-room { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
-.c3-other-activity small { min-width: 0; overflow-wrap: anywhere; }
-.c3-other-activity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-other-activity strong, .c3-activity-room { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-activity-room { grid-column: 1 / -1; }
 .c3-room-presence { grid-column: 2; grid-row: 4; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 2px; padding: 8px 20px; }
 .c3-room-presence[data-empty] { display: none; }
-.c3-personal .c3-identity { padding-block: 8px; }
-/* The room's notices share one stack in the page flow, so they never cover the picture or each other. */
-.c3-room-notices { flex: none; display: grid; gap: 8px; margin: 12px var(--room-inset, 16px); }
-.c3-room-notices:empty { display: none; }
 .lr-notice-message > .c3-settings-error { margin: 0; }
 .lr-notice-actions > .c3-diagnosis-help { width: auto; margin: 0; }
-/* The room gives People its size: a long list scrolls inside and never sizes the room's rows. */
-.c3-people-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-inline: var(--room-inset, 16px); }
-.c3-people-body { flex: 1; min-height: 0; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
-.c3-people-body .c3-section-label { padding-inline: 0; }
-.c3-people-group + .c3-people-group { margin-top: 24px; }
-.c3-people-group h3 { margin-block: 4px 8px; }
-.c3-people-group h3 > span { font-weight: var(--type-weight-regular); }
-.c3-users { display: grid; gap: 4px; }
-.c3-user { min-width: 0; padding: 9px 6px; }
-.c3-people-panel .c3-user { padding: 4px 0; }
-.c3-people-panel .c3-person-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-.c3-person { display: flex; align-items: center; gap: 4px 10px; min-width: 0; flex-wrap: wrap; }
-.c3-person-identity > .lr-comic-tip-wrap:has(.c3-avatar-preview) { flex: none; }
-.c3-person-identity > svg, .c3-person .c3-avatar-preview > svg { flex: none; width: 30px; height: 38px; }
-.c3-people-panel .c3-person-identity > svg, .c3-people-panel .c3-avatar-preview > svg { width: 28px; height: 36px; }
-.c3-person-identity { display: flex; align-items: center; gap: inherit; min-width: 0; max-width: 100%; flex: 1 1 8rem; }
-.c3-person-copy { min-width: 0; }
-.c3-person strong > .lr-comic-tip-wrap { display: block; min-width: 0; max-width: 100%; }
-.c3-person-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-person-actions { display: flex; align-items: center; flex: none; gap: 4px; margin-inline-start: auto; }
-.c3-person-actions .lr-btn,
-.c3-identity .c3-profile-pawn,
-.c3-identity > .lr-comic-tip-wrap > .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
-/* A hide that fails says why on a line of its own under the name. */
-.c3-person:has(.c3-person-hide-control > .c3-settings-error) .c3-person-actions { flex-basis: 100%; margin-inline-start: 0; }
-.c3-person-hide-control { display: grid; gap: 4px; justify-items: end; min-width: 0; }
-.c3-person-hide-control:has(> .c3-settings-error) { width: 100%; }
-.c3-person strong { display: flex; align-items: baseline; gap: 6px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-:is(.c3-person, .lr-quick-reactions-heading) { --person-role-gap: 3px; }
-.c3-person small { display: block; margin-top: var(--person-role-gap); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-you { flex: none; font-weight: var(--type-weight-regular); color: var(--muted); }
-.c3-user.is-offline .c3-person-identity > svg, .c3-user.is-offline .c3-avatar-preview > svg { opacity: .5; }
-/* Collapsing navigation is a layout preference, not a change of activity. */
-@media (any-pointer: coarse) {
-  .c3-person-actions .lr-btn,
-  .c3-identity .c3-profile-pawn,
-  .c3-identity > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
-  :is(.c3-people-panel, .c3-room-people) .c3-participant-status {
-    min-width: var(--control-compact-size);
-    min-height: var(--control-compact-size);
-  }
-}
 @media (max-width: 1100px) {
   .c3-app { --c3-content-width: calc(100% - 24px); }
 }
@@ -366,12 +51,9 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 /* A balanced line ends between words: at punctuation and spaces in Chinese and Korean, by phrase in Japanese. */
 .c3-quick-start p:not(:lang(ja)) { word-break: keep-all; }
 .c3-quick-start p:lang(ja) { word-break: auto-phrase; }
-/* The failure hangs below the button so the centred button does not move. */
-.c3-quick-start-action { --button-radius: 999px; position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; }
-.c3-quick-start-action > .c3-settings-error { position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; width: max-content; max-width: min(48ch, 80vw); margin: 0; font-size: 12px; text-align: center; }
 
 /* Placement for the living room. Each region uses the site's or the room's surface. */
-.c3-shell[data-layout="living"] {
+.c3-shell {
   --room-list: 232px;
   --personal-bar-height: 64px;
   --heading-line: max(48px, var(--surface-inset-top, 0px));
@@ -389,21 +71,21 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side";
 }
 /* Let a short room scroll once the stage reaches one picture and its controls. */
-.c3-shell[data-layout="living"]:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
+.c3-shell:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
   --living-stage-min: calc(var(--c3-stage-picture-min) + 2 * var(--control-compact-size) + var(--room-inset) + 6px);
   overflow: hidden auto;
   overscroll-behavior-y: contain;
   :is(.c3-monitor:not(.is-theater), .c3-monitor-grid.is-focused) { overscroll-behavior-y: auto; }
 }
-.c3-shell[data-layout="living"][data-main-chat] {
+.c3-shell[data-main-chat] {
   /* Reserve the available-source row before giving the remaining height to history. */
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms chat side" "rooms chat side" "rooms couch side";
   overflow: hidden auto;
   overscroll-behavior-y: contain;
 }
-.c3-shell[data-layout="living"][data-sidebars="rail"] { --room-nav: var(--workspace-rail); }
-.c3-shell[data-layout="living"][data-room-list-open]:not([data-sidebars="phone"]) { --workspace-sidebar-edge: var(--room-list); }
+.c3-shell[data-sidebars="rail"] { --room-nav: var(--workspace-rail); }
+.c3-shell[data-room-list-open]:not([data-sidebars="phone"]) { --workspace-sidebar-edge: var(--room-list); }
 .c3-room-list-scrim {
   position: absolute;
   grid-area: 1 / 1 / -1 / -1;
@@ -412,10 +94,10 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   z-index: 5; /* Above the sticky room header. */
   background: var(--modal-backdrop-surface);
 }
-.c3-shell[data-layout="living"]:not([data-companion="none"]) {
+.c3-shell:not([data-companion="none"]) {
   grid-template-columns: var(--room-nav) minmax(0, 1fr) var(--room-companion);
 }
-[data-layout="living"] > .c3-site-bar {
+.c3-shell > .c3-site-bar {
   grid-area: top;
   position: sticky;
   inset-block-start: 0;
@@ -430,38 +112,20 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   border-block-end: 1px solid var(--line);
   background: var(--surface-room);
 }
-[data-layout="living"] .c3-site-identity {
+.c3-shell .c3-site-identity {
   box-sizing: border-box;
   min-width: 0;
   grid-template-columns: minmax(0, max-content) max-content;
   background: var(--surface-frame);
 }
 /* The rail is narrower than the mascot's inset: its mascot and chevron centre as one control. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; justify-content: center; gap: 0; }
-[data-layout="living"] .c3-room-heading {
-  grid-area: 1 / 2;
-  display: flex;
-  align-items: center;
-  flex-wrap: nowrap;
-  justify-content: flex-end;
-  gap: 0 4px;
-  min-height: var(--heading-line);
-  padding-block: 0;
-  padding-inline: var(--room-inset) 0;
-}
-[data-layout="living"] .c3-room-name { flex: 1 1 8ch; max-inline-size: 100%; gap: 8px; }
-[data-layout="living"] .c3-room-name > .c3-room-invitation-entry { padding-inline-start: 0; border-inline-start: 0; }
-[data-layout="living"] .c3-pane-navigation {
-  display: flex;
-  flex: none;
-  align-items: center;
-}
-[data-layout="living"] .c3-site-identity { grid-area: 1 / 1; border-inline-end: 1px solid var(--line); }
-[data-layout="living"] .c3-site-identity { height: var(--heading-line); }
+.c3-shell[data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity { grid-template-columns: max-content; justify-content: center; gap: 0; }
 
-[data-layout="living"] .c3-sidebar { grid-area: rooms; }
+.c3-shell .c3-site-identity { grid-area: 1 / 1; border-inline-end: 1px solid var(--line); }
+.c3-shell .c3-site-identity { height: var(--heading-line); }
+
 /* The list starts below the site's first line and the personal dock sizes from its own controls. */
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) > .c3-room-sidebar {
+.c3-shell:not([data-sidebars="phone"], [data-minimal]) > .c3-room-sidebar {
   grid-area: rooms;
   display: flex;
   flex-direction: column;
@@ -469,41 +133,33 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   width: var(--workspace-sidebar-edge);
   z-index: 3;
 }
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-site-identity {
+.c3-shell:not([data-sidebars="phone"]) .c3-site-identity {
   /* Keep the site controls on the first heading line when the room toolbar wraps. */
   height: auto;
   grid-template-rows: var(--heading-line);
   align-content: start;
   overflow: clip;
 }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity {
+.c3-shell[data-sidebars="rail"]:not([data-room-list-open]) .c3-site-identity {
   padding-inline: 0;
 }
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-room-sidebar > :is(.c3-sidebar, .c3-personal) {
+.c3-shell:not([data-sidebars="phone"], [data-minimal]) .c3-room-sidebar > :is(.c3-sidebar, .c3-personal) {
   overflow-x: clip;
 }
-[data-layout="living"]:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar { flex: 1; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--workspace-rail) - 9px); max-width: 100%; }
 /* The open rail casts a shadow along the drawer edge below the site cell. */
-[data-layout="living"][data-sidebars="rail"][data-room-list-open]:not([data-minimal]) > .c3-room-sidebar,
-[data-layout="living"][data-sidebars="rail"][data-room-list-open][data-minimal] .c3-sidebar {
+.c3-shell[data-sidebars="rail"][data-room-list-open]:not([data-minimal]) > .c3-room-sidebar,
+.c3-shell[data-sidebars="rail"][data-room-list-open][data-minimal] .c3-sidebar {
   box-shadow: 10px 0 22px -15px rgb(var(--surface-shade-rgb));
   clip-path: inset(0 -100% 0 0);
 }
-/* The inset includes the row's disclosure target and the bar marking selection. */
-[data-layout="living"] .c3-room-navigation { --room-list-inset: 8px; padding-inline: var(--room-list-inset); }
-[data-layout="living"] :is(.c3-rooms > .c3-room-group-heading, .c3-room-list-empty) { padding-inline-start: var(--room-text-start); }
-.c3-shell[data-layout="living"] .c3-main-body { grid-area: stage; container-type: inline-size; }
-.c3-shell[data-layout="living"][data-overview] .c3-main-body { grid-row-end: couch-end; }
-[data-layout="living"] .c3-workspace { display: flex; flex-direction: column; min-height: 0; }
-[data-layout="living"] .c3-workspace[hidden] { display: none; }
-[data-layout="living"] .c3-workspace.has-screens > .c3-monitor { flex: 1; }
-/* A fitted grid keeps its tiles' height, a lone focused tile's too: a stage too short for them scrolls instead of a tile
-   covering the shares offered below. Discard the old horizontal footprint while the tiles take their new width. */
-[data-layout="living"] .c3-monitor-grid[data-fitted] { flex: 1 0 auto; overflow-x: clip; }
-[data-layout="living"] .c3-workspace:not(.has-screens) > .c3-monitor { flex: none; }
-[data-layout="living"] .c3-workspace .c3-conversation { flex: 1; }
-.c3-shell[data-layout="living"] > .c3-room-presence { grid-area: couch; position: relative; padding: 10px var(--room-inset) 14px; }
+.c3-shell .c3-main-body { grid-area: stage; container-type: inline-size; }
+.c3-shell[data-overview] .c3-main-body { grid-row-end: couch-end; }
+.c3-shell .c3-workspace { display: flex; flex-direction: column; min-height: 0; }
+.c3-shell .c3-workspace[hidden] { display: none; }
+.c3-shell .c3-workspace.has-screens > .c3-monitor { flex: 1; }
+.c3-shell .c3-workspace:not(.has-screens) > .c3-monitor { flex: none; }
+.c3-shell .c3-workspace .c3-conversation { flex: 1; }
+.c3-shell > .c3-room-presence { grid-area: couch; position: relative; padding: 10px var(--room-inset) 14px; }
 .c3-companion {
   grid-area: side;
   display: flex;
@@ -527,134 +183,30 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 .c3-companion-tabs .c3-room-list-unread::after { inset-inline-end: -9px; top: 0; }
 /* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place
    whether or not a companion is open. It holds nothing and takes no input. A phone's sheet fills the screen. */
-.c3-shell[data-layout="living"] > .c3-sheet-slot { grid-area: side; pointer-events: none; }
-.c3-shell[data-layout="living"][data-sidebars="phone"] > .c3-sheet-slot { display: none; }
-[data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-conversation { padding: 0; gap: 12px; }
-[data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading, .c3-message-log) { margin-inline: var(--room-inset); }
-[data-layout="living"] .c3-chat-panel .c3-chat-history-layout > .c3-message-log { margin-inline: 0; }
-[data-layout="living"] .c3-message-log { padding: 4px var(--room-inset) 0; }
-[data-layout="living"] .c3-composer .lr-btn.is-primary[aria-disabled="true"] { border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
-[data-layout="living"] .c3-chat-panel .c3-conversation { gap: 0; }
-[data-layout="living"]:not([data-main-chat]) .c3-chat-panel .c3-composer { margin: 0; justify-content: center; min-height: 64px; padding: 5px var(--room-inset); }
-[data-layout="living"][data-sidebars="phone"]:not([data-main-chat]) .c3-chat-panel .c3-composer { min-height: 0; }
+.c3-shell > .c3-sheet-slot { grid-area: side; pointer-events: none; }
+.c3-shell[data-sidebars="phone"] > .c3-sheet-slot { display: none; }
+.c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-conversation { padding: 0; gap: 12px; }
+.c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading, .c3-message-log) { margin-inline: var(--room-inset); }
+.c3-shell .c3-chat-panel .c3-chat-history-layout > .c3-message-log { margin-inline: 0; }
+.c3-shell .c3-chat-panel .c3-conversation { gap: 0; }
+.c3-shell:not([data-main-chat]) .c3-chat-panel .c3-composer { margin: 0; justify-content: center; min-height: 64px; padding: 5px var(--room-inset); }
+.c3-shell[data-sidebars="phone"]:not([data-main-chat]) .c3-chat-panel .c3-composer { min-height: 0; }
 
-.c3-shell[data-layout="living"] .c3-personal {
-  grid-area: self;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  min-height: 0;
-  max-height: 65cqh;
-  overflow: hidden auto;
-  --dock-inset: 12px;
-  --dock-row-inset: calc(var(--room-inset) - var(--dock-inset));
-  padding: 8px var(--dock-inset) 10px;
-  border-inline-end: 1px solid var(--line);
-  border-block-start: 1px solid var(--line);
-  background: var(--surface-frame);
-}
-
-[data-layout="living"] .c3-identity { min-width: 0; gap: 8px; padding: 4px 0 0 4px; }
-[data-layout="living"] .c3-room-tool-entry > small,
-[data-layout="living"] :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
-/* The dock is a call screen: as on a phone's, everything on it is round. */
-.c3-living-actions { --button-radius: 999px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
-.c3-dock-end { display: contents; }
-/* The bar groups meet at the action row, below any room or share title. */
-[data-layout="living"]:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions { align-items: end; }
-[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-living-actions {
-  --dock-action-columns: minmax(0, 1fr) var(--control-compact-size);
-  .c3-share-dock[data-density="rows"] { padding-inline: var(--dock-row-inset); }
-  .c3-share-actions { width: 100%; }
-  /* A split action fills the row's columns; the voice pair keeps its own width beside its room's name. */
-  .lr-btn-split:has(.is-split-main) { display: grid; grid-template-columns: var(--dock-action-columns); width: 100%; }
-  .c3-voice-entry:has(> div > strong) {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr);
-    gap: 4px 0;
-    padding-inline: var(--dock-row-inset);
-    > div, > .c3-settings-error { grid-column: 1 / -1; }
-    > div { display: flex; gap: 8px; align-items: baseline; }
-    > div small { flex: none; margin: 0; white-space: nowrap; }
-    > div strong { min-width: 0; }
-    > .lr-comic-tip-wrap > .lr-btn { width: 100%; }
-  }
-  .lr-btn-split .is-split-main { justify-content: start; }
-  /* A quiet control that ends a row ends its glyph where the share button's frame ends. */
-  .c3-voice-room-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-}
-/* The face centres on the rail line and the name starts on the label line, as a room's mark and name do, so the
-   face stays put when the sidebar folds. */
-[data-layout="living"]:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
-  padding-inline: var(--dock-row-inset);
-  .c3-profile-name { padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset)); }
-}
-[data-layout="living"]:not([data-sidebars="phone"]) .c3-identity {
-  .c3-profile-name, .c3-profile-pawn, > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
-}
-.c3-living-actions .c3-voice-entry { padding: 0; }
-.c3-living-actions .c3-voice-entry:has(> .c3-settings-error) {
-  max-width: 100%;
-  > .c3-settings-error { order: 1; overflow-wrap: anywhere; }
-}
-/* The room list keeps one row and the personal dock scrolls in the remaining rail space. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal {
-  max-height: none;
-  padding-inline: 4px;
-}
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]):has(.c3-sidebar .c3-room-list-item) {
-  --rail-room-space: calc(var(--room-list-gap) + var(--rail-room-max-height));
-}
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-sidebar { min-height: calc(var(--workspace-rail-heading-height) + var(--rail-room-space, 0px) + var(--room-list-padding-end)); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse { scrollbar-width: none; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { justify-content: center; padding-inline: 0; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-share-list-inline > .c3-share-feedback > .c3-share-actions { justify-content: center; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .c3-voice-entry {
-  flex-flow: column nowrap;
-  gap: 4px;
-  > .c3-settings-error { flex: none; }
-  > div:has(> small), .lr-btn > .lr-cap { display: none; }
-}
-/* Stack a confirmation waiting in the App and its Cancel in the rail. */
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 999px 999px 0 0; }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
-  width: 100%; border-radius: 0 0 999px 999px;
-  border-inline-start-color: transparent; border-block-start-color: color-mix(in srgb, currentColor 44%, transparent);
-}
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; gap: 4px; }
-[data-layout="living"][data-sidebars="rail"]:not([data-minimal]) .c3-voice-room-row[data-direct] { width: calc(var(--workspace-rail) - 9px); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-layout[data-density="rail"] { grid-template-columns: minmax(0, 1fr); }
-[data-layout="living"][data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-row[data-direct] { width: 100%; }
-[data-layout="living"] .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
-[data-layout="living"] .c3-message.is-continuation { margin-top: 0; }
-[data-layout="living"] .c3-message-date + .c3-message { margin-top: 10px; }
-[data-layout="living"] .c3-message-body { flex: 1; width: auto; }
-[data-layout="living"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1.25; zoom: var(--c3-couch-zoom); }
+.c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }
+.c3-shell .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1.25; zoom: var(--c3-couch-zoom); }
 /* What the couch opens belongs to the page: it is placed and drawn at the page's scale. */
 .c3-couch [popover]:not([popover] *) { zoom: calc(1 / var(--c3-couch-zoom, 1)); }
 @container channel-living (max-height: 720px) {
-  [data-layout="living"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
+  .c3-shell .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
 }
-.c3-shell[data-layout="living"] .c3-workspace .c3-monitor { --stage-padding: var(--room-inset); gap: 0; padding-bottom: 4px; }
-[data-layout="living"] .c3-monitor:not(.is-theater) .c3-monitor-heading { display: none; }
-[data-layout="living"] .c3-monitor-grid { --stage-tile-min: 200px; gap: 12px; }
-/* The caption strip is the tile's content, so it stands 16 px inside the tile as a card's content does and its last
-   quiet action reaches into the margin. Compact captions keep their own tighter inset. */
-[data-layout="living"] .c3-monitor-source-row { flex-wrap: nowrap; padding: 2px var(--room-inset); }
-[data-layout="living"] .c3-monitor-tile:not([data-compact-caption], .is-thumbnail) {
-  & > footer > .c3-settings-error { padding-inline: var(--room-inset); }
-  & .c3-monitor-tile-actions > .c3-monitor-close:last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-}
-[data-layout="living"] :is(.c3-monitor-tile-actions, .c3-monitor-publishing) { flex-wrap: nowrap; }
-/* The width that chooses a sidebar stays independent of the sidebar it selects. */
-@media (max-width: 640px) {
+/* The width that chooses a sidebar stays independent of the sidebar it selects: the frame goes by the window and
+   the form by the workspace inside it, so the narrowest framed workspace stays wider than the phone form. Touch
+   screens also use the full width in the compact landscape layout. */
+@media (max-width: 640px), (orientation: landscape) and (max-height: 500px) and (pointer: coarse) {
   .c3-living-app-frame { --c3-content-width: 100%; padding: 0; }
   .c3-living-app-frame > .c3-shell { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 }
-.c3-shell[data-layout="living"][data-sidebars="phone"] {
+.c3-shell[data-sidebars="phone"] {
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto max-content;
   grid-template-columns: minmax(0, 1fr);
   grid-template-areas: "top" "stage" "couch" "self";
@@ -663,127 +215,51 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   border-radius: 0;
   box-shadow: none;
 }
-.c3-shell[data-layout="living"][data-sidebars="phone"][data-panel-below] {
+.c3-shell[data-sidebars="phone"][data-panel-below] {
   /* Keep the picture and composer usable. When their minima exceed the shell, scroll the room. */
   grid-template-rows: minmax(min-content, auto) minmax(min-content, auto) minmax(min-content, 1fr) auto max-content;
   grid-template-areas: "top" "stage" "side" "couch" "self";
   overflow: hidden auto;
 }
-[data-layout="living"][data-sidebars="phone"][data-panel-below] > .c3-companion {
+.c3-shell[data-sidebars="phone"][data-panel-below] > .c3-companion {
   min-height: calc(2 * var(--control-compact-size) + 80px);
   border-inline-start: 0;
   border-block-start: 1px solid var(--line);
 }
-.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-sidebar {
-  grid-area: 2 / 1 / -2 / -1;
-  z-index: 3;
-  /* It covers the room edge to edge, so there is no pane beside it to divide from. */
-  border-inline-end: 0;
-}
-[data-layout="living"][data-sidebars="phone"] .c3-site-identity { display: none; }
-[data-layout="living"][data-sidebars="phone"] > .c3-site-bar { grid-template-columns: auto minmax(0, 1fr) max-content; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) max-content max-content; background: var(--surface-frame); }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: var(--room-inset); border: 0; }
+.c3-shell[data-sidebars="phone"] .c3-site-identity { display: none; }
+.c3-shell[data-sidebars="phone"] > .c3-site-bar { grid-template-columns: auto minmax(0, 1fr) max-content; }
+.c3-shell[data-sidebars="phone"][data-room-list-open] > .c3-site-bar { grid-template-columns: minmax(0, 1fr) max-content max-content; background: var(--surface-frame); }
+.c3-shell[data-sidebars="phone"][data-room-list-open] .c3-site-identity { display: grid; padding-inline-start: var(--room-inset); border: 0; }
 /* The phone's room list never folds to a rail, so its mascot, heading and dock stand on the content line. */
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-site-name-action.lr-btn { max-width: calc(100% + var(--button-edge)); margin-inline-start: calc(-1 * var(--button-edge)); }
-[data-layout="living"][data-sidebars="phone"] .c3-room-list-heading { padding-inline-start: var(--room-inset); }
-[data-layout="living"][data-sidebars="phone"] .c3-room-heading { gap: 0; }
-/* The room list's toggle starts the bar: its glyph stands on the line and its target reaches into the margin. */
-[data-layout="living"][data-sidebars="phone"] .c3-pane-navigation .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
-[data-layout="living"][data-sidebars="phone"] .c3-room-name { flex: 1 1 0; gap: 4px; }
-/* The drawer heading track takes its width from the Rooms button. */
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-heading { padding-inline: 0; }
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-room-name { display: none; }
-/* The row's own buttons give up their words on a phone and in a condensed header. What opens from the row is not the row. */
-:is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap { display: none; }
-:is([data-layout="living"][data-sidebars="phone"], [data-layout="living"] > .c3-site-bar[data-condensed]) .c3-global-tools .lr-app-connect:not(.is-primary) { width: var(--control-compact-size); padding: 0; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-notices { margin: 8px var(--room-inset); }
-/* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
-[data-layout="living"]:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions .c3-voice-entry > div { display: none; }
-/* The room can scroll when a picture, composer and a wrapped dock outgrow it. */
-.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-personal {
-  position: sticky;
-  inset-block-end: 0;
-  z-index: 2;
-  align-items: center;
-  justify-content: safe center;
-  min-height: 56px;
-  padding: 4px var(--room-inset) max(4px, env(safe-area-inset-bottom));
-  border: 0;
-}
-[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within, :has(.c3-name-popover:is(:popover-open, .\:popover-open))),
-[data-layout="living"][data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
-[data-layout="living"][data-sidebars="phone"] .c3-identity {
-  width: 100%;
-  padding-inline-start: 0;
-  > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-}
-[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
-  flex-flow: row wrap;
-  width: 100%;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px;
-  & > .c3-room-slot:not(:empty) { display: block; flex: 1 0 auto; min-width: 0; max-width: 100%; }
-  /* Keep the matched voice controls together and give feedback a line of its own. */
-  & > :is(.c3-room-slot:has(.c3-settings-error), .c3-popout-voice) { flex-basis: 100%; }
-  /* Chat and sharing wrap as one group. */
-  & > .c3-dock-end { display: flex; align-items: center; gap: 4px; max-width: 100%; }
-  & .c3-share-dock { justify-content: flex-end; max-width: 100%; }
-}
-/* The overview keeps the voice row where the room puts it. */
-[data-layout="living"][data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
-[data-sidebars="phone"] .c3-voice-room-row[data-direct] {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  & > .c3-voice-room-info { min-width: 0; }
-  & > .c3-voice-room-actions { flex: none; flex-wrap: wrap; }
-  & .c3-voice-room-disclosure > span svg { display: none; }
-  &[data-current] > .c3-voice-room-info,
-  & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
-}
-/* Seven 44px targets (voice controls, other-room count, room tool and sharing) still fit a 320px room when
-   the worded count, outer dock inset and inter-control gaps yield in turn. */
-@container channel-living (width < 368px) {
-  [data-sidebars="phone"] .c3-voice-room-row[data-direct],
-  [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 2px; }
-  .c3-shell[data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-personal { padding-inline: 4px; }
-  [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
-    column-gap: 2px;
-    & > .c3-dock-end { gap: 2px; }
-  }
-}
-@container channel-living (width < 420px) {
-  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
-  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn .lr-cap { display: none; }
-  [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
-}
-.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor { --stage-padding: 0px; padding: 0; }
-/* A phone's picture runs edge to edge. What is offered beside it is content and keeps the room's inset. */
-.c3-shell[data-layout="living"][data-sidebars="phone"] .c3-workspace .c3-monitor > .c3-monitor-directory { padding: 8px var(--room-inset) 4px; }
-[data-layout="living"][data-sidebars="phone"] .c3-monitor-grid { gap: 4px; }
-.c3-shell[data-layout="living"][data-sidebars="phone"][data-panel-below] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
+.c3-shell[data-sidebars="phone"][data-room-list-open] .c3-site-name-action.lr-btn { max-width: calc(100% + var(--button-edge)); margin-inline-start: calc(-1 * var(--button-edge)); }
+/* There the channel's name is the row's title, and its icon is the first to give way. */
+.c3-shell[data-sidebars="phone"][data-room-list-open] > .c3-site-bar[data-name-only] .c3-site-name > :not(strong) { display: none; }
+/* The row's own buttons give up their words on a phone and in a condensed header, and the App's call to action only
+   when the row's title needs its space. What opens from the row is not the row. */
+:is(.c3-shell[data-sidebars="phone"], .c3-shell > .c3-site-bar[data-condensed]) .c3-global-tools .lr-btn:not([popover] .lr-btn, .lr-floating-panel .lr-btn, .lr-app-connect.is-primary) .lr-cap,
+.c3-shell > .c3-site-bar[data-app-icon] .c3-global-tools .lr-app-connect .lr-cap { display: none; }
+:is(.c3-shell[data-sidebars="phone"], .c3-shell > .c3-site-bar[data-condensed]) .c3-global-tools .lr-app-connect:not(.is-primary),
+.c3-shell > .c3-site-bar[data-app-icon] .c3-global-tools .lr-app-connect { width: var(--control-compact-size); padding: 0; }
+.c3-shell[data-sidebars="phone"][data-panel-below] .c3-workspace.has-screens > .c3-monitor:not(.is-theater) { flex: none; max-height: 42svh; container-type: inline-size; }
 /* OBS's setup is read and copied from, so the stage gives it the height it needs and leaves the chat its compose row. */
-.c3-shell[data-layout="living"][data-sidebars="phone"][data-panel-below] .c3-workspace.has-screens > .c3-monitor:has(.c3-monitor-tile:not(.is-thumbnail) > .c3-obs-waiting) { max-height: 75svh; }
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
+.c3-shell[data-sidebars="phone"][data-panel-below] .c3-workspace.has-screens > .c3-monitor:has(.c3-monitor-tile:not(.is-thumbnail) > .c3-obs-waiting) { max-height: 75svh; }
+.c3-shell[data-sidebars="phone"] .c3-room-presence > .c3-room-slot .c3-couch { --c3-couch-zoom: 1; }
 /* Keep the couch feet unclipped above the dock. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence { padding-block: 12px; }
+.c3-shell[data-sidebars="phone"] .c3-room-presence { padding-block: 12px; }
 /* With the couch in the room's window the strip is empty and takes no room. */
-[data-layout="living"][data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { padding-block: 0; }
+.c3-shell[data-sidebars="phone"] .c3-room-presence:not(:has(.c3-couch)) { padding-block: 0; }
 /* Scenery yields before conversation and pictures when vertical room runs short. Hide only the couch slot so any
    in-page room window hosted beside it stays visible and the dock trigger remains reachable. */
 @container channel-living (height < 520px) {
-  .c3-shell[data-layout="living"] > .c3-room-presence { padding-block: 0; }
-  .c3-shell[data-layout="living"] > .c3-room-presence > .c3-room-slot { display: none; }
+  .c3-shell > .c3-room-presence { padding-block: 0; }
+  .c3-shell > .c3-room-presence > .c3-room-slot { display: none; }
 }
 @container channel-living (height < 700px) {
-  .c3-shell[data-layout="living"][data-panel-below] > .c3-room-presence { padding-block: 0; }
-  .c3-shell[data-layout="living"][data-panel-below] > .c3-room-presence > .c3-room-slot { display: none; }
+  .c3-shell[data-panel-below] > .c3-room-presence { padding-block: 0; }
+  .c3-shell[data-panel-below] > .c3-room-presence > .c3-room-slot { display: none; }
 }
 
-
-.c3-shell[data-layout="living"][data-sidebars="phone"][data-main-chat] {
+.c3-shell[data-sidebars="phone"][data-main-chat] {
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(min-content, auto) minmax(min-content, 1fr) minmax(min-content, auto) max-content;
   grid-template-areas: "top" "stage" "chat" "couch" "self";
 }
@@ -804,15 +280,14 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 @starting-style {
   .c3-shell > .c3-companion { translate: 100% 0; }
 }
-.c3-shell[data-layout="living"][data-main-chat] > .c3-chat-panel {
+.c3-shell[data-main-chat] > .c3-chat-panel {
   grid-area: chat;
   background: var(--surface-room);
 }
-[data-layout="living"][data-main-chat] .c3-chat-panel .c3-conversation { gap: 12px; }
-[data-layout="living"][data-main-chat] .c3-chat-panel .c3-composer { margin-block: 0; padding-block: 10px; }
-[data-layout="living"] .c3-standing-room-tools:not(:empty) { display: flex; flex: none; align-items: center; gap: 2px; }
-[data-layout="living"] .c3-standing-room-tools:empty { display: none; }
-[data-layout="living"] .c3-global-tools.lr-top {
+.c3-shell[data-main-chat] .c3-chat-panel .c3-conversation { gap: 12px; }
+.c3-shell[data-main-chat] .c3-chat-panel .c3-composer { margin-block: 0; padding-block: 10px; }
+
+.c3-shell .c3-global-tools.lr-top {
   grid-area: 1 / 3;
   position: relative;
   display: flex;
@@ -827,7 +302,7 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
   padding-block: 0;
   padding-inline: 6px calc(var(--heading-end-inset) + var(--heading-caption, 0px));
 }
-[data-layout="living"] .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
+.c3-shell .c3-global-tools > .lr-top-right { flex: none; gap: 2px; margin: 0; }
 .c3-global-tools #c3-companion-trigger > svg { scale: -1 1; }
 /* The toggle sits on the room side of the rail. The divider stays put when the rail closes. */
 .c3-global-tools:has(#c3-companion-trigger) > .lr-top-right {
@@ -845,7 +320,7 @@ html[data-reduced-motion] :is(.c3-entry-panel, .c3-room-join-step),
 
 .c3-global-tools .lr-header-more .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 
-html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
+html:not([data-piik-native-window="integrated"]) .c3-shell[data-sidebars="phone"]:not([data-room-list-open]) > .c3-site-bar {
   display: flex;
   flex-wrap: nowrap;
   & .c3-room-heading {
@@ -856,11 +331,11 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
 
 /* A folded rail leaves room for the tools beside a shortened title. */
 @container channel-living (width < 50rem) {
-  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"][data-sidebars="rail"]:not([data-room-list-open]) > .c3-site-bar {
+  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) .c3-shell[data-sidebars="rail"]:not([data-room-list-open]) > .c3-site-bar {
     & .c3-room-heading { padding-inline-start: var(--room-inset); }
     & .c3-room-name { gap: 4px; }
   }
-  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"]:where([data-sidebars="list"], [data-sidebars="phone"], [data-room-list-open]) > .c3-site-bar {
+  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) .c3-shell:where([data-sidebars="list"], [data-sidebars="phone"], [data-room-list-open]) > .c3-site-bar {
     grid-template-columns: var(--workspace-sidebar-edge) max-content minmax(0, 1fr) max-content;
     & .c3-room-heading { display: contents; }
     & .c3-site-identity { grid-row: 1 / 3; }
@@ -870,12 +345,12 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
     & .c3-room-name { grid-area: 1 / 3 / 2 / -1; min-height: var(--heading-line); padding-inline-end: var(--heading-caption); }
     & .c3-global-tools.lr-top { grid-area: 2 / 4; padding-inline-end: var(--heading-end-inset); }
   }
-  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) [data-layout="living"][data-sidebars="phone"] > .c3-site-bar {
+  html[data-piik-native-window="integrated"]:not(:fullscreen, :has(:fullscreen)) .c3-shell[data-sidebars="phone"] > .c3-site-bar {
     grid-template-columns: 0 max-content minmax(0, 1fr) max-content;
     & .c3-site-identity { grid-area: 1 / 3 / 2 / -1; padding-inline-end: var(--heading-caption); }
   }
 }
-[data-layout="living"] .c3-living-tv {
+.c3-shell .c3-living-tv {
   flex: 1;
   min-height: 0;
   display: grid;
@@ -884,14 +359,14 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
   --tv-frame-block: calc(2 * var(--tv-frame-border) + var(--tv-frame-inset) + var(--tv-frame-chin));
   container: room-empty-stage / size;
 }
-[data-layout="living"] .c3-living-tv .lr-tv {
+.c3-shell .c3-living-tv .lr-tv {
   /* Fit the 16:9 picture after reserving the frame above and below it. */
   --tv-frame-inline: calc(2 * (var(--tv-frame-border) + var(--tv-frame-inset)));
   width: min(100%, 880px);
   max-width: calc(max(0px, 100cqb - var(--tv-frame-block)) * 16 / 9 + var(--tv-frame-inline));
 }
-[data-layout="living"] .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: 16 / 9; min-height: 0; }
-[data-layout="living"] .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
+.c3-shell .c3-living-tv .lr-tv-screen.has-entry { aspect-ratio: 16 / 9; min-height: 0; }
+.c3-shell .c3-living-tv p { max-width: 28em; text-align: center; text-wrap: balance; }
 
 .c3-shell[data-minimal]:not([data-sidebars="phone"]) {
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto auto;
@@ -899,94 +374,16 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side" "self self self";
 }
 /* Peek overlays the canvas; a pinned list owns its full column. */
-.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"][data-room-list-open] { --room-nav: var(--room-list); }
-.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-main-body, .c3-room-presence) { grid-column-start: 1; }
-.c3-shell[data-layout="living"][data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
-[data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
-  width: var(--workspace-sidebar-edge);
-  z-index: 3;
-  position: relative;
-  overflow: visible;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  pointer-events: none;
-}
-[data-minimal][data-room-list-peek] .c3-sidebar { pointer-events: auto; }
-.c3-minimal-nav-entry {
-  position: absolute;
-  z-index: 1;
-  inset: 0 auto auto 0;
-  display: grid;
-  place-items: center;
-  width: var(--workspace-rail);
-  height: var(--workspace-rail-heading-height);
-  pointer-events: auto;
-}
-[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-surface {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  height: 100%;
-  width: var(--workspace-sidebar-edge);
-  padding-block-end: var(--room-list-padding-end);
-  border-inline-end: 1px solid var(--line);
-  background: var(--surface-frame);
-  pointer-events: auto;
-  translate: 0;
-  transition: translate var(--workspace-pane-motion), visibility var(--motion-surface);
-}
-[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--workspace-heading-label-start); }
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal { background: var(--surface-room); }
+.c3-shell[data-minimal][data-sidebars="rail"][data-room-list-open] { --room-nav: var(--room-list); }
+.c3-shell[data-minimal][data-sidebars="rail"]:not([data-room-list-open]) :is(.c3-main-body, .c3-room-presence) { grid-column-start: 1; }
+.c3-shell[data-minimal][data-sidebars="rail"]:not([data-room-list-open]) .c3-main-body { margin-block-start: var(--workspace-rail-heading-height); }
 [data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) .c3-site-identity {
   background: var(--surface-room);
   border-color: transparent;
 }
-[data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) {
-  & .c3-room-list-surface { translate: -100% 0; visibility: hidden; pointer-events: none; }
-}
-/* Keep identity at the bar's start and center the activity controls between flexible tracks when space allows. */
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal {
-  display: grid;
-  grid-template-columns: minmax(calc(8ch + 26px + 2 * 8px + 20px + var(--control-compact-size)), 1fr) auto minmax(0, 1fr);
-  align-content: center;
-  align-items: end;
-  column-gap: 12px;
-  min-height: var(--personal-bar-height);
-  border-inline-end: 0;
-  padding: 6px var(--room-inset);
-  container: living-bar / inline-size;
-}
-.c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
-/* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
-@container living-bar (max-width: 860px) {
-  .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
-}
-[data-minimal]:not([data-sidebars="phone"]) .c3-personal .c3-identity {
-  grid-column: 1;
-  justify-self: start;
-  inline-size: calc(var(--room-list) - 2 * var(--room-inset) - 1px);
-  max-width: 100%;
-  min-block-size: var(--control-compact-size);
-  padding: 0;
-  padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset));
-}
 
-[data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; flex-wrap: wrap; }
-/* A desktop's bar has one line: the room my voice is in, my other voice rooms, then the controls. */
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] { display: flex; align-items: center; gap: 8px; }
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; max-width: 12em; padding-inline: 0 4px; }
-[data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-btn:has(> .lr-cap) > :is(.lr-glyph, .lr-voice-mic-level) {
-  grid-area: 1 / 1;
-}
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-voice-mic-level {
-  position: static; transform: none;
-}
 
-.c3-chat-history-layout, .c3-chat-compose-layout { display: contents; }
-.c3-shell[data-layout="living"][data-main-chat]:not([data-minimal], [data-sidebars="phone"]) > .c3-chat-panel:has(.c3-conversation:not([hidden])) {
+.c3-shell[data-main-chat]:not([data-minimal], [data-sidebars="phone"]) > .c3-chat-panel:has(.c3-conversation:not([hidden])) {
   display: grid;
   grid-template-rows: subgrid;
   & .c3-conversation { display: grid; grid-row: 1 / -1; grid-template-rows: subgrid; row-gap: 0; container: none; }
@@ -1006,14 +403,13 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
     justify-content: safe end;
   }
 }
-[data-layout="living"] .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 
 /* Switching between Full and Minimal slides the room column along its edge with pure CSS translate at the shared
    workspace-pane cadence — no View Transition snapshots. Reduced motion collapses to instant. */
-.c3-shell[data-layout="living"] { --pane-away-start: -100%; }
-.c3-shell[data-layout="living"]:dir(rtl) { --pane-away-start: 100%; }
-.c3-shell[data-layout="living"][data-layout-motion="to-minimal"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]),
-.c3-shell[data-layout="living"][data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) {
+.c3-shell { --pane-away-start: -100%; }
+.c3-shell:dir(rtl) { --pane-away-start: 100%; }
+.c3-shell[data-layout-motion="to-minimal"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]),
+.c3-shell[data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) {
   & .c3-room-list-surface {
     width: var(--room-list);
     visibility: visible;
@@ -1021,10 +417,10 @@ html:not([data-piik-native-window="integrated"]) [data-layout="living"][data-sid
     animation: c3-room-pane-leave var(--workspace-pane-motion) forwards;
   }
 }
-.c3-shell[data-layout="living"][data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) .c3-room-list-surface {
+.c3-shell[data-layout-motion="to-minimal-rail"][data-minimal]:not([data-sidebars="phone"], [data-room-list-open], [data-room-list-peek]) .c3-room-list-surface {
   width: var(--workspace-rail);
 }
-.c3-shell[data-layout="living"][data-layout-motion="to-full"]:not([data-minimal], [data-sidebars="phone"]) {
+.c3-shell[data-layout-motion="to-full"]:not([data-minimal], [data-sidebars="phone"]) {
   & > .c3-room-sidebar {
     animation: c3-room-pane-enter var(--workspace-pane-motion) both;
   }

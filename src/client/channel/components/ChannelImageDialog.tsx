@@ -6,10 +6,12 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "re
 import "./channel-image-dialog.css";
 
 /** The caller keeps the image URL alive; this surface only owns its presentation. */
-export function ChannelImageDialog({ src, name, description, progress, original, onClose }: {
+export function ChannelImageDialog({ src, name, description, progress, original, actions, onClose }: {
   src: string; name: string; description?: string;
   progress?: ReactNode;
   original?: { busy: boolean; disabled?: boolean; onLoad(): void; onCancel(): void };
+  /** The picture's own file actions, such as its download. */
+  actions?: ReactNode;
   onClose(): void;
 }) {
   const { t } = useCopy();
@@ -60,6 +62,7 @@ export function ChannelImageDialog({ src, name, description, progress, original,
         disabled={original.disabled && !original.busy}
         label={original.busy ? t("channel.imageDialog.cancelOriginalImage") : t("channel.imageDialog.viewOriginal")}
         onClick={original.busy ? original.onCancel : original.onLoad} />}
+      {actions}
       {progress}
     </div>
   </ChannelSettingsDialog>;

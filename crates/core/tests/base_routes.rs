@@ -5309,7 +5309,7 @@ fn two_twenty_person_rooms_share_site_capacity_with_browser_app_and_bounded_prof
     assert!(network.max_host_output_bytes < CHANNEL_MESSAGE_BYTES);
     eprintln!("capacity target: endpoints=81 users=41 rooms=32 activeRooms=2 screens=40 voices=40 maxStateBytes={max_state_bytes} maxHostOutputBytes={} profilePageBytes={profile_bytes}",network.max_host_output_bytes);
     // Leaving retires this user's Browser activities without retiring the other room.
-    command(&mut network, people[19].0, json!({"type":"leave"}));
+    compare_encodings(&mut network, operator, &rooms[0], &people);
     assert_eq!(
         network
             .state(people[20].0)
@@ -5319,6 +5319,63 @@ fn two_twenty_person_rooms_share_site_capacity_with_browser_app_and_bounded_prof
             .count(),
         20
     );
+}
+
+// Reuse this production-sized fixture to compare the two negotiated encodings on
+// the exact same recipient snapshots. Time the encoder only, excluding event clones.
+fn compare_encodings(network: &mut RoomNetwork, operator: Uuid, room: &str, people: &[(Uuid,Uuid,Uuid,Uuid)]) {
+    use piik_core::{wire::Request, wire_images::SocketEncoder, PRODUCT_VERSION};
+    use std::time::{Duration, Instant};
+
+    let socket = |patch| {
+        let join = json!({"type":"join", "major":PRODUCT_VERSION.major, "minor":PRODUCT_VERSION.minor,
+            "name":"Reader", "canPatchState":patch});
+        SocketEncoder::for_join(&Request::parse(&join.to_string()).unwrap().command)
+    };
+    let mut encoders = std::collections::BTreeMap::new();
+    let (reader, sender, _, session) = people[19];
+    let publication = network.state(sender).publications.iter()
+        .find(|p| p.session_id == session && p.kind == piik_core::wire::Kind::Screen)
+        .unwrap().id;
+    for id in std::iter::once(operator).chain(people.iter().flat_map(|&(a,b,_,_)| [a,b])) {
+        let mut pair = [socket(false), socket(true)];
+        for encoder in &mut pair {
+            encoder.encode(Event::State { state: network.state(id).clone() }).unwrap();
+        }
+        encoders.insert(id, pair);
+    }
+    for (action, connection, input) in [
+        ("rename", operator, json!({"type":"update_domain","name":"Changed"})),
+        ("mute", reader, json!({"type":"voice","roomId":room,"joined":true,"muted":true,"deafened":false})),
+        ("pause", sender, json!({"type":"set_paused","publicationId":publication,"paused":true})),
+        ("profile", reader, json!({"type":"set_profile","name":"Changed"})),
+        ("leave", reader, json!({"type":"leave"})),
+    ] {
+        let mut bytes = [Vec::new(), Vec::new()];
+        let mut elapsed = [Duration::ZERO; 2];
+        let effects = network.command(connection, input);
+        for (to, event) in effects.events {
+            assert!(!matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. }));
+            if !matches!(event, Event::State { .. }) { continue; }
+            let pair = encoders.get_mut(&to).unwrap();
+            for (i, encoder) in pair.iter_mut().enumerate() {
+                let next = event.clone();
+                let start = Instant::now();
+                let frame = encoder.encode(next).unwrap();
+                elapsed[i] += start.elapsed();
+                let size = frame.as_ref().map_or(0, String::len);
+                assert!(size <= piik_core::wire::CHANNEL_MESSAGE_BYTES);
+                bytes[i].push(size);
+            }
+        }
+        assert!(!bytes[0].is_empty());
+        for (i, mut sizes) in bytes.into_iter().enumerate() {
+            sizes.sort_unstable();
+            eprintln!("state encoding {action} patch={} n={} min={} median={} max={} bytes={} us={}",
+                i == 1, sizes.len(), sizes[0], sizes[sizes.len()/2], sizes.last().unwrap(),
+                sizes.iter().sum::<usize>(), elapsed[i].as_micros());
+        }
+    }
 }
 
 #[test]

@@ -99,6 +99,7 @@ fn domain_reads_each_known_command_kind() {
         Command::HideOfflineMember { .. } => json!({"type":"hide_offline_member","userId":user}),
         Command::UpdateDomain { .. } => json!({"type":"update_domain","name":"Friends"}),
         Command::SetRoomCreationPolicy { .. } => json!({"type":"set_room_creation_policy","policy":"ordinary"}),
+        Command::SetHostingMode { .. } => json!({"type":"set_hosting_mode","mode":"hosted"}),
         Command::Conversation { .. } => json!({"type":"conversation","packet":packet}),
         Command::Browse { .. } => json!({"type":"browse","roomId":room,"active":true}),
         Command::FileOffer { .. } => json!({

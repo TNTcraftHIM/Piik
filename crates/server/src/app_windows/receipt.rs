@@ -1,4 +1,5 @@
-use rusqlite::{params, Connection, OptionalExtension};
+use piik_core::storage::{report_storage_error, sqlite as sqlite_store};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension, TransactionBehavior};
 use std::{
     fs, io,
     os::windows::{
@@ -33,21 +34,54 @@ impl ReceiptBook {
     }
     pub(super) fn remember(&self, origin: &str, path: &Path) -> Option<Uuid> {
         let (created, modified, size, identity) = stamp(path).ok()??;
-        fs::create_dir_all(&self.0).ok()?;
-        let mut db = Connection::open(self.db()).ok()?;
-        let tx = db.transaction().ok()?;
-        let version = schema(&tx).ok()?;
+        let path_str = path.to_str()?;
+        match self.remember_checked(origin, path_str, created, modified, size, &identity) {
+            Ok(token) => token,
+            Err(error) => {
+                report_storage_error("remember-receipt", "receipt-store", error.as_ref());
+                None
+            }
+        }
+    }
+
+    fn remember_checked(
+        &self,
+        origin: &str,
+        path_str: &str,
+        created: i64,
+        modified: i64,
+        size: i64,
+        identity: &[u8],
+    ) -> piik_core::storage::StoreResult<Option<Uuid>> {
+        fs::create_dir_all(&self.0)?;
+        let mut db = sqlite_store::open_canonical(&self.db(), OpenFlags::default())?;
+        db.busy_timeout(sqlite_store::BUSY_TIMEOUT)?;
+        let version = schema(&db)?;
+        match version {
+            RECEIPT_SCHEMA => {
+                sqlite_store::enable_wal_full(&db, false)?;
+            }
+            0 => {
+                let tables: u32 = db.query_row(
+                    "SELECT count(*) FROM sqlite_master WHERE type='table'",
+                    [],
+                    |row| row.get(0),
+                )?;
+                if tables != 0 {
+                    return Ok(None);
+                }
+                sqlite_store::enable_wal_full(&db, false)?;
+            }
+            _ => return Ok(None),
+        }
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         if version == 0 {
             tx.execute_batch(
                 "CREATE TABLE receipts (
                    token TEXT PRIMARY KEY, origin TEXT, path TEXT, created INTEGER,
                    modified INTEGER, size INTEGER, identity BLOB)",
-            )
-            .ok()?;
-            tx.pragma_update(None, "user_version", RECEIPT_SCHEMA)
-                .ok()?;
-        } else if version != RECEIPT_SCHEMA {
-            return None;
+            )?;
+            tx.pragma_update(None, "user_version", RECEIPT_SCHEMA)?;
         }
         let token = Uuid::new_v4();
         tx.execute(
@@ -56,30 +90,32 @@ impl ReceiptBook {
             params![
                 token.to_string(),
                 origin,
-                path.to_str()?,
+                path_str,
                 created,
                 modified,
                 size,
                 identity
             ],
-        )
-        .ok()?;
+        )?;
         tx.execute(
             "DELETE FROM receipts WHERE rowid <=
              (SELECT rowid FROM receipts ORDER BY rowid DESC LIMIT 1 OFFSET ?)",
             [MAX_DEVICE_RECEIPTS],
-        )
-        .ok()?;
-        tx.commit().ok()?;
-        Some(token)
+        )?;
+        tx.commit()?;
+        Ok(Some(token))
     }
     pub(crate) fn resolve(&self, origin: &str, token: Uuid) -> anyhow::Result<Option<PathBuf>> {
         let store = self.db();
-        let db =
-            match Connection::open_with_flags(&store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
-                Err(_) if matches!(store.try_exists(), Ok(false)) => return Ok(None),
-                result => result?,
-            };
+        let db = match sqlite_store::open_canonical(
+            &store,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        ) {
+            Err(_) if matches!(store.try_exists(), Ok(false)) => return Ok(None),
+            Ok(db) => db,
+            Err(error) => return Err(anyhow::Error::from_boxed(error)),
+        };
+        db.busy_timeout(sqlite_store::BUSY_TIMEOUT)?;
         if schema(&db)? != RECEIPT_SCHEMA {
             return Ok(None);
         }
@@ -155,6 +191,10 @@ mod tests {
             Some(path.clone())
         );
         let db = Connection::open(book.db()).unwrap();
+        let mode: String = db
+            .pragma_query_value(None, "journal_mode", |row| row.get(0))
+            .unwrap();
+        assert_eq!(mode.to_ascii_lowercase(), "wal");
         db.pragma_update(None, "user_version", 2).unwrap();
         drop(db);
         let before = fs::read(book.db()).unwrap();

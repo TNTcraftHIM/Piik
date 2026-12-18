@@ -41,6 +41,10 @@ pub(crate) struct FileRoom {
     files: BTreeMap<(u64, Uuid), File>,
 }
 impl FileRoom {
+    pub fn is_empty(&self) -> bool {
+        self.files.is_empty()
+    }
+
     pub fn available(&self, key: &(u64, Uuid), receiver: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>,
         limits: &RelayLimits, helpers: &BTreeMap<Uuid, Uuid>) -> bool {
         let receivers = [receiver].into();

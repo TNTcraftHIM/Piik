@@ -1,7 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, test, vi } from "vitest";
-import { ChannelWatchVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import { WatchDashMedia } from "../src/client/channel/watch-dash-media";
 import { PageSuppliedMedia } from "../src/client/channel/watch-page-media";
 import { AppPage } from "../src/client/channel/app-link";

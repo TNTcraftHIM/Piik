@@ -14,24 +14,37 @@ test("six digits keep leading zeros with either group separator", () => {
   for (const value of ["00123", "0012345", "00123A", "001--234", "0001-23"]) expect(normalizeRoomInviteCode(value)).toBeUndefined();
 });
 
-test("the card reads the room's code when it opens and copy omits the spacing", async () => {
+test("the code is shown on request, then the same button copies it without the spacing", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const writeText = vi.fn().mockResolvedValue(undefined);
   Object.assign(window, { navigator: { clipboard: { writeText } } });
   Object.assign(document, { defaultView: window });
   const issueRoomCode = vi.fn().mockResolvedValue("001234");
-  const render = (requirePassword: boolean) => act(async () =>
-    root.render(createElement(RoomInviteCode, { channel: { issueRoomCode }, roomId: "room", requirePassword })));
+  const render = (requirePassword: boolean) => act(async () => root.render(createElement(RoomInviteCode, {
+    channel: { issueRoomCode, pending: new Set<string>() }, roomId: "room", requirePassword,
+  })));
+  const input = () => container.getElementsByTagName("input")[0];
+  const button = () => container.getElementsByTagName("button")[0];
   try {
     await render(true);
+    // Opening the card asks for nothing: the code waits behind the button that shows it.
+    expect(issueRoomCode).not.toHaveBeenCalled();
+    expect(input()).toMatchObject({ value: "" });
+    expect(input().getAttribute("placeholder")).toBe("--- ---");
+    expect(button().getAttribute("aria-label")).toBe("invite.room.showCode");
+    await act(async () => dispatch("click", button()));
     expect(issueRoomCode).toHaveBeenCalledWith("room", true);
-    expect(container.getElementsByTagName("input")[0]).toMatchObject({ value: "001 234" });
+    expect(input()).toMatchObject({ value: "001 234" });
     expect(container.getElementsByTagName("label")[0].textContent).toBe("invite.room.passwordCode");
-    await act(async () => dispatch("click", container.getElementsByTagName("button")[0]));
+    expect(button().getAttribute("aria-label")).toBe("invite.room.copyCode");
+    await act(async () => dispatch("click", button()));
     expect(writeText).toHaveBeenCalledWith("001234");
+    // A room that stops asking for a password has another code, shown again on request.
     await render(false);
-    expect(issueRoomCode).toHaveBeenLastCalledWith("room", false);
+    expect(input()).toMatchObject({ value: "" });
     expect(container.getElementsByTagName("label")[0].textContent).toBe("invite.room.code");
+    await act(async () => dispatch("click", button()));
+    expect(issueRoomCode).toHaveBeenLastCalledWith("room", false);
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

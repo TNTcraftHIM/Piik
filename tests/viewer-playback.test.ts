@@ -3,7 +3,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { playbackErrorFields, playbackFailure } from "../src/client/media/viewer-playback.ts";
-import { ChannelVideo, ChannelWatchVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
+import { ChannelVideo, PictureComic } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import type { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";

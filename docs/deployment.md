@@ -202,6 +202,12 @@ Without `--web`, each entry retains its ordinary build path. Dirty development
 builds remain usable locally but do not receive a reusable receipt. Reusing Web
 bytes does not satisfy the separate Native or package runtime checks.
 
+The built frontend also emits `asset-integrity.json` (SHA-384 digests and raw
+`.wasm` byte limits) and `index.external.html` (an internal server template for
+`PIIK_ASSET_BASE`; the Rust Server blocks direct static access to it).
+Standalone Servers and Piik App default to `PIIK_ASSET_BASE=self` and serve all assets from
+their own origin; see [external asset mirrors](../crates/server/README.md#public-origin-and-udp).
+
 App assembly runs on its target platform and builds the Rust runtime with
 capture enabled. Install the Go version in [`.go-version`](../.go-version)
 for `--with-tunnel` and for desktop release packages. Both use the
@@ -395,8 +401,30 @@ strict-shell error traps.
 `PIIK_DATA_DIR` owns the Server's domain catalog and room databases;
 the [room-data model](./research/channel-storage-and-identity.md) owns their
 contents. The systemd service owns that directory and its permissions. These
-files stay outside immutable runtime releases. Restart restores saved identities,
+files stay outside immutable runtime releases. Both `channel.sqlite` and room
+databases under `rooms/` run in SQLite `WAL` mode with `synchronous = FULL`;
+while an active read snapshot is held, truncating old WAL frames may wait until
+that snapshot exits. Restart restores saved identities,
 room policy and confirmed history; live participants, routes and media reconnect.
+
+The optional self-hosted Piik Tunnel server (`piik-server tunnel`) requires its
+own separate `PIIK_DATA_DIR` (`relay.sqlite` in `WAL + synchronous=FULL` mode
+and `relay.lock`—filenames retained for storage compatibility) and listening
+port, exposes `/healthz` (`piik-tunnel`) on its control host, assigns short
+random subdomains (starting at 6 characters and lengthening automatically on
+collisions while preserving existing 16-character records), enforces a default
+`10/min` registration limit per IP, supports local operator revocation
+(`piik-server tunnel revoke <channel-id-or-origin>`), and keeps permanent
+tombstones for explicitly retired channels (`retired_channel` preserving
+`key_digest`) so a retired subdomain or channel key is never reused. Public
+tunnel servers can also serve their configured Web bundle directly (`--web-dir`
+/ `PIIK_TUNNEL_WEB_DIR`, defaulting to `PIIK_ASSET_BASE=self` unless an
+external mirror is explicitly configured) and expose operator menu links or a
+custom `404` offline page (`--tunnel-url` / `PIIK_TUNNEL_URLS`). Never roll
+back `relay.sqlite` to an older copy that would revive retired channels or keys
+(union tombstones if recovering), and check reverse-proxy WebSocket reload
+behavior (`stream_close_delay` on Caddy) when co-hosting; see
+[Piik Tunnel](../crates/server/README.md#piik-tunnel).
 
 ## Postflight
 
@@ -423,6 +451,19 @@ startup or postflight failure exits nonzero and keeps the selected release and
 data in place for operator recovery. For a public main-script digest mismatch,
 compare the reported resource and digests with the origin and release manifest
 before choosing a storage-compatible recovery.
+
+The [channel directory upgrade](./research/channel-storage-and-identity.md)
+changes the channel database (`channel.sqlite` in `PIIK_DATA_DIR`, or
+`domain/channel.sqlite` in a locally hosted Piik App data directory) from
+SQLite schema 2 to 3 on first open; room databases under `rooms/` and
+`app.sqlite` are unchanged. Keep a separate, verified snapshot of the
+stopped service's data directory and configuration before upgrading.
+Piik 3.0.x and 3.1.x reject the upgraded database with `unsupported_storage_version`.
+Do not edit SQLite `PRAGMA user_version`. Prefer fixing the service with
+software that reads the current data. If the old binary is essential, restore
+a matching pre-upgrade snapshot in isolation. Reconcile every later grant,
+revocation and invitation reset before reopening access. Keep the service
+offline if these changes cannot be verified.
 
 Infrastructure or persistent-state recovery is separate and limited to the
 surfaces changed by that task. Do not restore an entire server, old firewall, or

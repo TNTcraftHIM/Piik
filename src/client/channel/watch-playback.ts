@@ -35,7 +35,8 @@ export class WatchPlayer {
   private displacedWithoutRange = false;
   private stall: "waiting" | { position: number } | null = null;
   get resyncAvailable(): boolean {
-    return this.displacedWithoutRange && this.offset !== null && this.alignedPlayback === this.playback &&
+    return this.displacedWithoutRange && !this.error && !this.blocked && !this.waitingForPicture &&
+      this.offset !== null && this.alignedPlayback === this.playback &&
       (this.localState?.readyState ?? 0) >= HAVE_FUTURE_DATA && this.media.playbackAvailable?.() !== false;
   }
   // A numeric failure belongs only to the rate this player could not apply.
@@ -61,6 +62,9 @@ export class WatchPlayer {
   private readyAt: string | null = null;
   get diagnosticState() {
     const observed = this.localState, requested = this.playback, now = performance.now();
+    const targetPosition = requested && this.offset !== null ? Math.min(watchPosition(requested, now + this.offset),
+      requested.timeline === "program" ? Infinity : observed?.duration ?? Infinity) : null;
+    const currentRange = observed?.buffered?.find(([start, end]) => start <= observed.position && observed.position < end);
     return { route: this.diagnostic?.route, surface: this.presentation.kind,
       playerId: this.presentationKey, owner: this.owner,
       phase: this.signal.aborted ? "retired" : this.error ? "failed" : this.prepared ? "ready" : "preparing",
@@ -74,8 +78,9 @@ export class WatchPlayer {
         readyState: observed.readyState, ageMs: Math.max(0, now - this.observedAt) } : null,
       requested: requested ? { timeline: requested.timeline, position: requested.position, paused: requested.paused,
         rate: requested.rate, anchorTime: requested.anchorTime } : null,
-      targetPosition: requested && this.offset !== null ? Math.min(watchPosition(requested, now + this.offset),
-        requested.timeline === "program" ? Infinity : observed?.duration ?? Infinity) : null };
+      targetPosition, bufferedAhead: observed?.buffered ? (currentRange ? currentRange[1] - observed.position : 0) : null,
+      targetBuffered: targetPosition === null || !observed?.buffered ? null :
+        observed.buffered.some(([start, end]) => start <= targetPosition && targetPosition < end) };
   }
   private setFailure(value: typeof this.failure, cause?: unknown): void {
     if (this.failure === value) return;
@@ -121,6 +126,7 @@ export class WatchPlayer {
   private issuedSeek: { position: number; at: number } | null = null;
   private observedAt = 0;
   private ownerWaiting = false;
+  private waitingSince: number | null = null;
 
   constructor(readonly roomId: string, readonly owner: boolean, readonly media: WatchMedia,
     private changed: () => void, private closed: () => void = () => {},
@@ -136,6 +142,17 @@ export class WatchPlayer {
         return;
       }
       if (event === "source-unavailable") { this.sourceUnavailable(); return; }
+      // Distinguish a local stall from a change to the shared clock without polling the media.
+      if (this.diagnostic && this.prepared) {
+        if (event === "waiting" && this.waitingSince === null) {
+          this.waitingSince = performance.now();
+          debugEvent("watch", "buffer-wait", { activityId: this.diagnostic.activityId, player: this.diagnosticState });
+        } else if (this.waitingSince !== null && (event === "playing" || event === "pause" || event === "ended" || event === "error")) {
+          debugEvent("watch", "buffer-wait-ended", { activityId: this.diagnostic.activityId, event,
+            durationMs: performance.now() - this.waitingSince, player: this.diagnosticState });
+          this.waitingSince = null;
+        }
+      }
       if (event === "error") void this.mediaError();
       if (event === "playing") {
         if (this.stall && this.stall !== "waiting") this.stall = null;
@@ -260,11 +277,16 @@ export class WatchPlayer {
     const target = state.live ? watchSeekPosition(position, state.live.seekable) : Math.min(position, state.duration ?? Infinity);
     await this.media.patch({ position: target, rate: playback.rate, paused: playback.paused });
   }
+  private hintStartPosition(): void {
+    if (!this.owner && !this.prepared && this.playback?.timeline === "media")
+      this.media.setStartPosition?.(this.offset === null ? this.playback.position : watchPosition(this.playback, performance.now() + this.offset));
+  }
   calibrate(serverTime: number, start: number, end = performance.now(), intent: WatchClockIntent = "join"): void {
     const offset = serverTime - (start + end) / 2, span = end - start;
     // Prefer the shorter round trip while the offset intervals overlap.
     const agrees = this.offset !== null && Math.abs(offset - this.offset) <= (span + this.offsetSpan) / 2;
     if (!agrees || span <= this.offsetSpan) { this.offset = offset; this.offsetSpan = span; }
+    this.hintStartPosition();
     // Returning to an active page refreshes its clock without requesting a new seek.
     const realign = intent === "join" || !agrees;
     if (realign) this.alignedPlayback = null;
@@ -302,7 +324,11 @@ export class WatchPlayer {
   update(playback: WatchPlayback): void {
     const changed = !this.playback || Object.entries(playback).some(([key, value]) => this.playback![key as keyof WatchPlayback] !== value);
     if (!changed) return;
+    if (this.diagnostic && this.playback && this.playback.paused !== playback.paused)
+      debugEvent("watch", "room-clock-changed", { activityId: this.diagnostic.activityId, playerId: this.presentationKey,
+        owner: this.owner, paused: playback.paused, position: playback.position, anchorTime: playback.anchorTime });
     this.playback = playback;
+    this.hintStartPosition();
     if (!this.owner && playback.paused && this.blockedReason === "autoplay") {
       this.blockedReason = null; this.changed();
     }
@@ -404,18 +430,24 @@ export class WatchPlayer {
     const buffered = state.buffered?.some(([start, end]) => start <= target && target < end);
     // A paused anchor identifies a fixed position, including one keyboard seek step.
     const periodicTolerance = playback.paused ? driftTolerance : Math.max(driftTolerance, PLAYING_DRIFT_TOLERANCE_SECONDS);
-    const commandTolerance = playback.paused ? 0 : this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
     const prior = this.alignedPlayback;
-    // A host may refresh the same running clock after reconnecting or receiving playing.
-    // Compare at the new anchor: transit time after a resume or rate change is not a seek.
+    const seekTolerance = this.media.seekTolerance ?? FORCED_SEEK_TOLERANCE_SECONDS;
+    const commandTolerance = playback.paused ? 0 : seekTolerance;
+    // Compare at the new anchor, before transit. Only two stationary samples are exact.
     const seekChanged = force && prior && Math.abs(Math.min(watchPosition(prior, playback.anchorTime), end)
-      - Math.min(playback.position, end)) > commandTolerance;
-    const runningRefresh = prior && !prior.paused && !playback.paused && prior.rate === playback.rate && !seekChanged;
-    const positionCommand = force && (explicit || !runningRefresh);
+      - Math.min(playback.position, end)) > (prior.paused ? commandTolerance : seekTolerance);
+    const runningRefresh = prior && !prior.paused && !playback.paused && prior.rate === playback.rate;
+    // A continuous clock can pause and resume as the host buffers. Apply those controls
+    // without abandoning the viewer's in-flight segment to chase each new position.
+    // The final position sits just outside the last half-open buffer range.
+    const atEnd = playback.paused && target === end;
+    const positionCommand = force && (explicit || !prior || seekChanged || atEnd ||
+      !runningRefresh && (buffered || state.buffered === null));
     const tolerance = positionCommand ? commandTolerance : periodicTolerance;
     // A running page can sample anywhere between sending the read and receiving its reply.
     const earliestTarget = state.paused ? target : Math.min(watchPosition(playback, readStart + this.offset), end);
-    const displaced = state.position < earliestTarget - tolerance || state.position > target + tolerance;
+    const behind = state.position < earliestTarget - tolerance;
+    const displaced = behind || state.position > target + tolerance;
     const resumed = this.stall === "waiting" && ready;
     if (playback.paused) this.stall = null;
     else if (this.stall && this.stall !== "waiting") {
@@ -433,7 +465,9 @@ export class WatchPlayer {
     }
     const followPosition = explicit || this.blockedReason !== "local-seek";
     const rejoin = resumed && displaced && !playback.paused && (buffered || state.buffered === null);
-    const offerResync = !force && !rejoin && displaced && state.buffered === null;
+    // A viewer can keep playing behind the host without ever buffering the moving target.
+    const offerResync = !positionCommand && !rejoin && !buffered &&
+      (state.buffered === null || playback.paused ? displaced : behind);
     if (this.displacedWithoutRange !== offerResync) {
       this.displacedWithoutRange = offerResync;
       this.changed();

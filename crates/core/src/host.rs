@@ -448,6 +448,32 @@ pub struct RoomProjection {
 }
 
 impl RoomProjection {
+    // Only required transit distinguishes the final hop to a subscribed helper's peer.
+    pub(crate) fn media_receivers(&self, policy: TransitPolicy, helpers: &BTreeMap<Uuid, Uuid>)
+        -> BTreeMap<Uuid, BTreeSet<Uuid>>
+    {
+        let mut receivers = BTreeMap::new();
+        if helpers.is_empty() || self.flows.is_empty() {
+            return receivers;
+        }
+        for publication in &self.publications {
+            if policy.media(publication.kind) == TransitMode::Required {
+                receivers.insert(publication.id, BTreeSet::new());
+            }
+        }
+        if !receivers.is_empty() {
+            for (&session, view) in &self.views {
+                if !view.reads() { continue; }
+                for id in &view.subscriptions {
+                    if let Some(members) = receivers.get_mut(id) {
+                        members.insert(session);
+                    }
+                }
+            }
+        }
+        receivers
+    }
+
     pub(crate) fn retain_waiting_frontiers(&mut self, policy: TransitPolicy, service: Option<Uuid>) {
         if self.delivery_frontiers.is_empty() { return; }
         let waiting = self.requested_pairs(policy, service);
@@ -721,6 +747,7 @@ impl RoomProjection {
                 can: view.can.clone(),
                 reading: view.reading,
                 available,
+                offline_reason: Default::default(),
                 delivery: None,
                 members: view.members.clone(),
                 capabilities: self.capabilities.clone(),

@@ -1,10 +1,11 @@
-.c3-invite-qr-content > svg { display: block; width: min(100%, clamp(160px, 28dvh, 256px)); height: auto; margin: 8px auto 0; border-radius: 4px; }
-.c3-invite-qr-content > p { margin: 12px 0 0; text-align: center; font-size: 13px; line-height: 1.5; }
-.c3-invite-qr-content > footer { display: flex; justify-content: center; margin-top: 8px; }
-.c3-invite-qr-details { min-width: 0; }
+/* The link as a picture: named as a value is named, then the code centred with its save action below. */
+.c3-invite-qr { display: grid; justify-items: center; gap: 8px; min-width: 0; margin: 0; }
+.c3-invite-qr > figcaption { justify-self: start; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-invite-qr > svg { display: block; width: min(100%, clamp(160px, 28dvh, 256px)); height: auto; border-radius: 4px; }
+.c3-invite-qr > p { margin: 0; text-align: center; }
+.c3-invite-qr > footer { display: flex; justify-content: center; }
 /* On a short phone, save beside the code so the room header remains visible. */
 @media (max-height: 640px) {
-  .lr-phone-sheet .c3-invite-qr-content { display: flex; align-items: center; gap: 8px; }
-  .lr-phone-sheet .c3-invite-qr-content > svg { min-width: 0; }
-  .lr-phone-sheet .c3-invite-qr-content > footer { flex: none; }
+  .lr-phone-sheet .c3-invite-qr { grid-template-columns: minmax(0, auto) auto; justify-content: center; align-items: center; }
+  .lr-phone-sheet .c3-invite-qr > :not(svg, footer) { grid-column: 1 / -1; }
 }

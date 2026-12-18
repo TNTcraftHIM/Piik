@@ -1,5 +1,5 @@
 import { memberName, duplicateMemberNames } from "../member-name";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "../../components/living/Pawn";
 import { Tooltip } from "../../components/living/Tooltip";
@@ -9,19 +9,22 @@ import type { ChannelController } from "../types";
 import type { ChannelRoom } from "../protocol";
 import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
+import { MemberCardHost, type MemberCardTarget } from "./MemberCard";
 import { listeningUserIds, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
 import { can } from "../protocol";
 
 const MAX_FACES = 3;
 
 /** Room presence shares its identity projection with the couch. */
-export function ChannelRoomListItem({ channel, room, selected, overview, settingsOpen, unopened, onSelect, onManage, ordering, compact = false }: {
+export function ChannelRoomListItem({ channel, room, selected, overview, settingsOpen, unopened, onOpenRoom, onManage, ordering, compact = false }: {
   channel: ChannelController; room: ChannelRoom; selected: boolean; overview?: boolean; settingsOpen: boolean; unopened?: boolean; compact?: boolean;
-  onSelect(): void; onManage(): void;
+  onOpenRoom(id: string): void; onManage(): void;
   ordering?: { index: number; total: number; onMove(direction: -1 | 1): void; onDrag(): void; onDrop(): void; onEnd(): void; active: boolean };
 }) {
   const { t } = useCopy();
   const [peopleOpen, setPeopleOpen] = useState(false);
+  const [member, setMember] = useState<MemberCardTarget | null>(null);
+  const openMember = useCallback((id: string, trigger: HTMLElement) => setMember({ id, trigger }), []);
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
@@ -90,11 +93,12 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
         voice={voices.some(voice => voice.sessionId === channel.sessionId)} sourceCount={screens.length + watches.length}
         sharing={screens.some(source => channel.ownedScreens.has(source.id)) || watches.some(source => source.sessionId === channel.sessionId)}
         viewing={state && can(room, "read") && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
-        onSelect={onSelect} onManage={onManage} />
+        onSelect={() => onOpenRoom(room.id)} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
       {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
         self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person}
-        voicePlayback={person.voice && listening?.has(person.userId) ? channel : undefined} />)}
+        voicePlayback={person.voice && listening?.has(person.userId) ? channel : undefined} onOpenMember={openMember} />)}
     </div>}
+    {member && <MemberCardHost channel={channel} roomId={room.id} target={member} onClose={() => setMember(null)} />}
   </div>;
 }

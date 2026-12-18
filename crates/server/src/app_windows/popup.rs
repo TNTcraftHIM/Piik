@@ -64,9 +64,15 @@ pub(super) fn overlay_script(token: uuid::Uuid) -> String {
       if (location.href !== 'about:blank' || window !== top) return;
 
       const supportedModes = Object.freeze({modes});
+      function isRoomTool() {{
+        return window.opener?.documentPictureInPicture?.window === window &&
+          document.querySelector('.c3-room-tool') !== null;
+      }}
+      Object.defineProperty(window, 'piikVoiceOverlayTransparency', {{
+        get() {{ return isRoomTool() ? 'per-pixel' : undefined; }}
+      }});
       function setOverlay(mode, opacity) {{
-        if (window.opener?.documentPictureInPicture?.window !== window ||
-            !document.querySelector('.c3-room-tool') || !supportedModes.includes(mode) ||
+        if (!isRoomTool() || !supportedModes.includes(mode) ||
             !Number.isInteger(opacity) || opacity < 0 || opacity > 100) return false;
         window.opener.ipc.postMessage(JSON.stringify({{token:'{token}',voice_overlay:mode,opacity}}));
         return true;

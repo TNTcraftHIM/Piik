@@ -1,7 +1,8 @@
 import type { ReceiverObservation } from "./media";
 import { anySignal } from "../lib/abort-signal";
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { confirmTemporaryAddressAction, temporaryAddressSchema, type TemporaryAddress, type TemporaryAddressAction } from "../native/temporary-address";
+import { confirmTunnelAddressAction, confirmTemporaryAddressAction, tunnelAddressSchema, temporaryAddressSchema, type TunnelAddress,
+  type TunnelAddressAction, type TemporaryAddress, type TemporaryAddressAction } from "../native/temporary-address";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
 import { unsupportedVideoFormatSchema, type UnsupportedVideoFormat, nativePageEventSchema, nativePageStateSchema, nativePageMediaChoiceSchema, nativePageIndexedCandidateSchema,
@@ -451,7 +452,7 @@ const nativeEndpointEventSchema = nativeEndpointSchema.extend({ type: z.literal(
 
 type ChannelAppHandlers = {
   onEndpointChanged?: () => void;
-  onTemporaryAddressChanged?: () => void;
+  onPublicAddressChanged?: () => void;
   onCaptureRebound?: (event: NativeCaptureRebound) => void;
   onClose: () => void;
   onCaptureState: (publicationId: string, error?: "capture_audio_failed" | "capture_failed") => void;
@@ -473,6 +474,19 @@ export class ChannelApp {
   async temporaryAddressAction(action: TemporaryAddressAction): Promise<void> {
     if (!this.temporaryAddress) throw new Error("temporary_address_unavailable");
     confirmTemporaryAddressAction(action, await this.request({ type: "temporary_address", action }));
+  }
+
+  private tunnel?: TunnelAddress;
+  /** The tunnel node's address of the channel this App hosts, as the launcher shows it. */
+  get tunnelAddress(): TunnelAddress | undefined {
+    return this.connected && this.canManageSiteAddress ? this.tunnel : undefined;
+  }
+
+  /** A request names the node and the address it was made for, so the App refuses it once they have changed. */
+  async tunnelAddressAction(tunnel: TunnelAddress, action: TunnelAddressAction, tunnelJoinKey?: string): Promise<void> {
+    if (!this.tunnelAddress) throw new Error("tunnel_address_unavailable");
+    confirmTunnelAddressAction(await this.request({ type: "tunnel_address", action, tunnelServer: tunnel.server,
+      ...(tunnel.url ? { url: tunnel.url } : {}), ...(tunnelJoinKey ? { tunnelJoinKey } : {}) }));
   }
 
   private preparation: NativePreparation[] = [];
@@ -623,7 +637,16 @@ export class ChannelApp {
           if (!address.success) return;
           this.address = address.data;
           failure = "consumer";
-          handlers.onTemporaryAddressChanged?.();
+          handlers.onPublicAddressChanged?.();
+          return;
+        }
+        if (reply.type === "tunnel_address") {
+          if (!this.connected || !this.canManageSiteAddress) return;
+          const address = tunnelAddressSchema.nullable().safeParse((reply as { address?: unknown }).address);
+          if (!address.success) return;
+          this.tunnel = address.data ?? undefined;
+          failure = "consumer";
+          handlers.onPublicAddressChanged?.();
           return;
         }
         if (reply.type === "native_preparation") {
@@ -1191,7 +1214,6 @@ export class ChannelApp {
   async stopCapture(publicationId: string, successorWatchId?: string): Promise<string | void> {
     if (successorWatchId) {
       const captureId = this.captures.get(publicationId)?.id;
-      if (!captureId && this.externalInputs.has(publicationId)) return this.cancelExternalInput(publicationId);
       if (!captureId) throw new Error("capture_unavailable");
       await this.request({ type: "stop_capture", publicationId, captureId, successorWatchId });
       if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture replaced", "AbortError");

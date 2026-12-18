@@ -5,9 +5,9 @@ import { ChannelMessageContent } from "../src/client/channel/components/ChannelM
 import { setCopy } from "../src/client/ui/copy";
 
 const users = new Map([["bo", { id: "bo", name: "Bo", version: "0".repeat(64) }]]);
-function render(text: string, mentions: { userId: string; start: number; end: number }[] = []) {
+function render(text: string, mentions: { userId: string; start: number; end: number }[] = [], onOpenMember?: () => void) {
   setCopy({ lang: "en" });
-  return renderToStaticMarkup(createElement(ChannelMessageContent, { message: { text, mentions }, users, selfUserId: "bo" }));
+  return renderToStaticMarkup(createElement(ChannelMessageContent, { message: { text, mentions }, users, selfUserId: "bo", onOpenMember }));
 }
 
 test("chat uses readable emphasis, lists, quotes, explicit and automatic links with line breaks", () => {
@@ -42,6 +42,16 @@ test("only confirmed UTF-16 ranges become identity mentions, while code and dest
   expect(html).toContain("<code>@Bo</code>");
   expect(html).toContain('href="https://example.org/@Bo"');
   expect(html).not.toContain("\uE000");
+});
+
+test("a known person's mention opens their card, while one in a link's label or of an unknown person stays a mark", () => {
+  const text = "@Bo [@Bo](https://example.org/) @Cy";
+  const mentions = [0, text.indexOf("@Bo", 1)].map(start => ({ userId: "bo", start, end: start + 3 }));
+  const html = render(text, [...mentions, { userId: "cy", start: text.indexOf("@Cy"), end: text.length }], () => {});
+  expect(html.match(/<button\b/g)).toHaveLength(1);
+  expect(html).toContain('<button type="button" aria-haspopup="dialog" class="c3-message-mention is-self" title="Bo">@Bo</button>');
+  expect(html).toContain('rel="noopener noreferrer"><mark class="c3-message-mention is-self" title="Bo">@Bo</mark></a>');
+  expect(html).toContain('<mark class="c3-message-mention">@Cy</mark>');
 });
 
 test("literal internal-marker-like text cannot forge a mention and code content is not syntax highlighted", () => {

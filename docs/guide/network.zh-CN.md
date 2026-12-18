@@ -2,7 +2,7 @@
 
 [English](./network.md) · 简体中文 · [问题排查](./troubleshooting.zh-CN.md)
 
-如果你管理 Piik 频道或负责网络，请先按以下现象排查。频道页面能打开，但画面、语音或文件下载连不上时，按下方现象查找。打不开频道页面或进不了房间时，查看[问题排查](./troubleshooting.zh-CN.md#常见问题)。
+如果你管理 Piik 频道或负责网络，请先按以下现象排查。频道页面能打开且能聊天，但画面、语音或文件下载连不上时，请先确认**分享者和观众双方都已将 Piik App 连入当前频道**（看顶栏 **App** 旁绿色对勾；[先核对第一步](./troubleshooting.zh-CN.md#如果看不到分享的画面)）。临时隧道、Piik 隧道和 `demo.piik.tv` 只传输网页和信令，不转发音视频。双方均已连接 App（或使用不支持 App 的设备）仍连不上时，再按下方现象继续排查。打不开频道页面或进不了房间时，查看[问题排查](./troubleshooting.zh-CN.md#常见问题)。
 
 - **同一邀请在别的浏览器里正常**：[检查 WebRTC 限制](#浏览器限制了-webrtc)。
 - **换成热点就正常**：[检查原网络的 UDP、VPN 和防火墙](#校园网或严格-nat)。
@@ -24,7 +24,7 @@
 - 受管理的网络可请网络管理员检查 UDP 限制，或换用其他网络。
 - 如果加入的是 Piik Server 托管的频道，请问频道管理员是否为连不上的画面、语音或文件提供转发。有这项服务时，Piik 可以用它兜底。如果你管理房间，请在**房间设置 → 网络**中检查**使用服务器转发**，开启后点**保存**。
 
-线路由 Piik 自动选择。App 的自动**公网地址**通过 Cloudflare Tunnel 提供频道网页和信令，画面、语音和文件内容仍需可用的 WebRTC 线路。
+线路由 Piik 自动选择。App 的**公网访问 → 自动地址**（无论使用 Piik 隧道还是 Cloudflare 临时隧道）只提供频道网页和信令，画面、语音和文件内容仍需可用的 WebRTC 线路。
 [Cloudflare Tunnel 路由说明](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)（英文）
 
 ## 浏览器限制了 WebRTC
@@ -54,8 +54,8 @@ Vivaldi 在**设置 → 隐私和安全 → WebRTC IP 处理**中提供**广播 
 <details>
 <summary>STUN 地址发现</summary>
 
-STUN 用于发现点对点连接可以尝试的地址。App 的**局域网使用**模式只下发所选网络上的本地 STUN 地址。
-**公网地址**和独立 Server 默认下发公共 STUN 地址。
+STUN 用于发现点对点连接可以尝试的地址。App 的**局域网访问**模式只下发所选网络上的本地 STUN 地址。
+**公网访问**和独立 Server 默认下发公共 STUN 地址。
 更换 STUN 只影响地址发现。频道管理员已有 TURN 服务时，可查看适用构建与配置。[App 和 Server 的 ICE 配置参考](../../crates/server/README.md#ice-server-configuration)
 
 STUN 服务会收到参与者的公网 IP，请选择信任的服务。
@@ -89,11 +89,11 @@ STUN 服务会收到参与者的公网 IP，请选择信任的服务。
 - **[Tailscale](https://tailscale.com/docs/how-to/quickstart)（英文教程）**：各设备安装后，邀请朋友加入同一个私有网络（tailnet）；选择 App 所在设备的 Tailscale IPv4 地址（`100.x.y.z`）。
 - **[ZeroTier](https://docs.zerotier.com/quickstart/)（英文教程）**：各设备加入同一个网络 ID，再到管理页面授权设备；选择 App 所在设备分配到的虚拟 IPv4 地址。
 
-![加入同一虚拟网络，在 App 局域网使用模式中选择虚拟地址，再发送频道地址或房间链接。](../assets/guide/virtual-lan.zh-CN.svg)
+![加入同一虚拟网络，在 App 局域网访问模式中选择虚拟地址，再发送频道地址或房间链接。](../assets/guide/virtual-lan.zh-CN.svg)
 
 1. 所有人在各自的设备上运行组网工具，加入同一虚拟网络。
-2. 如果本机频道正以其他模式运行，先结束当前活动。检查 **App 设置 → 启动时打开**，将其设为**启动页**，再退出并重新打开 Piik App。
-3. 在组网工具里找到这台设备的虚拟 IPv4 地址。在 Piik App 启动页选择**修改设置 → 局域网使用**，选中该地址，再点**进入 Piik**。
+2. 如果本机频道正以其他模式运行，先结束当前活动，在启动页停止本机频道（或退出并重新打开 Piik App）。
+3. 在组网工具里找到这台设备的虚拟 IPv4 地址。在 Piik App 启动页选择**修改设置 → 局域网访问**，选中该地址，再点**进入 Piik**。
 4. 托管者创建或打开目标房间，复制 Piik 生成的房间邀请并发给朋友。朋友打开邀请即可进房。
 5. 大家试发一条聊天消息，再试观看、语音或文件下载。使用期间所有人保持组网工具运行，托管者也保持 Piik App 运行。
 
@@ -110,11 +110,22 @@ STUN 服务会收到参与者的公网 IP，请选择信任的服务。
 
 ## 使用已有公网地址
 
-收到朋友的链接时，在启动页选择**打开频道或邀请**，粘贴完整链接。以下步骤用于给自己托管的频道配置固定地址。
+收到朋友的链接时，在启动页选择**打开频道或邀请**，粘贴完整链接。以下步骤用于把自己的域名或家宽 DDNS 绑定到本机托管的频道。如果只是想要一个固定 HTTPS 地址、不想自己维护证书和反向代理，直接使用默认的 **Piik 隧道** 即可（音视频仍优先 P2P 直连）。
 
-1. 在 Piik App 中打开**修改设置**。在**公网地址**下，选择**使用自有地址**。
-2. 填入自己的 HTTPS 地址，例如 `https://share.example.com`，不带路径、查询参数或邀请片段。
-3. 将域名解析到反向代理，配置与域名匹配、访客设备信任的证书并设置自动续期。参照 [nginx 示例](../../deploy/nginx/piik.conf.example)，将 HTTP 和 WebSocket 流量转发到 App 显示的**本机转发目标**。
+1. 在 Piik App 中打开**修改设置**。在**公网访问**下，选择**自有地址**。
+2. 填入完整的 HTTPS 地址（不要带路径、查询参数或邀请片段）：
+   - 标准 443 端口：填 `https://share.example.com`；
+   - 家宽 DDNS 使用非 443 端口：**带上端口号**，例如 `https://share.example.com:8443`。
+3. 使用反向代理（如 Caddy、Nginx、Lucky 或群晖/NAS 反向代理）配置访客设备信任的 HTTPS 证书并开启 WebSocket 转发，将流量指向 App 显示的**本机转发目标**（默认 `http://127.0.0.1:8787`）。**不要直接用路由器端口转发 8787**：公网模式下 App 仅在本机回环地址监听明文 HTTP，浏览器要求受信任 HTTPS 才允许使用麦克风、屏幕共享和 WebRTC 权限。
+
+   最简 Caddy 示例（也可参照 [nginx 示例](../../deploy/nginx/piik.conf.example)）：
+
+   ```txt
+   share.example.com:8443 {
+       reverse_proxy 127.0.0.1:8787
+   }
+   ```
+
 4. 启动 App 并检查地址，再发送房间链接。
 
 朋友使用房间期间，请保持 Piik App 和代理运行。其他固定地址配置请参阅[使用 frp](./frp.zh-CN.md)。

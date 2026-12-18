@@ -19,6 +19,7 @@ use uuid::Uuid;
 const OWNER_KEY: &str = "local-test-owner";
 const POLICY_ENV: &str = "PIIK_ROOM_CREATION_POLICY";
 const MODE_ENV: &str = "PIIK_HOSTING_MODE";
+const ROOM_PICTURE: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
 const DEADLINE: Duration = Duration::from_secs(10);
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -140,27 +141,62 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
         event["state"]["channel"]["rooms"]
             .as_array()
             .is_some_and(|rooms| {
-                ["Living room", "Studio", "Quiet corner"]
+                [("living", "Living room"), ("studio", "Studio"), ("quiet", "Quiet corner")]
                     .iter()
-                    .all(|name| {
-                        rooms
-                            .iter()
-                            .any(|room| room["name"] == *name && room["available"] == true)
+                    .all(|(id, name)| {
+                        rooms.iter().any(|room| {
+                            room["id"] == *id && room["name"] == *name && room["available"] == true
+                        })
                     })
             })
     };
     let default_data = temp.path().join("default");
-    let (mut process, origin) = launch(server(&default_data, &frontend)).await;
-    let (mut guest, welcome) = join(&origin, false).await;
-    assert_eq!(
-        welcome["state"]["channel"]["roomCreationPolicy"],
-        "ordinary"
-    );
-    assert_eq!(welcome["state"]["channel"]["hostingMode"], "lightweight");
-    if !seeded(&welcome) {
-        next_event(&mut guest, seeded).await;
+    let owner_ready = |event: &Value| {
+        seeded(event) && event["state"]["channel"]["hostingModeChange"] == "available"
+    };
+    for (current, target) in [("lightweight", "hosted"), ("hosted", "lightweight")] {
+        let (mut process, origin) = launch(server(&default_data, &frontend)).await;
+        let (mut owner, welcome) = join(&origin, true).await;
+        assert_eq!(welcome["state"]["channel"]["hostingMode"], current);
+        if !owner_ready(&welcome) {
+            next_event(&mut owner, owner_ready).await;
+        }
+        let (mut guest, welcome) = join(&origin, false).await;
+        let channel = &welcome["state"]["channel"];
+        assert_eq!(channel["roomCreationPolicy"], "ordinary");
+        assert_eq!(channel["hostingMode"], current);
+        assert!(channel.get("hostingModeChange").is_none());
+        assert!(seeded(&welcome));
+
+        let change = json!({"type": "set_hosting_mode", "mode": target});
+        let denied = request(&mut guest, change.clone()).await;
+        assert_eq!(denied, json!({"type": "error", "code": "forbidden"}));
+        let changed = request(&mut owner, change).await;
+        assert_eq!(changed["type"], "done", "{changed}");
+        let update = next_event(&mut guest, |event| {
+            event["state"]["channel"]["hostingMode"] == target && seeded(event)
+        })
+        .await;
+        assert!(update["state"]["channel"].get("hostingModeChange").is_none());
+        // A form opened before the switch can arrive with the old storage model.
+        // Older clients identify that model only by the fields they send.
+        let stale = if current == "hosted" {
+            vec![
+                json!({"password":"hosted-fixture"}),
+                json!({"picture":ROOM_PICTURE}),
+                json!({"allowServiceRelay":false}),
+            ]
+        } else {
+            vec![json!({"hasPassword":true})]
+        };
+        for mut command in stale.into_iter().chain([json!({"hostingMode":current})]) {
+            command["type"] = json!("create_room");
+            command["room"] = json!({"name":"Stale","icon":"couch","access":"private","hidden":true});
+            let rejected = request(&mut guest, command).await;
+            assert_eq!(rejected["code"], "hosting_mode_unavailable", "{rejected}");
+        }
+        process.kill().await.unwrap();
     }
-    process.kill().await.unwrap();
 
     let invalid_data = temp.path().join("invalid");
     for (key, value) in [
@@ -228,16 +264,39 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     assert_eq!(changed["type"], "done", "{changed}");
     process.kill().await.unwrap();
 
-    let mut command = server(&demo_data, &frontend);
-    command.envs(demo_settings).env(MODE_ENV, "hosted");
-    let (mut process, origin) = launch(command).await;
-    let (_, welcome) = join(&origin, false).await;
-    assert_eq!(
-        welcome["state"]["channel"]["roomCreationPolicy"],
-        "owner_only"
-    );
-    assert_eq!(welcome["state"]["channel"]["hostingMode"], "lightweight");
-    process.kill().await.unwrap();
+    for explicit in [true, false] {
+        let mut command = server(&demo_data, &frontend);
+        if explicit {
+            command.envs(demo_settings.clone()).env(MODE_ENV, "hosted");
+        }
+        command.stderr(Stdio::piped());
+        let (mut process, origin) = launch(command).await;
+        let (_, welcome) = join(&origin, false).await;
+        let channel = &welcome["state"]["channel"];
+        assert_eq!(channel["roomCreationPolicy"], "owner_only");
+        assert_eq!(channel["hostingMode"], "lightweight");
+        process.kill().await.unwrap();
+        let output = timeout(DEADLINE, process.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        let warnings = String::from_utf8_lossy(&output.stderr);
+        for (key, requested, saved) in [
+            (POLICY_ENV, "invite_only", "owner_only"),
+            (MODE_ENV, "hosted", "lightweight"),
+        ] {
+            if explicit {
+                assert!(
+                    warnings.lines().any(|line| {
+                        line.contains(key) && line.contains(requested) && line.contains(saved)
+                    }),
+                    "Missing warning for {key} in {warnings}"
+                );
+            } else {
+                assert!(!warnings.contains(key), "Unexpected warning for {key} in {warnings}");
+            }
+        }
+    }
 
     let hosted_data = temp.path().join("hosted");
     let mut command = server(&hosted_data, &frontend);
@@ -246,10 +305,30 @@ async fn server_seeds_demo_policy_and_restores_later_admin_choice() {
     let (mut process, origin) = launch(command).await;
     let (mut owner, welcome) = join(&origin, true).await;
     assert_eq!(welcome["state"]["channel"]["hostingMode"], "hosted");
-    if !seeded(&welcome) {
-        next_event(&mut owner, seeded).await;
+    if !owner_ready(&welcome) {
+        next_event(&mut owner, owner_ready).await;
     }
-    let picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    let (mut guest, _) = join(&origin, false).await;
+    let created = request(
+        &mut guest,
+        json!({
+            "type": "create_room",
+            "room": {"name": "Member room", "icon": "couch", "access": "public", "hidden": false}
+        }),
+    )
+    .await;
+    assert_eq!(created["type"], "room_created", "{created}");
+    next_event(&mut owner, |event| {
+        event["state"]["channel"]["hostingModeChange"] == "room_storage"
+    })
+    .await;
+    let blocked = request(
+        &mut owner,
+        json!({"type": "set_hosting_mode", "mode": "lightweight"}),
+    )
+    .await;
+    assert_eq!(blocked, json!({"type": "error", "code": "hosting_mode_unavailable"}));
+    let picture = ROOM_PICTURE;
     let created = request(&mut owner, json!({
         "type": "create_room",
         "room": {"name": "Hosted picture", "icon": "couch", "access": "private", "hidden": false},

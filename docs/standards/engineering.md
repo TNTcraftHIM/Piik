@@ -86,6 +86,7 @@ authorization and media lifecycles.
 | Domain admission and signaling | Core `wire.rs` and `wire_images.rs`, Browser `src/client/channel/protocol.ts`; I/O dispatch in `crates/server/src/domain.rs` |
 | Room commands, confirmations and history | Core `host.rs`, `conversation.rs`, `history.rs` and storage adapters; Browser/Native deliver replies after the owned transaction commits |
 | Browser/App discovery and approval | `src/client/channel/app-link.ts`, shared discovery/picker schemas, Server `app.rs` and `app_sites.rs` |
+| Piik Tunnel public contract (`v1`) | Server `tunnel_protocol.rs`, `tunnel_server.rs`, `app_tunnel.rs`; operator reference in [Piik Tunnel](../../crates/server/README.md#piik-tunnel) |
 | Opening self-signed Piik sites | Server `app_tls.rs` and embedded WebViews follow [ADR-0021](../adr/0021-local-self-signed-https.md) |
 | Encoded capture/media | Native `capture`, `media` and `peer.rs`; platform producers retain their source clock and resource ownership |
 | Attended input | Core `input.rs`, Browser `channel/input.ts` and Native `input`; consent follows the current publication/page lease |
@@ -145,6 +146,40 @@ advance channel-owned routing deadlines.
 | Android runtime | service starts the Rust App through JNI; system consent supplies capture capability | current runtime and original pending permission/capture request | Stop/service retirement closes that runtime; Activity navigation does not replace it |
 | Native physical peer | admitted transport lease creates RTC/socket/media resources | current physical pair and library-owned connection state | lease replacement or shutdown retires only those resources |
 
+### Operation Timeouts
+
+Find the last step that started. If the window opens but the room never appears,
+follow startup, Join and invitation in order.
+
+These are production defaults. The named sources own the values. A write can
+still commit after the caller stops waiting, so check the current state before
+repeating it. The 10 s prompt in `ui/long-wait.ts` offers help while work continues.
+Test limits, animation timers and polling intervals are outside this index.
+
+| Operation | Owner | When the wait ends |
+| --- | --- | --- |
+| Open a site on desktop or Android | `verify_launcher_site` in `app.rs` | After proxy and client setup, an external open gets 15 s from request through the complete `/healthz` marker. Local and bookmark checks get 5 s when required. Verification failure blocks approval. Window dispatch and Join follow separately. |
+| Manage an address | `AppLauncherPage.tsx`, `app_cloudflared.rs`, `app_domain.rs` | The launcher aborts each management request after 20 s. Tunnel registration follows the provider. The 2 s check for a different channel at a proposed address rejects only a confirmed mismatch. |
+| Publish through Piik Tunnel | `app_tunnel.rs`, `tunnel_protocol.rs`, `tunnel_server.rs` | Control requests (`POST /v1/channel`, `DELETE /v1/channel`) and tunnel setup use 20 s. Upstream response headers use 15 s (`30 s` upload idle timeout on streaming bodies). Keepalive sends ping every 25 s with a 15 s pong deadline; graceful close allows 2 s. Transient failures back off from 1 s up to 60 s with full jitter (or `Retry-After` up to 300 s), resetting after 60 s stable. |
+| Open a Server owner link | `owner_link.rs`, `domain.rs` | Each end allows 5 s for local link exchange after connection. The ticket expires 60 s after issue unless consumed on first Join. |
+| Start from a mirror | `asset-loader.ts`, `mirrorStallMs` in `build-external-shell.mjs` | Fall back to the site after 2.5 s waiting for CSS. If CSS loads, each new mirror file resets the startup wait of 3 s plus the transfer time of the largest gzipped script at 150 kbit/s. A stall triggers fallback. |
+| Fetch verified WebAssembly | `lib/verified-asset.ts` | After 10 s awaiting mirror headers or any next read, abort the mirror attempt and try the site copy. |
+| Join a channel | `channel/session.ts`, Server `domain.rs` | The Browser adds no overall connect or Join timer. After upgrade the Server waits 10 s for the first frame, which must be text. This can include the first App profile lookup. A retry skips that lookup. |
+| Keep the channel open | Server `domain.rs` | Ping runs every 5 s and each write gets 16 s; reads wait up to 26 s (`ping + write + 5 s` grace). Timeout retires the socket. Graceful shutdown allows 5 s to drain in-flight and queued writes before Close. |
+| Connect Native signaling | Native `session.rs` | 20 s to open the socket, then 20 s from each received frame including queue capacity waits. Writes get 5 s each. Failure ends the attempt. |
+| Recover a session | Core `identity.rs` | After 20 s disconnected, a session can expire when no peer witnesses it. Client reconnect attempts can continue. |
+| Send a command | `channel/session.ts`, `remote.rs`, `lib.rs`, `use-channel.ts` | With `answersEveryRequest: true`, tracked Domain requests stay open until settled on that connection (the Domain bounds room-writer handoffs at 60 s and returns `unknown_outcome`), while conversation commands (`30 s`) and `checkLiveness()` probes (`30 s`, sent every `30 s` while visible) keep Browser timers. Against older servers without the capability, tracked Browser requests expire at `10 s` (voice/publish/control) or `30 s` (conversation, `profiles`, `create_room`). |
+| Accept a room invitation | `acceptInvitation` in `channel/session.ts` | After welcome, waiting for an existing entry action on the same room (`waitForState`) keeps a fixed 10 s limit. The new `enter_room` request follows the Domain command policy above (`10 s` against older servers without `answersEveryRequest`); a timeout or `unknown_outcome` keeps the current invitation available for retry. |
+| Restore a backup | `admitArchive` and `waitForState` in `channel/session.ts` | Archive admission waits until matching Welcome, session closure or cancellation (with a manual reconnect option offered after 10 s when replaceable). Each subsequent state wait gets its own 10 s. Expiry rejects that step. Storage work has no shared 10 s limit. |
+| Establish voice or screen transport | Browser WebRTC, Native `peer/preparation.rs` and `peer/turn.rs` | RTC owns ICE outcomes. Native allows 5 s per STUN source lookup, 5 s for ordinary UDP preparation after observations, and separate 5 s waits for TURN lookup and stream connection. Other paths can remain available after a candidate fails. |
+| Prepare Browser encoding | `video-codec-preflight.ts`, `browser-encoding-producer.ts`, `browser-encoding-pool.ts` | The automatic codec probe gets 4 s including negotiation. Local encoder connection setup fails after 8 s. An unused optional selection can retire after 5 s ready. |
+| Receive a shared picture | Core `publication.rs` | Each active preparation gets 20 s for first frame delivery. Expiry retires that attempt and preserves unrelated pictures, voice and shared connections. |
+| Open a shared video | `watch-resource.ts`, `watch-media.ts`, `app_page.rs` | After service worker registration, allow 10 s for control. Format detection, native playlist inspection, App page replies and reader requests each get 5 s. Reader timing starts after slot acquisition. Player reads follow the player's cancellation and retry policy. |
+| Open PeerTube | `watch-peertube-media.ts` | 20 s to resolve the URL, then 20 s for the embedded API to become ready. Each unanswered call fails after 5 s. |
+| Check connectivity | `site-health.ts`, `lib/self-check.ts` | Connection help allows 5 s for the current site's complete marker. Problem reports allow 5 s each for site and ICE probes. Expiry ends the check and leaves the channel alone. |
+| Collect diagnostics | `lib/debug.ts`, `app_diagnostics.rs` | Browser version and snapshot collection each allow 1 s. The App shares 5 s across a Native snapshot and its collectors. Missing results can appear as timeouts in a partial report. |
+| Check releases | `release-update.ts`, `release.rs`, website `release-history.js` | The App notice allows 3 s per provider and the Rust checker 5 s per provider, including pagination, before fallback. Website history allows 5 s per request. |
+
 ## Source Index
 
 Entry points by kind of change. Routing and NAT policy follow the
@@ -160,7 +195,7 @@ the [introduction design](./public-introduction.md) and the [website runbook](..
 | Confirmed conversation, history and storage | [Core host](../../crates/core/src/host.rs), [Browser room adapter](../../crates/browser/src/room-host.ts), [Native hosted room](../../crates/native/src/hosted_room.rs), [Browser room history](../../src/client/channel/room-history.ts) and its [window rules](../../src/client/channel/message-history.ts) |
 | Binding-scoped interaction subscriptions | [Room reader](../../src/client/channel/room-reader.ts) owns admission and retirement; [interaction session](../../src/client/lib/room-interactions.ts) owns pending reactions and effects |
 | Files and selected copies | [Core delivery](../../crates/core/src/byte_delivery.rs), [Browser attachments](../../src/client/channel/attachments.ts), [Native delivery](../../crates/native/src/byte_delivery.rs) |
-| App discovery, approval and hosting | [Browser App link](../../src/client/channel/app-link.ts), [App composition](../../crates/server/src/app.rs), [site namespaces](../../crates/server/src/app_sites.rs), [local domain](../../crates/server/src/app_domain.rs) |
+| App discovery, approval, hosting and tunnel | [Browser App link](../../src/client/channel/app-link.ts), [App composition](../../crates/server/src/app.rs), [site namespaces](../../crates/server/src/app_sites.rs), [local domain](../../crates/server/src/app_domain.rs), [tunnel server](../../crates/server/src/tunnel_server.rs), [tunnel protocol](../../crates/server/src/tunnel_protocol.rs), [App tunnel](../../crates/server/src/app_tunnel.rs), [App cloudflared](../../crates/server/src/app_cloudflared.rs), [operator IPC](../../crates/server/src/operator_ipc.rs) |
 | Native RTC/media and gateway mapping | [Native peer](../../crates/native/src/peer.rs), [mapping](../../crates/native/src/peer/mapping.rs), [media](../../crates/native/src/media.rs), [dependency provenance](../../crates/native/README.md#rtc-dependency) |
 | Platform source capture and encoding | [Rust capture](../../crates/native/src/capture), [upstream provenance](../../native/third_party) |
 | Attended input and committed-route forwarding | [Core input](../../crates/core/src/input.rs), [Browser input](../../src/client/channel/input.ts), [Native executor](../../crates/native/src/input) |
@@ -227,7 +262,7 @@ Apply each pattern where its condition occurs in the affected flow.
   no ceremonial constants. Follow
   [ES.45](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#Res-magic).
   When removing a limit, trace its input to the consuming allocation or
-  scheduled work.
+  scheduled work. See [Operation Timeouts](#operation-timeouts) for current waits.
 - Keep simple logic at its call site. Extract a helper for actual reuse, a
   substantial boundary, or a distinct concept whose name makes the caller clearer.
   In longer orchestration, keep the main flow readable and move substantial
@@ -338,6 +373,13 @@ consumers together.
 
 Equal wording or appearance does not prove equal semantics. Compare authority,
 subject, scope, evidence, lifetime and intended outcome before merging paths.
+Name controls and helper copy after what actually changes on the authoritative
+owner, rather than implying creation, activation or cross-restart persistence
+for a read-only display or session-only state. Before introducing a new state
+flag or store, check whether skipping the UI action still permits the
+operation, what survives a reconnect or restart, and whether existing facts
+already derive the required distinction; add state only when existing facts
+cannot derive it, and state its owner and expiry or retirement boundary.
 Signaling readiness and visible media, requested and applied settings, and a
 retired operation versus its replacement must remain distinguishable. Runtime
 and layout adaptations may differ while preserving the same contract. Explain
@@ -355,6 +397,20 @@ repeated functions recognizable, justify shared patterns, and preserve real
 domain distinctions.
 
 ## Ablation And Review
+
+During design and review, ask which promise would fail without each step,
+piece of state or dependency. Remove what the accepted behavior does not
+need. Count work shifted to callers and keep a boundary if removing it would
+make them duplicate its rules.
+
+If covering a minor optional case requires several components to coordinate,
+prefer a simpler rule that one owner can enforce. Explain what it leaves out
+and how that affects users. Preserve the requested experience, viewing
+quality, published compatibility, access decisions and committed data.
+
+Weigh verified user value against user effort and the costs of implementation,
+review, maintenance, compatibility, operation and failure. A small speedup
+does not justify permanent complexity.
 
 Test production implementations through their real construction paths. Replace
 external I/O or platform boundaries only where the focused test needs it; keep
@@ -389,14 +445,6 @@ retired behavior. Combine cases with the same construction and outcome; keep
 distinct failure paths and resource owners distinguishable. Do not add a parallel
 harness merely to reduce test count. Passing old tests does not show that obsolete
 behavior was removed. [Deletion avoidance study](https://arxiv.org/abs/2607.28887)
-
-Judge a change by verified user value against implementation, review, maintenance,
-compatibility, runtime and failure cost. After a material module, remove any
-new state, dependency, branch or abstraction that the accepted behavior does
-not need. A small performance gain does not justify permanent complexity;
-do not reduce viewing quality or requested functionality merely to save lines.
-Count work moved into callers when judging a removal. Keep a boundary when
-removing it breaks required behavior or duplicates its responsibility elsewhere.
 
 A concrete reduction in duplicated writers, cross-module dependencies or
 repeated edit sites can justify structural refactoring without a reproduced

@@ -84,9 +84,9 @@ existing authenticated domain connection. The Browser session owns one display
 cache, shared by the people list, mention search, conversation references and
 history export. A profile update refreshes the corresponding displayed record;
 cached names and pictures never grant room access or prove live participation.
-Profile lookup and mention search cover the channel's retained users, including
-records outside the current conversation page. Offline-list cleanup changes
-directory visibility without removing those identities or historical references.
+The member directory, name search and new mention suggestions include only
+listed members visible to the requester. History, existing mentions and grants
+can still resolve retained profiles by member ID outside that directory.
 The channel matches saved names. The Browser also matches guest labels in its
 loaded mention candidates. Both use NFC normalization and case-insensitive
 matching.
@@ -99,8 +99,31 @@ updates come from the room owner and contain only the summary a recipient may
 see; changing a room name does not introduce a second writer at the domain.
 
 Each user's name and optional avatar belong to that domain's retained identity.
-An authenticated user updates only their own profile; the domain saves it before
-publishing its current summary. Rejoining preserves the saved profile.
+An authenticated user updates only their own profile. The domain writes the
+changed member before publishing the summary. A failed write keeps the old
+profile on every device. Rejoining preserves the saved profile.
+
+A profile edit refreshes full snapshots that contain that user. In a channel
+with room-scoped presence this includes the person's other devices and room
+managers whose grant list contains them. Revocation removes that source of
+visibility. A conversation snapshot carries no member summaries. Profile
+edits leave its session list and the channel's media routes unchanged.
+
+When the same identity receives a new session, its Welcome can precede a
+room writer's registration. For one room request timeout the Browser can
+keep its selection and confirmed activities for previously readable rooms
+that are missing. It waits for a current grant and delivery binding before
+resuming. An absent row alone neither refuses nor redeems an invitation.
+An explicit denial ends recovery. When the wait expires, the Browser
+releases retained captures and stops following sources in those rooms.
+
+With room-scoped presence and only hidden private rooms bound, a reconnect
+refreshes the user's devices, the directories of affected rooms and the
+endpoints of affected connections. A room can retain its directory while
+its writer is offline. Each recipient still receives its own authorized
+view. Channel-wide standby, changes to shared routes or other room views,
+relisting a member and invalidating a helper can require a wider refresh.
+
 Messages retain the author's user ID and display their current profile, including
 when the author is offline; they do not store separate copies of the avatar.
 Imported room copies retain the historical author's saved name, including an
@@ -109,10 +132,25 @@ That identity does not create a channel account or receive room access.
 
 User avatars travel in `selfProfile` and `profiles`. An explicit null clears the
 picture. The first state on each WebSocket carries the channel icon and the room
-pictures visible to that session. Later frames may elide unchanged images on
-the same connection. The decoder drops a room picture when the session leaves
-the room, loses access or the room goes offline. A new connection starts with a
-complete Welcome.
+pictures visible to that session. A room picture disappears when the session
+leaves the room, loses read access or the room goes offline.
+
+The Browser offers `canPatchState` on a full WebSocket
+join. A sender that supports patches uses the complete visible state in Welcome
+as this connection's baseline. It sends changes as `state_patch` events whose
+`patch` field holds [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902)
+operations on that state. The sender uses add, remove and replace, with
+[JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901) paths. A channel change
+or a patch as large as a full replacement uses a single replace at the root.
+Unchanged views produce no event. Identical consecutive patches can represent
+distinct edits and each must arrive in order.
+
+The Browser applies each patch to the last complete wire state before schema
+defaults, checks the expanded size and validates the result. Missing fields
+stay absent. A failed write, missing baseline or invalid patch ends this
+connection. A fresh Welcome establishes the next baseline. Without patches,
+unchanged images may still be omitted while `users` and `sessions` remain in
+each `state` message.
 
 Channel identity is established independently of room entry. Public rooms use a
 normal room URL; a private room's host confirms and saves its invitation or
@@ -304,10 +342,11 @@ Attachment records and bounded thumbnails are distributed with chat through the 
 bytes and pull control use the existing room peer network. A readable description
 does not prove that its bytes are currently reachable. The sender prepares a readable source before submitting the description.
 The room writer accepts original-file offers only from the message’s authenticated
-sender. The sender’s Browser and its approved App can each offer the original as
-the same linked participant.
-The sender can renew an offer after reconnecting while the original is still
-readable. A recipient’s downloaded or cached copy is available for local use only.
+sender. The uploader page supplies the original. A linked App can relay
+file ranges while the page is open. Closing the page ends its offer, even
+if the App stays open. The sender can renew the offer after reconnecting
+while the original is still readable. A recipient’s downloaded or cached
+copy is available for local use only.
 
 ### File Identity And Untrusted Copies
 
@@ -571,12 +610,48 @@ The [storage and backup contract](./server-hosting-plan.md#storage-recovery-and-
 | Room copy | Complete confirmed history and reaction counts, with the same choice of local file originals. Room name, icon and connection/voice settings are optional. Import creates a new room owned by the importer under the channel's room-creation policy. |
 | Personal record export | Records obtained by that client. The current text export includes the messages loaded on the page. |
 
-The Domain's SQLite store keeps a header and one row per retained identity.
+The Domain's SQLite store keeps a channel header, one row per retained
+identity and one row per admitted room. Each room row pairs the directory
+summary with its accepted installation, which can be empty before the first
+registration. Registration and policy changes write that room alone.
+Reservations stay in memory. A full checkpoint updates the header and
+directory in one transaction, including removal of obsolete rows. If a
+room host commits a policy and the directory write fails, the next write
+also repairs the directory before acknowledging a new admission.
+
+On open, the host reads the owner and a summary for each room creator.
+It checks recovery and deletion references by ID. Full profiles stay in
+memory for the owner and for active or recovering sessions. A manager's
+view can also retain summaries of offline members with access to a room.
+SQLite indexes the existing member rows by credential digest and by listed
+member ID and name. Name search scans the listed names to count matches
+using the same Unicode comparison as the in-memory directory. The host
+reads avatars only for the selected page. Explicit ID lookups still work
+for hidden members referenced by history. Backup reads the full directory
+from a single database snapshot. Both the Domain and Room SQLite stores use
+`WAL` with `synchronous = FULL` (verified after schema version and compatibility
+checks); while an active read snapshot is held, truncating and reclaiming old
+WAL frames (`wal_checkpoint(TRUNCATE)`) may wait until that snapshot exits.
+
+The first compatible open of a schema 2 channel validates its authority,
+moves the embedded rooms to rows, and compares the reconstructed state
+with the original before committing schema 3. The App checks the hosting
+mode before this transaction can change a Server-only channel. A portable
+channel archive still contains the complete directory.
+[Recover a channel after an upgrade](../deployment.md#recovery)
+
 Storage schemas and portable archive formats have independent
 [version owners](../standards/versioning.md#give-each-identifier-one-job).
 Opening an unsupported private store reports `unsupported_storage_version` and
 preserves its contents. Use the build that created it to access the existing
-history. Import checks the format before replacing a room. Deleted rows carry
+history. Import checks the format before replacing a room. Replacing an existing
+room keeps the existing room’s current access authority (`access`, `hidden`,
+`grants`, `invite_key`, `password_hash`) and restores non-permission settings
+and history (including tombstones) from the backup; only importing onto a host
+with no local copy initializes access settings from the archive. Room backups
+exported by the channel owner (or when ownership is unknown) omit
+`ownCredential`; other room creators retain `ownCredential` so they can
+recover their creator account. Deleted rows carry
 only their room sequence and hashed retry identity, so restore preserves message
 order and rejects a delayed send after deletion.
 

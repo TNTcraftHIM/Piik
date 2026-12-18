@@ -23,14 +23,18 @@ export function publicSiteOrigin(value: string): string | null {
 
 /** Match the HTTPS origin issued by the App's Cloudflare Quick Tunnel provider. */
 export function isQuickTunnelAddress(url: URL | null): boolean {
-  return url?.protocol === "https:" && !url.port && /^[a-z0-9-]+\.trycloudflare\.com$/.test(url.hostname);
+  return url?.protocol === "https:" && !url.port && /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com$/.test(url.hostname);
 }
 
 export function siteEntryError(reason: unknown, target?: URL | null) {
   if (reason === "temporary_bookmark") return "client.bookmarks.temporaryAddress" as const;
-  if (reason === "site_unavailable" && isQuickTunnelAddress(target ?? null)) return "client.bookmarks.temporaryUnavailable" as const;
+  if (reason === "site_unavailable" || reason === "site_timeout" || reason === "site_service_unavailable") {
+    if (isQuickTunnelAddress(target ?? null)) return "client.bookmarks.temporaryUnavailable" as const;
+    if (reason === "site_timeout") return "client.bookmarks.timeout" as const;
+    if (reason === "site_service_unavailable") return "client.bookmarks.serviceUnavailable" as const;
+    return "client.bookmarks.unavailable" as const;
+  }
   if (reason === "not_piik_site") return "client.bookmarks.notPiik" as const;
-  if (reason === "site_unavailable") return "client.bookmarks.unavailable" as const;
   return undefined;
 }
 
@@ -44,6 +48,10 @@ export async function openLauncherSite(url: string, signal?: AbortSignal): Promi
     debugEvent("launcher", "open-headers-received", { status });
     const result = await response.json();
     signal?.throwIfAborted();
+    if (!response.ok && result.detail === "site_unavailable") {
+      if (result.reason === "timeout") throw new Error("site_timeout");
+      if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
+    }
     if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
     if (!result.opened) location.assign(url);
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });

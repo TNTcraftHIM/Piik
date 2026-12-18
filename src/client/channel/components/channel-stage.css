@@ -100,7 +100,7 @@
 /* Waiting messages and their actions can outgrow the picture box. */
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-monitor-wait,
 .c3-monitor-tile.is-thumbnail > .c3-monitor-wait,
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video[data-screen-wait] { min-height: min-content; }
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video[data-message] { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),
@@ -176,7 +176,7 @@
   .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-compact-size); }
 }
 /* The television is dark in both themes. */
-:is(.c3-monitor-wait, .c3-mini-player[data-screen-wait] > .c3-mini-message) {
+:is(.c3-monitor-wait, .c3-mini-player > .c3-mini-message:has(> .c3-waiting-game)) {
   --ink: var(--piik-dark-ink);
   --muted: var(--piik-dark-muted);
   --danger-ink: var(--piik-dark-danger-ink);
@@ -192,6 +192,8 @@
 .c3-monitor-wait > [role="status"] { max-width: 100%; overflow-wrap: anywhere; }
 .c3-monitor-wait[data-failed] > svg { color: var(--danger); }
 .c3-monitor-wait-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
+/* A group whose every action declined to show takes no room. */
+.c3-monitor-wait-actions:empty { display: none; }
 /* The help keeps its place through a wait that may still turn slow and shows with the slow line, so nothing moves. */
 .c3-wait-help { display: contents; }
 .c3-wait-help[data-later] { visibility: hidden; }
@@ -208,7 +210,6 @@
 .c3-app:has(.c3-monitor.is-theater) .c3-shell { visibility: hidden; }
 .c3-shell:has(.c3-monitor.is-theater) { container-type: normal; }
 .c3-app:has(.c3-monitor.is-theater) .lr-floating-panel { visibility: visible; }
-.c3-main-body:has(.c3-monitor.is-theater) { container-type: normal; }
 .c3-monitor.is-theater { position: fixed; inset: 0; z-index: 20; gap: 0; padding: 0; background: var(--stage, var(--wall-2)); overflow: hidden; visibility: visible; }
 .c3-monitor.is-theater > .c3-monitor-directory { display: none; }
 .c3-monitor.is-theater > .c3-monitor-heading { padding: 8px 12px; background: var(--paper); }

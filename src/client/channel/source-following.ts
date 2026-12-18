@@ -90,6 +90,11 @@ export class SourceFollowing {
       else intent.confirmed.recovery = "session";
     }
   }
+  expireRoomRecovery(missing: ReadonlySet<string>): void {
+    for (const [id, intent] of this.intents) {
+      if (intent.confirmed?.recovery === "session" && missing.has(intent.roomId)) this.intents.delete(id);
+    }
+  }
   *waitingSources(): Generator<[string, WaitingSource]> {
     for (const [id, value] of this.intents) if (value.state === "waiting") yield [id, value];
   }

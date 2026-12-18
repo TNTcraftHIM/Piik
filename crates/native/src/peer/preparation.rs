@@ -27,7 +27,7 @@ use rtc_stun::{
 };
 use sansio::Protocol;
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{BTreeSet, HashMap, VecDeque},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4},
     sync::{Arc, OnceLock},
     time::{Duration, Instant},
@@ -533,6 +533,8 @@ impl Drop for SurveyDiagnostics {
             destinations_attempted: self.asked.len(),
             requests_sent: self.sends.requests_sent,
             responses_accepted: self.observations.iter().flatten().count(),
+            distinct_mapped_ips: self.observations.iter().flatten()
+                .map(SocketAddrV4::ip).collect::<BTreeSet<_>>().len(),
             send_os_error: self.sends.send_os_error,
         });
     }
@@ -3783,12 +3785,44 @@ pub(super) mod tests {
     }
 
     #[tokio::test]
+    async fn a_second_mapped_ip_survives_duplicate_answers_on_the_same_port() -> Result<()> {
+        let a = Ipv4Addr::new(203, 0, 113, 5);
+        let b = Ipv4Addr::new(203, 0, 113, 6);
+        for mappings in [[a, a, b], [a, b, a], [b, a, a]] {
+            let mut servers = MappingServers::default();
+            let mut addresses = Vec::new();
+            for ip in mappings {
+                let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+                let SocketAddr::V4(address) = socket.local_addr()? else { unreachable!() };
+                addresses.push(address);
+                servers.serve(socket, ip, 42000);
+            }
+            let pair = Uuid::new_v4();
+            let (_, observation, retained) =
+                observe(Exchange::fixture(pair), stream::iter(addresses), Default::default()).await?;
+            assert!(matches!(observation, Observation::MultipleAddresses { .. }));
+            let other = if mappings[0] == a { b } else { a };
+            assert_eq!(observation.observed_endpoints(), [
+                SocketAddrV4::new(mappings[0], 42000), SocketAddrV4::new(other, 42000),
+            ]);
+            let client = retained.context("missing retained socket")?;
+            servers.check_first_clients(client.local_addr()?)?;
+            let summary = exported_initial_survey(pair)?;
+            assert_eq!(summary["responses_accepted"], 3);
+            assert_eq!(summary["distinct_mapped_ips"], 2);
+            assert!(!summary.to_string().contains("203.0.113."));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn partial_survey_keeps_the_socket_for_an_observed_target() -> Result<()> {
         let public = Ipv4Addr::new(203, 0, 113, 5);
         for (ports, conflicting_ips) in [
             (vec![Some(42000u16), None, Some(42004)], false),
             (vec![None, Some(42002), None], false),
             (vec![Some(42000), None, Some(42004)], true),
+            (vec![Some(42000), Some(42000), Some(42004)], true),
             (vec![Some(42000), Some(42002)], false),
             (vec![Some(42000), Some(42000)], false),
             (vec![Some(80), Some(42000)], false),
@@ -3959,6 +3993,7 @@ pub(super) mod tests {
         assert_eq!(summary["destinations_attempted"], 2);
         assert!(summary["requests_sent"].as_u64().is_some_and(|sent| sent >= 1));
         assert_eq!(summary["responses_accepted"], 1);
+        assert_eq!(summary["distinct_mapped_ips"], 1);
         assert!(summary["send_os_error"].as_i64().is_some());
         Ok(())
     }
@@ -4266,10 +4301,12 @@ pub(super) mod tests {
             |_, all, _| 42000 + all as u16,
             |port| Ipv4Addr::new(203, 0, 113, if port < 42003 { 5 } else { 6 }),
         ).await?;
-        let result = observe(Exchange::fixture(Uuid::new_v4()), stream::iter(addresses), Default::default()).await;
+        let pair = Uuid::new_v4();
+        let result = observe(Exchange::fixture(pair), stream::iter(addresses), Default::default()).await;
         let (_, observation, retained) = result?;
         assert!(retained.is_some());
         assert!(matches!(observation, Observation::MultipleAddresses { .. }));
+        assert_eq!(exported_initial_survey(pair)?["distinct_mapped_ips"], 1);
         assert_eq!(observation.observed_endpoints(), (42000..42003).map(|port|
             SocketAddrV4::new(Ipv4Addr::new(203, 0, 113, 5), port)).collect::<Vec<_>>());
         Ok(())
@@ -5089,6 +5126,7 @@ pub(super) mod tests {
         let summary = exported_initial_survey(pair)?;
         assert_eq!(summary["destinations_attempted"], 3);
         assert_eq!(summary["responses_accepted"], 3);
+        assert_eq!(summary["distinct_mapped_ips"], 1);
         Ok(())
     }
 }

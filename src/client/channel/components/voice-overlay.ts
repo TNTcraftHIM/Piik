@@ -16,6 +16,8 @@ export const VoiceOverlay = createContext<{
 declare global {
   interface Window {
     piikVoiceOverlay?: boolean;
+    /** Injected into a room window the App composes per pixel: the page then owns what stays opaque. */
+    piikVoiceOverlayTransparency?: "per-pixel";
     piikSetVoiceOverlay?: { (mode: OverlayMode, opacity: number): boolean; readonly supportedModes?: readonly OverlayMode[] };
   }
 }

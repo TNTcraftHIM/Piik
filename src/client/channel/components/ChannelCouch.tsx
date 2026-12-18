@@ -53,7 +53,8 @@ export function ChannelCouch({ people, selfUserId, session, listening, className
   const others = people.filter(person => person.userId !== selfUserId);
   const selected = people.find(person => person.userId === target?.userId);
   const previewPerson = people.find(person => person.userId === avatarPreview?.userId);
-  const width = Math.min(availableWidth, Math.max(144, people.length * SEAT_WIDTH + 2 * SEAT_GUTTER));
+  // During a sidebar transition the measured box can be narrower than the seat gutters.
+  const width = Math.max(144, Math.min(availableWidth, people.length * SEAT_WIDTH + 2 * SEAT_GUTTER));
   const seatingWidth = width - 2 * SEAT_GUTTER;
   const minimumSeats = self && others.length > 0 ? 2 : 1;
   const seats = Math.max(minimumSeats, Math.min(people.length, Math.floor(seatingWidth / MIN_SEAT_WIDTH)));

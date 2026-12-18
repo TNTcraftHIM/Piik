@@ -73,7 +73,7 @@ pub(super) async fn export(
 ) -> ApiResult {
     let owner = owner(&app, &headers, domain, user).await?;
     owner.require_ready()?;
-    backup::export(owner.commands, room, None, owner.credential).await
+    backup::export(owner.commands, room, None, owner.credential, None).await
 }
 
 pub(super) async fn clear_media(
@@ -148,5 +148,15 @@ pub(super) async fn restore(
 ) -> ApiResult {
     let owner = owner(&app, &headers, domain, user).await?;
     owner.require_ready()?;
-    backup::restore(owner.commands, None, None, None, &headers, body).await
+    backup::restore(
+        owner.commands,
+        None,
+        None,
+        None,
+        None,
+        Some(app.config.data_root.join("tmp")),
+        &headers,
+        body,
+    )
+    .await
 }

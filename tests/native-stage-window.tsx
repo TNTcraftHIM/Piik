@@ -1,7 +1,7 @@
 import { AppearanceSettings } from "../src/client/components/living/AppearanceSettings";
 import { createRoot } from "react-dom/client";
 import { HeaderControls } from "../src/client/components/living/Header";
-import { ChannelWatchVideo } from "../src/client/channel/components/ChannelMedia";
+import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia } from "../src/client/channel/watch-media";
 import { applyTheme } from "../src/client/ui/theme";
@@ -21,7 +21,7 @@ const root = createRoot(document.querySelector("main")!);
 const idle = () => {};
 const player = new WatchPlayer("fixture", true, media, render);
 function render() {
-  root.render(<><header className="c3-site-bar"><HeaderControls diagnosticControl={null} /></header>
+  root.render(<><header className="c3-site-bar"><HeaderControls diagnostics={false} /></header>
     <ChannelWatchVideo player={player} owned paused label="Fixture" presentation="full" nativeStage
       theaterMode={false} onToggleTheater={idle} disabled={false} onPlayback={idle} onResume={idle}
       website originalPageAvailable onFocusWindow={idle} />
