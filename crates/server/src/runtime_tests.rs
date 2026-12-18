@@ -4768,6 +4768,23 @@ async fn probe_during_room_work(socket: &mut Socket) {
 }
 
 #[tokio::test]
+async fn deployment_identity_check_waits_for_the_channel_writer_without_a_login() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let held = domain.turns.acquire().await.unwrap();
+    let check = identify(State(domain.clone()), HeaderMap::new());
+    let idle = Arc::strong_count(&domain.turns);
+    tokio::pin!(check);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    assert_eq!(Arc::strong_count(&domain.turns), idle + 1, "identity must queue on the writer");
+    drop(held);
+    let (status, Json(body)) = tokio::time::timeout(Duration::from_secs(3), check)
+        .await.expect("channel writer did not resume").unwrap_err();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({"error":"forbidden"}));
+}
+
+#[tokio::test]
 async fn queued_create_and_probe_do_not_block_another_join() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open_with_options(

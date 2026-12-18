@@ -1270,7 +1270,11 @@ forwarding tests, Server tests including `native_session`, the shared Web/WASM
 build, Browser-adapter TypeScript and the finite WebSocket protocol check. The
 Web build uses development identity. It builds Native before
 the process-lock tests and supplies the executable reported by that Cargo build.
-The protocol check likewise uses the Server executable from its build receipt. `CARGO_TARGET_DIR`
+The protocol check likewise uses the Server executable from its build receipt.
+It overlaps room creation and a connection probe with another client's join.
+The Server regression test `queued_create_and_probe_do_not_block_another_join`
+holds the writer until both operations are waiting, then checks the other
+client's Welcome, both replies and disconnect cleanup. `CARGO_TARGET_DIR`
 selects the shared build directory; the working directory selects the source tree.
 It leaves capture disabled, so shared checks need no desktop media SDK or Linux
 GStreamer installation. Capture-enabled compilation belongs to platform packaging;

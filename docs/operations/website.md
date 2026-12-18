@@ -97,7 +97,9 @@ within an approved maintenance window.
 
 `website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
-SSH check of the Linux `piik3` service, running package and public health.
+check of the Linux `piik3` service and running package over SSH. It also checks
+public health and [channel writer progress](../deployment.md#postflight)
+through the public origin.
 After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor to verify the running revision.
 Different Server targets use separate ignored env files or SSH aliases. For
 package upload, cutover and recovery, follow [Server deployment](../deployment.md).
