@@ -52,6 +52,8 @@ export class ChannelConnection {
   answersEveryRequest = false;
   private pendingRuntime?: Promise<void>;
   private retryFloorMs = reconnectFloorMs;
+  /** When the current socket's Welcome came, if it has: a connection that lasted starts the next delay from the first. */
+  private welcomedAt?: number;
   /** A reconnect waiting out its delay, which wake() may start at once. */
   private retry: { timer: ReturnType<typeof setTimeout>; connect(): void } | null = null;
   /** The socket whose liveness checkLiveness() is checking, so one check runs at a time. */
@@ -89,8 +91,8 @@ export class ChannelConnection {
     const socket = new WebSocket(url);
     const decoder = new ChannelEventDecoder();
     const join = attempt();
-    let welcomedAt: number | undefined;
     this.socket = socket;
+    this.welcomedAt = undefined;
     this.awaitingWelcome = { socket, since: performance.now() };
     this.session.patch({ connection: this.session.view().sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
@@ -125,7 +127,7 @@ export class ChannelConnection {
         if (this.awaitingWelcome?.socket === socket) this.awaitingWelcome = undefined;
       }
       try {
-        if (join.receive(event, wireBytes)) welcomedAt = performance.now();
+        if (join.receive(event, wireBytes)) this.welcomedAt = performance.now();
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
         try { this.session.close("disconnected"); }
@@ -135,13 +137,19 @@ export class ChannelConnection {
     socket.onclose = () => {
       socket.onmessage = null; // Retire this socket's picture decoder.
       if (this.socket !== socket || this.session.closed()) return;
-      // Count only the connection lifetime, excluding recovery and cleanup.
-      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
-      this.socket = null;
-      this.session.lost();
-      this.retryLater();
+      this.lose();
     };
     socket.onerror = () => { /* The close event owns retry. */ };
+  }
+
+  /** The current socket is lost, closed or given up: what waited on it fails, the wait shows, and the next attempt
+   *  waits out the reconnect delay, which starts again from the first after a connection that lasted. */
+  private lose(): void {
+    // Count only the connection lifetime, excluding recovery and cleanup.
+    if (this.welcomedAt !== undefined && performance.now() - this.welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
+    this.socket = null;
+    this.session.lost();
+    this.retryLater();
   }
 
   /** Starts the next attempt after the current delay, which doubles for the one after. */
@@ -248,22 +256,15 @@ export class ChannelConnection {
     const hidden = () => { if (document.hidden) hiding.abort(); };
     document.addEventListener("visibilitychange", hidden);
     void this.session.request({ type: "profiles", ids: [] }, { signal: hiding.signal, liveness: true }).catch((error: unknown) => {
-      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) this.abandon(socket);
+      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) {
+        this.lose();
+        socket.close();
+      }
     }).finally(() => {
       document.removeEventListener("visibilitychange", hidden);
       if (this.livenessCheck === socket) this.livenessCheck = undefined;
     });
   };
-
-  /** Closes a socket that stopped answering as lost: what waited on it fails, the wait shows, and the next attempt
-   *  waits out the reconnect delay like any lost socket's, so pages that a stalled server left unanswered together do
-   *  not all join again at once. */
-  private abandon(socket: WebSocket): void {
-    this.socket = null;
-    socket.close();
-    this.session.lost();
-    this.retryLater();
-  }
 
   /** Ends the connection for the session's close: no further attempt starts, and an open socket says leave first. */
   leave(): void {

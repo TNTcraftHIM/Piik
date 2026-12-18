@@ -558,6 +558,31 @@ test("a liveness read left unanswered under steady broadcasts loses its socket o
   } finally { session.close(); }
 });
 
+test("a lasting connection given up for an unanswered read joins again after the first delay, however long the waits before it grew", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    // Attempts that end before any Welcome, as while a server restarts, grow the delay to its ceiling.
+    socket.close();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await vi.advanceTimersByTimeAsync(8_000);
+      ChannelSocket.current.close();
+    }
+    await vi.advanceTimersByTimeAsync(8_000);
+    const lasting = ChannelSocket.current;
+    await lasting.onopen?.();
+    lasting.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    lasting.autoProfiles = false;
+    session.checkLiveness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lasting.readyState).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ChannelSocket.current).not.toBe(lasting);
+  } finally { session.close(); }
+});
+
 test("a liveness check replaces only its own unanswered socket, and only while the page is shown", async () => {
   const page = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal("document", page);
