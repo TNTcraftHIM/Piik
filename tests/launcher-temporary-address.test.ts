@@ -7,7 +7,10 @@ import { setCopy, t } from "../src/client/ui/copy";
 import { diagnosisGuideLabel } from "../src/client/ui/diagnosis";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 
-vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../src/client/components/living/Tooltip", () => ({
+  Tooltip: ({ children, text, tone }: { children: ReactNode; text?: string; tone?: string }) =>
+    tone === "warn" ? createElement("span", { "data-warning": text }, children) : children,
+}));
 // React detects text-input events when the DOM client loads.
 vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
 vi.stubGlobal("window", { document });
@@ -560,7 +563,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test.each(["address", "private invitation", "code without address", "tunnel address", "channel heading", "room heading"])("ChannelRoomInvitation handles %s changes while open", async kind => {
+test.each(["address", "address warning", "private invitation", "code without address", "tunnel address", "channel heading", "room heading"])("ChannelRoomInvitation handles %s changes while open", async kind => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -640,6 +643,39 @@ test.each(["address", "private invitation", "code without address", "tunnel addr
       expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
       await render(null);
       unavailable();
+      return;
+    }
+    if (kind === "address warning") {
+      const dialog = await openPopover(baseChannel);
+      const warning = () => Array.from(dom.container.getElementsByTagName("span"))
+        .find(node => node.hasAttribute("data-warning"))?.getAttribute("data-warning");
+      const update = (values: Partial<typeof baseChannel>) => act(async () => dom.root.render(
+        createElement(ChannelRoomInvitation, { room, channel: { ...baseChannel, ...values } })));
+      expect(warning()).toBeUndefined();
+      baseChannel.state!.invitationStatus = "unavailable";
+      await update({});
+      expect(warning()).toBe(t("en", "client.launch.address.unavailable"));
+      for (const [reason, key] of [
+        ["superseded", "client.launch.tunnel.superseded"],
+        ["retired", "client.launch.tunnel.revoked"],
+        ["credential", "client.launch.tunnel.lapsed"],
+      ] as const) {
+        await update({ tunnelAddress: { server, state: "unavailable", reason } });
+        const line = t("en", key, { node: new URL(server).host });
+        expect(warning()).toBe(line);
+        expect(dialog.textContent).toContain(line);
+      }
+      const tunnelAddress: TunnelAddress = { server, state: "unavailable", retiring: true };
+      await update({ tunnelAddress });
+      expect(warning()).toBe(t("en", "client.launch.tunnel.retireFailed"));
+      await update({ tunnelAddress, temporaryAddress: { state: "unavailable", reason: "tunnel-stopped" } });
+      expect(warning()).toBe(t("en", "client.launch.address.stopped"));
+      await update({ tunnelAddress, temporaryAddress: { state: "acquiring", attempt: 1 } });
+      expect(warning()).toBeUndefined();
+      await update({ tunnelAddress, canManageSiteAddress: false });
+      expect(warning()).toBeUndefined();
+      await update({ tunnelAddress, siteURL: origin });
+      expect(warning()).toBeUndefined();
       return;
     }
     if (kind === "tunnel address") {

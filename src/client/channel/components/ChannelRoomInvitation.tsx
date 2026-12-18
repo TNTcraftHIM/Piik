@@ -84,15 +84,14 @@ function InvitationMore({ link, group, children }: { link?: string; group?: stri
   </details>;
 }
 
-/** Why the address an invitation without a link waits on fails the friends it is for, in the card's own status line:
- *  the temporary address is stopped or unavailable, or the tunnel node does not serve its address now. Only the
- *  person who can act on it is told; work still in progress says nothing here. */
+/** Only show the card's failure to the person managing the address. */
 function addressFailure(channel: ChannelController): { key: CopyKey; vars?: Record<string, string> } | undefined {
   if (channel.siteURL || !channel.canManageSiteAddress) return undefined;
   const temporary = channel.temporaryAddress, tunnel = channel.tunnelAddress;
   // The card shows a temporary address that is not published before the tunnel's.
   if (temporary && temporary.state !== "published") return temporary.state === "unavailable" ? readUnavailableAddress(temporary).line : undefined;
-  if (!tunnel) return undefined;
+  // The channel can report a failed request before the App supplies the details.
+  if (!tunnel) return channel.state?.invitationStatus === "unavailable" ? { key: "client.launch.address.unavailable" } : undefined;
   const { line } = readTunnelAddress(tunnel);
   return line && { key: line.key, vars: { node: new URL(tunnel.server).host } };
 }
