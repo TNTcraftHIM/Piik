@@ -10679,6 +10679,7 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
     Array.from({ length: 8 }, () => crypto.randomUUID());
   const base = session.getSnapshot().state!;
   const channel = { ...base.channel, id: crypto.randomUUID(), ownerId: userId,
+    managedRoomIds: ["hidden"], removableRooms: [{ id: "hidden", name: "Other", icon: "couch" }],
     rooms: base.channel.rooms.map(room => ({ ...room, creatorId: userId, participantSessionIds: [viewer],
       delivery: { hostSessionId: source, bindingId: crypto.randomUUID() } })) };
   const upstream = (peerId: string) => ({ id: crypto.randomUUID(), peerId, canReceiveVideoLayers: false, rooms: ["first"],
@@ -10711,6 +10712,10 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
     await receive();
     expect(send.mock.calls).toEqual([[source, expect.any(String)], [source, expect.any(String)]]);
     expect(parse).toHaveBeenCalledTimes(1);
+    const routed = JSON.parse(parse.mock.calls[0][1]);
+    expect(routed.channel).not.toHaveProperty("managedRoomIds");
+    expect(routed.channel).not.toHaveProperty("removableRooms");
+    expect(state.channel.removableRooms).toHaveLength(1);
     state = { ...state, pairs: [first, second, downstream(second.incoming[0].id)] };
     await receive();
     expect(send).toHaveBeenLastCalledWith(alternate, expect.any(String));
@@ -14921,6 +14926,8 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     const room = state.channel.rooms[0];
     state.channel.id = crypto.randomUUID();
     state.channel.ownerId = userId;
+    state.channel.managedRoomIds = ["hidden"];
+    state.channel.removableRooms = [{ id: "hidden", name: "Other", icon: "couch" }];
     for (const entry of state.channel.rooms) {
       entry.creatorId = userId;
       entry.delivery = { hostSessionId: publisher, bindingId: crypto.randomUUID() };
@@ -14944,6 +14951,12 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     ];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(apply).toHaveReturned();
+    const budgetState = JSON.parse(apply.mock.calls.at(-1)![2]);
+    expect(budgetState.channel).not.toHaveProperty("managedRoomIds");
+    expect(budgetState.channel).not.toHaveProperty("removableRooms");
+    expect(session.getSnapshot().state!.channel).toMatchObject({
+      managedRoomIds: ["hidden"], removableRooms: [{ id: "hidden", name: "Other", icon: "couch" }],
+    });
     const capacity = JSON.parse(budget.apply(256, sessionId, JSON.stringify(state), true)).capacity;
     expect(capacity).toContainEqual(expect.objectContaining({ type: "relay_capacity", roomId: room.id, capacity: 256 }));
     expect(session.getSnapshot().state?.publications[0]).toEqual(share);

@@ -212,7 +212,7 @@ export const snapshotSchema = z.object({
     // For whoever manages the site while it has a room service: whether rooms can move to the other host now, or what holds them.
     hostingModeChange: z.string().optional(),
     can: permissionsSchema,
-    // The operator's inventory. The Core leaves it out for everyone else, and the page hands it back.
+    // Keep the operator's inventory in the channel state, including the base for subsequent patches.
     managedRoomIds: z.array(id).default([]),
     // What the site lets this viewer remove and shows no row for: a name where the site holds one, else only the identifier.
     removableRooms: z.array(z.object({ id, name: z.string().optional(), icon: roomIconSchema.optional() })).default([]),

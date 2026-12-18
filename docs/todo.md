@@ -524,6 +524,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   [invariants](../AGENTS.md#invariants).
 - [ ] **Public Demo capacity.** Compare peak traffic with the
   [isolated recovery test](./verification-status.md#current-evidence).
+  Bound the management inventory in the initial and resumed Welcome and
+  subsequent State messages. Measure owner pages and Server connections
+  before and after writer registration, with both hosting modes. Evaluate
+  paging the removable room list on demand while preserving access to
+  offline rooms, deletion retries, hosted room recovery and older clients.
   Time the queue, directory encoding, SQLite commit, delivery and first
   usable media separately. Check smaller directories with
   many simultaneous reconnects and compare grouped commits if durable
