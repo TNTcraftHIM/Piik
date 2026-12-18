@@ -97,10 +97,11 @@
   height: var(--stage-picture-height);
 }
 .c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
-/* Waiting messages and their actions can outgrow the picture box. */
+/* Waiting messages and their actions can outgrow the picture box, and so can a picture whose controls take their own
+   row beneath it: an embedded player or a webpage the App shows. */
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-monitor-wait,
 .c3-monitor-tile.is-thumbnail > .c3-monitor-wait,
-.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video[data-message] { min-height: min-content; }
+.c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video:is([data-message], [data-embed], [data-native-page]) { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),

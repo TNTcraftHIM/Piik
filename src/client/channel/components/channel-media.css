@@ -84,9 +84,13 @@
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) { --button-size: clamp(24px, 8cqi, var(--control-dense-size)); }
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)):has(> .lr-cap) { width: var(--button-size); padding: 0; }
   .c3-mini-controls .lr-btn:not(:where(.c3-mini-controls [popover] *)) > .lr-cap { display: none; }
-  /* The way back to the shared position keeps its words: it rises above the bar onto the picture, where the notices
-     stand, in the material of the picture's controls. */
-  .c3-watch-resync {
+  /* The way back to the shared position keeps its words. Over a plain video it rises above the bar onto the picture,
+     where the notices stand, in the material of the picture's controls. Where the controls have a row of their own,
+     nothing may cover what is above them: what the player says in its picture's place, an embedded player's own
+     controls, or a webpage the App shows as a window over the page. There it stays in the row, which wraps when the
+     words do not fit. */
+  .c3-watch-player:is([data-message], [data-embed], [data-external]) .c3-watch-actions { flex-wrap: wrap; justify-content: center; }
+  .c3-watch-player:not([data-message], [data-embed], [data-external]) .c3-watch-resync {
     display: block;
     position: absolute;
     inset: auto 0 calc(100% + 6px);
