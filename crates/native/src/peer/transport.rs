@@ -2916,8 +2916,8 @@ impl Engine {
         {
             self.source_error = Some(source);
         }
-        if report {
-            log::warn!("Native str0m UDP send: {error}");
+        if let Some(level) = report {
+            log::log!(target: "piik.rtc", level, "Native str0m UDP send: {error}");
         }
     }
 
