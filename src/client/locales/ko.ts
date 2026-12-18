@@ -375,7 +375,7 @@ export const ko = {
   "screen.stage.through": "{name} 중계",
   "screen.decodeFailed": "이 브라우저에서는 이 영상 형식을 재생할 수 없어요. 다른 브라우저를 쓰거나 공유자에게 ‘영상 코덱’을 ‘자동’ 또는 H.264로 바꿔 달라고 하세요.",
   "screen.unplayable": "이 브라우저에서 공유 화면을 재생하지 못했어요.",
-  "screen.deliveryRetry": "공유 화면을 받지 못했어요.",
+  "screen.deliveryRetry": "아직 화면을 받지 못했어요.",
   "screen.namedShareEnded": "{name}님의 {title} 공유가 끝났어요",
   "screen.numberedTitle": "{title} ({number})",
   "screen.switchNamedSource": "{title} 소스 전환",

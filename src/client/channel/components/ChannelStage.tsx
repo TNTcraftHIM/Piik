@@ -619,13 +619,16 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
           const playbackFailed = !waiting && source.playbackError !== undefined;
           const failed = !waiting && !source.paused && Boolean(playbackFailed || source.deliveryFailed);
+          // After a failed delivery the room keeps looking for a route. Only while a new one is connecting is the picture on its
+          // way back; between attempts the tile shows the failure, in a large box and a small one alike.
+          const redelivering = failed && !playbackFailed && (source.stage?.step === "connecting" || source.stage?.step === "connected");
           const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
           const retryable = failed || !waiting && !waitingForInput;
           const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? (source.recovering ? "recovering" : "share-ended")
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
-            : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
+            : source.deliveryFailed ? (redelivering ? "recovering" : "route-failed") : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const canWaitForPicture = !waiting && source.subscribed && !source.owned && !source.localSource && !source.hidden && !thumbnail
             && canSubscribe && source.available !== false && !source.paused && !failed && !source.pictureFailure
             && !!source.stage;
@@ -664,9 +667,10 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
                 onFocus(source.id); setTheater(!theater);
               }}
               label={sourceLabel} />
-              : <div className="c3-monitor-wait" data-failed={failed || undefined}>
+              : <div className="c3-monitor-wait" data-failed={failed && !redelivering || undefined}>
                 {comic && <PictureComic kind={comic} />}
-                {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+                {source.paused || failed && !redelivering || waitingForInput
+                  ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {waitActions}

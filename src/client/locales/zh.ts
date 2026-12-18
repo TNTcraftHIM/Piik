@@ -377,7 +377,7 @@ export const zh = {
   "screen.localPreview": "本机预览",
   "screen.decodeFailed": "这个浏览器播放不了这种视频格式。请换个浏览器，或请分享者把“视频编码”改成“自动”或 H.264。",
   "screen.unplayable": "浏览器播放不了分享的画面。",
-  "screen.deliveryRetry": "没收到分享的画面。",
+  "screen.deliveryRetry": "暂未收到画面。",
   "screen.pictureHelp": "画面帮助",
   "screen.troubleConnecting": "看不到画面？",
   "screen.connectingPicture": "正在连接画面",

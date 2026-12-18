@@ -379,7 +379,7 @@ export const en: Record<CopyKey, string> = {
   "screen.localPreview": "Local preview",
   "screen.decodeFailed": "This browser can’t play this video format. Try another browser, or ask the sharer to set Video codec to Auto or H.264.",
   "screen.unplayable": "This browser couldn’t play the shared video.",
-  "screen.deliveryRetry": "Couldn’t receive the shared screen.",
+  "screen.deliveryRetry": "No video yet.",
   "screen.pictureHelp": "Video help",
   "screen.troubleConnecting": "No video?",
   "screen.connectingPicture": "Connecting…",

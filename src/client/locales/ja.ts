@@ -375,7 +375,7 @@ export const ja = {
   "screen.stage.through": "{name}による転送",
   "screen.decodeFailed": "このブラウザーではこの映像形式を再生できません。別のブラウザーをお試しになるか、共有者に「映像コーデック」を「自動」または H.264 へ変更してもらってください。",
   "screen.unplayable": "このブラウザーでは共有された映像を再生できませんでした。",
-  "screen.deliveryRetry": "共有された映像を受信できませんでした。",
+  "screen.deliveryRetry": "まだ映像が届いていません。",
   "screen.namedShareEnded": "{name}による{title}の共有は終了しました",
   "screen.numberedTitle": "{title}（{number}）",
   "screen.switchNamedSource": "{title}のソースを切り替え",

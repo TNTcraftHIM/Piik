@@ -832,7 +832,8 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for video…", "由 Dora 转发，正在等待画面", "connecting-p2p"],
       ["connected&picture-peer=site", "Server forwarding. Waiting for video…", "服务器转发，正在等待画面", "connecting-sfu"],
       ["slow", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
-      ["failed", "Couldn’t receive the shared screen.", "没收到分享的画面。", "recovering"],
+      ["failed", "No video yet.", "暂未收到画面。", "route-failed"],
+      ["recovering", "No video yet.", "暂未收到画面。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
@@ -841,7 +842,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
       // A wait that may still turn slow keeps the slow line's place hidden; the line shows once it is slow.
       expect(status!.includes(`<small>${t(lang, "screen.stage.slow")}`)).toBe(sample === "slow");
-      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed");
+      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed" && sample !== "recovering");
       expect(status).not.toContain("-session");
       // One drawing, of this state, before the glyph it stands in for.
       expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);
@@ -851,11 +852,13 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
 });
 
 it.each([
-  { step: "routing", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: "signal-connecting" },
-  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: undefined },
-  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
-  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },
-] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic }) => {
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: "signal-connecting", failure: false },
+  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: undefined, failure: false },
+  // Between attempts a failed delivery is a failure; while the room connects a new route it is recovering.
+  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "route-failed", failure: true },
+  { step: "connecting", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering", failure: false },
+  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused", failure: false },
+] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic, failure }) => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
@@ -865,7 +868,9 @@ it.each([
     onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain('data-publication-id="picture"');
-  expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
+  expect(html.includes('data-failed="true"')).toBe(failure);
+  // The glyph a small box shows in place of the drawing says the same.
+  expect(html.includes(renderToStaticMarkup(createElement(Glyph, { name: "x", size: 24 })))).toBe(failure);
   expect(html).toContain(t("en", label));
   expect(comicsIn(html)).toBe(comic ? 1 : 0);
   if (comic) expect(html).toContain(comicOf(comic));

@@ -375,7 +375,7 @@ export const zhHant = {
   "screen.stage.through": "由 {name} 轉傳",
   "screen.decodeFailed": "這個瀏覽器無法播放這種影片格式。請換個瀏覽器，或請分享者把「視訊編碼」改成「自動」或 H.264。",
   "screen.unplayable": "瀏覽器無法播放分享的畫面。",
-  "screen.deliveryRetry": "沒收到分享的畫面。",
+  "screen.deliveryRetry": "暫未收到畫面。",
   "screen.namedShareEnded": "{name} 分享的 {title} 已結束",
   "screen.numberedTitle": "{title}（{number}）",
   "screen.switchNamedSource": "切換{title}的來源",
