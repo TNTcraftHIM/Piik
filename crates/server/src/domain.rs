@@ -889,8 +889,17 @@ async fn read_commands(
                 next = next_text(&mut reader), if pending.can_read() => {
                     let Some(text) = next else { return };
                     if let Some(probe) = pending.queue_or_probe(text) {
-                        // Let Core recheck the binding and produce its normal empty reply.
-                        state.turn(move |hub| hub.request(connection, probe)).await;
+                        // Both may be queued on the same fair semaphore. Keep polling the
+                        // room operation so it can take and release an earlier permit.
+                        let reply = state.turn(move |hub| hub.request(connection, probe));
+                        tokio::pin!(reply);
+                        tokio::select! {
+                            () = &mut work => {
+                                reply.await;
+                                break;
+                            }
+                            () = &mut reply => {}
+                        }
                     }
                 }
             }
