@@ -10,6 +10,8 @@ import type { ChannelView } from "./types";
 
 /** The first delay before reconnecting, which doubles after each failure. */
 const reconnectFloorMs = 500;
+/** The longest base delay before reconnecting; each wait adds up to as much again at random. */
+const reconnectCeilingMs = 4_000;
 
 /** One socket's join, which the session builds from the identity it holds as the socket is created. */
 export interface JoinAttempt {
@@ -137,16 +139,21 @@ export class ChannelConnection {
       if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
       this.socket = null;
       this.session.lost();
-      const delay = this.retryFloorMs * (1 + Math.random());
-      this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
-      const retry = { timer: setTimeout(() => retry.connect(), delay), connect: () => {
-        clearTimeout(retry.timer);
-        this.retry = null;
-        this.session.connect();
-      } };
-      this.retry = retry;
+      this.retryLater();
     };
     socket.onerror = () => { /* The close event owns retry. */ };
+  }
+
+  /** Starts the next attempt after the current delay, which doubles for the one after. */
+  private retryLater(): void {
+    const delay = this.retryFloorMs * (1 + Math.random());
+    this.retryFloorMs = Math.min(this.retryFloorMs * 2, reconnectCeilingMs);
+    const retry = { timer: setTimeout(() => retry.connect(), delay), connect: () => {
+      clearTimeout(retry.timer);
+      this.retry = null;
+      this.session.connect();
+    } };
+    this.retry = retry;
   }
 
   /** Writes on the open socket; with none open the command is dropped. */
@@ -229,9 +236,10 @@ export class ChannelConnection {
   };
 
   /** An open connection must answer a read that changes nothing within that read's own deadline, which already allows
-   *  for the server's largest frames ahead of the reply, or it is replaced. One check runs at a time and only while the
-   *  page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued sends defer it, as the
-   *  read would only wait behind them. */
+   *  for the server's largest frames ahead of the reply. Frames that keep arriving show only the way down, so a
+   *  connection that leaves the read unanswered is lost and joins again after the reconnect delay. One check runs at a
+   *  time and only while the page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued
+   *  sends defer it, as the read would only wait behind them. */
   checkLiveness = (): void => {
     const socket = this.socket;
     if (!socket || this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.bufferedAmount > 0 || document.hidden) return;
@@ -240,12 +248,22 @@ export class ChannelConnection {
     const hidden = () => { if (document.hidden) hiding.abort(); };
     document.addEventListener("visibilitychange", hidden);
     void this.session.request({ type: "profiles", ids: [] }, { signal: hiding.signal, liveness: true }).catch((error: unknown) => {
-      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) this.reconnect();
+      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) this.abandon(socket);
     }).finally(() => {
       document.removeEventListener("visibilitychange", hidden);
       if (this.livenessCheck === socket) this.livenessCheck = undefined;
     });
   };
+
+  /** Closes a socket that stopped answering as lost: what waited on it fails, the wait shows, and the next attempt
+   *  waits out the reconnect delay like any lost socket's, so pages that a stalled server left unanswered together do
+   *  not all join again at once. */
+  private abandon(socket: WebSocket): void {
+    this.socket = null;
+    socket.close();
+    this.session.lost();
+    this.retryLater();
+  }
 
   /** Ends the connection for the session's close: no further attempt starts, and an open socket says leave first. */
   leave(): void {

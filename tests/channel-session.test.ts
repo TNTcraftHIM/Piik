@@ -513,7 +513,48 @@ test("a server that answers every request leaves its requests without a deadline
     expect(settled).toBe(true);
     session.checkLiveness();
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.readyState).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(ChannelSocket.current).not.toBe(socket);
+  } finally { session.close(); }
+});
+
+test("a liveness read left unanswered under steady broadcasts loses its socket once, and that socket's late frames change nothing", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const rename = (name: string) => ({ type: "state_patch", patch: [{ op: "replace", path: "/channel/name", value: name }] });
+  socket.autoProfiles = false;
+  try {
+    vi.useFakeTimers();
+    session.checkLiveness();
+    const check = socket.sent.findLast(command => command.type === "profiles" && (command.ids as string[]).length === 0)!;
+    // The way down keeps working: broadcasts arrive, but the read is never answered.
+    for (let second = 5; second < 30; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      socket.receive(rename(`Broadcast ${second}`));
+    }
+    expect(session.getSnapshot().state!.channel.name).toBe("Broadcast 25");
+    const late = socket.onmessage;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.readyState).toBe(3);
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    // A frame the browser had already queued, the read's reply and the close event arrive after the socket was given up.
+    late?.({ data: JSON.stringify(rename("Late")) });
+    late?.({ data: JSON.stringify({ type: "reply", requestId: check.requestId, result: { type: "profiles", profiles: [], total: 0, nextCursor: null } }) });
+    socket.onclose?.();
+    expect(session.getSnapshot().state!.channel.name).toBe("Broadcast 25");
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    expect(ChannelSocket.current).toBe(socket);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const fresh = ChannelSocket.current;
+    expect(fresh).not.toBe(socket);
+    await fresh.onopen?.();
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(session.getSnapshot().connection).toBe("connected");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ChannelSocket.current).toBe(fresh);
+    expect(fresh.readyState).toBe(ChannelSocket.OPEN);
   } finally { session.close(); }
 });
 
@@ -546,6 +587,9 @@ test("a liveness check replaces only its own unanswered socket, and only while t
     expect(ChannelSocket.current).toBe(socket);
     await vi.advanceTimersByTimeAsync(1);
     expect(socket.readyState).toBe(3);
+    expect(ChannelSocket.current).toBe(socket);
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_000);
     const fresh = ChannelSocket.current;
     expect(fresh).not.toBe(socket);
     await fresh.onopen?.();
