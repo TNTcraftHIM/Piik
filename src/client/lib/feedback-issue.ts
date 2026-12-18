@@ -45,6 +45,7 @@ const TOPIC_SYMPTOMS: Record<ChannelHelpTopic, FeedbackSymptom> = {
   site: "site-connect",
   publicAddress: "site-connect",
   frp: "site-connect",
+  existingAddress: "site-connect",
   app: "app-connect",
   appConnection: "app-connect",
   appVersion: "app-connect",
