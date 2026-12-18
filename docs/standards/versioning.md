@@ -56,9 +56,10 @@ The client sends `enter_room_code` only when the Domain advertises
 `channel.roomInviteCodes`. Reading the code with `issue_room_code` also requires
 `room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
 string, preserving leading zeros. Reading the code does not rotate it or
-start an expiry timer. After a missing or ambiguous code, the Domain limits
-further code lookups on that session for the password retry interval. A
-password prompt allows immediate entry with the password.
+start an expiry timer. The Domain shares a budget for missing and ambiguous
+codes across all sessions in a channel. When the budget is exhausted, code
+lookups return `rate_limited` until a slot refills. Using a matching code or
+receiving a password prompt consumes no slot. Invitation links remain usable.
 The room's password governs code entry. The request's `requirePassword` field
 cannot change that policy. Clients use the full invitation link when code
 entry is unsupported or ambiguous. Existing

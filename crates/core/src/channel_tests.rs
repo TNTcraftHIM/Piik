@@ -326,12 +326,14 @@ fn ambiguous_room_code_never_routes_to_the_first_matching_writer() {
     assert!(matches!(channel.issue_room_code(session, "example-592"), Err("room_code_ambiguous")));
     assert!(matches!(channel.resolve_room_code(40970), Err("room_code_ambiguous")));
     let attempt = |now| RequestContext { connection, session_id: session, request_id: None, now };
-    assert!(matches!(channel.enter_room_code(attempt(5), "040970", None), Err("room_code_ambiguous")));
+    for _ in 0..ROOM_CODE_MISSES {
+        assert!(matches!(channel.enter_room_code(attempt(5), "040970", None), Err("room_code_ambiguous")));
+    }
     assert!(matches!(channel.enter_room_code(attempt(6), "040970", None), Err("rate_limited")));
-    // Reading the current code is independent of the entry cooldown.
+    // Reading the current code is independent of the entry limit.
     channel.remote.remove("example-1160");
     assert!(channel.issue_room_code(session, "example-592").is_ok());
-    assert!(channel.enter_room_code(attempt(5 + crate::access::ACCESS_RETRY_MS), "040970", None).is_ok());
+    assert!(channel.enter_room_code(attempt(5 + ROOM_CODE_REFILL_MS), "040970", None).is_ok());
 }
 
 #[test]

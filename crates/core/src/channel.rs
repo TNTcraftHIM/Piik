@@ -17,6 +17,11 @@ mod shared_forwarding;
 mod shared_screen;
 use discovery::Repairs;
 
+// Allow a short burst of typing mistakes across a group. Recover one miss
+// every six seconds so a full minute of inactivity restores the whole budget.
+const ROOM_CODE_MISSES: u64 = 10;
+const ROOM_CODE_REFILL_MS: u64 = 6_000;
+
 /// Domain admission, hosted-room directory and shared transport leases.
 /// Browsing selects a presentation; it never owns another room's activities.
 #[derive(Clone)]
@@ -28,6 +33,8 @@ pub struct Channel {
     pub(crate) hosting_mode: HostingMode,
     pub(crate) room_writer: Option<crate::host::ServiceEndpoint>,
     pub(crate) room_creation_policy: RoomCreationPolicy,
+    // When the channel's room-code budget will be full again.
+    room_code_full_at: u64,
     ask_unnamed_member_name: bool,
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
@@ -333,6 +340,7 @@ impl Channel {
             hosting_mode: HostingMode::default(),
             room_writer: None,
             room_creation_policy: RoomCreationPolicy::default(),
+            room_code_full_at: 0,
             ask_unnamed_member_name: false,
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
@@ -965,6 +973,7 @@ impl Channel {
         self.hosting_mode = header.hosting_mode;
         self.room_writer = None;
         self.room_creation_policy = header.room_creation_policy;
+        self.room_code_full_at = 0;
         self.ask_unnamed_member_name = header.ask_unnamed_member_name;
         self.directory_version = self.directory_version.saturating_add(1);
         self.restorable_rooms = header.restorable_rooms;
@@ -1042,17 +1051,18 @@ impl Channel {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("room_access_required");
         }
-        // A miss or collision has no writer to apply the room's password cooldown.
-        // Keep it with this session across reconnects. A password prompt is a hit.
-        if context.now < self.identity.sessions[&context.session_id].room_code_retry_at {
+        // Check before resolving. Only a miss or collision consumes a slot,
+        // so friends using the right code can all join at once.
+        let debt = self.room_code_full_at.saturating_sub(context.now);
+        if debt > (ROOM_CODE_MISSES - 1) * ROOM_CODE_REFILL_MS {
             return Err("rate_limited");
         }
         let number = code.parse().map_err(|_| "room_access_required")?;
         let (id, digest) = match self.resolve_room_code(number) {
             Ok(found) => found,
             Err(error) => {
-                self.identity.sessions.get_mut(&context.session_id).unwrap().room_code_retry_at =
-                    context.now.saturating_add(crate::access::ACCESS_RETRY_MS);
+                self.room_code_full_at = self.room_code_full_at.max(context.now)
+                    .saturating_add(ROOM_CODE_REFILL_MS);
                 return Err(error);
             }
         };
