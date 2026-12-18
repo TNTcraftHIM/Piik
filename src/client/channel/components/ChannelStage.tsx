@@ -317,7 +317,7 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   const duplicates = duplicateMemberNames(people);
   const groups: Record<AudiencePerson["state"], AudiencePerson[]> = { active: [], preparing: [], failed: [], joined: [], notWatching: [] };
   for (const person of people) groups[person.state].push(person);
-  // The count holds the people who see the source; those still waiting and those who cannot see it stand beside it.
+  // A watch counts joined viewers even without a confirmed picture. Waiting and failed viewers have separate counts.
   const count = groups.active.length + groups.joined.length;
   const title = new Intl.ListFormat(lang, { style: "narrow" }).format(audienceCounts
     .filter(([state]) => state === "active" || groups[state].length)

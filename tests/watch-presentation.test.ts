@@ -5,9 +5,10 @@ import { PictureComic } from "../src/client/channel/components/ChannelMedia";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelWatchVideo";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
-import type { AudiencePerson } from "../src/client/channel/presentation";
+import { watchAudience, type AudiencePerson } from "../src/client/channel/presentation";
 import { Glyph } from "../src/client/ui/icons";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMediaEvent, type WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
@@ -15,7 +16,7 @@ import { ChannelSettingsError } from "../src/client/channel/components/ChannelSe
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
-import { completeWatchURL, hasUnsupportedWatchScheme, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
+import { completeWatchURL, hasUnsupportedWatchScheme, snapshotSchema, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
 import { channelErrorCopy } from "../src/client/ui/error-presentation";
 import { PrivateWatchPreview } from "../src/client/channel/components/PrivateWatchPreview";
 import type { WatchMedia } from "../src/client/channel/watch-media";
@@ -764,6 +765,33 @@ it("counts watch joins without claiming screen delivery readiness", () => {
   expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching", 1, "idle"]]);
   expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye", size: 14 })) + "Joined this watch");
   expect(joined).not.toContain("lr-spin");
+});
+
+it("counts each watch viewer once across devices and lists waiting and failed viewers separately", () => {
+  setCopy({ lang: "en" });
+  const users = ["owner", "watching", "joined", "waiting", "failed"];
+  const sessions = users.map(userId => ({ id: userId, userId, online: true, ...PRODUCT_VERSION }));
+  sessions.push({ id: "second-device", userId: "watching", online: true, ...PRODUCT_VERSION });
+  const state = snapshotSchema.parse({
+    channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false,
+      hostingMode: "lightweight", historyWindow: 1000, userCount: users.length, rooms: [{
+        id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: 64000,
+        relayCapacity: 2, can: ["read"], available: true, reading: true, participantSessionIds: sessions.map(session => session.id),
+        lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
+      }] },
+    users: users.map(id => ({ id, name: id, version: "a".repeat(64) })), sessions,
+    publications: [], voice: [], subscriptions: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
+    watchActivities: [{ id: "watch", roomId: "room", sessionId: "owner", userId: "owner", source: { kind: "website", url: "https://video.test/watch" },
+      playback: { timeline: "media", position: 0, paused: false, rate: 1, anchorTime: 0 },
+      viewers: [{ sessionId: "watching", state: "active" }, { sessionId: "second-device", state: "failed" },
+        { sessionId: "joined", state: "joined" }, { sessionId: "waiting", state: "preparing" }, { sessionId: "failed", state: "failed" }] }],
+  });
+  const html = renderAudience(watchAudience(state, state.watchActivities[0]), true);
+  expect(html).toContain('aria-label="2 watching together, 1 waiting, 1 can’t see it"');
+  expect(audienceGroups(html)).toEqual([
+    ["Video received", 1, "watching"], ["Waiting for video", 1, "waiting"],
+    ["Video unavailable", 1, "failed"], ["Joined this watch", 1, "joined"],
+  ]);
 });
 
 it("groups a screen's people in delivery order and says each state once, in its heading, with its glyph", () => {
