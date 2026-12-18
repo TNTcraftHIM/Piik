@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, Btn } from "../../components/living/primitives";
 import { LauncherTunnelAddress, LauncherTemporaryAddress } from "../../components/living/LauncherForm";
-import { joinCompleteSentences, useCopy } from "../../ui/copy";
+import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { absoluteURL, isLoopbackHost } from "../../lib/absolute-url";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
@@ -37,8 +37,11 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
     }
   }, [openRequested]);
   const close = () => panel.current?.hidePopover();
-  return <span className="c3-room-invitation-entry" ref={trigger}>
-    <Btn icon="link" title={{ text: label }} cap="invite.room.short" textTooltip className="is-tonal" size="dense"
+  // The person who keeps the address sees on the trigger what the card's status says: friends cannot come in by it now.
+  const failure = addressFailure(channel);
+  return <span className="c3-room-invitation-entry" ref={trigger} data-tone={failure && "warn"}>
+    <Btn icon={failure ? "alert" : "link"} title={{ text: label }} cap="invite.room.short" textTooltip className="is-tonal" size="dense"
+      hintText={failure?.key} hintVars={failure?.vars} hintTone={failure && "warn"}
       expanded={open} controls={id} popoverTarget={id} />
     <TitledCard id={id} panel={panel} anchor={trigger} placement={{ phoneSheet: true, align: "start" }}
       title={t(room ? "invite.room.heading" : "invite.channel.heading")} label={label} className="c3-room-invitation" onOpenChange={opened => {
@@ -79,6 +82,18 @@ function InvitationMore({ link, group, children }: { link?: string; group?: stri
     {open && link && <ChannelInviteQrCode url={link} label={t("channel.invitationLink.qrCode")} />}
     {children}
   </details>;
+}
+
+/** Why the address an invitation without a link waits on fails the friends it is for, as the card's status line says
+ *  it: the temporary address or the tunnel node's is unavailable, or the tunnel's is not published now. Only the
+ *  person who can act on it is told; work still in progress says nothing here. */
+function addressFailure(channel: ChannelController): { key: CopyKey; vars?: Record<string, string> } | undefined {
+  if (channel.siteURL || !channel.canManageSiteAddress) return undefined;
+  const temporary = channel.temporaryAddress, tunnel = channel.tunnelAddress;
+  // The card shows a temporary address that is not published before the tunnel's.
+  if (temporary && temporary.state !== "published") return temporary.state === "unavailable" ? { key: "client.launch.address.unavailable" } : undefined;
+  if (tunnel?.state === "unavailable") return { key: "client.launch.tunnel.unavailable", vars: { node: new URL(tunnel.server).host } };
+  return tunnel?.state === "offline" ? { key: "client.launch.tunnel.offline" } : undefined;
 }
 
 function InvitationAddressStatus({ channel }: { channel: ChannelController }) {

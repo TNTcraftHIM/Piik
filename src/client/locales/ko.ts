@@ -275,7 +275,7 @@ export const ko = {
   "room.entry.enter": "방 입장",
   "room.entry.haveInvite": "방 참여",
   "room.entry.chooseFromList": "목록에서 선택",
-  "room.entry.codeOrLink": "방 코드, 초대 링크 또는 채널 주소",
+  "room.entry.codeOrLink": "방 코드 또는 링크",
   "room.entry.invalidCodeOrLink": "6자리 방 코드, 초대 링크 또는 채널 주소를 입력하세요.",
   "room.entry.codeUnavailable": "이 채널에서 사용할 수 없는 코드예요. 채널을 확인하거나 전체 초대 링크를 붙여넣으세요.",
   "room.entry.codeRetry": "시도 횟수가 너무 많습니다. 잠시 후 다시 시도하세요.",

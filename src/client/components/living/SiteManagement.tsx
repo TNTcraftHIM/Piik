@@ -201,8 +201,8 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
             onBookmark={recent && !isQuickTunnelAddress(siteEntryURL(origin)) ? () => void save(false, savedDraft(origin)) : undefined}
             statuses={<span className="lr-site-statuses">
               {recent && <span className="lr-site-status"><Glyph name="clock" size={14} /><span>{t("client.sites.recent")}</span></span>}
-              {bookmark && <span className="lr-site-status"><Glyph name="star" size={14} /><span>{t("client.sites.saved")}</span></span>}
-              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="lock" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
+              {bookmark && <span className="lr-site-status"><Glyph name="starFilled" size={14} /><span>{t("client.sites.saved")}</span></span>}
+              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="check" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
               {opensOnStart(origin) && <span className="lr-site-status"><Glyph name="play" size={14} /><span>{t("client.sites.startup")}</span></span>}
               {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
             </span>} />

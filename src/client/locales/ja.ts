@@ -275,7 +275,7 @@ export const ja = {
   "room.entry.enter": "入室",
   "room.entry.haveInvite": "ルームに参加",
   "room.entry.chooseFromList": "一覧から選ぶ",
-  "room.entry.codeOrLink": "ルームコード、招待リンク、またはチャンネルのアドレス",
+  "room.entry.codeOrLink": "コードまたはリンク",
   "room.entry.invalidCodeOrLink": "6 桁のルームコード、招待リンク、またはチャンネルのアドレスを入力してください。",
   "room.entry.codeUnavailable": "このチャンネルでは使えないコードです。チャンネルを確認するか、完全な招待リンクを貼り付けてください。",
   "room.entry.codeRetry": "試行回数が多すぎます。しばらくしてからお試しください。",

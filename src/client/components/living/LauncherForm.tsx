@@ -245,7 +245,8 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   const askKey = kept && reason === "join_key" ? onRetry : undefined;
   const again: CopyKey = gone ? "client.launch.tunnel.renew" : elsewhere ? "client.launch.tunnel.useHere" : "common.retry";
   // Each request is its own control, so one that goes away hands focus to the block, not to the next request.
-  const retry = ask && <Btn key={kept ? again : "retire"} icon={elsewhere ? "switchSource" : "refresh"} size="dense" title={again} cap={again}
+  // Beside the key's field the request takes the field's height; beside the status it is a row's tool.
+  const retry = ask && <Btn key={kept ? again : "retire"} icon={elsewhere ? "switchSource" : "refresh"} size={askKey ? "compact" : "dense"} title={again} cap={again}
     type={askKey ? "submit" : "button"}
     busy={busy === (!kept ? "retire" : gone ? "renew" : "retry")} disabled={!!busy} onClick={askKey ? undefined : ask} />;
   // The App opens an active address once. Another Piik answering it means friends are sent elsewhere; no answer the App
@@ -329,7 +330,7 @@ export function namedPublicAddress(draft: PublicEntryDraft): string | undefined 
 }
 
 const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: CopyKey }> = [
-  { source: "automatic", icon: "globe", label: "client.launch.automaticAddress" },
+  { source: "automatic", icon: "server", label: "client.launch.automaticAddress" },
   { source: "existing", icon: "link", label: "client.launch.existingAddress" },
 ];
 

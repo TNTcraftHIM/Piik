@@ -317,11 +317,12 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   const duplicates = duplicateMemberNames(people);
   const groups: Record<AudiencePerson["state"], AudiencePerson[]> = { active: [], preparing: [], failed: [], joined: [], notWatching: [] };
   for (const person of people) groups[person.state].push(person);
-  const count = joined ? people.length - groups.notWatching.length : groups.active.length;
-  const title = joined ? t("watch.viewersCount", { count: String(count) })
-    : new Intl.ListFormat(lang, { style: "narrow" }).format(audienceCounts
-      .filter(([state]) => state === "active" || groups[state].length)
-      .map(([state, key]) => t(key, { count: String(groups[state].length) })));
+  // The count holds the people who see the source; those still waiting and those who cannot see it stand beside it.
+  const count = groups.active.length + groups.joined.length;
+  const title = new Intl.ListFormat(lang, { style: "narrow" }).format(audienceCounts
+    .filter(([state]) => state === "active" || groups[state].length)
+    .map(([state, key]) => state === "active" && joined ? t("watch.viewersCount", { count: String(count) })
+      : t(key, { count: String(state === "active" ? count : groups[state].length) })));
   const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">
     <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} quiet size="dense" expanded={open} controls={id} popoverTarget={id}

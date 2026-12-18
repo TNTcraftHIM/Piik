@@ -280,7 +280,7 @@ export const zh = {
   "room.entry.enter": "进入房间",
   "room.entry.haveInvite": "加入房间",
   "room.entry.chooseFromList": "从列表选",
-  "room.entry.codeOrLink": "房间码、邀请链接或频道地址",
+  "room.entry.codeOrLink": "房间码或链接",
   "room.entry.invalidCodeOrLink": "请输入 6 位房间码、邀请链接或频道地址。",
   "room.entry.codeUnavailable": "这个房间码在这个频道用不了。请核对频道，或粘贴完整的邀请链接。",
   "room.entry.codeRetry": "尝试次数过多，请稍后再试。",

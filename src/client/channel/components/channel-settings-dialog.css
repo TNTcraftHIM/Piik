@@ -98,7 +98,6 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 /* The way back and the close control keep to the title's line, so the title stands at one height on every page. */
 .c3-settings-back, .c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: calc((var(--type-title-line) - var(--control-compact-size)) / 2); }
 .c3-settings-dialog-heading h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; text-wrap: balance; }
-.c3-settings-dialog-heading h2[tabindex="-1"]:focus { outline: none; }
 .c3-settings-dialog-heading p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
 .c3-settings-dialog-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: var(--heading-offset); }
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
@@ -126,7 +125,6 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 /* A draft editor's parts are titled sections of one page, so Save and Cancel stay the one way to finish. */
 .c3-settings-section { display: grid; gap: 16px; }
 .c3-settings-section + .c3-settings-section { margin-block-start: 24px; padding-block-start: 24px; border-block-start: 1px solid var(--line); }
-.c3-settings-section > h3[tabindex="-1"]:focus { outline: none; }
 /* A section's title already opens its first group; a rule between them would read as another section. */
 .c3-settings-section > :is(h3, h4) + :is(.c3-backup-controls, .c3-room-removal) { padding-block-start: 0; border-block-start: 0; }
 .c3-settings-panels h4 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
@@ -168,7 +166,7 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 
 .c3-confirm-dialog, .c3-report-dialog { display: grid; gap: 16px; }
 /* A paragraph in settings is supporting copy; a failure keeps the size of the option it stops. */
-.c3-settings-panels p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
+.c3-settings-panels p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-settings-panels :is(p.c3-settings-error, .c3-settings-error > p) { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 /* An option is a named row with its selector at the row's end; the full-width track is for tabs. */
 .c3-setting-row,

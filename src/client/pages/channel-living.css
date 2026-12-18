@@ -189,7 +189,7 @@
 .c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading, .c3-message-log) { margin-inline: var(--room-inset); }
 .c3-shell .c3-chat-panel .c3-chat-history-layout > .c3-message-log { margin-inline: 0; }
 .c3-shell .c3-chat-panel .c3-conversation { gap: 0; }
-.c3-shell:not([data-main-chat]) .c3-chat-panel .c3-composer { margin: 0; justify-content: center; min-height: 64px; padding: 5px var(--room-inset); }
+.c3-shell:not([data-main-chat]) .c3-chat-panel .c3-composer { margin-block: 0; justify-content: center; min-height: 64px; padding-block: 5px; }
 .c3-shell[data-sidebars="phone"]:not([data-main-chat]) .c3-chat-panel .c3-composer { min-height: 0; }
 
 .c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }

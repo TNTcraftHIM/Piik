@@ -275,7 +275,7 @@ export const zhHant = {
   "room.entry.enter": "進入房間",
   "room.entry.haveInvite": "加入房間",
   "room.entry.chooseFromList": "從清單選",
-  "room.entry.codeOrLink": "房間碼、邀請連結或頻道網址",
+  "room.entry.codeOrLink": "房間碼或連結",
   "room.entry.invalidCodeOrLink": "請輸入 6 位數房間碼、邀請連結或頻道網址。",
   "room.entry.codeUnavailable": "這個房間碼在這個頻道無法使用。請核對頻道，或貼上完整的邀請連結。",
   "room.entry.codeRetry": "嘗試次數過多，請稍後再試。",

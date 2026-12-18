@@ -760,9 +760,9 @@ it("counts watch joins without claiming screen delivery readiness", () => {
   expect(joined).toContain('aria-label="1 watching together"');
   expect(joined).toContain("Joined this watch");
   expect(joined).not.toContain("Connecting");
-  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard" })) + '<span aria-hidden="true">1</span>');
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">1</span>');
   expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching", 1, "idle"]]);
-  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard", size: 14 })) + "Joined this watch");
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye", size: 14 })) + "Joined this watch");
   expect(joined).not.toContain("lr-spin");
 });
 

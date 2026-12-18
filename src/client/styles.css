@@ -88,6 +88,8 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* A ring follows the corners of what it rings: what has none of its own takes the surface radius, and a
    control keeps its shape under focus as under hover, a pill staying a pill. */
 :where(:focus-visible) { border-radius: 8px; }
+/* A heading focused by script marks where reading continues; it is not a control, so it takes no ring. */
+:is(h1, h2, h3, h4, h5, h6)[tabindex="-1"]:focus { outline: none; }
 
 .visually-hidden,
 .c3-share-dock[data-density="rail"] > .c3-share-list-inline .c3-share-phase {
@@ -875,6 +877,8 @@ body.lr-theater-open .lr-top { visibility: hidden; }
 /* text inputs */
 .c3-form-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
 .c3-form-actions-lead { display: inline-flex; margin-inline-end: auto; }
+/* A quiet control that starts the action row starts its glyph or caption on the content line. */
+.c3-form-actions-lead .lr-btn.is-quiet:first-child { margin-inline-start: calc(-1 * var(--button-edge)); }
 .c3-section-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); min-height: 32px; padding-inline: 10px; }
 .c3-input, .lr-input, .lr-select, .lr-capture-device select {
   min-width: 0; box-sizing: border-box; height: var(--control-compact-size); padding-inline: 12px;
@@ -1168,7 +1172,7 @@ input.c3-input[aria-invalid="true"], .lr-input:has(> input[aria-invalid="true"])
 .lr-switch-copy { min-width: 0; }
 .lr-switch-copy > small, .lr-switch-copy > .lr-comic-tip-wrap { display: block; margin-block-start: 4px; }
 .lr-switch-copy > .lr-comic-tip-wrap > small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.lr-switch-copy small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+.lr-switch-copy small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); white-space: normal; overflow-wrap: anywhere; text-wrap: pretty; }
 .lr-switch-item:has(.lr-switch:is(:disabled, [aria-disabled="true"])) label { cursor: default; }
 
 /* ---------- join / access ---------- */
@@ -1581,7 +1585,7 @@ details[open] > .lr-disclosure-summary > svg:first-child { transform: none; }
 :is(.lr-select, .lr-capture-device select):is(:hover, :focus-visible):not(:disabled) { background: var(--control-hover); border-color: var(--ink); }
 :is(.lr-select, .lr-capture-device select):focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 :is(.lr-select, .lr-capture-device select):disabled { opacity: .55; cursor: default; }
-.lr-capture-device small, .lr-audio-settings > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
+.lr-capture-device small, .lr-audio-settings > small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: pretty; }
 .lr-source-picker-body > .lr-capture-device { margin-bottom: 10px; }
 @media (max-width: 360px) {
   .lr-top { column-gap: 4px; padding-inline: 10px; }

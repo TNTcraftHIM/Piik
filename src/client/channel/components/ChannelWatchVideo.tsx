@@ -344,7 +344,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, label, pr
           {owned && livePosition !== null && <Btn icon="arrowRight" quiet size="dense" title="watch.goLive" textTooltip
             disabled={disabled} onClick={() => onPlayback({ position: livePosition, paused: false })} />}
         </div>}
-        {resync && <Btn icon="refresh" quiet size="dense" title="watch.resync" cap="watch.resync" onClick={onResume} />}
+        {resync && <span className="c3-watch-resync lr-media-overlay"><Btn icon="refresh" size="dense" title="watch.resync" cap="watch.resync" onClick={onResume} /></span>}
         {soundFailure === player && <small role="alert">{t("playback.volumeFailed")}</small>}
         {localControls && <div className="c3-watch-local">
           {listening && audioAvailable &&

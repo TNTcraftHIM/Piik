@@ -116,7 +116,7 @@ function IssueAction({ issue }: { issue: FeedbackIssueInput }) {
   const copy = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "report.copy";
   return <span className="lr-report-issue">
     <a className="lr-btn is-compact is-quiet" href={url} target="_blank" rel="noopener noreferrer">
-      <span>{t("report.github")}</span><span aria-hidden="true">↗</span>
+      <span className="lr-cap">{t("report.github")}</span><span aria-hidden="true">↗</span>
     </a>
     <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="compact" quiet title={copy} textTooltip onClick={clipboard.copy} />
     <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copy)}</span>

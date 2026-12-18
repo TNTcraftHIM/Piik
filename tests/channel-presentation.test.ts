@@ -86,6 +86,15 @@ it("adds the date to a message timestamp across local midnight", () => {
   expect(formats.clock(message, new Date(2027, 0, 1))).toContain("2026");
 });
 
+it("writes a message's hour as its language writes a short time", () => {
+  const at = new Date(Date.UTC(2026, 10, 20, 8, 5));
+  const later = new Date(Date.UTC(2026, 10, 22, 12));
+  expect(messageDateFormats("en-US", "UTC").clock(at, at)).toMatch(/^8:05\sAM$/);
+  expect(messageDateFormats("en-US", "UTC").clock(at, later)).toMatch(/^Nov 20, 8:05\sAM$/);
+  expect(messageDateFormats("zh-CN", "UTC").clock(at, at)).toBe("08:05");
+  expect(messageDateFormats("zh-CN", "UTC").clock(at, later)).toMatch(/08:05$/);
+});
+
 it("projects joined watch people independently of transport and deduplicates their endpoints", async () => {
   const sessions = [["owner-page", "owner"], ["owner-app", "owner"], ["viewer-web", "viewer"], ["viewer-app", "viewer"], ["direct-web", "direct"], ["relay-endpoint", "relay"]];
   const activity = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "owner-page", userId: "owner",

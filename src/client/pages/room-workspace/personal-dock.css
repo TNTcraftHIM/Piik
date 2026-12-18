@@ -58,6 +58,8 @@
 .c3-shell:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
   padding-inline: var(--dock-row-inset);
   .c3-profile-name { padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset)); }
+  /* As in the voice row, a quiet control that ends the row ends its glyph where the share button's frame ends. */
+  > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 .c3-shell:not([data-sidebars="phone"]) .c3-identity {
   .c3-profile-name, .c3-profile-pawn, > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }

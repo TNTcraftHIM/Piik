@@ -145,7 +145,7 @@ test.each([
   expect(html.includes(glyph("plus", 10))).toBe(additional);
 });
 
-test.each([["active", "eye"], ["failed", "alert"], ["joined", "clapperboard"]] as const)(
+test.each([["active", "eye"], ["failed", "alert"], ["joined", "eye"]] as const)(
   "the couch keeps the %s viewing emblem still", (viewing, emblem) => {
     const html = renderToStaticMarkup(createElement(ChannelCouch, {
       people: [{ userId: "friend", name: "Bo", viewing }], selfUserId: null, session: null,

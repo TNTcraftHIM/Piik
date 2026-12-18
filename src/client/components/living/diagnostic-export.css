@@ -7,6 +7,8 @@
 /* The button belongs to the title's line; the description takes the full width below so it does not wrap beside it. */
 .lr-report-check-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; width: 100%; }
 .lr-report-check-head p { grid-column: 1 / -1; }
+/* A quiet control that ends the heading's row ends its caption on the content line. */
+.lr-report-check-head .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 /* What each stage found reads across as label and value, like OBS's options. */
 .lr-report-check dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
 .lr-report-check-row { display: contents; }

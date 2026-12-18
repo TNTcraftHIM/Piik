@@ -282,7 +282,7 @@ export const en: Record<CopyKey, string> = {
   "room.entry.enter": "Enter room",
   "room.entry.haveInvite": "Join a room",
   "room.entry.chooseFromList": "Choose from list",
-  "room.entry.codeOrLink": "Room code, invite link or channel address",
+  "room.entry.codeOrLink": "Room code or link",
   "room.entry.invalidCodeOrLink": "Enter a six-digit room code, an invite link or a channel address.",
   "room.entry.codeUnavailable": "This code isn’t available here. Check the channel, or paste the full invite link.",
   "room.entry.codeRetry": "Too many attempts. Try again shortly.",
