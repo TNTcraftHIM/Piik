@@ -330,10 +330,49 @@ it.each(["en", "zh", "zh-Hant", "ja", "ko"] as const)("links the official frp gu
     publicEntry: { source, provider, origin: "", tunnelServer: "", localAddress: saved.siteAddress, onChange() {} },
   }));
   try {
-    const page = lang === "zh" || lang === "zh-Hant" ? "https://piik.tv/docs/zh/frp.html" : "https://piik.tv/docs/frp.html";
-    expect(render("existing")).toContain(`href="${page}"`);
-    for (const provider of ["tunnel", "temporary"] as const) expect(render("automatic", provider)).not.toContain("frp.html");
+    const docs = lang === "zh" || lang === "zh-Hant" ? "https://piik.tv/docs/zh/" : "https://piik.tv/docs/";
+    // Your own address leads to the domain and DDNS steps first, then to frp.
+    const own = render("existing");
+    expect(own.indexOf(`href="${docs}network.html#use-an-existing-public-address"`)).toBeGreaterThan(-1);
+    expect(own.indexOf(`href="${docs}network.html#use-an-existing-public-address"`)).toBeLessThan(own.indexOf(`href="${docs}frp.html"`));
+    for (const provider of ["tunnel", "temporary"] as const) {
+      expect(render("automatic", provider)).not.toContain("frp.html");
+      expect(render("automatic", provider)).not.toContain("use-an-existing-public-address");
+    }
   } finally { setCopy({ lang: "en" }); }
+});
+
+it("leaves a temporary address that fails for Piik's tunnel node: the channel stops and its form opens with the node chosen", async () => {
+  let state: object = { ...running, launchId: "launch-1", startupMode: "link", publication: { mode: "link" },
+    invitation: { state: "unavailable", reason: "tunnel-exited", status: 1 } };
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher") return Response.json(state);
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/stop") {
+      state = { ...saved, startupMode: "link", publication: { mode: "link" } };
+      return Response.json({ stopped: true });
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  // The form is a dialog in the page's body, and React looks a radio's group up from the document.
+  Object.assign(document, { body: page.container, querySelectorAll: () => [] });
+  const labelled = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
+    .find(label => label.textContent?.endsWith(copy(key)) || label.firstChild?.textContent === copy(key))?.getElementsByTagName("input")[0];
+  const asked = (path: string) => fetcher.mock.calls.filter(([url]) => url === `/api/app-launcher/${path}`);
+  try {
+    await page.render();
+    // Stopping interrupts everyone in the channel, so it is asked first.
+    await act(() => page.dispatch("click", page.button("client.launch.address.useTunnel")));
+    expect(page.container.textContent).toContain(copy("client.launch.address.useTunnelNote"));
+    expect(asked("stop")).toHaveLength(0);
+    await act(() => page.dispatch("click", page.button("client.launch.address.useTunnel")));
+    expect(asked("stop").map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ launchId: "launch-1" }]);
+    // Once the App reads stopped, the form opens on Piik's node; starting is the person's.
+    expect(labelled("client.launch.tunnel")?.checked).toBe(true);
+    expect(labelled("client.launch.tunnel.server")?.value).toBe(PIIK_TUNNEL_SERVER);
+    expect(asked("launch")).toHaveLength(0);
+  } finally { await page.close(); }
 });
 
 it("reopens a healthy room without offering another mode or password", () => {

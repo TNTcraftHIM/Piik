@@ -87,7 +87,8 @@ export function LauncherDesignPreview() {
   }
   const add = () => { setManagedOrigin(undefined); setDialog("add"); };
   const addressPanel = (sampleAddress || sampleTunnel) && <>
-    {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
+    {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}}
+      onUseTunnel={async () => {}} />}
     {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {} } : {}}
       onRetire={async () => {}} />}
   </>;

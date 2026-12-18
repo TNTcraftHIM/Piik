@@ -65,6 +65,29 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(show({ state: "unavailable", reason: "tunnel-of-tomorrow" })).toContain(t("en", "client.launch.address.reason.other"));
 });
 
+test("a temporary address that fails offers Piik's tunnel node where the channel's start can change", () => {
+  setCopy({ lang: "en" });
+  const useTunnel = t("en", "client.launch.address.useTunnel");
+  const render = (address: TemporaryAddress, onUseTunnel?: () => Promise<void>) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
+    address, onReplace: async () => {}, onCancel: async () => {}, onUseTunnel,
+  }));
+  const failed: TemporaryAddress[] = [
+    { state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
+      lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } },
+    { state: "unavailable", reason: "tunnel-exited", status: 3 },
+    { state: "unavailable", reason: "tunnel-stopped" },
+    { state: "published", origin, reachable: false },
+  ];
+  for (const address of failed) {
+    expect(render(address, async () => {}), address.state).toContain(useTunnel);
+    // The room's invitation shows the same failure, without a way to change how the channel starts.
+    expect(render(address), address.state).not.toContain(useTunnel);
+  }
+  const working: TemporaryAddress[] = [{ state: "acquiring", attempt: 1 }, { state: "published", origin, reachable: true },
+    { state: "published", origin, reachable: null }];
+  for (const address of working) expect(render(address, async () => {}), address.state).not.toContain(useTunnel);
+});
+
 const server = "https://tunnel.example";
 const tunnelURL = "https://k7qmvxrw3nfpld5s.tunnel.example";
 const node = { node: "tunnel.example" };
@@ -95,6 +118,11 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   expect(failed).toContain(t("en", "client.launch.tunnel.reason.transport"));
   expect(actions(failed)).toEqual([retry, copy, revoke]);
   expect(failed).not.toContain('type="password"');
+  // Like a temporary address that failed, it leads to the public address guide; a working node to none.
+  const guide = t("en", diagnosisGuideLabel("publicAddress"));
+  expect(failed).toContain(guide);
+  expect(show({ server, state: "active", url: tunnelURL })).not.toContain('class="c3-guide-link"');
+  expect(first).not.toContain('class="c3-guide-link"');
   expect(actions(show({ server, state: "unavailable", url: tunnelURL, reason: "transport" }, false))).toEqual([copy, revoke]);
   expect(show({ server, state: "unavailable", reason: "of-tomorrow" })).toContain(t("en", "client.launch.tunnel.reason.other"));
   // The join key a node asks for is typed beside the one retry that sends it.
@@ -136,6 +164,7 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const outdated = show({ server, state: "unavailable", url: tunnelURL, reason: "version_retired" });
   expect(outdated).toContain(t("en", "client.launch.tunnel.reason.versionRetired"));
   expect(outdated).toContain('class="c3-guide-link"');
+  expect(outdated).not.toContain(guide);
   expect(actions(outdated)).toEqual([copy, revoke]);
   // It does not take a revoke either: the revoke stays unconfirmed and is not asked again before the update.
   const outdatedRevoke = show({ server, state: "unavailable", url: tunnelURL, retiring: true, reason: "version_retired" });

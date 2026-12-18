@@ -110,14 +110,20 @@ function addressRequest(status: ReactNode, actions: ReactNode) {
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
+export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel, onUseTunnel }: {
   address: TemporaryAddress;
   onReplace?(): Promise<void>;
   onRetry?(): Promise<void>;
   onCancel?(): Promise<void>;
+  /** Where the channel's start can be changed: it stops the channel for a start through Piik's tunnel node. */
+  onUseTunnel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const { busy, run, notice: requestNotice } = useAddressRequest<"replace" | "retry" | "cancel">();
+  const { busy, run, notice: requestNotice } = useAddressRequest<"replace" | "retry" | "cancel" | "tunnel">();
+  // A temporary address that fails can be given up for a tunnel node's, which a restart keeps. Stopping the channel
+  // interrupts everyone in it, so it is confirmed.
+  const useTunnel = onUseTunnel && <ChannelInlineConfirm icon="server" size="dense" quiet label={t("client.launch.address.useTunnel")}
+    question={t("client.launch.address.useTunnelNote")} busy={busy === "tunnel"} disabled={!!busy} onConfirm={() => run("tunnel", onUseTunnel)} />;
   const block = useAddressBlock();
   const origin = address.state === "published" ? address.origin : "";
   const [acquiringSince, setAcquiringSince] = useState<number | undefined>(() =>
@@ -148,6 +154,7 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
+      {address.lastFailure && useTunnel && <div className="lr-launcher-address-actions">{useTunnel}</div>}
       {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
@@ -159,6 +166,7 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
+      {useTunnel && <div className="lr-launcher-address-actions">{useTunnel}</div>}
       {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
@@ -170,6 +178,7 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       <CopyAction value={address.origin} />
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
+      {address.reachable === false && useTunnel}
     </div>
     {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
@@ -270,7 +279,9 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
       <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
         question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
     </div>}
-    {check ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
+    {/* A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
+        no longer serves, to its update. */}
+    {check || stuck && kept && !outdated ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
     {notice}
   </div>;
 }
@@ -429,6 +440,7 @@ export function SiteStartControls({
             <div><code dir="ltr">{publicEntry.localAddress}</code><CopyAction value={publicEntry.localAddress} /></div>
           </div>
           <p>{t("client.launch.existingAddressHint")}</p>
+          <GuideLink topic="existingAddress" />
           <GuideLink topic="frp" />
         </> : <>
           {/* What the address will be like is said first; who gives it is a choice kept with the port's. */}
