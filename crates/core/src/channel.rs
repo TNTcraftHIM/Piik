@@ -1481,8 +1481,8 @@ impl Channel {
         }
         let change = self.room_change(id);
         let room = self.remote.get_mut(id).unwrap();
-        let replies = room.pause_and_drop_projection(OfflineReason::Replaced);
-        room.known_installation_changed(installation);
+        let replies = room.pause_and_forget_readers(OfflineReason::Replaced);
+        room.installation = Some(installation);
         self.release_members();
         let change = self.reconcile_host(id, change, now);
         Ok((replies, change))
@@ -1519,7 +1519,7 @@ impl Channel {
         });
         for room in self.remote.values_mut() {
             if !policy.permits(Some(self.identity.owner_id), room.summary()) {
-                replies.extend(room.pause_and_drop_projection(OfflineReason::Paused));
+                replies.extend(room.pause_and_forget_readers(OfflineReason::Paused));
             } else {
                 room.lift_policy_pause();
             }

@@ -192,6 +192,79 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
 }
 
 #[test]
+fn paused_rooms_release_the_projection_and_preserve_only_confirmed_directory_access() {
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    site.set_hosting_mode(HostingMode::Lightweight);
+    site.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    site.set_room_scoped_presence(true);
+    let mut join = || {
+        let socket = Uuid::new_v4();
+        let request = serde_json::json!({"type":"join","name":"Guest",
+            "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+        site.handle(socket, Request::parse(&request.to_string()).unwrap(), 0);
+        let session = site.session_for_connection(socket).unwrap();
+        (socket, session, site.channel.identity.sessions[&session].user_id)
+    };
+    let (writer, host, creator) = join();
+    let (_, reader, user) = join();
+    let (_, pending, other) = join();
+    let (_, outsider, _) = join();
+    let channel = &mut site.channel;
+    let mut policy = crate::RoomState::new("room".into(), "Room".into(), Default::default(),
+        creator, RoomAccess::Private, true, None).unwrap();
+    policy.grants.extend([user, other]);
+    let runtime = crate::RoomRuntime::new(policy);
+    let project = |endpoints: &_| runtime.projection(endpoints, channel.identity.owner_id);
+    let all = project(&channel.identity.endpoints());
+    let summary = all.summary.clone();
+    let mut room = RemoteRoom::restored(summary.clone());
+    room.bind(host, writer, summary.clone(), None);
+    room.apply_output(1, all, Some(&channel.identity));
+    // The writer still lists the second grant, but its latest projection
+    // does not yet include a readable view for that device.
+    let partial = project(&channel.identity.endpoints_for(|s| s.id != pending));
+    room.apply_output(2, partial, Some(&channel.identity));
+    room.pause(OfflineReason::Stopped);
+    assert!(room.projection().is_none());
+    channel.remote.insert(summary.id.clone(), room);
+    let check = |channel: &Channel, session, read| {
+        let state = channel.snapshot(session);
+        let row = &state.channel.rooms[0];
+        assert_eq!(row.reads(), read);
+        assert!(!row.available && row.delivery.is_none() && row.members.is_none());
+        let directory = channel.broadcast_directory([channel.identity.sessions[&session].user_id].into_iter());
+        for form in [SnapshotForm::Full, SnapshotForm::Conversation] {
+            let mut recipient = channel.identity.sessions[&session].clone();
+            recipient.snapshot_form = form;
+            let direct = channel.state_event(session, form, channel.remote.values());
+            assert_eq!(serde_json::to_vec(&channel.broadcast_event(&recipient, &directory)).unwrap(),
+                serde_json::to_vec(&direct).unwrap());
+        }
+    };
+    check(channel, reader, true);
+    check(channel, pending, false);
+    assert!(channel.snapshot(outsider).channel.rooms.is_empty());
+    let mut retired = channel.remote["room"].clone();
+    retired.retire_session(reader, None, OfflineReason::Disconnected);
+    assert!(!retired.creator_only());
+    retired.retire_session(pending, None, OfflineReason::Disconnected);
+    retired.retire_session(host, None, OfflineReason::Disconnected);
+    assert!(retired.creator_only());
+    channel.remote.get_mut("room").unwrap().bind(host, writer, summary.clone(), None);
+    check(channel, reader, false);
+    check(channel, pending, false);
+    channel.remote.get_mut("room").unwrap().pause(OfflineReason::Stopped);
+    assert!(channel.snapshot(reader).channel.rooms.is_empty());
+    let room = channel.remote.get_mut("room").unwrap();
+    room.bind(host, writer, summary, None);
+    room.apply_output(1, project(&channel.identity.endpoints()), Some(&channel.identity));
+    room.pause(OfflineReason::Stopped);
+    check(channel, reader, true);
+    channel.remote.get_mut("room").unwrap().pause_and_forget_readers(OfflineReason::Replaced);
+    assert!(channel.snapshot(reader).channel.rooms.is_empty());
+}
+
+#[test]
 fn switching_host_checks_the_active_writer_and_preserves_private_room_state() {
     use crate::host::ServiceEndpoint;
     use HostingModeChange::*;
