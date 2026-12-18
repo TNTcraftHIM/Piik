@@ -325,7 +325,11 @@ If macOS cannot verify the developer or check the App for malicious software, fi
 
 After trying to open the App, go to **System Settings → Privacy & Security → Open Anyway** and confirm only if you trust this copy. If the option is unavailable, contact the provider or your Mac administrator. [Apple’s instructions for opening an app](https://support.apple.com/102445)
 
-If macOS says the App is damaged, leave it closed. Check the ZIP against the SHA-256 in the [release notes](https://github.com/TNTcraftHIM/Piik/releases) for your version and processor. If the values differ, download the ZIP again. If they match, [report the exact alert](#reporting-a-problem) with the macOS version, ZIP filename and download link.
+If macOS says **the App is damaged**, leave it closed.
+
+1. Find the Mac ZIP for your version in the [release notes](https://github.com/TNTcraftHIM/Piik/releases). Choose `arm64` for Apple silicon or `amd64` for Intel.
+2. In Terminal, type `shasum -a 256` followed by a space. Drag the ZIP into the window and press Return. Compare the first 64 characters of the output with the published SHA-256. If they differ, download the ZIP again.
+3. If they match, extract a fresh copy in Finder and move the entire `Piik App.app` to Applications. If macOS still says the new copy is damaged, leave it closed and [report the exact alert](#reporting-a-problem) with your macOS version, processor, ZIP filename and download link.
 
 If macOS reports malware, says the App will damage your computer or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
 
@@ -354,11 +358,12 @@ If you sent the link:
   - While the channel is stopped or running in another mode, the previously assigned fixed address shows as offline and stays unreachable until you publish through that tunnel server again.
   - If the self-check reports that the address opens another Piik channel or that this device couldn't open it, you can still copy the connected address while testing from another network (or, on a self-hosted tunnel server, checking wildcard DNS and TLS for `*.<domain>`).
 
-**Alternatives when a public address cannot be registered or friends still cannot open the page:**
+**If you can't get a public address or friends still can't open the page**
 
-1. Switch **Address provider** under **Public access → Automatic** (for example, try **Piik Tunnel** such as `https://piik.cc` or another tunnel server, or switch to **Temporary tunnel**).
-2. Open [demo.piik.tv](https://demo.piik.tv) directly, create a room there, and send your friends the new invitation link.
-3. Use **Local network** with a [virtual LAN](./network.md#optional-a-virtual-lan), or set up **Public access → Your own** with [your own public address](./network.md#use-an-existing-public-address) or [frp](./frp.md).
+- **Meet now.** Create a room at [demo.piik.tv](https://demo.piik.tv) and send friends the new invitation.
+- **Keep your local channel.** If the temporary address fails, select **Use Piik Tunnel** in the launcher. Stopping the channel interrupts sharing and calls. Once you confirm, Piik Tunnel is selected in settings. Select **Open Piik** to restart the channel and send a new invitation.
+- **Choose another provider.** In the launcher, select **Stop channel**, then **Change settings → Public access → Automatic → Address provider**. Choose **Piik Tunnel** or **Temporary tunnel**.
+- **Use your own domain or DDNS.** Under **Public access → Your own**, set up a [reverse proxy](./network.md#use-an-existing-public-address) or [frp](./frp.md). If everyone can join the same [virtual LAN](./network.md#optional-a-virtual-lan), you can also use **Local network**.
 
 **If the page opens and chat works, but voice or video won’t connect:** first verify that **both the sharer and viewers have connected Piik App to this channel** (look for the green checkmark beside **App** in the top bar). Temporary tunnels, Piik Tunnel servers and `demo.piik.tv` only carry the webpage and signaling, never video or voice—see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture) for the media checklist.
 
@@ -521,8 +526,9 @@ view details, then **D** to save an App report. The terminal shows the file
 path. Press **Esc** to return.
 
 **Hide network addresses** is on by default. The report keeps connection types,
-timing and errors. Turn it off to compare exact IP addresses, hostnames and
-ports. Reports exclude credentials, chat, and file contents and stay
+timing and errors. To compare direct connections privately, both people can turn
+it off before exporting. The recipient will see IP addresses, hostnames and
+ports. Leave it on for public reports. Reports exclude credentials, chat, and file contents and stay
 on your device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues/new/choose), describe
