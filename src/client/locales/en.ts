@@ -620,6 +620,7 @@ export const en: Record<CopyKey, string> = {
   "channel.user.viewAvatar": "View {name}’s avatar",
   "channel.user.you": "you",
   "channel.user.roomOwner": "Room owner",
+  "channel.user.channelOwner": "Channel owner",
   "channel.user.avatar": "{name}’s avatar",
   "channel.voiceDock.voiceControls": "Voice controls",
   "channel.voiceDock.otherVoiceRoomCount": "Other rooms where you’ve joined voice ({count})",

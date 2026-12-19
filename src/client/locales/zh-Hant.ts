@@ -606,6 +606,7 @@ export const zhHant = {
   "channel.user.viewAvatar": "查看 {name} 的頭像",
   "channel.user.you": "你",
   "channel.user.roomOwner": "房主",
+  "channel.user.channelOwner": "頻道所有者",
   "channel.user.avatar": "{name} 的頭像",
   "channel.voiceDock.voiceControls": "語音控制",
   "channel.voiceDock.otherVoiceRoomCount": "其他已加入語音的房間（{count}）",

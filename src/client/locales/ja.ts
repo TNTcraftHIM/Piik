@@ -606,6 +606,7 @@ export const ja = {
   "channel.user.viewAvatar": "{name} のアバターを表示",
   "channel.user.you": "自分",
   "channel.user.roomOwner": "ルームの所有者",
+  "channel.user.channelOwner": "チャンネルオーナー",
   "channel.user.avatar": "{name} のアバター",
   "channel.voiceDock.voiceControls": "通話の操作",
   "channel.voiceDock.otherVoiceRoomCount": "ほかに通話に参加しているルーム（{count}）",

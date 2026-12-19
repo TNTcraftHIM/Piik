@@ -606,6 +606,7 @@ export const ko = {
   "channel.user.viewAvatar": "{name}님의 프로필 사진 보기",
   "channel.user.you": "나",
   "channel.user.roomOwner": "방 소유자",
+  "channel.user.channelOwner": "채널 소유자",
   "channel.user.avatar": "{name}님의 프로필 사진",
   "channel.voiceDock.voiceControls": "음성 제어",
   "channel.voiceDock.otherVoiceRoomCount": "음성 대화에 참여 중인 다른 방 ({count})",

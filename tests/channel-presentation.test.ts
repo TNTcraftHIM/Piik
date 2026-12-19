@@ -324,10 +324,12 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const rows = renderPeople().split('data-user-id="');
   const owner = rows.find(row => row.startsWith('self"'));
   const member = rows.find(row => row.startsWith('route"'));
-  expect(owner).toContain('<small>' + say("channel.user.roomOwner") + '</small>');
+  // The channel's owner who also created the room carries both roles on one line.
+  expect(owner).toContain('<small>' + say("channel.user.channelOwner") + ' · ' + say("channel.user.roomOwner") + '</small>');
   expect(owner).toContain("c3-member-trigger");
   expect(owner).not.toContain("c3-participant-status");
   expect(member).not.toContain(say("channel.user.roomOwner"));
+  expect(member).not.toContain(say("channel.user.channelOwner"));
   expect(member).toContain("c3-member-trigger");
   expect(member).not.toContain(say("channel.roomParticipants.receivingFiles"));
   const navigationDescriptions = () => {

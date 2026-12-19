@@ -618,6 +618,7 @@ export const zh = {
   "channel.user.viewAvatar": "查看 {name} 的头像",
   "channel.user.you": "你",
   "channel.user.roomOwner": "房主",
+  "channel.user.channelOwner": "频道所有者",
   "channel.user.avatar": "{name} 的头像",
   "channel.voiceDock.voiceControls": "语音控制",
   "channel.voiceDock.otherVoiceRoomCount": "其他已加入语音的房间（{count}）",

@@ -193,7 +193,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory, s
         onHide={() => channel.hideOfflineMember(user.id)} />
       : undefined;
     return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
-      self={user.id === self?.id} owner={user.id === room?.creatorId} online={isOnline}
+      self={user.id === self?.id} owner={user.id === room?.creatorId} channelOwner={user.id === state?.channel.ownerId} online={isOnline}
       onOpenMember={openMember}
       actions={hideAction} />;
   };
