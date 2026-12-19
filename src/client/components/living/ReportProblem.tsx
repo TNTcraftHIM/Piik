@@ -1,5 +1,5 @@
-// Reporting a problem: optional local connection check and diagnostic export in the body, visible prefill summary
-// right above the pinned footer, and one unmistakable primary GitHub action paired with a quiet summary copy.
+// Reporting a problem in two steps: first the diagnostic report, whose export is the footer's primary action, with the
+// issue one quiet step away; once the report is saved, the issue's facts and its GitHub action lead.
 import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { debugError } from "../../lib/debug";
 import { clientRuntimePort } from "../../lib/app-launch";
@@ -15,7 +15,7 @@ import { useSurfaceDocument } from "../../ui/panel-window";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import { GuideLink } from "../GuideLink";
-import { Btn, Pill } from "./primitives";
+import { Btn, Pill, SwitchItem } from "./primitives";
 import "./diagnostic-export.css";
 
 /**
@@ -108,16 +108,24 @@ function ConnectionCheck({ scope, result, onResult }: {
   </section>;
 }
 
+/** The GitHub issue's link, as the step's primary action or as a quiet way to report without a file. */
+function IssueLink({ issue, primary }: { issue: FeedbackIssueInput; primary: boolean }) {
+  const { t } = useCopy();
+  return <a className={`lr-btn is-compact ${primary ? "is-primary" : "is-quiet"} lr-report-github`} href={buildBugReportIssueUrl(issue)}
+    target="_blank" rel="noopener noreferrer">
+    <span className="lr-cap">{t("report.github")}</span><span aria-hidden="true">↗</span>
+  </a>;
+}
+
 /**
- * Feedback payload preview and pinned footer actions: shows the exact non-private facts sent to GitHub right above
- * the quiet copy fallback (left) and the dialog's single primary GitHub action (bottom right).
+ * Once a report is saved: the exact non-private facts sent to GitHub right above the quiet copy fallback (left) and
+ * the dialog's single primary GitHub action (bottom right).
  */
 function IssueSummaryAndActions({ issue }: { issue: FeedbackIssueInput }) {
   const { t } = useCopy();
   const fields = resolveFeedbackFields(issue);
   const facts = [fields.version, fields.client, fields.environment, fields.symptom].filter((value): value is string => Boolean(value));
-  const url = buildBugReportIssueUrl(issue);
-  const clipboard = useClipboardResult(`${formatFeedbackSummary(issue)}\n${url}`);
+  const clipboard = useClipboardResult(`${formatFeedbackSummary(issue)}\n${buildBugReportIssueUrl(issue)}`);
   const copy = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "report.copy";
   return <>
     <section className="lr-report-summary-section" aria-label={t("report.summaryLabel")}>
@@ -134,9 +142,7 @@ function IssueSummaryAndActions({ issue }: { issue: FeedbackIssueInput }) {
       <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="compact" quiet title={copy} cap={copy} onClick={clipboard.copy} />
       <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copy)}</span>
     </>}>
-      <a className="lr-btn is-compact is-primary lr-report-github" href={url} target="_blank" rel="noopener noreferrer">
-        <span className="lr-cap">{t("report.github")}</span><span aria-hidden="true">↗</span>
-      </a>
+      <IssueLink issue={issue} primary />
     </ChannelSettingsActions>
   </>;
 }
@@ -195,6 +201,8 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   }
   const issue: FeedbackIssueInput = { ...scope.build, client: reportingClient(scope, owner), topic, selfCheck: checkResult };
   const hasCheck = !scope.launcher && (scope.channelConnection !== undefined || scope.iceServers !== undefined);
+  // The report comes first; once it is saved or handed to the browser, the issue it goes with is the next step.
+  const exported = debugExport === "saved" || debugExport === "dispatched";
   return <>
     {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="bug" title="report.title" cap="report.title"
       hint="hint-debug-export" hintText="report.description" onClick={openReport} />}
@@ -205,25 +213,9 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
       <div className="c3-settings-panels c3-report-dialog">
         {hasCheck && <ConnectionCheck scope={scope} result={checkResult} onResult={setCheckResult} />}
         <section className="lr-report-row lr-diagnostic-export" aria-labelledby={exportHeadingId}>
-          <div className="lr-report-row-head">
-            <div className="lr-report-row-copy">
-              <h3 id={exportHeadingId}>{t("debug.export")}</h3>
-              <p>{t("debug.privateContentExcluded")}</p>
-            </div>
-            <div className="lr-report-row-action">
-              <Btn size="dense" quiet title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
-                hint={failed ? "debug-export-failed" : "hint-debug-export"} hintText={failed ? "debug.exportFailed" : "debug.exportHint"}
-                hintTone={failed ? "bad" : busy ? "busy" : "off"} hintMotion={failed ? "still" : busy ? "progress" : "demo"}
-                icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
-                onClick={() => beginExport(false)} />
-            </div>
-          </div>
-          <div className="lr-report-options" role="group" aria-label={t("debug.options")}>
-            <label className="c3-check lr-report-redact">
-              <input type="checkbox" checked={redactAddresses} disabled={busy} onChange={event => setRedactAddresses(event.currentTarget.checked)} />
-              {t("debug.redactAddresses")}
-            </label>
-          </div>
+          <div className="lr-report-row-copy"><h3 id={exportHeadingId}>{t("debug.export")}</h3></div>
+          {!exported && <SwitchItem checked={redactAddresses} disabled={busy} onChange={setRedactAddresses}
+            label={t("debug.redact")} description={t("debug.redactAddresses")} />}
           {offerPageOnly && <div className="lr-report-fallback">
             <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>
             <Btn size="compact" quiet icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly" onClick={() => beginExport(true)} />
@@ -231,12 +223,16 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
           {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
           {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
             tone={debugExport === "saved" ? "live" : "off"} onDismiss={() => setDebugExport("idle")} label={t(result)} />}
-          {(debugExport === "saved" || debugExport === "dispatched") && coverage && <p role="status" className="lr-diagnostic-result">
+          {exported && coverage && <p role="status" className="lr-diagnostic-result">
             {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
               : coverage.partial ? "debug.partial" : coverage.app === "not_connected" ? "debug.pageOnlyNormal" : "debug.pageAndApp")}
           </p>}
         </section>
-        <IssueSummaryAndActions issue={issue} />
+        {exported ? <IssueSummaryAndActions issue={issue} />
+          : <ChannelSettingsActions lead={<IssueLink issue={issue} primary={false} />}>
+            <Btn size="compact" tone="primary" icon="arrowDown" title="debug.exportAction" cap="debug.exportAction"
+              hint="hint-debug-export" hintText="debug.exportHint" busy={busy} disabled={busy} onClick={() => beginExport(false)} />
+          </ChannelSettingsActions>}
       </div>
     </ChannelSettingsDialog>}
   </>;

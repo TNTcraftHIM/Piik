@@ -1,6 +1,3 @@
-@import "../../ui/checkbox.css";
-
-/* The launcher and the room load the report independently. */
 .c3-report-dialog { display: grid; gap: 0; }
 .lr-report-row, .lr-report-summary-section { min-width: 0; }
 .lr-report-row { display: grid; gap: 10px; padding-block: 14px; }
@@ -30,8 +27,6 @@
   .lr-report-row-action { justify-self: start; }
   .lr-report-row-action .lr-btn.is-quiet { margin-inline: calc(-1 * var(--button-edge)) 0; }
 }
-/* The export's option is a checkbox, as other options within a task are; it takes the settings' checkbox label. */
-.lr-report-options { display: grid; }
 .lr-report-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 /* Self-check findings expand neatly under the check row, label and value across. */

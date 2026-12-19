@@ -1,7 +1,7 @@
 import { act, createElement, type ComponentProps } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { DiagnosticScope, ReportProblemButton } from "../src/client/components/living/ReportProblem";
-import { Btn } from "../src/client/components/living/primitives";
+import { Btn, SwitchItem } from "../src/client/components/living/primitives";
 import * as files from "../src/client/lib/download";
 import { downloadAppDiagnostic, exportDiagnostics } from "../src/client/lib/diagnostic-export";
 import { formatSelfCheckSummary } from "../src/client/lib/feedback-issue";
@@ -11,10 +11,11 @@ import { say } from "../src/client/ui/copy";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { mountReactDOM } from "./fixtures/react-dom";
 
-const controls = vi.hoisted(() => ({ button: vi.fn(), notice: vi.fn(), collect: vi.fn(), dialog: vi.fn() }));
+const controls = vi.hoisted(() => ({ button: vi.fn(), notice: vi.fn(), toggle: vi.fn(), collect: vi.fn(), dialog: vi.fn() }));
 vi.mock("../src/client/components/living/primitives", () => ({
   Btn: (props: unknown) => { controls.button(props); return null; },
   Pill: (props: unknown) => { controls.notice(props); return null; },
+  SwitchItem: (props: unknown) => { controls.toggle(props); return null; },
 }));
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", () => ({
   ChannelSettingsDialog: (props: { children: React.ReactNode; onClose(): void }) => {
@@ -31,7 +32,7 @@ vi.mock("../src/client/lib/debug", async importOriginal => ({
 }));
 
 beforeEach(() => {
-  controls.button.mockClear(); controls.notice.mockClear(); controls.collect.mockReset(); controls.dialog.mockClear();
+  controls.button.mockClear(); controls.notice.mockClear(); controls.toggle.mockClear(); controls.collect.mockReset(); controls.dialog.mockClear();
   controls.collect.mockImplementation(async (options: { includeNetworkAddresses: boolean }) => JSON.stringify({
     partial: false, includeNetworkAddresses: options.includeNetworkAddresses,
     events: [{ scope: "capture", event: "retired-failure" }], state: [{ scope: "voice", event: "live-state" }],
@@ -238,21 +239,19 @@ test.each([false, true])("page-only fallback records whether the linked report w
   ]);
 });
 
-const redactCheckbox = (container: Element) =>
-  container.getElementsByTagName("input")[0] as unknown as HTMLInputElement;
+const redaction = () => controls.toggle.mock.lastCall![0] as ComponentProps<typeof SwitchItem>;
 
 test.each([true, false])("the report dialog hides addresses by default and honors redaction (%s)", async redact => {
-  const { root, container, dispatch } = mountReactDOM();
+  const { root, container } = mountReactDOM();
   const download = downloader();
   try {
     await act(() => root.render(createElement(ReportProblemButton)));
     await act(() => { control("report.title").onClick?.({} as never); });
     expect(container.getElementsByTagName("dialog").length).toBe(1);
-    const checkbox = redactCheckbox(container);
-    expect(checkbox.checked).toBe(true);
+    expect(redaction().checked).toBe(true);
     expect(controls.button.mock.calls.some(([props]) => props.popoverTarget)).toBe(false);
     expect(controls.collect).not.toHaveBeenCalled();
-    if (!redact) await act(() => { checkbox.checked = false; dispatch("click", checkbox); });
+    if (!redact) await act(() => { redaction().onChange(false); });
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
     expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: !redact });
     expect(download).toHaveBeenCalledOnce();
@@ -277,15 +276,14 @@ test.each(["cancelled", "unconfirmed", "saved", "dispatched"] as const)(
 );
 
 test("slow App keeps the main action stable and offers page-only separately, without accepting the retired response", async () => {
-  const { root, container, dispatch } = mountReactDOM(), download = downloader();let reply!: (response: Response) => void;
+  const { root, container } = mountReactDOM(), download = downloader();let reply!: (response: Response) => void;
   const fetch = vi.fn((_url: string, _request: RequestInit) => new Promise<Response>(resolve => { reply = resolve; }));vi.stubGlobal("fetch", fetch);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
   try {
     await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { launcher: true } }, createElement(ReportProblemButton))));
     await act(() => { control("report.title").onClick?.({} as never); });
-    const checkbox = redactCheckbox(container);
-    expect(checkbox.checked).toBe(true);
-    await act(() => { checkbox.checked = false; dispatch("click", checkbox); });
+    expect(redaction().checked).toBe(true);
+    await act(() => { redaction().onChange(false); });
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
     await act(() => { vi.advanceTimersByTime(LONG_WAIT_MS); });
     expect(control("debug.exportAction").disabled).toBe(true);expect(control("debug.pageOnly").disabled).toBeFalsy();
@@ -352,7 +350,7 @@ test("the issue link carries the failure's category and a check only the person 
 });
 
 test("reopening a report keeps an active download but clears its result on the next visit", async () => {
-  const { root, container, dispatch } = mountReactDOM();
+  const { root, container } = mountReactDOM();
   let update!: (outcome: files.DownloadOutcome) => void;
   const download = vi.spyOn(files, "downloadBlob").mockImplementation((_blob, _name, options) => {
     update = options!.outcome!;
@@ -363,19 +361,18 @@ test("reopening a report keeps an active download but clears its result on the n
   try {
     await act(() => root.render(createElement(ReportProblemButton)));
     await open();
-    const option = redactCheckbox(container);
-    await act(() => { option.checked = false; dispatch("click", option); });
+    await act(() => { redaction().onChange(false); });
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
     await close();
     await open();
     expect(control("debug.exportAction").busy).toBe(true);
-    expect(redactCheckbox(container).checked).toBe(false);
+    expect(redaction().checked).toBe(false);
     await act(() => update("saved"));
     expect(container.textContent).toContain(say("debug.pageOnlyNormal"));
     await close();
     await open();
     expect(container.textContent).not.toContain(say("debug.pageOnlyNormal"));
-    expect(redactCheckbox(container).checked).toBe(true);
+    expect(redaction().checked).toBe(true);
     expect(download).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); }
 });
@@ -408,7 +405,11 @@ test("the launcher offers its own build and environment without a channel check"
     expect(fields.get("version")).toBe("v3.2.1 (a1b2c3d)");
     expect(fields.get("client")).toBe("Piik App");
     expect(fields.get("environment")).toBe("Windows / Chrome 141");
-    expect(container.textContent).toContain("v3.2.1 (a1b2c3d)");
+    // The facts lead once the report is saved; before that the export does.
+    expect(container.textContent).not.toContain("v3.2.1 (a1b2c3d)");
+    downloader(); vi.stubGlobal("fetch", vi.fn(async () => new Response("archive")));
+    await act(async () => { control("debug.exportAction").onClick?.({} as never); });
+    await vi.waitFor(() => expect(container.textContent).toContain("v3.2.1 (a1b2c3d)"));
     expect(container.textContent).toContain("Piik App");
     expect(container.textContent).toContain("Windows / Chrome 141");
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
