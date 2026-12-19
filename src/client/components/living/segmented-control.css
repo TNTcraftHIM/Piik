@@ -18,7 +18,7 @@
   background: var(--paper);
   box-shadow: var(--control-shadow);
 }
-.lr-lang, [data-layout="living"] .c3-monitor-layout > .lr-toggle {
+.lr-lang, [data-layout="living"] :is(.c3-monitor-layout > .lr-toggle, .lr-toggle.c3-companion-tabs) {
   --selection-item-size: calc(var(--control-compact-size) - 12px);
 }
 .lr-lang {
@@ -37,13 +37,13 @@
   transition: transform var(--motion-control) var(--ease-standard);
   pointer-events: none;
 }
-/* The room's view controls use tonal selection. Keyboard focus keeps its separate indicator. */
-[data-layout="living"] .c3-monitor-layout .lr-toggle {
+/* The room's view controls and its panel's tabs use tonal selection. Keyboard focus keeps its separate indicator. */
+[data-layout="living"] :is(.c3-monitor-layout .lr-toggle, .lr-toggle.c3-companion-tabs) {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
 }
-[data-layout="living"] .c3-monitor-layout .lr-toggle::before { box-shadow: none; }
+[data-layout="living"] :is(.c3-monitor-layout .lr-toggle, .lr-toggle.c3-companion-tabs)::before { box-shadow: none; }
 .lr-lang::before { width: var(--selection-item-size); }
 .lr-toggle.is-stacked {
   grid-auto-flow: row;

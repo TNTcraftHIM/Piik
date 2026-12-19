@@ -15,6 +15,7 @@ import { matchingMentionUsers } from "./ChannelMentionSuggestions";
 import { isDismissKey } from "../../ui/shortcut-key";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
 
 function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   name: string; busy: boolean; disabled: boolean; onHide(): Promise<void>;
@@ -62,8 +63,10 @@ function OfflineMemberHideControl({ name, busy, disabled, onHide }: {
   </div>;
 }
 
-export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert }: {
+export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, active, inert, tools }: {
   channel: ChannelController; roomId: string; active: boolean; inert?: boolean;
+  /** The panel's head, where People keeps its search toggle while it is the open page. */
+  tools?: HTMLElement | null;
 }) {
   const { state, self } = channel;
   const connected = channel.connection === "connected";
@@ -74,9 +77,11 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const query = useMemo(() => ({}), [state?.channel.id, self?.id, channel.sessionId, state?.channel.directoryVersion, connectionState.epoch]);
   const { t } = useCopy();
   const scope = `${state?.channel.id}:${self?.id}:${channel.sessionId}`;
-  const [search, setSearch] = useState({ scope, text: "" });
-  if (search.scope !== scope) setSearch({ scope, text: "" });
+  // Search is seldom needed, so its field opens from the head on request and closing it returns to the whole list.
+  const [search, setSearch] = useState({ scope, open: false, text: "" });
+  if (search.scope !== scope) setSearch({ scope, open: false, text: "" });
   const searchText = search.scope === scope ? search.text.trim() : "";
+  const searchField = useRef<HTMLInputElement>(null);
   const panel = useRef<HTMLElement>(null);
   const body = useRef<HTMLDivElement>(null);
   const scrollTop = useRef(0);
@@ -118,16 +123,23 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const listed = useMemo(() => searchText && listedUsers ? matchingMentionUsers(listedUsers, searchText) : listedUsers,
     [listedUsers, searchText]);
   return <aside ref={panel} id="c3-people" className="c3-people-panel" role="tabpanel" aria-labelledby="c3-people-tab" tabIndex={0} hidden={!active} inert={!active || inert || undefined}>
-    <div role="search" className="c3-people-search">
+    {active && tools && createPortal(<Btn icon="search" quiet size="compact" textTooltip title="channel.people.search"
+      expanded={search.open} controls="c3-people-search" tone={search.open ? "on" : undefined} onClick={() => {
+        // The field takes focus within the press, so a touch keyboard opens with it.
+        flushSync(() => setSearch({ scope, open: !search.open, text: "" }));
+        if (!search.open) searchField.current?.focus();
+      }} />, tools)}
+    <div role="search" id="c3-people-search" className="c3-people-search" hidden={!search.open}>
       <label className="lr-input"><Glyph name="search" size={18} />
-        <input type="search" value={search.text} placeholder={t("channel.people.search")} aria-label={t("channel.people.search")}
+        <input ref={searchField} type="search" value={search.text} placeholder={t("channel.people.search")} aria-label={t("channel.people.search")}
           autoComplete="off" spellCheck={false} enterKeyHint="search"
-          onChange={event => setSearch({ scope, text: event.currentTarget.value })}
+          onChange={event => setSearch({ scope, open: true, text: event.currentTarget.value })}
           onKeyDown={event => {
-            // Escape clears a search before it reaches the pane; while an input method composes, the key is its own.
-            if (!isDismissKey(event.nativeEvent) || !search.text) return;
+            // Escape clears a search, then closes it, before it reaches the pane; while an input method composes, the key is its own.
+            if (!isDismissKey(event.nativeEvent)) return;
             event.preventDefault(); event.stopPropagation();
-            setSearch({ scope, text: "" });
+            setSearch({ scope, open: !!search.text, text: "" });
+            if (!search.text) tools?.querySelector("button")?.focus();
           }} />
       </label>
     </div>

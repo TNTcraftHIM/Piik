@@ -1,10 +1,11 @@
 import { memberName } from "../channel/member-name";
 import { useRoomOrder } from "../channel/room-order";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { HeaderControls, LedStrip } from "../components/living/Header";
 import { DiagnosticScope } from "../components/living/ReportProblem";
 import { StageTv } from "../components/living/Stage";
 import { SidebarToggle } from "../components/living/SidebarHeading";
+import { WrappingSegmentedControl } from "../components/living/WrappingSegmentedControl";
 import { Btn, Notice } from "../components/living/primitives";
 import { useRotatingText } from "../ui/use-text-rotation";
 import { playful, useCopy, type WelcomeEntry } from "../ui/copy";
@@ -155,6 +156,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const minimal = layout === "minimal";
   const [toolTriggerHome, setToolTriggerHome] = useState<HTMLDivElement | null>(null);
   const [returnHome, setReturnHome] = useState<HTMLDivElement | null>(null);
+  const [companionTools, setCompanionTools] = useState<HTMLDivElement | null>(null);
   const [toolSurface, setToolSurface] = useState<RoomToolSurface>({ open: false, document: null });
   const [personalSettings, setPersonalSettings] = useState<PersonalSettingsEntry | null>(null);
   // What a person's card asked for: their mention in the room it was asked in, or this viewer's profile editor.
@@ -417,24 +419,27 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
             event.preventDefault(); closePanel();
           }
         }}>
-        <div className="lr-toggle c3-companion-tabs" role="tablist" aria-label={panelLabel} onKeyDown={navigateTabs}
-          style={{ "--lr-segments": panelTabs.length } as CSSProperties}>
-          {panelTabs.map(tab => <button key={tab} type="button" id={`c3-${tab}-tab`} role="tab"
-            aria-selected={visibleCompanion === tab} tabIndex={visibleCompanion === tab ? 0 : -1}
-            aria-controls={tab === "people" ? "c3-people" : `c3-${tab}-panel`}
-            className={visibleCompanion === tab ? "is-selected" : undefined}
-            onClick={() => { if (tab !== visibleCompanion) openPanel(tab); }}>
-            {tab === "chat" ? <span className={unreadChat ? "c3-room-list-unread" : undefined}>{t("conversation.chat")}
-              {unreadChat && <span className="visually-hidden"> {t("room.item.unread")}</span>}</span>
-              : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
-          </button>)}
+        <div className="c3-companion-head">
+          <WrappingSegmentedControl className="c3-companion-tabs" role="tablist" aria-label={panelLabel} onKeyDown={navigateTabs}>
+            {panelTabs.map(tab => <button key={tab} type="button" id={`c3-${tab}-tab`} role="tab"
+              aria-selected={visibleCompanion === tab} tabIndex={visibleCompanion === tab ? 0 : -1}
+              aria-controls={tab === "people" ? "c3-people" : `c3-${tab}-panel`}
+              className={visibleCompanion === tab ? "is-selected" : undefined}
+              onClick={() => { if (tab !== visibleCompanion) openPanel(tab); }}>
+              {tab === "chat" ? <span className={unreadChat ? "c3-room-list-unread" : undefined}>{t("conversation.chat")}
+                {unreadChat && <span className="visually-hidden"> {t("room.item.unread")}</span>}</span>
+                : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
+            </button>)}
+          </WrappingSegmentedControl>
+          {/* The open page's own tools. */}
+          <div ref={setCompanionTools} className="c3-companion-tools" />
         </div>
         {panelCoversRoom && roomNotices}
         <div id="c3-chat-panel" role="tabpanel" aria-labelledby="c3-chat-tab" className="c3-chat-panel" hidden={visibleCompanion !== "chat"}>
           <div ref={sideChatSlot} className="c3-room-slot" />
         </div>
         <ChannelPeople channel={channel} roomId={roomId} active={visibleCompanion === "people"}
-          inert={roomListCoversRoom} />
+          inert={roomListCoversRoom} tools={companionTools} />
         {connectionsAvailable && <div id="c3-connections-panel" className="c3-connections-panel" role="tabpanel"
           aria-labelledby="c3-connections-tab" hidden={!connectionsOpen} tabIndex={0}>
           <ChannelConnections channel={channel} roomId={roomId} active={connectionsOpen && !theaterVisible && !roomListCoversRoom} />

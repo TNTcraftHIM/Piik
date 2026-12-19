@@ -189,12 +189,12 @@
 }
 .c3-companion[hidden], .c3-companion > [hidden], .c3-shell > .c3-chat-panel[hidden] { display: none; }
 .c3-companion > [role="tabpanel"] { flex: 1; }
-.c3-companion-tabs.lr-toggle {
-  --selection-item-size: var(--control-dense-size);
-  margin: 8px var(--room-inset);
-  flex: none;
-}
-.c3-companion-tabs.lr-toggle button { min-width: 0; padding-inline: 4px; white-space: nowrap; }
+/* The panel's head: its tabs, which hug their words so a phone keeps its height for the page, and the open page's own
+   tools at the end. The tabs' selection, not their clear track, stands on the content line. */
+.c3-companion-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px var(--room-inset) 0; }
+.c3-companion-tabs.lr-toggle.is-wrapping { display: inline-flex; gap: 0; margin-inline-start: calc(-1 * (var(--control-border-width) + 4px)); }
+.c3-companion-tabs.lr-toggle button { white-space: nowrap; }
+.c3-companion-tools { display: flex; margin-inline-start: auto; }
 .c3-companion-tabs small { font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 .c3-companion-tabs .c3-room-list-unread::after { inset-inline-end: -9px; top: 0; }
 /* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place
