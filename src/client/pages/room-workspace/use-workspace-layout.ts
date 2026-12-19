@@ -61,6 +61,11 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
   // A phone's room list takes the place of an open panel; closing it in the same room brings the panel back.
   const [panelUnderList, setPanelUnderList] = useState<{ roomId: string; panel: RoomPanel } | null>(null);
+  // Explicitly selecting a room supersedes the covered panel even if chat opens in the main area of the same room.
+  const selectRoomCompanion = (value: "auto" | "chat") => {
+    setPanelUnderList(null);
+    setCompanion(value);
+  };
   // Changes no control was pressed for leave focus where it is: a panel's return under a closing room list, and every
   // change after a swipe until the next press or key, since a touch has no place for focus to keep and moving it would
   // only draw its ring.
@@ -73,7 +78,10 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
   // A phone shows the panel below its pictures while both stay usable; otherwise the panel covers the room when opened.
   const panelBelow = phone && hasPictures && workspace.panelFitsBelowPicture;
-  const defaultCompanion = !minimal && chatInPanel && (phone ? panelBelow && pictureCount === 1 : workspace.picturesFitWithChat) ? "chat" : "none";
+  // When the keyboard shortens the room, keep the active composer in place without opening a drawer or moving focus.
+  const [editingChat, setEditingChat] = useState(false);
+  const showChat = phone ? pictureCount === 1 && (panelBelow || editingChat) : workspace.picturesFitWithChat;
+  const defaultCompanion = !minimal && chatInPanel && showChat ? "chat" : "none";
   const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
   const requested = (phone && drawer) || (companion === "auto" ? defaultCompanion : companion);
   const visibleCompanion = overview || (phone && mobilePane === "rooms")
@@ -289,7 +297,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     else if (!companionShown) togglePanel();
   });
   useEffect(() => {
-    if (!phone || !shellElement) return;
+    if (!phone || !shellElement || layerOpen) return;
     const listening = new AbortController();
     const pressed = () => { swiped.current = false; };
     for (const type of ["pointerdown", "keydown"]) {
@@ -301,12 +309,19 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       stopSwipes();
       swiped.current = false;
     };
-  }, [phone, shellElement]);
+  }, [phone, shellElement, layerOpen]);
 
   return {
     /** The workspace's element, measured for its form, and the arrangement it states for the room's styles. */
     shell: {
       ref: shellRef,
+      onFocus: (event: FocusEvent<HTMLElement>) => {
+        if (phone && event.target.matches("#c3-chat-panel .c3-compose-input textarea")) setEditingChat(true);
+      },
+      onBlur: (event: FocusEvent<HTMLElement>) => {
+        // Keep the overlay through an in-panel press: Send takes focus before the form submits.
+        if (editingChat && (!panelCoversRoom || !event.target.closest("#c3-companion")?.contains(event.relatedTarget))) setEditingChat(false);
+      },
       "data-pane": mobilePane,
       "data-sidebars": phone ? "phone" : roomListRail ? "rail" : "list",
       "data-layout-motion": layoutMotion,
@@ -327,7 +342,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       displayed: visibleCompanion, shown: companionShown, tabs: panelTabs, drawer, mainChatOpen, chatInPanel, connectionsAvailable,
       connectionsOpen, coversRoom: panelCoversRoom, conversationHidden, panel: chatPanel,
     },
-    actions: { toggleRoomList, switchLayout, openPanel, closePanel, togglePanel, setCompanion },
+    actions: { toggleRoomList, switchLayout, openPanel, closePanel, togglePanel, setCompanion: selectRoomCompanion },
   };
 }
 

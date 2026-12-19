@@ -21,7 +21,7 @@ export function observeRoomSwipe(shell: HTMLElement, onSwipe: (swipe: RoomSwipe)
   const begin = (event: TouchEvent) => {
     start = undefined;
     const touch = event.touches[0];
-    if (event.touches.length !== 1 || !touch) return;
+    if (event.touches.length !== 1 || !touch || (view.visualViewport?.scale ?? 1) > 1) return;
     if (touch.clientX < SYSTEM_EDGE || touch.clientX > view.innerWidth - SYSTEM_EDGE || touch.clientY > view.innerHeight - SYSTEM_EDGE) return;
     // A touch on text may name the text itself; its element is what the finger is on.
     const touched = event.target as Node;

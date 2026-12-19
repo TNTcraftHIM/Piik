@@ -70,8 +70,10 @@
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side";
 }
-/* Let a short room scroll once the stage reaches one picture and its controls. */
-.c3-shell:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
+/* Let a short room scroll once the stage reaches one picture and its controls, unless a phone panel covers it. */
+.c3-shell:where(:not([data-sidebars="phone"]), [data-panel-below], [data-companion="none"]):has(
+  .c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])
+) {
   --living-stage-min: calc(var(--c3-stage-picture-min) + 2 * var(--control-compact-size) + var(--room-inset) + 6px);
   overflow: hidden auto;
   overscroll-behavior-y: contain;
