@@ -221,8 +221,8 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 On the launcher or the affected page, open **More options → Report a problem**
 and select **Export diagnostic report**. A report from the affected page includes App records when the App
 responds. If it keeps you waiting, choose **Save page report only**.
-**Hide network addresses** is on by default. Turn it off before exporting
-if you need to compare exact addresses.
+**Redact** is on by default and hides IP addresses, hostnames and ports.
+Turn it off before exporting only if you need to compare exact addresses privately.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)
 
 ## Configuration And Developer Reference

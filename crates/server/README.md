@@ -648,10 +648,11 @@ Set `PIIK_ASSET_BASE` explicitly to opt into a mirror. A tunnel node running
 with `--web-dir` supplies its own Web files to visitors and controls its own
 asset settings.
 
-Use **Stop channel** on the launcher to end local hosting before changing the
-publication settings. This interrupts the channel's rooms and calls. It keeps
-the saved settings and any fixed tunnel address. If the tunnel operator
-requires a join key, enter it when the node asks and retry.
+Select **Change settings** on the launcher while the channel is running.
+Viewing or cancelling leaves it running. Select **Restart channel** and confirm
+to apply changes. This interrupts calls and shares. The App starts the channel
+again automatically and keeps the draft for retry if startup fails.
+If the tunnel operator requires a join key, enter it when the node asks and retry.
 
 The App stores each tunnel server's generated channel key and assigned origin
 (under the preserved `relay:<server>` key) in `app.sqlite`. Back up this file
@@ -887,7 +888,7 @@ the checkpoint to `previous-session.json`, included by default in the ZIP.
 The local launcher and terminal automatically include up to nine previous
 runs. Linked exports retain the latest run only. The current and retained checkpoints total
 at most 1.25 MiB. Selected endpoint addresses stay local unless the user
-turns off **Hide network addresses**. Changing `PIIK_APP_DATA_DIR` selects an
+turns off **Redact**. Changing `PIIK_APP_DATA_DIR` selects an
 independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the
@@ -957,10 +958,9 @@ decode and presentation evidence.
 
 ## UI previews
 
-The full room layout is the default. An empty channel without a saved interface choice
-offers the optional minimal layout below **Create your first room**. Choosing
-or skipping saves the preference in this Browser origin; invitations and existing
-rooms remain direct. Change it later in the room overview.
+The room layout defaults to **Minimal**. Choosing **Full** or **Minimal** in the
+channel menu saves the preference immediately for this browser origin.
+Older invitation links still work and leave the saved choice intact.
 
 Open `/__tooltip-preview` on the Vite service for the shared controls catalogue,
 including room management, invitations, App connection and error states.
