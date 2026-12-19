@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { Btn } from "../components/living/primitives";
+import { Btn, Pill } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
@@ -77,7 +77,10 @@ export function LauncherDesignPreview() {
   const [invalid, setInvalid] = useState(false);
   const [mode, setMode] = useState<AppMode>("link");
   const [lanAddress, setLanAddress] = useState(sampleLAN[0]!.address);
-  const [port, setPort] = useState(8787);
+  const savedPort = 8787;
+  const [port, setPort] = useState(savedPort);
+  // A start that could not open the port, as the App reports it.
+  const portFailed = query.get("failure") === "local-port";
   const [publicEntry, setPublicEntry] = useState<PublicEntryDraft>({ source: "automatic", provider: "tunnel", origin: "https://piik.example", tunnelServer: PIIK_TUNNEL_SERVER });
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
@@ -140,7 +143,9 @@ export function LauncherDesignPreview() {
         if (named !== undefined && !publicSiteOrigin(named)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
-        <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}
+        <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
+          roomError={portFailed ? <><Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
+            <p className="lr-client-launch-status">{t("client.launch.failure.local-port")}</p></> : undefined}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>

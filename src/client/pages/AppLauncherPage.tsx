@@ -670,7 +670,8 @@ export function AppLauncherPage() {
           <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} roomError={roomError}
             target={target && "/app?enter=1"} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
-            port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}
+            port={sitePort === undefined ? undefined : { value: sitePort, saved: serverState?.sitePort,
+              failed: error?.kind === "launch" && error.reason === "local-port", onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
               error: publicEntryError ? t("client.launch.invalidPublicAddress") : undefined,
               onChange: value => { setPublicEntry(value); setPublicEntryError(false); } } : undefined}

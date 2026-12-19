@@ -1256,7 +1256,7 @@ export const ja = {
   "client.launch.lanHint": "友だちと同じネットワークのアドレスを選択してください。",
   "client.launch.sitePort": "ポート",
   "client.launch.sitePortInvalid": "1〜65535 のポートを入力してください。",
-  "client.launch.sitePortHint": "次回起動時もこのポートを使います。ポートを変えると新しいアドレスになり、App のルームは残りますがブラウザーのニックネームとキャッシュは新しくなります。",
+  "client.launch.sitePortHint": "ルームは残ります。この端末の Web ページの設定とキャッシュは元のアドレスに残ります。",
   "client.launch.localDetails": "ローカル接続の詳細",
   "client.launch.lanUnavailable": "ローカルネットワークのアドレスが見つかりません。ネットワークにつないでからページを再読み込みしてください。",
   "client.launch.go": "Piik を開く",

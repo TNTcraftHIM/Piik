@@ -360,7 +360,8 @@ const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: Copy
 export interface SiteStartControlsProps {
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
-  port?: { value: number; onChange(value: number): void };
+  /** The local page's port as edited, the one the App last used, and whether the last start could not open it. */
+  port?: { value: number; saved?: number; failed?: boolean; onChange(value: number): void };
   publicEntry?: PublicEntryDraft & {
     localAddress: string;
     error?: string;
@@ -392,10 +393,13 @@ export function SiteStartControls({
   // A draft changes one field at a time; the rest stays as the person left it.
   const changeEntry = (next: Partial<PublicEntryDraft>) => publicEntry?.onChange({ source: publicEntry.source, provider: publicEntry.provider,
     origin: publicEntry.origin, tunnelServer: publicEntry.tunnelServer, ...next });
-  // A tunnel node's address that the form cannot take is shown where it is typed.
+  // A setting the start could not use opens where it is typed: a tunnel node's address the form cannot take, or a
+  // port the App could not open.
   const providerOptions = useRef<HTMLDetailsElement>(null);
+  const portOptions = useRef<HTMLDetailsElement>(null);
   const tunnelError = Boolean(publicEntry?.error) && publicEntry?.source === "automatic" && publicEntry.provider === "tunnel";
   useEffect(() => { if (tunnelError && providerOptions.current) providerOptions.current.open = true; }, [tunnelError]);
+  useEffect(() => { if (port?.failed && portOptions.current) portOptions.current.open = true; }, [port?.failed]);
   // A site named by its HTTPS address: the scheme may be left out, and is written in when the person moves on.
   const siteField = (label: CopyKey, icon: GlyphName, placeholder: string, value: string, change: (value: string) => void) => <>
     <label className="lr-client-public-field"><span className="c3-field-label">{t(label)}</span>
@@ -500,7 +504,7 @@ export function SiteStartControls({
           </div>}
       </div>}
 
-      {port && <details className="lr-client-access-options lr-client-port-options">
+      {port && <details ref={portOptions} className="lr-client-access-options lr-client-port-options">
         <DisclosureSummary><span>{t("client.launch.sitePort")}</span>
           <span className="c3-settings-value">{port.value}</span></DisclosureSummary>
         <NumberControl value={port.value} min={1} max={65535} step={1} unit="" showUnit={false}
@@ -508,7 +512,9 @@ export function SiteStartControls({
           disabled={false} onChange={port.onChange} className="lr-client-port">
           {input => <label><span>{t("client.launch.sitePort")}</span>{input}</label>}
         </NumberControl>
-        <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
+        {/* What a new port changes is said once the port differs from the one the App last used. */}
+        {port.saved !== undefined && port.value !== port.saved && <p className="lr-client-access-hint">
+          {t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>}
       </details>}
       </div>
       <ChannelSettingsActions><Btn

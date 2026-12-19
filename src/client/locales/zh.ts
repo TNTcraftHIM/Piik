@@ -1270,7 +1270,7 @@ export const zh = {
   "client.launch.localAccessHelp": "朋友连不上？",
   "client.launch.sitePort": "端口",
   "client.launch.sitePortInvalid": "请输入 1–65535 之间的端口。",
-  "client.launch.sitePortHint": "重启后继续用这个端口。换端口会生成新地址：开在 App 上的房间会保留，但浏览器里的昵称和缓存会重新开始。",
+  "client.launch.sitePortHint": "房间会保留。本机网页的偏好和缓存仍在原地址。",
   "client.launch.localDetails": "局域网连接详情",
   "client.launch.lanUnavailable": "没有可用的局域网地址，请连接网络后刷新页面。",
   "client.launch.go": "进入 Piik",
