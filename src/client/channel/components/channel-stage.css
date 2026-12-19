@@ -49,6 +49,8 @@
 /* Keep the television rim inside the fitted tile when the picture fills the grid. */
 .c3-monitor:not(.is-theater) .c3-monitor-grid[data-fitted]:not(.is-grid) > .c3-monitor-tile {
   --stage-picture-radius: var(--tv-frame-radius);
+  /* The bar's controls keep their corners concentric with the rim's: the rim's radius less theirs from its lower edges. */
+  --tv-frame-content-inset: calc(var(--tv-frame-radius) - var(--control-radius));
   border-radius: var(--tv-frame-radius);
   box-shadow: var(--tv-frame-shadow);
   &::after {
@@ -60,6 +62,8 @@
     border-radius: inherit;
     pointer-events: none;
   }
+  & > footer > .c3-monitor-source-row { padding-block-end: var(--tv-frame-content-inset); }
+  &[data-compact-caption] > footer > .c3-monitor-source-row { padding-inline: var(--tv-frame-content-inset); }
 }
 /* Publishing settings take the adjustments on small cards. */
 .c3-monitor-grid[data-fitted] .c3-monitor-tile-actions { flex: none; }

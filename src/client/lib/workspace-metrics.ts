@@ -14,9 +14,10 @@ const PICTURE_STAGE_MIN = 640 + 2 * ROOM_INSET;
 /** Below this width the room list is never a column of its own: it stays a rail and opens over the room. */
 const ROOM_LIST_COLUMN_MIN = 900;
 /** The least phone height that keeps the room panel below a picture with both usable. The stage there takes at most
-    42% of the height (channel-living.css) and must hold a picture at its least, 160 px with its 40 px control bar;
-    the bars and the panel's least fill the rest. A shorter phone, as in a split screen, opens the panel over the room. */
-const PANEL_BELOW_PICTURE_MIN_HEIGHT = 480;
+    42% of the height (channel-living.css) and must hold a picture at its least, 160 px, with its control bar: 52 px on a
+    touch screen, whose 44 px controls keep 6 px from the television's corners. The bars and the panel's least fill the
+    rest. A shorter phone, as in a split screen, opens the panel over the room. */
+const PANEL_BELOW_PICTURE_MIN_HEIGHT = 505;
 
 export function workspaceLayout(width: number, height: number) {
   const phone = width <= PHONE_WIDTH;
