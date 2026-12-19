@@ -22,15 +22,19 @@ function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }
  * summary, which the update's notes keep; a window too small even for that scrolls. Content only adds steps: an address
  * that comes and goes never makes the welcome come and go with it, and a window that changes size starts again from the
  * whole page. A step changes only the welcome and the update, never the parts watched, so it never calls for another.
+ * A phone keeps its own composition and scrolls, as a phone's pages do.
  */
 const FIT_STEPS = ["quiet", "compact", "tight"] as const;
 function useFitToWindow(main: RefObject<HTMLDivElement | null>) {
   const fit = useCallback((afresh: boolean) => {
-    const element = main.current;
-    if (!element) return;
+    const element = main.current, view = element?.ownerDocument.defaultView;
+    if (!element || !view) return;
+    // The stylesheet lays a phone out by the window's width; the narrow shell only makes the sidebar a drawer.
+    const phone = view.innerWidth <= PHONE_WIDTH;
+    if (afresh || phone) element.removeAttribute("data-fit");
+    if (phone) return;
     // The App's frame scrolls the content or the page beneath its caption; a browser scrolls the document.
     const scrollers = [element, element.closest<HTMLElement>("main"), element.ownerDocument.documentElement];
-    if (afresh) element.removeAttribute("data-fit");
     const taken = FIT_STEPS.indexOf(element.getAttribute("data-fit") as typeof FIT_STEPS[number]);
     for (const step of FIT_STEPS.slice(taken + 1)) {
       if (!scrollers.some(box => box && box.scrollHeight > box.clientHeight)) return;
