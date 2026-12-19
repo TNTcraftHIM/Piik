@@ -1256,7 +1256,7 @@ export const zhHant = {
   "client.launch.lanHint": "選擇與朋友處於同一網路的地址。",
   "client.launch.sitePort": "連接埠",
   "client.launch.sitePortInvalid": "請輸入 1–65535 之間的連接埠。",
-  "client.launch.sitePortHint": "房間會保留。本機網頁的偏好和快取仍在原網址。",
+  "client.launch.sitePortHint": "本機網頁設定依連接埠儲存，換連接埠後可能不同。",
   "client.launch.localDetails": "區域網路連線詳細資訊",
   "client.launch.lanUnavailable": "沒有可用的區域網路位址，請連線網路後重新整理頁面。",
   "client.launch.go": "進入 Piik",

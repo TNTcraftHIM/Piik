@@ -1271,7 +1271,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.lanHint": "Choose an address on the same network as your friends.",
   "client.launch.sitePort": "Port",
   "client.launch.sitePortInvalid": "Use a port from 1 to 65535.",
-  "client.launch.sitePortHint": "Rooms are kept. The local web page’s preferences and cache stay at the old address.",
+  "client.launch.sitePortHint": "Local web page settings are saved per port and may differ after a port change.",
   "client.launch.localDetails": "Local connection details",
   "client.launch.localAccessHelp": "Friends can’t connect?",
   "client.launch.lanUnavailable": "No local network address is available. Connect to a network and reload this page.",
