@@ -755,6 +755,16 @@ the renderer does not decide compatibility, reset data or invent recovery.
 | The App cannot start and its usual interface is unavailable | One platform-native error surface; on desktop a blocking dialog can explain the failed launch and offer exit. On mobile use the existing foreground Activity; a background notification leads there |
 | A terminal or service operation fails | A useful stderr message and the existing failure exit status; no additional GUI |
 
+Use the field's own error text for an invalid value. A list that cannot load
+keeps its place and shows a short reason with a compact retry action.
+A failed dialog action uses the dialog's error bar beside its actions.
+A page that cannot open uses the existing page status.
+
+Keep **Report a problem** in the More menu. When a failure needs investigation
+beyond what the person can fix, also offer it at the start of the dialog
+footer or after the troubleshooting link on a page. For an editable field
+error, show the correction at the field.
+
 When a submitted value is refused, give its field a danger border and shake
 it once as it becomes invalid. A length warning while typing stays still.
 
@@ -1144,7 +1154,7 @@ warning triangle.
 | Repeat and disclosure / 重试与展开 | `refresh`, `chevron`, `arrowRight`, `arrowLeft` | Repeat/refresh, expand/collapse, proceed/enter and return. Direction follows the control's action; no arrow alone establishes delivery. |
 | Transfer and upgrade / 传输与更新 | `arrowUp`, `arrowDown` | Outbound/inbound or upload/download, qualified by the adjacent label. An explicit update label may use the upward arrow for upgrade; neither arrow is a connection-quality rating. |
 | File activity / 文件活动 | `fileUp`, `fileDown`, `fileTransfer` | A person is sending a file, receiving one, or doing both. Combine both directions in one badge. |
-| Diagnostics / 诊断 | `cpu` | Technical diagnostics in the labelled diagnostic control; in metrics the same processor identifies encoding work. The surrounding control or measured field states the scope. |
+| Problem report / 反馈问题 | `bug` | Open the report dialog from the menu or beside a failure. |
 | Help / 帮助 | `help`, `book` | Open product help or read a guide, respectively; current build identity belongs with this low-frequency information, separate from media settings and App connection state. |
 | Settings / 设置 | `sliders`, `mountain`, `balance`, `frames` | Settings, preserve image detail, balanced preference, preserve frame rate. The frame-rate preference uses the same frames as the measured value. |
 | More / 更多 | `more` | Disclose additional actions; does not imply a separate settings surface. |
