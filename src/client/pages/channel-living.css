@@ -71,7 +71,7 @@
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side";
 }
 /* Let a short room scroll once the stage reaches one picture and its controls, unless a phone panel covers it. */
-.c3-shell:where(:not([data-sidebars="phone"]), [data-panel-below], [data-companion="none"]):has(
+.c3-shell:where(:not([data-sidebars="phone"]), :not([data-pane="rooms"]):is([data-panel-below], [data-companion="none"])):has(
   .c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])
 ) {
   --living-stage-min: calc(var(--c3-stage-picture-min) + 2 * var(--control-compact-size) + var(--room-inset) + 6px);

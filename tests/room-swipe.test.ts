@@ -127,7 +127,7 @@ it.each(["minimal", "full"] as const)("only dismissing the list restores the cov
   }
 });
 
-it("keeps automatic chat over a picture while the phone keyboard shrinks the room", async () => {
+it("keeps automatic chat over a picture through keyboard resizing and phone rotation", async () => {
   const { root, container, dispatch } = mountReactDOM();
   Object.assign(container, { clientWidth: 390, clientHeight: 844 });
   let measure!: () => void;
@@ -152,8 +152,8 @@ it("keeps automatic chat over a picture while the phone keyboard shrinks the roo
     const input = Object.assign(container.getElementsByTagName("textarea")[0]!, {
       matches: () => true, attachEvent() {}, detachEvent() {},
     });
-    const resize = (height: number) => act(() => {
-      Object.assign(shell, { offsetWidth: 390, offsetHeight: height });
+    const resize = (height: number, width = 390) => act(() => {
+      Object.assign(shell, { offsetWidth: width, offsetHeight: height });
       measure();
     });
     expect(workspace.shell["data-panel-below"]).toBe(true);
@@ -164,6 +164,9 @@ it("keeps automatic chat over a picture while the phone keyboard shrinks the roo
     await resize(390);
     expect(workspace.companion.coversRoom).toBe(true);
     expect(workspace.companion.conversationHidden).toBe(false);
+    await resize(390, 844);
+    expect(workspace.companion.coversRoom).toBe(false);
+    expect(workspace.companion.displayed).toBe("chat");
     await resize(844);
     expect(workspace.shell["data-panel-below"]).toBe(true);
     await resize(320);

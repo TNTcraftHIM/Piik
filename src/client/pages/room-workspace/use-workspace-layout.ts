@@ -78,9 +78,10 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
   // A phone shows the panel below its pictures while both stay usable; otherwise the panel covers the room when opened.
   const panelBelow = phone && hasPictures && workspace.panelFitsBelowPicture;
-  // When the keyboard shortens the room, keep the active composer in place without opening a drawer or moving focus.
+  // When the keyboard or rotation leaves less space, keep the active composer in place without opening a drawer or moving focus.
   const [editingChat, setEditingChat] = useState(false);
-  const showChat = phone ? pictureCount === 1 && (panelBelow || editingChat) : workspace.picturesFitWithChat;
+  const chatFits = phone ? pictureCount === 1 && panelBelow : workspace.picturesFitWithChat;
+  const showChat = chatFits || (pictureCount === 1 && editingChat);
   const defaultCompanion = !minimal && chatInPanel && showChat ? "chat" : "none";
   const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
   const requested = (phone && drawer) || (companion === "auto" ? defaultCompanion : companion);
@@ -88,6 +89,8 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     || (requested === "chat" && !chatInPanel) || (requested === "connections" && !connectionsAvailable)
     ? "none" : requested;
   const companionShown = visibleCompanion !== "none";
+  // Hiding a focused panel may skip blur. Its previous editor cannot keep a later panel open.
+  if (editingChat && visibleCompanion !== "chat") setEditingChat(false);
   const connectionsOpen = visibleCompanion === "connections";
   // Beside a picture the room list counts the companion's column only while the companion takes it.
   const roomListForced = phone || !workspace.roomListFits || (hasPictures
@@ -316,11 +319,11 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     shell: {
       ref: shellRef,
       onFocus: (event: FocusEvent<HTMLElement>) => {
-        if (phone && event.target.matches("#c3-chat-panel .c3-compose-input textarea")) setEditingChat(true);
+        if (event.target.matches("#c3-chat-panel .c3-compose-input textarea")) setEditingChat(true);
       },
       onBlur: (event: FocusEvent<HTMLElement>) => {
-        // Keep the overlay through an in-panel press: Send takes focus before the form submits.
-        if (editingChat && (!panelCoversRoom || !event.target.closest("#c3-companion")?.contains(event.relatedTarget))) setEditingChat(false);
+        // Keep chat through an in-panel press: Send takes focus before the form submits.
+        if (editingChat && (chatFits || !event.target.closest("#c3-companion")?.contains(event.relatedTarget))) setEditingChat(false);
       },
       "data-pane": mobilePane,
       "data-sidebars": phone ? "phone" : roomListRail ? "rail" : "list",

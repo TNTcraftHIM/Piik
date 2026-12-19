@@ -238,7 +238,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
         {exported ? <IssueSummaryAndActions issue={issue} summaryId={stepFocusId} />
           : <ChannelSettingsActions lead={<IssueLink issue={issue} primary={false} />}>
             <Btn id={stepFocusId} size="compact" tone="primary" icon="arrowDown" title="debug.exportAction" cap="debug.exportAction"
-              hint="hint-debug-export" hintText="debug.exportHint" busy={busy} disabled={busy} onClick={() => beginExport(false)} />
+              hint="hint-debug-export" hintText="debug.exportHint" hintPlace="below" busy={busy} disabled={busy} onClick={() => beginExport(false)} />
           </ChannelSettingsActions>}
       </div>
     </ChannelSettingsDialog>}
