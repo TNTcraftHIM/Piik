@@ -105,7 +105,7 @@ Piik App 默认打开**启动页**。在 **App 设置 → 启动时打开** 中�
 
 在频道页的**更多选项**或**帮助**里查看 **Piik Web** 版本。在 App 启动页的**更多选项**里查看 **Piik App** 版本，旧版显示在启动页底部。
 
-- **加入朋友的频道**时，等频道升级后再换用新大版本的 App。需要旧版时，可从 [GitHub](https://github.com/TNTcraftHIM/Piik/releases) 或 [AtomGit 国内镜像](https://atomgit.com/TNTcraftHIM/Piik/releases) 下载。
+- **加入朋友的频道**时，等频道升级后再换用新大版本的 App。需要旧版时，可从 [GitHub](https://github.com/TNTcraftHIM/Piik/releases) 或 [国内镜像（AtomGit）](https://atomgit.com/TNTcraftHIM/Piik/releases) 下载。
 - **自己托管频道**时，先结束分享和语音，在仍在运行时[导出所需备份](../../cmd/piik-app/README.zh-CN.md#数据与备份)，再正常退出 App 或停止 Server。同一大版本内可直接沿用原数据目录，但新版首次启动时可能会升级数据格式：桌面端或 Server 请在停机后另存一份数据目录副本再升级（Android 直接用同渠道 APK 覆盖更新以保留数据，无需手动复制私有目录），升级后旧版 App 或 Server 可能无法再打开原目录。跨大版本升级时，请保留旧程序与备份，按发布说明迁移，确认频道正常后再邀请朋友。
 
 ## 想要进一步了解？
