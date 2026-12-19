@@ -1,8 +1,9 @@
 /* The room gives People its size: a long list scrolls inside and, size-contained like the message log, never sizes
    the room's rows. */
 .c3-people-panel { display: flex; flex-direction: column; min-width: 0; min-height: 0; padding-inline: var(--room-inset, 16px); }
-/* The search heads the list as a field of its own row and stays while the list scrolls under it. */
-.c3-people-search { flex: none; padding-block-end: 8px; }
+/* The search heads the list as a field of its own row and stays while the list scrolls under it. Its gap above keeps
+   the field's focus ring off the panel's head. */
+.c3-people-search { flex: none; padding-block: 8px; }
 .c3-people-search > .lr-input { display: flex; width: 100%; color: var(--muted); }
 .c3-people-search input { color: var(--ink); }
 .c3-people-empty { margin: 8px 0 0; color: var(--muted); }

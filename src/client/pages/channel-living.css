@@ -195,6 +195,12 @@
 .c3-companion-tabs.lr-toggle.is-wrapping { display: inline-flex; gap: 0; margin-inline-start: calc(-1 * (var(--control-border-width) + 4px)); }
 .c3-companion-tabs.lr-toggle button { white-space: nowrap; }
 .c3-companion-tools { display: flex; margin-inline-start: auto; }
+/* A tool in the head serves its page beside the tabs, so it is dense; a finger still reaches the compact target. */
+@media (pointer: coarse) {
+  .c3-companion-tools .lr-btn::after {
+    content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width));
+  }
+}
 .c3-companion-tabs small { font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 .c3-companion-tabs .c3-room-list-unread::after { inset-inline-end: -9px; top: 0; }
 /* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place

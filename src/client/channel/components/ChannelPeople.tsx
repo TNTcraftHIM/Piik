@@ -123,8 +123,8 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   const listed = useMemo(() => searchText && listedUsers ? matchingMentionUsers(listedUsers, searchText) : listedUsers,
     [listedUsers, searchText]);
   return <aside ref={panel} id="c3-people" className="c3-people-panel" role="tabpanel" aria-labelledby="c3-people-tab" tabIndex={0} hidden={!active} inert={!active || inert || undefined}>
-    {active && tools && createPortal(<Btn icon="search" quiet size="compact" textTooltip title="channel.people.search"
-      expanded={search.open} controls="c3-people-search" tone={search.open ? "on" : undefined} onClick={() => {
+    {active && tools && createPortal(<Btn icon="search" quiet size="dense" textTooltip title="channel.people.search"
+      expanded={search.open} controls="c3-people-search" onClick={() => {
         // The field takes focus within the press, so a touch keyboard opens with it.
         flushSync(() => setSearch({ scope, open: !search.open, text: "" }));
         if (!search.open) searchField.current?.focus();
