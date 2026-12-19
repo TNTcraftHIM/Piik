@@ -204,9 +204,14 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     data-closing={closing || undefined} inert={closing || undefined}
     closedby={closeDisabled ? "none" : dismissOnBackdrop && !integrated ? "any" : "closerequest"}
     // A close request the platform lets the dialog refuse takes the dialog's own way out; any other closes it at once.
-    onCancel={event => { event.preventDefault(); if (!closeDisabled) dismiss(); }}
+    onCancel={event => {
+      // React also delivers a child portal's cancel to the dialog that opened it.
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      if (!closeDisabled) dismiss();
+    }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={hasSubpage && subpageOpen ? subpageTitleId : titleId} aria-describedby={describedBy}
-    onClose={event => { if (!event.currentTarget.open) onClose(); }}
+    onClose={event => { if (event.target === event.currentTarget && !event.currentTarget.open) onClose(); }}
     onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null; }}
     onPointerUp={event => {
       if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();

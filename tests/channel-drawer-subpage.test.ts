@@ -58,6 +58,24 @@ function setupDialogDom(surfaceDuration: () => string) {
   return { root, container, page, dispatch };
 }
 
+test("cancelling a report opened from a dialog leaves the original dialog open", async () => {
+  const { root, page, container, dispatch } = setupDialogDom(() => "0s");
+  try {
+    await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+      createElement(ChannelSettingsDialog, { title: "Start", onClose: vi.fn(),
+        children: createElement(ChannelSettingsDialog, { title: "Report", onClose: vi.fn(), children: "Report body" }) }))));
+    const dialogs = Array.from(container.getElementsByTagName("dialog")) as unknown as HTMLDialogElement[];
+    const report = dialogs.find(dialog => dialog.textContent?.includes("Report body"))!;
+    const parent = dialogs.find(dialog => dialog !== report)!;
+    expect(parent.open && report.open).toBe(true);
+    await act(() => dispatch("cancel", report));
+    expect(report.open).toBe(false);
+    expect(parent.open).toBe(true);
+    await act(() => dispatch("cancel", parent));
+    expect(parent.open).toBe(false);
+  } finally { await act(() => root.unmount()); }
+});
+
 function PagedDrawerHarness() {
   const [section, setSection] = useState<string | null>(null);
   return createElement(ChannelSettingsDialog, {
