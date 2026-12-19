@@ -1,5 +1,6 @@
-/* Mature task-dialog hierarchy: quiet optional diagnostic rows in the body, visible prefill summary directly above
-   the pinned footer, and one unmistakable primary GitHub action at the bottom right. */
+@import "../../ui/checkbox.css";
+
+/* The launcher and the room load the report independently. */
 .c3-report-dialog { display: grid; gap: 0; }
 .lr-report-row, .lr-report-summary-section { min-width: 0; }
 .lr-report-row { display: grid; gap: 10px; padding-block: 14px; }
