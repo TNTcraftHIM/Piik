@@ -16,7 +16,7 @@ export const en: Record<CopyKey, string> = {
   "personal.playback": "Playback & connections",
   "personal.theme": "Appearance",
   "personal.layout": "Layout",
-  "personal.layoutHint": "Full keeps chat close. Minimal puts the screen first.",
+  "personal.layoutHint": "Minimal puts the screen first. Full keeps chat close.",
   "personal.openPlayback": "Playback & connection settings",
   "waitingGame.play": "Cushion catch",
   "waitingGame.hint": "Tap a side or press ← →",

@@ -14,6 +14,7 @@ import { localeMeta } from "../../locales/meta";
 import { GuideLink } from "../../components/GuideLink";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import type { RoomLayout } from "../../lib/room-preferences";
+import { interfaceOptions } from "./ChannelInterfaceControl";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import { ChannelConfirmDialog, ChannelSettingsDialog } from "./ChannelSettingsDialog";
@@ -115,8 +116,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
                 </a>
               </section>}
               <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
-                <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
-                  options={[{ value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }, { value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }]} />
+                <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout} options={interfaceOptions(t)} />
               </section>
             </div>}
           </div>

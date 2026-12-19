@@ -15,7 +15,7 @@ export const ja = {
   "personal.playback": "再生と接続",
   "personal.theme": "外観",
   "personal.layout": "レイアウト",
-  "personal.layoutHint": "フルレイアウトではチャットが見やすく、ミニマルレイアウトでは画面を優先します。",
+  "personal.layoutHint": "ミニマルレイアウトでは画面を優先し、フルレイアウトではチャットも見やすくなります。",
   "personal.openPlayback": "再生と接続の設定",
   "waitingGame.play": "クッションキャッチ",
   "waitingGame.hint": "左右をタップか ← → でキャッチ",

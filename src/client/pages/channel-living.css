@@ -111,14 +111,23 @@
   min-height: var(--heading-line);
   border-block-end: 1px solid var(--line);
   background: var(--surface-room);
-  --bar-cast: 0 6px 12px -6px var(--surface-shade);
-  animation: c3-bar-cast linear forwards;
-  animation-timeline: scroll(nearest block);
-  animation-range: 1px 100%;
 }
-/* The room's bars stay in front of it. While the room scrolls under a bar, the bar casts onto it, as a Material top
-   app bar gains elevation on scroll and an Apple bar changes its appearance away from the scroll edge. */
-@keyframes c3-bar-cast { from, to { box-shadow: var(--bar-cast); } }
+/* Without scroll timelines the dividers alone separate the bars from the room. */
+@supports (animation-timeline: scroll(nearest block)) and (animation-range: 1px 100%) {
+  @keyframes c3-bar-cast { from, to { box-shadow: var(--bar-cast); } }
+  .c3-shell > .c3-site-bar {
+    --bar-cast: 0 6px 12px -6px var(--surface-shade);
+    animation: c3-bar-cast linear forwards;
+    animation-timeline: scroll(nearest block);
+    animation-range: 1px 100%;
+  }
+  .c3-shell[data-sidebars="phone"] .c3-personal {
+    --bar-cast: 0 -6px 12px -6px var(--surface-shade);
+    animation: c3-bar-cast linear backwards;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0% calc(100% - 1px);
+  }
+}
 .c3-shell .c3-site-identity {
   box-sizing: border-box;
   min-width: 0;

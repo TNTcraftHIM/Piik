@@ -15,7 +15,7 @@ export const zhHant = {
   "personal.playback": "播放與連線",
   "personal.theme": "外觀",
   "personal.layout": "版面配置",
-  "personal.layoutHint": "完整版面方便聊天，極簡版面突顯畫面。",
+  "personal.layoutHint": "極簡版面突顯畫面，完整版面方便邊看邊聊。",
   "personal.openPlayback": "播放與連線設定",
   "waitingGame.play": "沙發接抱枕",
   "waitingGame.hint": "點左右或按 ← → 接抱枕",

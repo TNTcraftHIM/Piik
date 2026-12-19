@@ -255,8 +255,9 @@ only available tabs. Omit Chat when it already occupies the main area or
 the room window. Put the member count on People. Mark unread chat on its
 tab and the sidebar toggle. Reopen the last available tab chosen for the
 room, initially Chat when available. Switching tabs preserves drafts and
-playback. On phones, place the tabs below a picture or over the room
-content when there is no picture. Back closes the panel in one step.
+playback. On phones, place the tabs below the picture when the picture
+controls, panel and voice bar all fit. Otherwise open the panel over the
+room content and keep the voice bar in reach. Back closes the panel in one step.
 
 When two or more pictures are open, each picture offers Focus. The
 focused picture offers Grid view in the same place. In theater mode,

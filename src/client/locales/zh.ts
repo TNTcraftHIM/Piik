@@ -14,7 +14,7 @@ export const zh = {
   "personal.playback": "播放与连接",
   "personal.theme": "外观",
   "personal.layout": "布局",
-  "personal.layoutHint": "完整布局方便聊天，极简布局突出画面。",
+  "personal.layoutHint": "极简布局突出画面，完整布局方便边看边聊。",
   "personal.openPlayback": "播放与连接设置",
   "waitingGame.play": "沙发接抱枕",
   "waitingGame.hint": "点左右或按 ← → 接抱枕",

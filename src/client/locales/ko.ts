@@ -16,7 +16,7 @@ export const ko = {
   "personal.playback": "재생 및 연결",
   "personal.theme": "모양",
   "personal.layout": "레이아웃",
-  "personal.layoutHint": "전체 레이아웃은 채팅을 보기 쉽고, 미니멀 레이아웃은 화면을 우선해요.",
+  "personal.layoutHint": "미니멀 레이아웃은 화면을 우선하고, 전체 레이아웃은 채팅도 보기 쉬워요.",
   "personal.openPlayback": "재생 및 연결 설정",
   "waitingGame.play": "쿠션 받기",
   "waitingGame.hint": "양쪽을 누르거나 ← → 키로 받기",
