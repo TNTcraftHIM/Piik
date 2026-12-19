@@ -24,20 +24,31 @@ export function roomDraft(room?: ChannelRoom): RoomDraft {
     password: "", removePassword: false, relayCapacity: room?.relayCapacity ?? DEFAULT_RELAY_CAPACITY };
 }
 
-export function roomSettingsPatch(dirty: Partial<RoomDraft>, room: Pick<ChannelRoom, "access" | "hidden" | "hasPassword">, inviteOnly = false): Partial<RoomSettings> {
-  const { name, password, removePassword, access, hidden, ...settings } = dirty;
-  const fields = { ...settings, ...(name === undefined ? {} : { name: name.trim() }) };
+export function roomSettingsPatch(dirty: Partial<RoomDraft>, room: Pick<ChannelRoom,
+  "name" | "icon" | "picture" | "reading" | "relayCapacity" | "voiceBitrate" | "serviceRelay" | "access" | "hidden" | "hasPassword">,
+  inviteOnly = false): Partial<RoomSettings> {
+  const { name, icon, picture, relayCapacity, voiceBitrate, allowServiceRelay, password, removePassword, access, hidden } = dirty;
+  const changes: Partial<RoomSettings> = {};
+  if (name !== undefined && name.trim() !== room.name) changes.name = name.trim();
+  if (icon !== undefined && icon !== room.icon) changes.icon = icon;
+  // Outside a reading the picture is unknown. Its absence cannot confirm a removal.
+  if (picture !== undefined && picture !== (room.reading ? room.picture ?? null : undefined)) changes.picture = picture;
+  if (relayCapacity !== undefined && relayCapacity !== room.relayCapacity) changes.relayCapacity = relayCapacity;
+  if (voiceBitrate !== undefined && voiceBitrate !== room.voiceBitrate) changes.voiceBitrate = voiceBitrate;
+  if (allowServiceRelay !== undefined && allowServiceRelay !== room.serviceRelay?.enabled) changes.allowServiceRelay = allowServiceRelay;
   if (inviteOnly) {
-    if (Object.keys(fields).length === 0) return fields;
-    return { ...fields,
-      ...(room.access !== "private" ? { access: "private" } : {}),
-      ...(!room.hidden ? { hidden: true } : {}),
-      ...(room.hasPassword ? { password: null } : {}) };
+    if (Object.keys(changes).length === 0) return changes;
+    if (room.access !== "private") changes.access = "private";
+    if (!room.hidden) changes.hidden = true;
+    if (room.hasPassword) changes.password = null;
+    return changes;
   }
-  const changes = { ...fields, ...(access === undefined ? {} : { access }) };
+  if (access !== undefined && access !== room.access) changes.access = access;
   if ((access ?? room.access) === "public") return changes;
-  return { ...changes, ...(hidden === undefined ? {} : { hidden }),
-    ...(password ? { password } : removePassword ? { password: null } : {}) };
+  if (hidden !== undefined && hidden !== room.hidden) changes.hidden = hidden;
+  if (password) changes.password = password;
+  else if (removePassword && room.hasPassword) changes.password = null;
+  return changes;
 }
 
 export function roomSettings(value: RoomDraft, inviteOnly = false): RoomSettings {

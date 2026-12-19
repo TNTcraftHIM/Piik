@@ -1,4 +1,6 @@
 .c3-room-invitation-entry { display: inline-flex; flex: none; }
+/* A failed address marks the way to it in the limitation's amber (visual language, status tones). */
+.c3-room-invitation-entry[data-tone="warn"] > :not([popover]) .lr-btn > .lr-glyph { color: var(--warn); }
 /* The tint keeps the dense height so the 48 px header keeps its air; a touch still reaches 44 px. */
 @media (pointer: coarse) {
   .c3-room-invitation-entry > :not([popover]) .lr-btn::after {

@@ -435,7 +435,7 @@ Configure `piik-server tunnel` with environment variables (and optional CLI flag
     at the bottom of the built-in offline `404` page and, in `--web-dir` mode,
     are injected as `<script type="application/json"
     id="piik-tunnel">{"tunnelDomain":"...","links":[{"title":"...","url":"..."}]}</script>`
-    into online HTML documents (grouped at the top of **More options** under
+    into online HTML documents (grouped after Piik's help in **More options** under
     **From the `<domain>` tunnel**, skipping duplicates of Piik’s official help
     or home links and passing no channel, room or invitation parameters). For
     public tunnel servers, include what the service does and how visitors can
@@ -615,10 +615,10 @@ IPv6 address, including a virtual-LAN adapter. See
 for LAN invitations. To join a friend’s channel, paste the full link into
 **Open a channel or invitation**.
 
-Under **Public access → Automatic**, **Address provider** selects between
+Under **Public access → Automatic**, choose between
 **Piik Tunnel** (prefilled with `https://piik.cc` until another tunnel server
 is used, or set to a self-hosted `piik-server tunnel` with an optional join key)
-and **Temporary tunnel** (`Cloudflare` Quick Tunnel). **Public access → Your own**
+and **Cloudflare Tunnel** (a temporary Quick Tunnel). **Public access → Your own**
 accepts an HTTPS web origin for an already configured reverse proxy, such as
 frp. Forward that proxy's HTTP and WebSocket traffic to the displayed
 **Local forwarding target**, not the separate App management port. The address
@@ -648,10 +648,11 @@ Set `PIIK_ASSET_BASE` explicitly to opt into a mirror. A tunnel node running
 with `--web-dir` supplies its own Web files to visitors and controls its own
 asset settings.
 
-Use **Stop channel** on the launcher to end local hosting before changing the
-publication settings. This interrupts the channel's rooms and calls. It keeps
-the saved settings and any fixed tunnel address. If the tunnel operator
-requires a join key, enter it when the node asks and retry.
+Select **Change settings** on the launcher while the channel is running.
+Viewing or cancelling leaves it running. Select **Restart channel** and confirm
+to apply changes. This interrupts calls and shares. The App starts the channel
+again automatically and keeps the draft for retry if startup fails.
+If the tunnel operator requires a join key, enter it when the node asks and retry.
 
 The App stores each tunnel server's generated channel key and assigned origin
 (under the preserved `relay:<server>` key) in `app.sqlite`. Back up this file
@@ -887,7 +888,7 @@ the checkpoint to `previous-session.json`, included by default in the ZIP.
 The local launcher and terminal automatically include up to nine previous
 runs. Linked exports retain the latest run only. The current and retained checkpoints total
 at most 1.25 MiB. Selected endpoint addresses stay local unless the user
-turns off **Hide network addresses**. Changing `PIIK_APP_DATA_DIR` selects an
+turns off **Redact**. Changing `PIIK_APP_DATA_DIR` selects an
 independent history: return to the original profile to export its record.
 The recorded outcome distinguishes a service or window error, an observed
 panic that unwound, and an unconfirmed exit. An abrupt process exit can lose the
@@ -957,10 +958,9 @@ decode and presentation evidence.
 
 ## UI previews
 
-The full room layout is the default. An empty channel without a saved interface choice
-offers the optional minimal layout below **Create your first room**. Choosing
-or skipping saves the preference in this Browser origin; invitations and existing
-rooms remain direct. Change it later in the room overview.
+The room layout defaults to **Minimal**. Choosing **Full** or **Minimal** in the
+channel menu saves the preference immediately for this browser origin.
+Older invitation links still work and leave the saved choice intact.
 
 Open `/__tooltip-preview` on the Vite service for the shared controls catalogue,
 including room management, invitations, App connection and error states.
@@ -1270,7 +1270,11 @@ forwarding tests, Server tests including `native_session`, the shared Web/WASM
 build, Browser-adapter TypeScript and the finite WebSocket protocol check. The
 Web build uses development identity. It builds Native before
 the process-lock tests and supplies the executable reported by that Cargo build.
-The protocol check likewise uses the Server executable from its build receipt. `CARGO_TARGET_DIR`
+The protocol check likewise uses the Server executable from its build receipt.
+It overlaps room creation and a connection probe with another client's join.
+The Server regression test `queued_create_and_probe_do_not_block_another_join`
+holds the writer until both operations are waiting, then checks the other
+client's Welcome, both replies and disconnect cleanup. `CARGO_TARGET_DIR`
 selects the shared build directory; the working directory selects the source tree.
 It leaves capture disabled, so shared checks need no desktop media SDK or Linux
 GStreamer installation. Capture-enabled compilation belongs to platform packaging;

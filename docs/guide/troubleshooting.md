@@ -50,7 +50,7 @@ If you’re both in the room and can send chat messages, but video or voice won�
 1. **Connect Piik App to this same channel on both the sharer’s and the viewer’s devices.** Simply installing or opening the App is not enough; check for the green checkmark beside **App** in the top bar (an update arrow can appear in its place).
    - Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
    - [Download Piik App](https://piik.tv/#download) and choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
-2. **Do not switch invitation providers to fix in-room media.** Temporary tunnels, Piik Tunnel servers (`piik.cc` or self-hosted), and `demo.piik.tv` only carry the webpage and signaling; they do not relay video or voice.
+2. **Do not switch invitation providers to fix in-room media.** Cloudflare Tunnel, Piik Tunnel servers (`piik.cc` or self-hosted), and `demo.piik.tv` only carry the webpage and signaling; they do not relay video or voice.
 
 If both sides already have Piik App connected (or a device stays in the browser), continue below. Select **Reconnect video** if it appears.
 
@@ -325,13 +325,17 @@ If macOS cannot verify the developer or check the App for malicious software, fi
 
 After trying to open the App, go to **System Settings → Privacy & Security → Open Anyway** and confirm only if you trust this copy. If the option is unavailable, contact the provider or your Mac administrator. [Apple’s instructions for opening an app](https://support.apple.com/102445)
 
-If macOS says the App is damaged, leave it closed. Check the ZIP against the SHA-256 in the [release notes](https://github.com/TNTcraftHIM/Piik/releases) for your version and processor. If the values differ, download the ZIP again. If they match, [report the exact alert](#reporting-a-problem) with the macOS version, ZIP filename and download link.
+If macOS says **the App is damaged**, leave it closed.
+
+1. Find the Mac ZIP for your version in the [release notes](https://github.com/TNTcraftHIM/Piik/releases). Choose `arm64` for Apple silicon or `amd64` for Intel.
+2. In Terminal, type `shasum -a 256` followed by a space. Drag the ZIP into the window and press Return. Compare the first 64 characters of the output with the published SHA-256. If they differ, download the ZIP again.
+3. If they match, extract a fresh copy in Finder and move the entire `Piik App.app` to Applications. If macOS still says the new copy is damaged, leave it closed and [report the exact alert](#reporting-a-problem) with your macOS version, processor, ZIP filename and download link.
 
 If macOS reports malware, says the App will damage your computer or moves it to Trash, leave it closed and [report the exact alert and download link](#reporting-a-problem).
 
 ### If a friend's link won't open
 
-A public invitation stops working when Piik App closes, the host computer sleeps, or the address is revoked or replaced. A Cloudflare temporary link may also show Error 1033 when disconnected.
+A public invitation stops working when Piik App closes, the host computer sleeps, or the address is revoked or replaced. A temporary link from Cloudflare Tunnel may also show Error 1033 when disconnected.
 
 If your friend sent you the link:
 
@@ -342,11 +346,12 @@ If your friend sent you the link:
 
 If you sent the link:
 
-- Keep Piik App running and your device awake. Restarting the App preserves a **Fixed address** from **Piik Tunnel**, whereas a **Temporary tunnel** (`Cloudflare`) address may change.
+- Keep Piik App running and your device awake. Restarting the App preserves a **Fixed address** from **Piik Tunnel**, whereas a temporary address from **Cloudflare Tunnel** may change.
 - In the room, open the invitation beside the room title and select **Copy** beside the link.
-- If you use **Temporary tunnel** (`Cloudflare`): open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
-  - If Cloudflare returns **HTTP 429**, App makes up to four attempts one second apart, then waits for the longer of Cloudflare’s suggested delay and its own retry interval. Select **Stop** to cancel automatic retries.
+- If you use **Cloudflare Tunnel**: open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
+  - If a network request fails before the App gets an address, it can retry up to three times at one-second intervals. For **HTTP 429**, the App waits at least as long as Cloudflare requests, even on the first attempt. Repeated failures cause longer waits. Select **Stop** to cancel automatic retries.
 - If you use **Piik Tunnel** (`piik.cc` or self-hosted):
+  - The App retries the same server after a temporary connection failure. If it stays unavailable, you can switch tunnels as described below. Your fixed address stays on its original server.
   - If the tunnel server asks for a **Join key**, enter it beside **Retry** and retry.
   - If the address says it is in use on another device, select **Use here** on the device you want to publish from.
   - If the address was revoked or is no longer valid, select **Get a new address** while running in Piik Tunnel mode.
@@ -354,13 +359,13 @@ If you sent the link:
   - While the channel is stopped or running in another mode, the previously assigned fixed address shows as offline and stays unreachable until you publish through that tunnel server again.
   - If the self-check reports that the address opens another Piik channel or that this device couldn't open it, you can still copy the connected address while testing from another network (or, on a self-hosted tunnel server, checking wildcard DNS and TLS for `*.<domain>`).
 
-**Alternatives when a public address cannot be registered or friends still cannot open the page:**
+**If you can't get a public address or friends still can't open the page**
 
-1. Switch **Address provider** under **Public access → Automatic** (for example, try **Piik Tunnel** such as `https://piik.cc` or another tunnel server, or switch to **Temporary tunnel**).
-2. Open [demo.piik.tv](https://demo.piik.tv) directly, create a room there, and send your friends the new invitation link.
-3. Use **Local network** with a [virtual LAN](./network.md#optional-a-virtual-lan), or set up **Public access → Your own** with [your own public address](./network.md#use-an-existing-public-address) or [frp](./frp.md).
+- **Meet now.** Create a room at [demo.piik.tv](https://demo.piik.tv) and send friends the new invitation.
+- **Switch tunnels on your local channel.** On the launcher, select **Change settings → Public access → Automatic**. The current provider is selected. Choose **Piik Tunnel** or **Cloudflare Tunnel**. To change nodes, expand **Piik Tunnel server address**. Viewing or cancelling leaves the channel running. Select **Restart channel** and confirm. This interrupts calls and shares. The App automatically starts the channel with the new settings. If startup fails, edit the draft and retry. Send friends the new invitation once the address is ready.
+- **Use your own domain or DDNS.** Under **Public access → Your own**, set up a [reverse proxy](./network.md#use-an-existing-public-address) or [frp](./frp.md). If everyone can join the same [virtual LAN](./network.md#optional-a-virtual-lan), you can also use **Local network**.
 
-**If the page opens and chat works, but voice or video won’t connect:** first verify that **both the sharer and viewers have connected Piik App to this channel** (look for the green checkmark beside **App** in the top bar). Temporary tunnels, Piik Tunnel servers and `demo.piik.tv` only carry the webpage and signaling, never video or voice—see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture) for the media checklist.
+**If the page opens and chat works, but voice or video won’t connect:** first verify that **both the sharer and viewers have connected Piik App to this channel** (look for the green checkmark beside **App** in the top bar). Cloudflare Tunnel, Piik Tunnel servers and `demo.piik.tv` only carry the webpage and signaling, never video or voice—see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture) for the media checklist.
 
 If the link uses your own permanent domain, ask the channel operator to check it.
 
@@ -501,29 +506,33 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, open **More options → Report a problem**
-and select **Export diagnostic report**. When a connected App responds, Piik includes its records in the ZIP.
-If no App is available, Piik can still save a page report. If the App is taking a
-while to respond, choose **Save page report only**.
+Before refreshing or closing the affected page, open **More options → Report a problem**.
+Redaction is on by default and hides IP addresses, hostnames and ports. Keep it on for public reports.
+Select **Export diagnostic report**. The webpage cannot confirm that the file was saved.
+Check your downloads or the location you chose.
+
+When a connected App responds, Piik includes its records in the ZIP. If the App is unavailable,
+you can still export the webpage records. If **Save page report only** appears while you wait,
+you can use it to export without the App records.
 
 In a channel, **Connection check** shows what the page reaches: the channel, the App
 and the network addresses the browser finds. It runs only when you select **Check**.
 
-**Report on GitHub** opens a public issue form filled in with a short summary. Check the
-diagnostic report before you decide whether to attach it. Without a GitHub account,
-select **Copy summary** and ask someone to report the problem for you.
+Review the report, then select **Report on GitHub** to open a public issue form with a short summary.
+You decide whether to attach the file. Without a GitHub account, select **Copy summary**
+and ask someone to report the problem for you.
 
 After restarting the App, select **Report a problem** on the launcher to export a report.
-It automatically includes recent App activity. Browser reports cover the current page only.
+Check the report for recent App activity. Webpage records cover the current page only.
 
 If the page won't open and Piik shows a full-screen terminal, press **L** to
 view details, then **D** to save an App report. The terminal shows the file
 path. Press **Esc** to return.
 
-**Hide network addresses** is on by default. The report keeps connection types,
-timing and errors. Turn it off to compare exact IP addresses, hostnames and
-ports. Reports exclude credentials, chat, and file contents and stay
-on your device until you share them.
+The report keeps connection types, timing and errors. To compare direct connections privately,
+both people can turn off redaction before exporting. The recipient will see IP addresses,
+hostnames and ports. Reports exclude credentials, chat and file contents and stay on your
+device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues/new/choose), describe
 what you were trying to do, what happened, and when. Do not paste private channel

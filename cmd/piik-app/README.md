@@ -32,7 +32,13 @@ settings** to choose **Public access** (**Automatic** or **Your own**)
 or **Local network**, then select **Open Piik**. App remembers a successful
 setup. To return to a running channel, select **Continue**.
 
-To change a running local channel's setup, return to the launcher, select **Stop channel** (confirming if active rooms or shares will be interrupted), and select **Change settings**—no App restart is needed, and saved rooms and fixed tunnel addresses stay intact. Alternatively, set **App settings → On startup** to **Launcher** and quit App normally before reopening.
+If the local channel is already running, return to the launcher and select
+**Change settings**. You can review the current settings or cancel without
+interrupting the channel. To switch modes, choose the new settings, select
+**Restart channel** and confirm. Calls and shares stop while App restarts the
+channel with the new settings. Saved rooms and fixed tunnel addresses remain
+intact. If startup fails, you can edit the draft and retry. If the address
+changes, send friends a new invitation.
 
 ### Local Network
 
@@ -49,7 +55,7 @@ Choose **Automatic** to publish through an **Address provider**, or choose
 **Your own** if you already forward an HTTPS domain from your own reverse
 proxy (such as [frp](../../docs/guide/frp.md)).
 
-Expand **Address provider** under **Automatic** to switch between:
+Under **Automatic**, choose a provider.
 
 - **Piik Tunnel** (prefilled with `https://piik.cc`, or enter your own or a
   friend's self-hosted [tunnel server](../../crates/server/README.md#piik-tunnel)):
@@ -71,7 +77,7 @@ Expand **Address provider** under **Automatic** to switch between:
     is not confirmed, App keeps the old address without a copy button so you
     can select **Retry**. Once revoked or no longer valid, the invalid address is
     hidden and you can select **Get a new address** while running in Piik Tunnel mode.
-- **Temporary tunnel** (`Cloudflare`): provides a temporary HTTPS address. Keep
+- **Cloudflare Tunnel** provides a temporary HTTPS address. Keep
   App running while friends use the room; a later run may get a different
   temporary address, while the saved channel and rooms remain the same.
 
@@ -215,8 +221,8 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 On the launcher or the affected page, open **More options → Report a problem**
 and select **Export diagnostic report**. A report from the affected page includes App records when the App
 responds. If it keeps you waiting, choose **Save page report only**.
-**Hide network addresses** is on by default. Turn it off before exporting
-if you need to compare exact addresses.
+**Redact** is on by default and hides IP addresses, hostnames and ports.
+Turn it off before exporting only if you need to compare exact addresses privately.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)
 
 ## Configuration And Developer Reference

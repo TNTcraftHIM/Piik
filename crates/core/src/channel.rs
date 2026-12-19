@@ -17,6 +17,11 @@ mod shared_forwarding;
 mod shared_screen;
 use discovery::Repairs;
 
+// Allow a short burst of typing mistakes across a group. Recover one miss
+// every six seconds so a full minute of inactivity restores the whole budget.
+const ROOM_CODE_MISSES: u64 = 10;
+const ROOM_CODE_REFILL_MS: u64 = 6_000;
+
 /// Domain admission, hosted-room directory and shared transport leases.
 /// Browsing selects a presentation; it never owns another room's activities.
 #[derive(Clone)]
@@ -28,6 +33,8 @@ pub struct Channel {
     pub(crate) hosting_mode: HostingMode,
     pub(crate) room_writer: Option<crate::host::ServiceEndpoint>,
     pub(crate) room_creation_policy: RoomCreationPolicy,
+    // When the channel's room-code budget will be full again.
+    room_code_full_at: u64,
     ask_unnamed_member_name: bool,
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
@@ -127,11 +134,29 @@ pub(crate) enum HostSync {
     Retired,
 }
 
+#[derive(Debug, Default, PartialEq, Eq)]
+pub enum BroadcastScope {
+    #[default]
+    None,
+    Scoped {
+        users: BTreeSet<Uuid>,
+        sessions: BTreeSet<Uuid>,
+    },
+    All,
+}
+
+#[cfg(test)]
+impl BroadcastScope {
+    pub fn any(&self) -> bool {
+        !matches!(self, Self::None)
+    }
+}
+
 pub struct Outcome {
     pub checkpoint: Option<crate::Checkpoint>,
     pub events: Vec<(Uuid, Event)>,
     pub replies: Vec<RetiredRoomReply>,
-    pub broadcast: bool,
+    pub broadcast: BroadcastScope,
 }
 
 pub(crate) struct Retirement {
@@ -333,6 +358,7 @@ impl Channel {
             hosting_mode: HostingMode::default(),
             room_writer: None,
             room_creation_policy: RoomCreationPolicy::default(),
+            room_code_full_at: 0,
             ask_unnamed_member_name: false,
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
@@ -389,8 +415,18 @@ impl Channel {
             channel, prior, context.connection, context.request_id.clone(), None,
         );
         let user_id = self.identity.sessions[&session_id].user_id;
+        enum ScopePlan {
+            None,
+            All,
+            Direct(BroadcastScope),
+            Scoped {
+                covered: BTreeSet<String>,
+                users: BTreeSet<Uuid>,
+                sessions: BTreeSet<Uuid>,
+            },
+        }
         let mut events = Vec::new();
-        let mut broadcast = false;
+        let mut plan = ScopePlan::None;
         let mut checkpoint = None;
         let mut confirmed_peer = None;
         let mut observed_peer = None;
@@ -409,20 +445,47 @@ impl Channel {
                         return Err("helper_unavailable");
                     }
                 }
-                let current = self.identity.sessions.get_mut(&session_id).unwrap();
-                let previous = current.helper_session_id;
+                let previous = self.identity.sessions[&session_id].helper_session_id;
                 if previous != helper_session_id {
-                    current.helper_session_id = helper_session_id;
+                    let scoped = self.can_scope_presence();
+                    let mut users = BTreeSet::new();
+                    if scoped {
+                        users.insert(user_id);
+                        let endpoint = &self.identity.sessions[&session_id];
+                        for room in self.remote.values() {
+                            if room.binding().is_some_and(|b| b.session() == session_id)
+                                || room.directory_sessions().any(|&id| id == session_id)
+                                || self.tracks_endpoint(room, endpoint)
+                            {
+                                users.extend(self.directory_users(room));
+                            }
+                        }
+                    }
+                    self.identity.sessions.get_mut(&session_id).unwrap().helper_session_id = helper_session_id;
                     // Linking a non-forwarding App can withdraw a relay already proposed by the writer.
                     let blocked = helper_session_id.is_some_and(|id|
                         self.identity.sessions[&id].app_forwarding_limit == Some(Some(0)));
                     events.extend(self.sync_hosts(HostSync::Endpoint(session_id), previous.is_some() || blocked, now));
-                    broadcast = true;
+                    if scoped {
+                        let endpoint = &self.identity.sessions[&session_id];
+                        for room in self.remote.values() {
+                            if self.tracks_endpoint(room, endpoint) {
+                                users.extend(self.directory_users(room));
+                            }
+                        }
+                        plan = ScopePlan::Scoped {
+                            covered: BTreeSet::new(),
+                            users,
+                            sessions: BTreeSet::new(),
+                        };
+                    } else {
+                        plan = ScopePlan::All;
+                    }
                 }
             }
             Command::ScreenCopyChecked { check_id, answer } => {
                 if let Some(decision) = self.shared_forwarding.answer_screen(session_id, check_id, answer) {
-                    broadcast = true;
+                    plan = ScopePlan::All;
                     if let shared_screen::Decision::Reject(lease) = decision {
                         self.reject_screen_copy(lease, now);
                     }
@@ -436,7 +499,24 @@ impl Channel {
                     *current = limit;
                     owner.app_forwarding_seq = seq;
                     events.extend(self.sync_hosts(HostSync::Endpoint(session_id), blocked, now));
-                    broadcast = true;
+                    if blocked && !self.can_scope_presence() {
+                        plan = ScopePlan::All;
+                    } else {
+                        let mut users = BTreeSet::new();
+                        if blocked {
+                            let endpoint = &self.identity.sessions[&session_id];
+                            for room in self.remote.values() {
+                                if Self::host_online(&self.identity, room) && self.tracks_endpoint(room, endpoint) {
+                                    users.extend(self.directory_users(room));
+                                }
+                            }
+                        }
+                        plan = ScopePlan::Scoped {
+                            covered: BTreeSet::new(),
+                            users,
+                            sessions: BTreeSet::new(),
+                        };
+                    }
                 }
             }
             Command::HideOfflineMember { user_id: target_id } => {
@@ -463,7 +543,7 @@ impl Channel {
                     }
                     self.identity.unlist(target_id);
                     self.directory_version = self.directory_version.saturating_add(1);
-                    broadcast = true;
+                    plan = ScopePlan::All;
                 }
             }
             Command::UpdateDomain { name, icon, ask_unnamed_member_name } => {
@@ -486,7 +566,7 @@ impl Channel {
                 if let Some(ask) = ask_unnamed_member_name {
                     self.ask_unnamed_member_name = ask;
                 }
-                broadcast = true;
+                plan = ScopePlan::All;
             }
             Command::SetHostingMode { mode } => {
                 let status = self.hosting_mode_change(user_id).ok_or("forbidden")?;
@@ -497,7 +577,7 @@ impl Channel {
                     checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
                     self.hosting_mode = mode;
                     events.extend(self.sync_hosts(HostSync::All, true, now));
-                    broadcast = true;
+                    plan = ScopePlan::All;
                 }
             }
             Command::SetRoomCreationPolicy { policy } => {
@@ -508,7 +588,7 @@ impl Channel {
                     checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
                 }
                 replies = self.set_room_creation_policy(policy);
-                broadcast = true;
+                plan = ScopePlan::All;
             }
             Command::HostRegister { .. }
             | Command::Conversation { .. }
@@ -553,7 +633,7 @@ impl Channel {
                         }
                     });
                     if !authorized {
-                        if payload.description.is_none() { return Ok(Outcome { events, broadcast, checkpoint, replies:Vec::new() }); }
+                        if payload.description.is_none() { return Ok(Outcome { events, broadcast: BroadcastScope::None, checkpoint, replies: Vec::new() }); }
                         payload.picture = None;
                     }
                 }
@@ -595,12 +675,20 @@ impl Channel {
                 events.extend(self.input_states(Some(source)));
             }
             Command::InputPresence { publication_id, mut controllers } => {
-                let publication = self.remote.values().filter_map(|room| room.projection())
-                    .flat_map(|projection| &projection.publications)
-                    .find(|publication| publication.id == publication_id && publication.kind == Kind::Screen)
+                let (room_id, pub_session_id, paused) = self
+                    .remote
+                    .iter()
+                    .find_map(|(id, room)| {
+                        let publication = room
+                            .projection()?
+                            .publications
+                            .iter()
+                            .find(|p| p.id == publication_id && p.kind == Kind::Screen)?;
+                        Some((id.clone(), publication.session_id, publication.paused))
+                    })
                     .ok_or("publication_unavailable")?;
-                if publication.session_id != session_id { return Err("forbidden"); }
-                if publication.paused { controllers.clear(); }
+                if pub_session_id != session_id { return Err("forbidden"); }
+                if paused { controllers.clear(); }
                 controllers.retain(|controller| self.input_registrations.get(&session_id).is_some_and(|registrations| {
                     registrations.iter().any(|registration| registration.publication_id == publication_id
                         && registration.controller_session_id == controller.controller_session_id
@@ -611,17 +699,30 @@ impl Channel {
                 if self.input_presence.get(&publication_id).map_or(!controllers.is_empty(), |previous| *previous != controllers) {
                     if controllers.is_empty() { self.input_presence.remove(&publication_id); }
                     else { self.input_presence.insert(publication_id, controllers); }
-                    broadcast = true;
+                    let sessions = self.remote[&room_id]
+                        .projection()
+                        .into_iter()
+                        .flat_map(|p| p.views.iter().filter_map(|(&id, v)| v.reads().then_some(id)))
+                        .collect();
+                    plan = ScopePlan::Direct(BroadcastScope::Scoped {
+                        users: BTreeSet::new(),
+                        sessions,
+                    });
                 }
             }
             Command::LinkState { pair_id, state } => {
                 let peer = self.peer(session_id, pair_id).unwrap();
                 if matches!(state, LinkState::Disconnected) {
-                    broadcast = self
+                    if self
                         .transports
-                        .observe_disconnected(session_id, context.connection, pair_id, true);
-                    if broadcast {
+                        .observe_disconnected(session_id, context.connection, pair_id, true)
+                    {
                         observed_peer = Some(peer);
+                        plan = ScopePlan::Scoped {
+                            covered: BTreeSet::new(),
+                            users: BTreeSet::new(),
+                            sessions: BTreeSet::new(),
+                        };
                     }
                 } else if matches!(state, LinkState::Connected) {
                     let connection = context.connection;
@@ -629,8 +730,12 @@ impl Channel {
                         .transports
                         .observe_disconnected(session_id, connection, pair_id, false)
                     {
-                        broadcast = true;
                         observed_peer = Some(peer);
+                        plan = ScopePlan::Scoped {
+                            covered: BTreeSet::new(),
+                            users: BTreeSet::new(),
+                            sessions: BTreeSet::new(),
+                        };
                     }
                     let peer_connection =
                         self.identity.sessions.get(&peer).and_then(|s| s.connection);
@@ -642,15 +747,23 @@ impl Channel {
                     }
                 } else if matches!(state, LinkState::Failed) {
                     self.transports.retire(pair_id, &self.identity, now);
-                    let affected: Vec<_> = self
-                        .remote
-                        .iter_mut()
-                        .filter_map(|(id, room)| {
-                            room.failed_pair(session_id, peer).then(|| id.clone())
-                        })
-                        .collect();
+                    let mut sessions = BTreeSet::from([session_id, peer]);
+                    let mut affected = Vec::new();
+                    for (id, room) in &mut self.remote {
+                        if room.failed_pair(session_id, peer) {
+                            if let Some(projection) = room.projection() {
+                                sessions.extend(projection.views.keys().copied());
+                            }
+                            affected.push(id.clone());
+                        }
+                    }
+                    let covered: BTreeSet<_> = affected.iter().cloned().collect();
                     events.extend(self.sync_rooms(affected, now));
-                    broadcast = true;
+                    plan = ScopePlan::Scoped {
+                        covered,
+                        users: BTreeSet::new(),
+                        sessions,
+                    };
                 }
             }
             Command::Unpublish { .. } | Command::Subscribe { enabled: false, .. } => {}
@@ -663,15 +776,26 @@ impl Channel {
             _ => return Err("room_unavailable"),
         }
         let mut changed_peers = BTreeSet::new();
-        if broadcast {
-            self.reconcile(now);
-        } else if confirmed_peer.is_some() {
-            // A fresh physical proof may change other leases, but grants and room
-            // views remain with the writer until its output arrives.
-            for (a, b) in self.reconcile_transports(&self.identity.endpoints(), now) {
-                changed_peers.extend([a, b]);
+        let broadcast = match plan {
+            ScopePlan::All => {
+                self.reconcile(now);
+                BroadcastScope::All
             }
-        }
+            ScopePlan::Scoped { covered, users, sessions } => {
+                self.scope_reconciled(now, &covered, users, sessions)
+            }
+            ScopePlan::Direct(scope) => scope,
+            ScopePlan::None => {
+                if confirmed_peer.is_some() {
+                    // A fresh physical proof may change other leases, but grants and room
+                    // views remain with the writer until its output arrives.
+                    for (a, b) in self.reconcile_transports(&self.identity.endpoints(), now) {
+                        changed_peers.extend([a, b]);
+                    }
+                }
+                BroadcastScope::None
+            }
+        };
         if let Some(peer) = confirmed_peer.or(observed_peer) {
             let rooms: Vec<_> = self
                 .remote
@@ -798,12 +922,11 @@ impl Channel {
         replies
     }
 
-    pub(crate) fn retry_due_connections(&mut self, now: u64) -> bool {
+    pub(crate) fn retry_due_connections(&mut self, now: u64) -> BroadcastScope {
         if self.transports.take_due_retry(now) {
-            self.reconcile(now);
-            return true;
+            return self.scope_reconciled(now, &BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
         }
-        false
+        BroadcastScope::None
     }
 
     pub(crate) fn expire_sessions(&mut self, now: u64) -> Option<Retirement> {
@@ -861,6 +984,18 @@ impl Channel {
 
     pub(crate) fn export_header(&self) -> DomainStateHeader {
         DomainStateHeader {
+            hosted_rooms: self
+                .remote
+                .iter()
+                .filter(|(_, room)| !room.is_reserved())
+                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
+                .collect(),
+            ..self.directory_header()
+        }
+    }
+
+    pub(crate) fn directory_header(&self) -> DomainStateHeader {
+        DomainStateHeader {
             hosting_mode: self.hosting_mode,
             room_creation_policy: self.room_creation_policy,
             ask_unnamed_member_name: self.ask_unnamed_member_name,
@@ -870,12 +1005,7 @@ impl Channel {
             name: self.name.clone(),
             icon: self.icon.clone(),
             owner_id: self.identity.owner_id,
-            hosted_rooms: self
-                .remote
-                .iter()
-                .filter(|(_, room)| !room.is_reserved())
-                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
-                .collect(),
+            hosted_rooms: BTreeMap::new(),
         }
     }
 
@@ -965,6 +1095,7 @@ impl Channel {
         self.hosting_mode = header.hosting_mode;
         self.room_writer = None;
         self.room_creation_policy = header.room_creation_policy;
+        self.room_code_full_at = 0;
         self.ask_unnamed_member_name = header.ask_unnamed_member_name;
         self.directory_version = self.directory_version.saturating_add(1);
         self.restorable_rooms = header.restorable_rooms;
@@ -1042,17 +1173,18 @@ impl Channel {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("room_access_required");
         }
-        // A miss or collision has no writer to apply the room's password cooldown.
-        // Keep it with this session across reconnects. A password prompt is a hit.
-        if context.now < self.identity.sessions[&context.session_id].room_code_retry_at {
+        // Check before resolving. Only a miss or collision consumes a slot,
+        // so friends using the right code can all join at once.
+        let debt = self.room_code_full_at.saturating_sub(context.now);
+        if debt > (ROOM_CODE_MISSES - 1) * ROOM_CODE_REFILL_MS {
             return Err("rate_limited");
         }
         let number = code.parse().map_err(|_| "room_access_required")?;
         let (id, digest) = match self.resolve_room_code(number) {
             Ok(found) => found,
             Err(error) => {
-                self.identity.sessions.get_mut(&context.session_id).unwrap().room_code_retry_at =
-                    context.now.saturating_add(crate::access::ACCESS_RETRY_MS);
+                self.room_code_full_at = self.room_code_full_at.max(context.now)
+                    .saturating_add(ROOM_CODE_REFILL_MS);
                 return Err(error);
             }
         };
@@ -1302,7 +1434,7 @@ impl Channel {
         &mut self,
         session: Uuid,
         room: RoomSummary,
-    ) -> Result<(), &'static str> {
+    ) -> Result<HostStateChange, &'static str> {
         let member = self
             .identity
             .member(self.identity.sessions[&session].user_id)?;
@@ -1320,19 +1452,21 @@ impl Channel {
             if Self::hosted_by_other_online_session(&self.identity, current, session) {
                 return Err("room_host_conflict");
             }
-            return Ok(());
+            return Ok(HostStateChange::None);
         }
         if member.user_id != self.identity.owner_id
             && self.restorable_rooms.get(&room.id) != Some(&member.user_id)
         {
             return Err("room_not_in_domain");
         }
-        self.insert_validated_room(room)
+        let id = room.id.clone();
+        self.insert_validated_room(room)?;
+        Ok(self.room_change(&id))
     }
 
     pub(crate) fn accept_room_installation(
-        &mut self, session: Option<Uuid>, creator: Uuid, id: &str, installation: Uuid,
-    ) -> Result<Vec<RetiredRoomReply>, &'static str> {
+        &mut self, session: Option<Uuid>, creator: Uuid, id: &str, installation: Uuid, now: u64,
+    ) -> Result<(Vec<RetiredRoomReply>, HostStateChange), &'static str> {
         let room = self.remote.get(id).ok_or("room_not_in_domain")?;
         if room.summary().creator_id != creator { return Err("forbidden"); }
         if session.is_some_and(|session| Self::hosted_by_other_online_session(&self.identity, room, session)) {
@@ -1342,12 +1476,16 @@ impl Channel {
         // registration check the incoming settings against the current policy.
         self.check_room_creator(creator)?;
         if installation.is_nil() { return Err("invalid_room_installation"); }
+        if room.installation == Some(installation) {
+            return Ok((Vec::new(), HostStateChange::None));
+        }
+        let change = self.room_change(id);
         let room = self.remote.get_mut(id).unwrap();
-        if room.installation == Some(installation) { return Ok(Vec::new()); }
-        let replies = room.pause_and_drop_projection(OfflineReason::Replaced);
-        room.known_installation_changed(installation);
+        let replies = room.pause_and_forget_readers(OfflineReason::Replaced);
+        room.installation = Some(installation);
         self.release_members();
-        Ok(replies)
+        let change = self.reconcile_host(id, change, now);
+        Ok((replies, change))
     }
 
     fn hosted_by_other_online_session(identity: &Identity, room: &RemoteRoom, session: Uuid) -> bool {
@@ -1381,7 +1519,7 @@ impl Channel {
         });
         for room in self.remote.values_mut() {
             if !policy.permits(Some(self.identity.owner_id), room.summary()) {
-                replies.extend(room.pause_and_drop_projection(OfflineReason::Paused));
+                replies.extend(room.pause_and_forget_readers(OfflineReason::Paused));
             } else {
                 room.lift_policy_pause();
             }
@@ -1522,7 +1660,25 @@ impl Channel {
         )))
     }
 
-    pub(crate) fn remove_room(&mut self, id: &str, actor: Uuid, now: u64) -> Vec<RetiredRoomReply> {
+    pub(crate) fn remove_room(
+        &mut self,
+        id: &str,
+        actor: Uuid,
+        now: u64,
+    ) -> (Vec<RetiredRoomReply>, HostStateChange) {
+        let mut change = if self.remote.contains_key(id) {
+            self.room_change(id)
+        } else if let Some(&creator) = self.restorable_rooms.get(id) {
+            if self.room_scoped_presence() {
+                HostStateChange::Room {
+                    users: BTreeSet::from([creator, self.identity.owner_id]),
+                }
+            } else {
+                HostStateChange::All
+            }
+        } else {
+            HostStateChange::None
+        };
         self.restorable_rooms.remove(id);
         let replies = self.remote.remove(id).map_or_else(Vec::new, |mut room| {
             if self.hosting_mode == HostingMode::Lightweight
@@ -1535,8 +1691,28 @@ impl Channel {
             room.drain_replies()
         });
         self.release_members();
-        self.reconcile(now);
-        replies
+        match &mut change {
+            HostStateChange::None => {}
+            HostStateChange::All => {
+                self.reconcile(now);
+            }
+            HostStateChange::Room { users } => {
+                if let Some(changed_pairs) = self.reconcile_scoped(now, &BTreeSet::new()) {
+                    for endpoint in changed_pairs.into_iter().flat_map(|(a, b)| [a, b]) {
+                        if let Some(session) = self.identity.sessions.get(&endpoint) {
+                            users.insert(session.user_id);
+                        }
+                    }
+                } else {
+                    change = HostStateChange::All;
+                }
+            }
+            HostStateChange::Readers { .. } | HostStateChange::ServiceRelay => {
+                self.reconcile(now);
+                change = HostStateChange::All;
+            }
+        }
+        (replies, change)
     }
 
     /// Settle in-flight room requests whose writer binding belonged to a lost
@@ -1824,7 +2000,8 @@ impl Channel {
         session: Uuid,
         binding: Uuid,
         now: u64,
-    ) -> Result<Vec<RetiredRoomReply>, &'static str> {
+    ) -> Result<(Vec<RetiredRoomReply>, HostStateChange), &'static str> {
+        let change = self.room_change(id);
         let room = self.remote.get_mut(id).ok_or("room_unavailable")?;
         if !room
             .binding()
@@ -1834,8 +2011,8 @@ impl Channel {
         }
         let replies = room.pause(OfflineReason::Stopped);
         self.release_members();
-        self.reconcile(now);
-        Ok(replies)
+        let change = self.reconcile_host(id, change, now);
+        Ok((replies, change))
     }
 
     fn host_binding(&self, id: &str, session: Uuid, connection: Uuid, binding_id: Uuid, revision: u64) -> Result<&crate::remote::Binding, &'static str> {
@@ -2435,6 +2612,26 @@ impl Channel {
         let changed = self.reconcile(now);
         (self.service_transit == service && self.shared_forwarding == groups
             && self.remote.values().filter(uncovered).filter_map(RemoteRoom::projection).eq(&projections)).then_some(changed)
+    }
+
+    fn scope_reconciled(
+        &mut self,
+        now: u64,
+        covered: &BTreeSet<String>,
+        users: BTreeSet<Uuid>,
+        mut sessions: BTreeSet<Uuid>,
+    ) -> BroadcastScope {
+        let Some(changed_pairs) = self.reconcile_scoped(now, covered) else {
+            return BroadcastScope::All;
+        };
+        for (a, b) in changed_pairs {
+            sessions.extend([a, b]);
+        }
+        if users.is_empty() && sessions.is_empty() {
+            BroadcastScope::None
+        } else {
+            BroadcastScope::Scoped { users, sessions }
+        }
     }
 
     fn finish_host_output(

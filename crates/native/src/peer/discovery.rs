@@ -306,6 +306,27 @@ pub(super) fn gather(handle: Transport, config: Config) -> impl std::future::Fut
     gather_with(handle, config, source, |url| tokio::net::lookup_host((url.host, url.port)))
 }
 
+#[derive(Default)]
+struct DiscoveryRound {
+    failures: usize,
+    succeeded: bool,
+}
+
+impl DiscoveryRound {
+    fn record(&mut self, success: bool) {
+        if success {
+            self.succeeded = true;
+        } else {
+            self.failures += 1;
+        }
+    }
+
+    fn finish(&mut self) -> Option<usize> {
+        let round = std::mem::take(self);
+        (!round.succeeded && round.failures > 0).then_some(round.failures)
+    }
+}
+
 async fn gather_with<F, A>(handle: Transport, mut config: Config, mut source: Option<Arc<()>>, lookup: impl Fn(IceServerUrl) -> F)
 where
     F: std::future::Future<Output = std::io::Result<A>>,
@@ -313,6 +334,7 @@ where
 {
     let lookups = || config.urls.iter().cloned().map(|url| resolve(lookup(url))).collect::<FuturesUnordered<_>>();
     let mut dns = lookups();
+    let round = Mutex::new(DiscoveryRound::default());
     // Overlapping DNS answers share the result of each binding from this base.
     let transactions = Mutex::new(HashMap::new());
     let mut probes = FuturesUnordered::new();
@@ -327,6 +349,7 @@ where
         }
         let base = base.clone();
         let handle = handle.clone();
+        let round = &round;
         let transactions = &transactions;
         let linear = config.linear.clone().filter(|_| base.local.is_ipv4() && !late);
         let generation = late.then(|| config.generation.clone());
@@ -340,11 +363,11 @@ where
                         continue;
                     }
                     transactions.entry(key).or_insert_with(|| {
-                        binding(handle.clone(), base.clone(), address, linear.clone(), generation.clone())
+                        binding(handle.clone(), base.clone(), address, linear.clone(), generation.clone(), round)
                             .map(|result| match result {
                                 Ok(()) => true,
                                 Err(error) => {
-                                    log::warn!("Native STUN discovery: {error}");
+                                    log::info!("Native STUN discovery: {error}");
                                     false
                                 }
                             }).boxed().shared()
@@ -354,7 +377,7 @@ where
             }
         });
     };
-    while watching || !dns.is_empty() || !probes.is_empty() {
+    loop {
         // Coalesce interface additions during a lookup. A fresh base still
         // gets one resolution on the changed network if no IPv4 result arrived.
         if dns.is_empty() && resolve_on_change {
@@ -366,7 +389,13 @@ where
         }
         // Listening for a future interface does not itself produce a candidate.
         if dns.is_empty() && probes.is_empty() {
+            // The watcher may stay idle or supply another base. Settle the last
+            // batch here even when the watcher closed before its final response.
+            if let Some(attempts) = round.lock().unwrap().finish() {
+                log::warn!("Native STUN discovery: all {attempts} binding attempts failed");
+            }
             source.take();
+            if !watching { break; }
         }
         tokio::select! {
             Some(addresses)=dns.next(),if !dns.is_empty()=> {
@@ -458,6 +487,7 @@ async fn binding(
     server: SocketAddr,
     linear: Option<Arc<Mutex<linear::Linear>>>,
     generation: Option<String>,
+    round: &Mutex<DiscoveryRound>,
 ) -> Result<()> {
     let local = base.local;
     let (request, route, incoming) = binding_route(Arc::as_ptr(&base.socket) as usize, local, server)?;
@@ -483,14 +513,14 @@ async fn binding(
     })
     .await;
     let mapped = result.as_ref().ok().copied();
-    handle
+    let current = handle
         .call(move |e| {
             e.discovery_routes.remove(&transaction);
             if let Some(ufrag) = generation {
                 if e.refreshed_bases.is_none()
                     || e.rtc.direct_api().local_ice_credentials().ufrag != ufrag
                 {
-                    return Ok(());
+                    return Ok(false);
                 }
             }
             let registered = match mapped {
@@ -511,9 +541,14 @@ async fn binding(
                     state.retire();
                 }
             }
-            Ok(())
+            Ok(true)
         })
         .await?;
+    // Overlapping DNS groups await this same binding. Count it once, only
+    // after the transport has confirmed the interface is still current.
+    if current {
+        round.lock().unwrap().record(result.is_ok());
+    }
     result.map(|_| ())
 }
 
@@ -581,6 +616,18 @@ async fn observe(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_completed_round_without_a_mapping_reports_failures() {
+        let mut round = DiscoveryRound::default();
+        assert_eq!(round.finish(), None);
+        for success in [false, true, false] { round.record(success); }
+        assert_eq!(round.finish(), None);
+        round.record(false);
+        round.record(false);
+        assert_eq!(round.finish(), Some(2));
+        assert_eq!(round.finish(), None);
+    }
 
     #[cfg(not(target_os = "android"))]
     #[tokio::test]
@@ -696,6 +743,7 @@ mod tests {
         for _ in 0..4 {
             servers.push(UdpSocket::bind("127.0.0.1:0").await?);
         }
+        let round = Mutex::new(DiscoveryRound::default());
         let mut bindings = Vec::new();
         let mut requests = Vec::new();
         for server in &servers {
@@ -705,6 +753,7 @@ mod tests {
                 server.local_addr()?,
                 Some(linear.clone()),
                 None,
+                &round,
             ));
             let mut bytes = [0; 1024];
             let (n, from) = tokio::select! {
@@ -741,6 +790,7 @@ mod tests {
             servers[index].send_to(&response.raw, from).await?;
             bindings.pop().unwrap().await?;
         }
+        assert!(round.lock().unwrap().succeeded);
         let emitted: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter_map(|event| match event {
                 Event::Candidate(_, candidate, origin) => Some((candidate, origin)),

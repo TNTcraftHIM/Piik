@@ -58,6 +58,8 @@
 .c3-shell:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
   padding-inline: var(--dock-row-inset);
   .c3-profile-name { padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset)); }
+  /* As in the voice row, a quiet control that ends the row ends its glyph where the share button's frame ends. */
+  > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 .c3-shell:not([data-sidebars="phone"]) .c3-identity {
   .c3-profile-name, .c3-profile-pawn, > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
@@ -94,16 +96,19 @@
 .c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-row[data-direct] { width: 100%; }
 /* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
 .c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions .c3-voice-entry > div { display: none; }
-/* The room can scroll when a picture, composer and a wrapped dock outgrow it. */
+/* The room can scroll when a picture, composer and a wrapped dock outgrow it. The dock stays in front of everything
+   in the room, the panel below a picture included, keeps its upper divider as the header keeps its lower one, and
+   casts onto the room while there is more of it below. */
 .c3-shell[data-sidebars="phone"] .c3-personal {
   position: sticky;
   inset-block-end: 0;
-  z-index: 2;
+  z-index: 3;
   align-items: center;
   justify-content: safe center;
   min-height: 56px;
   padding: 4px var(--room-inset) max(4px, env(safe-area-inset-bottom));
   border: 0;
+  border-block-start: 1px solid var(--line);
 }
 .c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within),
 .c3-shell[data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }

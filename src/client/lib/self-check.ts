@@ -107,6 +107,7 @@ export interface SelfCheckContext {
   launcher?: boolean;
   appConnected?: boolean;
   appControlConnected?: boolean;
+  /** Diagnostic export can retain this port after the App disconnects. */
   appPort?: number;
   /**
    * Channel's already-configured ICE servers (`channel.state?.iceServers`).
@@ -175,7 +176,7 @@ export function readPassiveSelfCheck(context: SelfCheckContext = {}): PassiveSel
     ? "launcher"
     : context.appConnected
       ? "connected"
-      : context.appControlConnected || context.appPort !== undefined
+      : context.appControlConnected
         ? "pending"
         : "not_connected";
   return {

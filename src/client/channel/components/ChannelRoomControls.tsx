@@ -473,7 +473,8 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
   const disabled = !available || working;
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
   const changes = roomSettingsPatch(draft, room, inviteOnly);
-  const canSave = !disabled && !imageBusy;
+  // As in the channel's settings, Save waits for a change: with none, Cancel is the way out.
+  const canSave = !disabled && !imageBusy && Object.keys(changes).length > 0;
   // A blank name is emptied first, so the field reports as missing only after that render commits.
   const revealInvalid = (target: () => HTMLInputElement | null | undefined, formElement: () => HTMLFormElement | null) => requestAnimationFrame(() => {
     const field = target();
@@ -500,7 +501,7 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
       revealInvalid(() => networkPanel.current?.querySelector<HTMLInputElement>("input:invalid"), () => networkForm.current);
       return;
     }
-    return Object.keys(changes).length ? run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose) : sheet.current?.close();
+    return run(() => formResult.submit(room.name, () => channel.updateRoom(room.id, changes)), onClose);
   } };
   // A way in that names a section shows it first, as a voice shortcut shows the microphone in personal settings.
   useLayoutEffect(() => {

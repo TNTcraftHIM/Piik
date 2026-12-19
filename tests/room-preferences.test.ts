@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { readRoomPreferences, saveRoomPreferences } from "../src/client/lib/room-preferences";
+import { DEFAULT_ROOM_LAYOUT, readRoomPreferences, saveRoomPreferences } from "../src/client/lib/room-preferences";
 import { RoomInteractionSession } from "../src/client/lib/room-interactions";
 import { validateCustomFeedbackClip } from "../src/client/channel/feedback-clip";
 import { voiceShortcutsWithDefaults } from "../src/client/channel/voice-shortcut-binding";
@@ -64,12 +64,13 @@ it("isolates nested preferences across reads and observes external edits after a
   expect(readRoomPreferences().pictureFit).toBe("contain");
 });
 
-it("keeps layout undecided until an explicit choice, independently of other preferences", () => {
+it("defaults to Minimal without saving a choice until the viewer selects a layout", () => {
   const values = storage();
   expect(saveRoomPreferences({ feedbackSound: { enabled: true, volume: .5 } })).toBe(true);
   expect(readRoomPreferences().roomLayout).toBeUndefined();
   expect(JSON.parse(values.get("piik:room-preferences:v1")!)).not.toHaveProperty("roomLayout");
-  for (const layout of ["full", "minimal"] as const) {
+  expect(DEFAULT_ROOM_LAYOUT).toBe("minimal");
+  for (const layout of ["minimal", "full", "minimal"] as const) {
     expect(saveRoomPreferences({ roomLayout: layout })).toBe(true);
     expect(saveRoomPreferences({ overlayEnabled: true })).toBe(true);
     expect(readRoomPreferences().roomLayout).toBe(layout);

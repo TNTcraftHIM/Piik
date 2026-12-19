@@ -1,13 +1,20 @@
 import { debugEvent, debugOperation } from "./debug";
 import { launcherPost } from "./launcher-request";
 import { absoluteURL } from "./absolute-url";
+import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
 export function siteEntryURL(value: string): URL | null {
   const address = value.trim();
+  // URL treats a bare number as an IPv4 address and a hyphenated code as a host.
+  if (normalizeRoomInviteCode(address) || /^[\d０-９]+$/.test(address)) return null;
   const url = absoluteURL(address.includes("://") ? address : `https://${address}`);
   return url && ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url : null;
+}
+
+export function invalidSiteAddressMessage(value: string) {
+  return normalizeRoomInviteCode(value) ? "client.bookmarks.roomCode" : "client.bookmarks.invalidAddress";
 }
 
 /** Show the default scheme after editing without rewriting an explicit invitation. */

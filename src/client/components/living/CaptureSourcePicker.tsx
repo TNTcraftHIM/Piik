@@ -6,7 +6,7 @@ import { nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
 import { useLayer } from "../../ui/layer-history";
 import { Glyph } from "../../ui/icons";
-import { useElementWidthLayout } from "../../lib/use-element-width";
+import { useElementLayout } from "../../lib/use-element-size";
 import { Btn } from "./primitives";
 import { CameraSources, cameraTitle, useCameraSources } from "./CameraSources";
 import { CaptureSourceTabs, SOURCE_ICONS, appSourceTab, sourceTabs, type SourceTab } from "./CaptureSourceTabs";
@@ -19,7 +19,7 @@ import type { loadCameraPreviews } from "../../media/camera-previews";
 /** The narrowest panel, in CSS pixels, that shows the options beside the sources. A narrower one keeps them on a second page.
     The width alone decides, so a change of tab never resizes the tabs or the sources. */
 const SPLIT_WIDTH = 860;
-const unmeasured = () => 0;
+const unmeasured = () => [0, 0] as const;
 const pickerLayout = (width: number) => ({ split: width >= SPLIT_WIDTH });
 /** Camera ids share the staged slot with native target keys, which start with their own kind. */
 const cameraKey = (deviceId: string) => `camera:${deviceId}`;
@@ -115,7 +115,7 @@ export function CaptureSourcePicker({
   // What is not needed for every share stands beside the sources where the panel has room and is the picker's second page
   // elsewhere. Leaving that page returns to the same place in the list and to its row.
   const [settingsPage, setSettingsPage] = useState(false);
-  const [panelRef, { split }] = useElementWidthLayout(unmeasured, pickerLayout);
+  const [panelRef, { split }] = useElementLayout(unmeasured, pickerLayout);
   const settingsRow = useRef<HTMLButtonElement>(null), headRef = useRef<HTMLElement>(null), rootRef = useRef<HTMLDivElement>(null);
   const titleRef = useRef<HTMLElement>(null);
   const listScroll = useRef<number>(undefined);

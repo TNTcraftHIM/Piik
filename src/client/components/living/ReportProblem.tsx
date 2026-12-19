@@ -1,10 +1,10 @@
-// Reporting a problem: a diagnostic report saved on this device, a check the person runs of what this page reaches,
-// and a GitHub issue they open themselves, prefilled with a short summary.
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+// Reporting a problem in two steps: first the diagnostic report, whose export is the footer's primary action, with the
+// issue one quiet step away; once the report is saved, the issue's facts and its GitHub action lead.
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { debugError } from "../../lib/debug";
 import { clientRuntimePort } from "../../lib/app-launch";
 import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
-import { buildBugReportIssueUrl, formatFeedbackSummary, type FeedbackClient, type FeedbackIssueInput } from "../../lib/feedback-issue";
+import { buildBugReportIssueUrl, formatFeedbackSummary, resolveFeedbackFields, type FeedbackClient, type FeedbackIssueInput } from "../../lib/feedback-issue";
 import { runSelfCheck, type AppCheckStatus, type IceGatheringOutcome, type SelfCheckContext, type SelfCheckResult,
   type SiteCheckStatus } from "../../lib/self-check";
 import type { ChannelHelpTopic } from "../../ui/diagnosis";
@@ -23,7 +23,7 @@ import "./diagnostic-export.css";
  * channel's connection, error and ICE servers. Without a channel there is nothing for a check to reuse, so a page
  * that has none offers the report alone.
  */
-export const DiagnosticScope = createContext<SelfCheckContext>({});
+export const DiagnosticScope = createContext<SelfCheckContext & { build?: Pick<FeedbackIssueInput, "version" | "revision"> }>({});
 
 /** The side of Piik a report comes from, by the same facts the export uses to expect App records. */
 function reportingClient(scope: SelfCheckContext, owner: Document | null): FeedbackClient {
@@ -68,11 +68,12 @@ function CheckRow({ label, finding }: { label: CopyKey; finding: Finding | null 
   </div>;
 }
 
-/** The check runs only when the person asks; closing the dialog stops it. */
+/** The check runs only when the person asks; closing the dialog stops it, and its result joins the issue summary. */
 function ConnectionCheck({ scope, result, onResult }: {
   scope: SelfCheckContext; result: SelfCheckResult | null; onResult(result: SelfCheckResult | null): void;
 }) {
   const { t } = useCopy();
+  const headingId = useId();
   const [running, setRunning] = useState(false);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -81,46 +82,69 @@ function ConnectionCheck({ scope, result, onResult }: {
     const controller = request.current = new AbortController();
     setRunning(true);
     onResult(null);
-    void runSelfCheck(scope, controller.signal).then(onResult, error => {
-      if (!controller.signal.aborted) debugError("diagnostics", "self-check-failed", error);
-    }).finally(() => {
-      if (!controller.signal.aborted) setRunning(false);
-    });
+    void runSelfCheck(scope, controller.signal).then(found => {
+      if (!controller.signal.aborted) onResult(found);
+    }).catch(() => {}).finally(() => { if (!controller.signal.aborted) setRunning(false); });
   }
-  return <section className="lr-report-check" aria-labelledby="lr-report-check-title">
-    <div className="lr-report-check-head">
-      <h3 id="lr-report-check-title">{t("report.check.title")}</h3>
-      <Btn icon="refresh" size="compact" quiet busy={running} disabled={running}
-        title={result ? "report.check.again" : "report.check.run"} cap={result ? "report.check.again" : "report.check.run"} onClick={check} />
-      <p>{t("report.check.about")}</p>
+  return <section className="lr-report-row lr-report-check" aria-labelledby={headingId}>
+    <div className="lr-report-row-head">
+      <div className="lr-report-row-copy">
+        <h3 id={headingId}>{t("report.check.title")}</h3>
+        <p>{t("report.check.about")}</p>
+      </div>
+      <div className="lr-report-row-action">
+        <Btn size="dense" quiet icon="refresh" busy={running} disabled={running}
+          title={result ? "report.check.again" : "report.check.run"} cap={result ? "report.check.again" : "report.check.run"} onClick={check} />
+      </div>
     </div>
-    {result && <>
+    {result && <div className="lr-report-check-results">
       <dl>
         <CheckRow label="report.check.site" finding={siteFindings[result.channel.siteStatus]} />
         <CheckRow label="report.check.app" finding={appFindings[result.app.status]} />
         <CheckRow label="report.check.addresses" finding={addressFindings[result.iceGathering.outcome]} />
       </dl>
       {result.suggestedTopics.map(topic => <GuideLink key={topic} topic={topic} />)}
-    </>}
+    </div>}
   </section>;
 }
 
-/**
- * The GitHub issue the person opens themselves, prefilled with a short summary, and that summary with the link to copy
- * for someone who reports on their behalf.
- */
-function IssueAction({ issue }: { issue: FeedbackIssueInput }) {
+/** The GitHub issue's link, as the step's primary action or as a quiet way to report without a file. */
+function IssueLink({ issue, primary }: { issue: FeedbackIssueInput; primary: boolean }) {
   const { t } = useCopy();
-  const url = buildBugReportIssueUrl(issue);
-  const clipboard = useClipboardResult(`${formatFeedbackSummary(issue)}\n${url}`);
+  return <a className={`lr-btn is-compact ${primary ? "is-primary" : "is-quiet"} lr-report-github`} href={buildBugReportIssueUrl(issue)}
+    target="_blank" rel="noopener noreferrer">
+    <span className="lr-cap">{t("report.github")}</span><span aria-hidden="true">↗</span>
+  </a>;
+}
+
+/**
+ * Once a report is saved: the exact non-private facts sent to GitHub right above the quiet copy fallback (left) and
+ * the dialog's single primary GitHub action (bottom right).
+ */
+function IssueSummaryAndActions({ issue, summaryId }: { issue: FeedbackIssueInput; summaryId: string }) {
+  const { t } = useCopy();
+  const fields = resolveFeedbackFields(issue);
+  const facts = [fields.version, fields.client, fields.environment, fields.symptom].filter((value): value is string => Boolean(value));
+  const clipboard = useClipboardResult(`${formatFeedbackSummary(issue)}\n${buildBugReportIssueUrl(issue)}`);
   const copy = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "report.copy";
-  return <span className="lr-report-issue">
-    <a className="lr-btn is-compact is-quiet" href={url} target="_blank" rel="noopener noreferrer">
-      <span>{t("report.github")}</span><span aria-hidden="true">↗</span>
-    </a>
-    <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="compact" quiet title={copy} textTooltip onClick={clipboard.copy} />
-    <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copy)}</span>
-  </span>;
+  return <>
+    <section id={summaryId} tabIndex={-1} className="lr-report-summary-section" aria-label={t("report.summaryLabel")}>
+      {facts.length > 0 && <div className="lr-report-preview">
+        <div className="lr-report-preview-head">
+          <span>{t("report.summaryLabel")}</span>
+          {fields.checkSummary && <span className="lr-report-facts-check"><Glyph name="check" size={14} />{t("report.check.included")}</span>}
+        </div>
+        <p className="lr-report-facts" dir="ltr">{facts.join(" · ")}</p>
+      </div>}
+      <p className="lr-report-public-note">{t("report.githubNote")}</p>
+    </section>
+    <ChannelSettingsActions lead={<>
+      <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="compact" quiet title={copy} cap={copy} onClick={clipboard.copy} />
+      <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(copy)}</span>
+    </>}>
+      <IssueLink issue={issue} primary />
+    </ChannelSettingsActions>
+  </>;
 }
 
 /**
@@ -133,6 +157,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   const { t } = useCopy();
   const scope = useContext(DiagnosticScope);
   const owner = useSurfaceDocument();
+  const exportHeadingId = useId();
   const [debugExport, setDebugExport] = useState<"idle" | "busy" | DiagnosticExportOutcome>("idle");
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
@@ -141,15 +166,20 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   const [checkResult, setCheckResult] = useState<SelfCheckResult | null>(null);
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
   function openReport() {
-    setRedactAddresses(true);
+    // Keep an active download and its original redaction choice together across a close and reopen.
+    if (!busy) {
+      setDebugExport("idle");
+      setCoverage(null);
+      setRedactAddresses(true);
+    }
     setCheckResult(null);
     returnFocus.current = owner?.activeElement?.closest<HTMLElement>("button, a[href]") ?? null;
     setOpen(true);
   }
   const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
   const offerPageOnly = useLongWait(appWaitStarted);
-  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
   const failed = debugExport === "failed";
   const result = debugExport === "saved" ? "debug.saved"
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
@@ -169,42 +199,48 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
       setDebugExport("failed");
     });
   }
-  const exportAction = <Btn size="compact" tone="primary" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
-    hint={failed ? "debug-export-failed" : "hint-debug-export"} hintText={failed ? "debug.exportFailed" : "debug.exportHint"}
-    hintTone={failed ? "bad" : busy ? "busy" : "off"} hintMotion={failed ? "still" : busy ? "progress" : "demo"}
-    icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
-    onClick={() => beginExport(false)} />;
+  const issue: FeedbackIssueInput = { ...scope.build, client: reportingClient(scope, owner), topic, selfCheck: checkResult };
+  const hasCheck = !scope.launcher && (scope.channelConnection !== undefined || scope.iceServers !== undefined);
+  // The report comes first; once it is saved or handed to the browser, the issue it goes with is the next step.
+  const exported = debugExport === "saved" || debugExport === "dispatched";
+  const stepFocusId = useId();
+  useLayoutEffect(() => {
+    // The person may have moved to the connection check while the download was running.
+    if (open && owner && owner.activeElement === owner.body && (exported || debugExport === "idle")) {
+      owner.getElementById(stepFocusId)?.focus();
+    }
+  }, [open, owner, exported, debugExport, stepFocusId]);
   return <>
-    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu" title="report.title" cap="report.title"
-      hintText="report.description" hasPopup="dialog" onClick={openReport} />}
-    {open && <ChannelSettingsDialog title={t("report.title")} compact dismissOnBackdrop={!busy} onClose={() => {
+    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="bug" title="report.title" cap="report.title"
+      hasPopup="dialog" hint="hint-debug-export" hintText="report.description" onClick={openReport} />}
+    {open && <ChannelSettingsDialog compact className="c3-report-shell" title={t("report.title")} onClose={() => {
       setOpen(false);
-      returnFocus.current?.focus({ preventScroll: true });
+      returnFocus.current?.focus();
     }}>
       <div className="c3-settings-panels c3-report-dialog">
-        {scope.channelConnection !== undefined && <ConnectionCheck scope={scope} result={checkResult} onResult={setCheckResult} />}
-        <div className="lr-diagnostic-export">
-          <div className="lr-report-fields" role="group" aria-label={t("debug.options")}>
-            <SwitchItem checked={redactAddresses} onChange={setRedactAddresses} label={t("debug.redactAddresses")} disabled={busy} />
-            <p>{t("debug.redactAddressesHint")}</p>
-            <p>{t("debug.privateContentExcluded")}</p>
-          </div>
+        {hasCheck && <ConnectionCheck scope={scope} result={checkResult} onResult={setCheckResult} />}
+        <section className="lr-report-row lr-diagnostic-export" aria-labelledby={exportHeadingId}>
+          <div className="lr-report-row-copy"><h3 id={exportHeadingId}>{t("debug.export")}</h3></div>
+          {!exported && <SwitchItem checked={redactAddresses} disabled={busy} onChange={setRedactAddresses}
+            label={t("debug.redact")} description={t("debug.redactAddresses")} />}
+          {offerPageOnly && <div className="lr-report-fallback">
+            <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>
+            <Btn size="compact" quiet icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly" onClick={() => beginExport(true)} />
+          </div>}
           {failed && <Pill icon="alert" tone="bad" comic="debug-export-failed" alert onDismiss={() => setDebugExport("idle")} label={t("debug.exportFailed")} />}
-          {offerPageOnly && <Btn size="compact" quiet icon="arrowDown" title="debug.pageOnly" cap="debug.pageOnly"
-            onClick={() => beginExport(true)} />}
           {result && <Pill icon={debugExport === "saved" ? "check" : "arrowDown"}
             tone={debugExport === "saved" ? "live" : "off"} onDismiss={() => setDebugExport("idle")} label={t(result)} />}
-          {offerPageOnly && <p role="status" className="lr-diagnostic-result">{t("debug.appUnconfirmed")}</p>}
-          {(debugExport === "saved" || debugExport === "dispatched") && coverage && <p role="status" className="lr-diagnostic-result">
+          {exported && coverage && <p role="status" className="lr-diagnostic-result">
             {t(coverage.app === "unavailable" ? "debug.appUnavailable" : coverage.app === "skipped" ? "debug.appSkipped"
               : coverage.partial ? "debug.partial" : coverage.app === "not_connected" ? "debug.pageOnlyNormal" : "debug.pageAndApp")}
           </p>}
-        </div>
-        <p>{t("report.githubNote")}</p>
+        </section>
+        {exported ? <IssueSummaryAndActions issue={issue} summaryId={stepFocusId} />
+          : <ChannelSettingsActions lead={<IssueLink issue={issue} primary={false} />}>
+            <Btn id={stepFocusId} size="compact" tone="primary" icon="arrowDown" title="debug.exportAction" cap="debug.exportAction"
+              hint="hint-debug-export" hintText="debug.exportHint" hintPlace="below" busy={busy} disabled={busy} onClick={() => beginExport(false)} />
+          </ChannelSettingsActions>}
       </div>
-      <ChannelSettingsActions lead={<IssueAction issue={{ client: reportingClient(scope, owner), topic, selfCheck: checkResult }} />}>
-        {exportAction}
-      </ChannelSettingsActions>
     </ChannelSettingsDialog>}
   </>;
 }

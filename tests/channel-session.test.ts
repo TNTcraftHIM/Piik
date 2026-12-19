@@ -513,7 +513,73 @@ test("a server that answers every request leaves its requests without a deadline
     expect(settled).toBe(true);
     session.checkLiveness();
     await vi.advanceTimersByTimeAsync(30_000);
+    expect(socket.readyState).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
     expect(ChannelSocket.current).not.toBe(socket);
+  } finally { session.close(); }
+});
+
+test("a liveness read left unanswered under steady broadcasts loses its socket once, and that socket's late frames change nothing", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  const rename = (name: string) => ({ type: "state_patch", patch: [{ op: "replace", path: "/channel/name", value: name }] });
+  socket.autoProfiles = false;
+  try {
+    vi.useFakeTimers();
+    session.checkLiveness();
+    const check = socket.sent.findLast(command => command.type === "profiles" && (command.ids as string[]).length === 0)!;
+    // The way down keeps working: broadcasts arrive, but the read is never answered.
+    for (let second = 5; second < 30; second += 5) {
+      await vi.advanceTimersByTimeAsync(5_000);
+      socket.receive(rename(`Broadcast ${second}`));
+    }
+    expect(session.getSnapshot().state!.channel.name).toBe("Broadcast 25");
+    const late = socket.onmessage;
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(socket.readyState).toBe(3);
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    // A frame the browser had already queued, the read's reply and the close event arrive after the socket was given up.
+    late?.({ data: JSON.stringify(rename("Late")) });
+    late?.({ data: JSON.stringify({ type: "reply", requestId: check.requestId, result: { type: "profiles", profiles: [], total: 0, nextCursor: null } }) });
+    socket.onclose?.();
+    expect(session.getSnapshot().state!.channel.name).toBe("Broadcast 25");
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    expect(ChannelSocket.current).toBe(socket);
+    await vi.advanceTimersByTimeAsync(1_000);
+    const fresh = ChannelSocket.current;
+    expect(fresh).not.toBe(socket);
+    await fresh.onopen?.();
+    fresh.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(session.getSnapshot().connection).toBe("connected");
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(ChannelSocket.current).toBe(fresh);
+    expect(fresh.readyState).toBe(ChannelSocket.OPEN);
+  } finally { session.close(); }
+});
+
+test("a lasting connection given up for an unanswered read joins again after the first delay, however long the waits before it grew", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  try {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    // Attempts that end before any Welcome, as while a server restarts, grow the delay to its ceiling.
+    socket.close();
+    for (let attempt = 0; attempt < 3; attempt++) {
+      await vi.advanceTimersByTimeAsync(8_000);
+      ChannelSocket.current.close();
+    }
+    await vi.advanceTimersByTimeAsync(8_000);
+    const lasting = ChannelSocket.current;
+    await lasting.onopen?.();
+    lasting.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    lasting.autoProfiles = false;
+    session.checkLiveness();
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(lasting.readyState).toBe(3);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(ChannelSocket.current).not.toBe(lasting);
   } finally { session.close(); }
 });
 
@@ -546,6 +612,9 @@ test("a liveness check replaces only its own unanswered socket, and only while t
     expect(ChannelSocket.current).toBe(socket);
     await vi.advanceTimersByTimeAsync(1);
     expect(socket.readyState).toBe(3);
+    expect(ChannelSocket.current).toBe(socket);
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_000);
     const fresh = ChannelSocket.current;
     expect(fresh).not.toBe(socket);
     await fresh.onopen?.();
@@ -10573,14 +10642,20 @@ test("stopping a watch during signaling recovery closes its input before retirin
     pc.connected();
     const carrier = pc.channels.find(channel => channel.label === "piik-input")!;
     carrier.open();
-    socket.receive({ type: "reply", requestId: socket.sent.findLast(command => command.type === "input_register")!.requestId, result: { type: "done" } });
     const endpoint = session.getSnapshot().inputChannels.get(publicationId)!;
     control = new RemoteInputSession(endpoint, () => {});
     await vi.waitFor(() => expect(carrier.send).toHaveBeenCalled());
     const frames = () => carrier.send.mock.calls.map(([frame]) => JSON.parse(frame));
+    // Drop the first query before registration completes. The next one must bind the same route.
+    const queries = () => frames().filter(frame => frame.data);
+    expect(queries()).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: socket.sent.findLast(command => command.type === "input_register")!.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(queries().length).toBeGreaterThan(1), { timeout: 3500 });
+    expect(session.getSnapshot().inputChannels.get(publicationId)).toBe(endpoint);
+    expect(socket.sent.filter(command => command.type === "input_register")).toHaveLength(1);
     const sourceState = { ...state, subscriptions: [], pairs: [{ ...state.pairs[0], peerId: viewer, incoming: [], outgoing: [flow] }] };
     sourceRoutes = core.InputRouting.from_snapshot(source, JSON.stringify(sourceState))!;
-    const binding = JSON.parse(sourceRoutes.route(JSON.stringify(frames().find(frame => frame.data)), viewer)).route.binding;
+    const binding = JSON.parse(sourceRoutes.route(JSON.stringify(queries()[1]), viewer)).route.binding;
     const sent = carrier.send.mock.calls.length;
 
     socket.close();
@@ -10610,6 +10685,7 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
     Array.from({ length: 8 }, () => crypto.randomUUID());
   const base = session.getSnapshot().state!;
   const channel = { ...base.channel, id: crypto.randomUUID(), ownerId: userId,
+    managedRoomIds: ["hidden"], removableRooms: [{ id: "hidden", name: "Other", icon: "couch" }],
     rooms: base.channel.rooms.map(room => ({ ...room, creatorId: userId, participantSessionIds: [viewer],
       delivery: { hostSessionId: source, bindingId: crypto.randomUUID() } })) };
   const upstream = (peerId: string) => ({ id: crypto.randomUUID(), peerId, canReceiveVideoLayers: false, rooms: ["first"],
@@ -10642,6 +10718,10 @@ test("relayed input uses the current snapshot across rerouting, revocation and r
     await receive();
     expect(send.mock.calls).toEqual([[source, expect.any(String)], [source, expect.any(String)]]);
     expect(parse).toHaveBeenCalledTimes(1);
+    const routed = JSON.parse(parse.mock.calls[0][1]);
+    expect(routed.channel).not.toHaveProperty("managedRoomIds");
+    expect(routed.channel).not.toHaveProperty("removableRooms");
+    expect(state.channel.removableRooms).toHaveLength(1);
     state = { ...state, pairs: [first, second, downstream(second.incoming[0].id)] };
     await receive();
     expect(send).toHaveBeenLastCalledWith(alternate, expect.any(String));
@@ -14852,6 +14932,8 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     const room = state.channel.rooms[0];
     state.channel.id = crypto.randomUUID();
     state.channel.ownerId = userId;
+    state.channel.managedRoomIds = ["hidden"];
+    state.channel.removableRooms = [{ id: "hidden", name: "Other", icon: "couch" }];
     for (const entry of state.channel.rooms) {
       entry.creatorId = userId;
       entry.delivery = { hostSessionId: publisher, bindingId: crypto.randomUUID() };
@@ -14875,6 +14957,12 @@ test("Browser state and the shared forwarding budget retain a future screen orig
     ];
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId, state });
     expect(apply).toHaveReturned();
+    const budgetState = JSON.parse(apply.mock.calls.at(-1)![2]);
+    expect(budgetState.channel).not.toHaveProperty("managedRoomIds");
+    expect(budgetState.channel).not.toHaveProperty("removableRooms");
+    expect(session.getSnapshot().state!.channel).toMatchObject({
+      managedRoomIds: ["hidden"], removableRooms: [{ id: "hidden", name: "Other", icon: "couch" }],
+    });
     const capacity = JSON.parse(budget.apply(256, sessionId, JSON.stringify(state), true)).capacity;
     expect(capacity).toContainEqual(expect.objectContaining({ type: "relay_capacity", roomId: room.id, capacity: 256 }));
     expect(session.getSnapshot().state?.publications[0]).toEqual(share);

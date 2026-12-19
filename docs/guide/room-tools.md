@@ -140,7 +140,7 @@ Beside your name, select **Edit profile** to change your nickname or picture. Se
 
 Open **Room sidebar** at the top right, select **People**, then select an avatar to view a profile card. Channel owners can hide offline members from the list.
 
-While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, these tabs appear below the picture. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
+While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, the sidebar opens below the picture when space allows. Otherwise it covers the room. Swipe left in the room to open the sidebar or right to open the room list. Start away from the screen edges, video and controls. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.
@@ -153,7 +153,7 @@ You can switch layouts at any time. Open the channel menu at the top left and ch
 - **Full:** Keep rooms, chat and sharing visible together.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the layout keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
+Changing the layout keeps your shares, viewing, voice and draft. Piik starts in **Minimal** until you choose a layout. Selecting either layout saves it immediately for this channel in this browser. Older invitation links still work and leave your saved choice intact.
 
 ## Leave a private room
 
@@ -213,6 +213,11 @@ Open **Personal settings** (the sliders icon beside your name at the bottom-left
 
 <details>
 <summary>Change channel settings</summary>
+
+**Signing in as the owner of an existing standalone Piik Server channel?** Skip these steps for a local channel hosted by Piik App.
+
+1. On the Server host, open another terminal using the same OS account and data directory as the running Server. Run `./piik-server owner-link` (Windows: `.\piik-server.exe owner-link`). With Docker Compose, run `docker compose exec piik /app/piik-server owner-link` in the directory containing `compose.yaml` and `.env`. [Other deployment layouts](../deployment.md#open-the-channel-as-its-owner)
+2. Open the printed link within 60 seconds in the browser profile you use as the channel owner. The link works once. Keep it private. The browser saves your owner credential for later visits.
 
 If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms, switch **Where are rooms hosted?** on a standalone Piik Server when existing rooms and presence settings permit, and remove rooms from the channel. Opening a private room still requires access to that room.
 

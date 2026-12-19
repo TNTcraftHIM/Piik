@@ -1,12 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, Btn } from "../../components/living/primitives";
-import { LauncherTunnelAddress, LauncherTemporaryAddress } from "../../components/living/LauncherForm";
-import { joinCompleteSentences, useCopy } from "../../ui/copy";
+import { LauncherTunnelAddress, LauncherTemporaryAddress, readTunnelAddress, readUnavailableAddress } from "../../components/living/LauncherForm";
+import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { absoluteURL, isLoopbackHost } from "../../lib/absolute-url";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
-import { roomAddress, roomHash, withRoomLayout } from "../navigation";
-import type { RoomLayout } from "../../lib/room-preferences";
+import { roomAddress, roomHash } from "../navigation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
@@ -19,9 +18,9 @@ import "./channel-room-invitation.css";
 import { can } from "../protocol";
 import { TitledCard } from "../../components/living/TitledCard";
 
-export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onManageAccess, openRequested, onOpened }: {
+export function ChannelRoomInvitation({ channel, room, incomingURL, onManageAccess, openRequested, onOpened }: {
   channel: ChannelController; room: ChannelRoom | null; onManageAccess?(): void;
-  incomingURL?: string; layout?: RoomLayout;
+  incomingURL?: string;
   openRequested?: boolean; onOpened?(): void;
 }) {
   const { t } = useCopy();
@@ -37,8 +36,11 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
     }
   }, [openRequested]);
   const close = () => panel.current?.hidePopover();
-  return <span className="c3-room-invitation-entry" ref={trigger}>
-    <Btn icon="link" title={{ text: label }} cap="invite.room.short" textTooltip className="is-tonal" size="dense"
+  // The person who keeps the address sees on the trigger what the card's status says: friends cannot come in by it now.
+  const failure = addressFailure(channel);
+  return <span className="c3-room-invitation-entry" ref={trigger} data-tone={failure && "warn"}>
+    <Btn icon={failure ? "alert" : "link"} title={{ text: label }} cap="invite.room.short" textTooltip className="is-tonal" size="dense"
+      hintText={failure?.key} hintVars={failure?.vars} hintTone={failure && "warn"}
       expanded={open} controls={id} popoverTarget={id} />
     <TitledCard id={id} panel={panel} anchor={trigger} placement={{ phoneSheet: true, align: "start" }}
       title={t(room ? "invite.room.heading" : "invite.channel.heading")} label={label} className="c3-room-invitation" onOpenChange={opened => {
@@ -47,7 +49,7 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
       }}>
       <div className="c3-room-invitation-content">
         {open && (room
-          ? <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
+          ? <RoomInvitation channel={channel} room={room} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
           : <ChannelInvitation channel={channel} />)}
       </div>
     </TitledCard>
@@ -81,6 +83,18 @@ function InvitationMore({ link, group, children }: { link?: string; group?: stri
   </details>;
 }
 
+/** Only show the card's failure to the person managing the address. */
+function addressFailure(channel: ChannelController): { key: CopyKey; vars?: Record<string, string> } | undefined {
+  if (channel.siteURL || !channel.canManageSiteAddress) return undefined;
+  const temporary = channel.temporaryAddress, tunnel = channel.tunnelAddress;
+  // The card shows a temporary address that is not published before the tunnel's.
+  if (temporary && temporary.state !== "published") return temporary.state === "unavailable" ? readUnavailableAddress(temporary).line : undefined;
+  // The channel can report a failed request before the App supplies the details.
+  if (!tunnel) return channel.state?.invitationStatus === "unavailable" ? { key: "client.launch.address.unavailable" } : undefined;
+  const { line } = readTunnelAddress(tunnel);
+  return line && { key: line.key, vars: { node: new URL(tunnel.server).host } };
+}
+
 function InvitationAddressStatus({ channel }: { channel: ChannelController }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction(true, channel.sessionId ?? undefined);
@@ -112,9 +126,9 @@ function InvitationAddressStatus({ channel }: { channel: ChannelController }) {
     <ChannelSettingsError error={error} /></>;
 }
 
-function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageAccess }: {
+function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }: {
   channel: ChannelController; room: ChannelRoom; onClose(): void; onManageAccess?(): void;
-  incomingURL?: string; layout?: RoomLayout;
+  incomingURL?: string;
 }) {
   const { t, lang } = useCopy();
   const detailsGroup = useId();
@@ -172,7 +186,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   };
   if (!roomURL) return <InvitationAddressStatus channel={channel} />;
 
-  const link = invite ? withRoomLayout(invite, layout) : undefined;
+  const link = invite || undefined;
   const chooseAccess = room.access === "private" && room.hasPassword && manage;
   const showCode = supportsCode && !busy && (!codeFromInvitation || invitation.state === "available");
   // A reset stands beside the link it replaces, and names the code too when the code is made from the invitation.

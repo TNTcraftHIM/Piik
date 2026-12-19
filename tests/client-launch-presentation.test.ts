@@ -131,16 +131,20 @@ describe("App presentation handoff authority", () => {
 
   it.each([undefined, "full", "minimal"] as const)("leaves the site's layout choice (%s) with the site", async saved => {
     const env = browser();
-    const { readRoomPreferences, saveRoomPreferences } = await import("../src/client/lib/room-preferences");
+    const { DEFAULT_ROOM_LAYOUT, readRoomPreferences, saveRoomPreferences } = await import("../src/client/lib/room-preferences");
     if (saved) saveRoomPreferences({ roomLayout: saved });
     const { clientLaunchURL } = await import("../src/client/lib/app-launch");
-    env.page.location = new URL(clientLaunchURL("https://site.example/#room=living", {
+    const destination = "https://site.example/#room=living&invite=original&l=m";
+    env.page.location = new URL(clientLaunchURL(destination, {
       lang: "en", theme: null,
     }));
     expect(env.page.location.searchParams.has("piik-preferences")).toBe(false);
     await import("../src/client/channel/bootstrap");
     expect(readRoomPreferences("roomLayout")).toBe(saved);
-    expect(env.page.location.href).toBe("https://site.example/#room=living");
+    expect(DEFAULT_ROOM_LAYOUT).toBe("minimal");
+    expect(env.page.location.href).toBe(destination);
+    const { parseRoomLink } = await import("../src/client/channel/navigation");
+    expect(parseRoomLink(destination, env.page.location)).toEqual({ hash: "room=living&invite=original" });
   });
 
   it("consumes presentation and runtime port while preserving the destination fragment", async () => {

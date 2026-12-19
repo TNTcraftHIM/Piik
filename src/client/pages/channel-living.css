@@ -70,8 +70,10 @@
   grid-template-rows: var(--living-top-size, minmax(min-content, auto)) minmax(var(--living-stage-min, 0px), 1fr) auto;
   grid-template-areas: "top top top" "rooms stage side" "rooms couch side";
 }
-/* Let a short room scroll once the stage reaches one picture and its controls. */
-.c3-shell:has(.c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])) {
+/* Let a short room scroll once the stage reaches one picture and its controls, unless a phone panel covers it. */
+.c3-shell:where(:not([data-sidebars="phone"]), :not([data-pane="rooms"]):is([data-panel-below], [data-companion="none"])):has(
+  .c3-workspace.has-screens:not([hidden]) > .c3-monitor:not(.is-theater, [hidden])
+) {
   --living-stage-min: calc(var(--c3-stage-picture-min) + 2 * var(--control-compact-size) + var(--room-inset) + 6px);
   overflow: hidden auto;
   overscroll-behavior-y: contain;
@@ -111,6 +113,22 @@
   min-height: var(--heading-line);
   border-block-end: 1px solid var(--line);
   background: var(--surface-room);
+}
+/* Without scroll timelines the dividers alone separate the bars from the room. */
+@supports (animation-timeline: scroll(nearest block)) and (animation-range: 1px 100%) {
+  @keyframes c3-bar-cast { from, to { box-shadow: var(--bar-cast); } }
+  .c3-shell > .c3-site-bar {
+    --bar-cast: 0 6px 12px -6px var(--surface-shade);
+    animation: c3-bar-cast linear forwards;
+    animation-timeline: scroll(nearest block);
+    animation-range: 1px 100%;
+  }
+  .c3-shell[data-sidebars="phone"] .c3-personal {
+    --bar-cast: 0 -6px 12px -6px var(--surface-shade);
+    animation: c3-bar-cast linear backwards;
+    animation-timeline: scroll(nearest block);
+    animation-range: 0% calc(100% - 1px);
+  }
 }
 .c3-shell .c3-site-identity {
   box-sizing: border-box;
@@ -173,13 +191,25 @@
 }
 .c3-companion[hidden], .c3-companion > [hidden], .c3-shell > .c3-chat-panel[hidden] { display: none; }
 .c3-companion > [role="tabpanel"] { flex: 1; }
-.c3-companion-tabs.lr-toggle {
-  --selection-item-size: var(--control-dense-size);
-  margin: 8px var(--room-inset);
-  flex: none;
+/* The panel's head: its tabs, which hug their words so a phone keeps its height for the page, and the open page's own
+   tools at the end. The tabs' selection, not their clear track, stands on the content line. Tabs that do not fit
+   beside the tools wrap, as the shared wrapping track does; their rows stand apart by what a finger's target adds to
+   a tab, so neighbouring targets meet without overlapping. */
+.c3-companion-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px var(--room-inset) 0; }
+.c3-companion-tabs.lr-toggle.is-wrapping { display: inline-flex; flex-wrap: wrap; gap: calc(var(--control-compact-size) - var(--selection-item-size)) 0;
+  min-width: 0; margin-inline-start: calc(-1 * (var(--control-border-width) + 4px)); }
+.c3-companion-tabs.lr-toggle button { white-space: nowrap; }
+/* The open page's tools hold one dense tool's place on the first row on every page, so the tabs do not move when a
+   page with tools opens. As a quiet control that ends a row does, the place reaches past the content line by the
+   tool's edge, so its glyph stands on the line. */
+.c3-companion-tools { display: flex; flex: none; align-self: flex-start; align-items: center; min-inline-size: var(--control-dense-size);
+  min-block-size: var(--control-compact-size); margin-inline: auto calc((var(--control-dense-icon-size) - var(--control-dense-size)) / 2); }
+/* A tool in the head serves its page beside the tabs, so it is dense; a finger still reaches the compact target. */
+@media (pointer: coarse) {
+  .c3-companion-tools .lr-btn::after {
+    content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width));
+  }
 }
-.c3-companion-tabs.lr-toggle button { min-width: 0; padding-inline: 4px; white-space: nowrap; }
-.c3-companion-tabs small { font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 .c3-companion-tabs .c3-room-list-unread::after { inset-inline-end: -9px; top: 0; }
 /* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place
    whether or not a companion is open. It holds nothing and takes no input. A phone's sheet fills the screen. */
@@ -189,7 +219,7 @@
 .c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-conversation > :is(.c3-chat-history-layout, .c3-chat-compose-layout) > :not(.c3-chat-heading, .c3-message-log) { margin-inline: var(--room-inset); }
 .c3-shell .c3-chat-panel .c3-chat-history-layout > .c3-message-log { margin-inline: 0; }
 .c3-shell .c3-chat-panel .c3-conversation { gap: 0; }
-.c3-shell:not([data-main-chat]) .c3-chat-panel .c3-composer { margin: 0; justify-content: center; min-height: 64px; padding: 5px var(--room-inset); }
+.c3-shell:not([data-main-chat]) .c3-chat-panel .c3-composer { margin-block: 0; justify-content: center; min-height: 64px; padding-block: 5px; }
 .c3-shell[data-sidebars="phone"]:not([data-main-chat]) .c3-chat-panel .c3-composer { min-height: 0; }
 
 .c3-shell :is(.c3-chat-panel, .c3-workspace) .c3-chat-heading { display: none; }

@@ -763,6 +763,16 @@ App-held room data can survive a domain URL change without moving its files.
 App owns the last successful publication setup. Manual reopening and automatic
 startup read that setup; unsubmitted form drafts do not replace it. The bound
 port, publication settings and supplied console language are saved together.
+
+From 3.2.1, a saved `link` mode with neither a recorded provider choice nor a
+`tunnelServer` follows the recommended automatic provider, Piik Tunnel at
+`https://piik.cc`, on the next manual or automatic start. A first Cloudflare
+choice in 3.2.0 without prior tunnel use has the same stored form as the old
+default. A retained server in `link` mode records a switch back to Cloudflare.
+Keep that choice and newly explicit Cloudflare choices, as well as LAN, external
+origins and configured tunnel servers. This decision needs no storage migration
+and never switches a running channel.
+
 The App saves the chosen loopback port for its local channel and reuses it across
 starts, keeping the owner's browser origin stable for file caches and preferences.
 If that address is occupied, startup reports the address and allows retry after

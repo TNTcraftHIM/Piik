@@ -287,6 +287,10 @@ Apply each pattern where its condition occurs in the affected flow.
 - A lifetime is anything acquired and later retired: a connection, binding,
   capture, player, lease, task or pending operation. Its one owner holds the
   resources and retires them once.
+- When one task queues several operations for a shared permit, keep earlier
+  waiters able to run until they complete or cancel. A later probe can depend
+  on an earlier operation even while neither holds the permit. Test progress
+  from an independent client with both operations already queued.
 - Identity is the instance, not a reusable logical ID. Where an instance can
   be replaced while its work is pending, the final serialized write checks that
   identity, for failures as well as results, so stale work does not overwrite

@@ -731,7 +731,6 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
-                    room_code_retry_at: 0,
                     helper_session_id: None,
                     app_forwarding_limit: None,
                     app_forwarding_seq: 0,
@@ -1089,7 +1088,6 @@ mod tests {
             identity.sessions.insert(
                 id,
                 crate::identity::Session {
-                    room_code_retry_at: 0,
                     helper_session_id: None,
                     app_forwarding_limit: None,
                     app_forwarding_seq: 0,

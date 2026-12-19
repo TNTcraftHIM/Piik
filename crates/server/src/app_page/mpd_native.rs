@@ -67,7 +67,8 @@ impl OriginReader {
             stopped,
             direct_client: self.direct_client.clone(),
             external_client: self.external_client.clone(),
-            resources: Mutex::new(BTreeMap::new()),
+            resources: Arc::default(),
+            segments: Arc::default(),
         });
         reader.source_operation(async {
             let cancelled = reader.mpd_cancelled();

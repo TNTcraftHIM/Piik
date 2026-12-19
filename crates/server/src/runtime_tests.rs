@@ -4768,6 +4768,86 @@ async fn probe_during_room_work(socket: &mut Socket) {
 }
 
 #[tokio::test]
+async fn deployment_identity_check_waits_for_the_channel_writer_without_a_login() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let held = domain.turns.acquire().await.unwrap();
+    let check = identify(State(domain.clone()), HeaderMap::new());
+    let idle = Arc::strong_count(&domain.turns);
+    tokio::pin!(check);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    assert_eq!(Arc::strong_count(&domain.turns), idle + 1, "identity must queue on the writer");
+    drop(held);
+    let (status, Json(body)) = tokio::time::timeout(Duration::from_secs(3), check)
+        .await.expect("channel writer did not resume").unwrap_err();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body, json!({"error":"forbidden"}));
+}
+
+#[tokio::test]
+async fn queued_create_and_probe_do_not_block_another_join() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Lightweight),
+    ).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    // Only the owner's socket can request turns until we open the second socket.
+    // Serve the real channel routes without the periodic expiry task.
+    let routes = domain.channel_router(Router::new());
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(async move {
+        axum::serve(listener, routes)
+            .with_graceful_shutdown(async { let _ = stopped.await; })
+            .await.unwrap();
+    });
+    let (mut owner, _, _) = connect(address, "owner", "Owner").await;
+    let held = domain.turns.acquire().await.unwrap();
+    let idle = Arc::strong_count(&domain.turns);
+    send_request(&mut owner, json!({
+        "type":"create_room", "requestId":"create", "room":{
+            "name":"Living room","icon":"couch","access":"public","hidden":false
+        }
+    })).await;
+    send_request(&mut owner, json!({"type":"profiles","requestId":"wake","ids":[]})).await;
+
+    // Each pending acquire_owned holds one Arc. Release only once read-ahead
+    // has polled the probe behind the still-queued first turn of creation.
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&domain.turns) < idle + 2 {
+            tokio::task::yield_now().await;
+        }
+    }).await.expect("creation and probe did not both queue");
+    drop(held);
+
+    let guest = tokio::time::timeout(Duration::from_secs(3), async {
+        let (guest, _, _) = connect(address, "invite", "Guest").await;
+        guest
+    }).await.expect("a queued probe stalled Welcome on another connection");
+    tokio::time::timeout(Duration::from_secs(3), async {
+        let mut created = false;
+        let mut probed = false;
+        while !created || !probed {
+            if let Event::Reply { request_id, result, .. } = event(&mut owner).await {
+                match (request_id.as_str(), result) {
+                    ("create", ReplyResult::RoomCreated { .. }) => created = true,
+                    ("wake", ReplyResult::Profiles { profiles, total: 0, next_cursor: None })
+                        if profiles.is_empty() => probed = true,
+                    _ => panic!("unexpected reply for {request_id}"),
+                }
+            }
+        }
+    }).await.expect("both creator requests must settle");
+    drop((owner, guest));
+    stop.send(()).unwrap();
+    service.await.unwrap();
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.unwrap();
+    assert!(domain.hub.lock().unwrap().clients.is_empty());
+}
+
+#[tokio::test]
 async fn room_writer_work_does_not_spend_the_socket_read_timeout() {
     use piik_native::session::HostCommand;
 

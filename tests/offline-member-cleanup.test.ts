@@ -501,7 +501,7 @@ describe("Offline-list directory cleanup", () => {
     }
   });
 
-  test("ChannelPeople searches the directory beyond the loaded page and returns to the list on Escape", async () => {
+  test("ChannelPeople opens search from the panel head, searches beyond the loaded page and closes on Escape", async () => {
     setCopy({ lang: "en" });
     const { root, container, dispatch } = mountReactDOM();
     Object.assign(window, {
@@ -523,13 +523,25 @@ describe("Offline-list directory cleanup", () => {
       setVoiceVolume: () => {}, setVoiceMuted: () => {},
       loadProfiles: async () => [], queryProfiles, hideOfflineMember: async () => {},
     } as unknown as ChannelController;
+    const tools = container.ownerDocument!.createElement("div");
+    const search = () => Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "search")!;
     try {
       await act(async () => {
-        root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true }));
+        root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true, tools: tools as unknown as HTMLElement }));
         await Promise.resolve();
       });
       expect(container.textContent).toContain("OnlineFriend");
       expect(container.textContent).not.toContain("FarAway");
+      // The field waits behind the head's toggle.
+      const toggle = tools.getElementsByTagName("button")[0];
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(search().hasAttribute("hidden")).toBe(true);
+      await act(async () => {
+        dispatch("click", toggle);
+        await Promise.resolve();
+      });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(search().hasAttribute("hidden")).toBe(false);
       // Only part of the directory is here, so the search asks the server.
       const input = container.getElementsByTagName("input")[0];
       await act(async () => {
@@ -545,6 +557,14 @@ describe("Offline-list directory cleanup", () => {
       });
       expect(container.textContent).toContain("OnlineFriend");
       expect(container.textContent).not.toContain("FarAway");
+      // An empty search closes before Escape reaches the panel.
+      expect(search().hasAttribute("hidden")).toBe(false);
+      await act(async () => {
+        dispatch("keydown", input, "Escape");
+        await Promise.resolve();
+      });
+      expect(search().hasAttribute("hidden")).toBe(true);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
     } finally {
       await act(() => root.unmount());
     }

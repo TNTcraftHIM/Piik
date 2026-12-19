@@ -5,7 +5,7 @@ import { PIIK_TUNNEL_SERVER, SiteStartControls, type AddressProvider, type Publi
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { launcherReturn } from "../src/client/native/activation";
 import { clientLaunchURL } from "../src/client/lib/app-launch";
-import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
+import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
@@ -200,7 +200,7 @@ it.each(["stopped", "lost reply", "stale", "failed"] as const)("stops only the c
     expect(page.container.textContent?.includes(copy("client.launch.stopFailed"))).toBe(outcome === "failed");
     if (outcome === "stale" || outcome === "failed") {
       expect(page.button("client.launch.stop")).toBeDefined();
-      expect(page.button("client.launch.change")).toBeUndefined();
+      expect(page.button("client.launch.change")).toBeDefined();
     } else {
       expect(page.button("client.launch.stop")).toBeUndefined();
       await act(() => page.dispatch("click", page.button("client.launch.change")));
@@ -302,12 +302,66 @@ it("keeps Cloudflare for a channel last published through it, and offers Piik's 
   try {
     await page.render();
     await act(() => page.dispatch("click", page.button("client.launch.change")));
-    expect(page.container.textContent).toContain(copy("client.launch.automaticAddressHint"));
     expect(labelled("client.launch.temporaryTunnel").checked).toBe(true);
     expect(Array.from(page.container.getElementsByTagName("label")).some(label => label.firstChild?.textContent === copy("client.launch.tunnel.server"))).toBe(false);
     await act(() => page.dispatch("click", Object.assign(labelled("client.launch.tunnel"), { type: "radio", checked: true })));
     expect(labelled("client.launch.tunnel.server").value).toBe(PIIK_TUNNEL_SERVER);
-    expect(page.container.textContent).toContain(copy("client.launch.tunnel.addressHint"));
+  } finally { await page.close(); }
+});
+
+it.each([
+  { automatic: false, reason: "local-port" },
+  { automatic: true, reason: "local-port" },
+  { automatic: false, reason: "local-server" },
+] as const)("returns to the start form and expands only the failed port ($automatic, $reason)", async ({ automatic, reason }) => {
+  const failure = { reason, detail: "Start failed" };
+  const page = mount(async url => {
+    if (url === "/api/app-launcher") return Response.json(automatic ? { ...saved, startupMode: "tunnel", ...failure } : saved);
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/launch") return Response.json(failure, { status: 503 });
+    throw new Error("Unexpected request: " + url);
+  }, automatic ? "?start=1" : "");
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    if (!automatic) await act(() => page.dispatch("click", page.button("client.launch.startAgain")));
+    expect(page.container.textContent).toContain(copy(`client.launch.failure.${reason}`));
+    const port = Array.from(page.container.getElementsByTagName("details"))
+      .find(row => row.getAttribute("class")?.includes("lr-client-port-options"))!;
+    expect(port).toBeDefined();
+    expect("open" in port && port.open === true).toBe(reason === "local-port");
+    expect(page.location.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
+it("leaves the browser launcher interactive when the App takes the navigation", async () => {
+  let started = false;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher") return Response.json({ ...(started ? running : saved), windowNavigation: true });
+    if (url === "/api/app-launcher/launch") { started = true; return Response.json({ target }); }
+    if (url === "/api/app-launcher/owner-entry") return Response.json({ target });
+    if (url === "/api/app-launcher/open") return Response.json({ opened: true });
+    throw new Error("Unexpected request: " + url);
+  });
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.startAgain")));
+    expect(page.location.replace).not.toHaveBeenCalled();
+    expect(page.container.textContent).toContain(copy("client.connect.continue"));
+    expect(page.container.textContent).not.toContain(copy("client.launch.starting"));
+  } finally { await page.close(); }
+});
+
+it("leaves the saved port unmarked after a failed attempt on another port", async () => {
+  const page = mount(async url => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+    : Response.json({ ...saved, reason: "local-port", failedPort: 8788, detail: "Occupied" }));
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.change")));
+    expect(page.container.textContent).not.toContain(copy("client.launch.failure.local-port"));
+    expect(page.button("client.launch.go")).toBeDefined();
   } finally { await page.close(); }
 });
 
@@ -315,9 +369,8 @@ it("keeps mode choices and the submit action available after a failed room start
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "link",
     onModeChange() {},
-    roomError: createElement("p", { role: "alert" }, "Connection timed out"),
+    retry: true,
   }));
-  expect(html).toContain("Connection timed out");
   expect(html).toContain('role="radiogroup"');
   expect(html).not.toContain('type="password"');
   expect(html).toMatch(/type="submit"[^>]*aria-label="(?:Retry|重试)"/);
@@ -330,11 +383,125 @@ it.each(["en", "zh", "zh-Hant", "ja", "ko"] as const)("links the official frp gu
     publicEntry: { source, provider, origin: "", tunnelServer: "", localAddress: saved.siteAddress, onChange() {} },
   }));
   try {
-    const page = lang === "zh" || lang === "zh-Hant" ? "https://piik.tv/docs/zh/frp.html" : "https://piik.tv/docs/frp.html";
-    expect(render("existing")).toContain(`href="${page}"`);
-    for (const provider of ["tunnel", "temporary"] as const) expect(render("automatic", provider)).not.toContain("frp.html");
+    const docs = lang === "zh" || lang === "zh-Hant" ? "https://piik.tv/docs/zh/" : "https://piik.tv/docs/";
+    // Your own address leads to the domain and DDNS steps first, then to frp.
+    const own = render("existing");
+    expect(own.indexOf(`href="${docs}network.html#use-an-existing-public-address"`)).toBeGreaterThan(-1);
+    expect(own.indexOf(`href="${docs}network.html#use-an-existing-public-address"`)).toBeLessThan(own.indexOf(`href="${docs}frp.html"`));
+    for (const provider of ["tunnel", "temporary"] as const) {
+      expect(render("automatic", provider)).not.toContain("frp.html");
+      expect(render("automatic", provider)).not.toContain("use-an-existing-public-address");
+    }
   } finally { setCopy({ lang: "en" }); }
 });
+
+it.each([
+  { mode: "link", invitation: { state: "published", origin: "https://channel.example", reachable: true } },
+  { mode: "link", invitation: { state: "unavailable", reason: "tunnel-exited", status: 1 } },
+  { mode: "tunnel", tunnel: { state: "unavailable", server: PIIK_TUNNEL_SERVER, reason: "transport" } },
+  { mode: "tunnel", tunnel: { state: "active", server: PIIK_TUNNEL_SERVER, url: "https://channel.example" } },
+  { mode: "local" },
+  { mode: "external" },
+])("opens the current settings without stopping a running $mode channel", async ({ mode, ...address }) => {
+  const publication = mode === "external" ? { mode, publicOrigin: "https://channel.example" } : { mode };
+  const fetcher = vi.fn<typeof fetch>(async url => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+    : Response.json({ ...running, launchId: "first", publication, ...address }));
+  const page = mount(fetcher);
+  Object.assign(document, { body: page.container, querySelectorAll: () => [] });
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.change")));
+    expect(page.button("client.launch.restart")).toBeDefined();
+    if (mode === "link" || mode === "tunnel") {
+      const current = copy(mode === "link" ? "client.launch.temporaryTunnel" : "client.launch.tunnel");
+      const provider = Array.from(page.container.getElementsByTagName("label"))
+        .find(label => label.textContent?.endsWith(current))!.getElementsByTagName("input")[0]!;
+      expect(provider.checked).toBe(true);
+    }
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+  } finally { await page.close(); }
+});
+
+it.each(["restart", "cancel", "failed", "lost reply", "lost success", "replaced", "external stop", "port conflict", "conflict", "edited"] as const)(
+  "applies a draft only after confirming the current launch and its retirement (%s)", async scenario => {
+    const publication = { mode: "tunnel", tunnelServer: "https://tunnel.example" };
+    let state: object = { ...running, launchId: "original", publication };
+    const fetcher = vi.fn<typeof fetch>(async url => {
+      if (url === "/api/app-launcher") return Response.json(state);
+      if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+      if (url === "/api/app-launcher/restart") {
+        if (scenario === "failed") return Response.json({ detail: "Not stopped" }, { status: 503 });
+        if (scenario === "conflict") {
+          state = { ...running, launchId: "other", publication };
+          return Response.json({ reason: "launch_changed" }, { status: 409 });
+        }
+        state = { ...saved, publication };
+        if (scenario === "lost reply") throw new Error("reply lost");
+        if (scenario === "port conflict")
+          return Response.json({ reason: "local-port", detail: "Port in use" }, { status: 503 });
+        state = { ...running, launchId: "new", publication: { mode: "link" } };
+        if (scenario === "lost success") throw new Error("reply lost");
+        return Response.json({ target });
+      }
+      if (url === "/api/app-launcher/owner-entry") return Response.json({ target });
+      throw new Error("Unexpected request: " + url);
+    });
+    const page = mount(fetcher);
+    Object.assign(document, { body: page.container, querySelectorAll: () => [] });
+    const form = () => Array.from(page.container.getElementsByTagName("form")).find(node => node.getAttribute("class")?.includes("lr-client-launch-panel"))!;
+    const provider = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
+      .find(label => label.textContent?.endsWith(copy(key)))!.getElementsByTagName("input")[0]!;
+    const posts = () => fetcher.mock.calls.filter(([, init]) => init?.method === "POST");
+    const lastAction = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("button"))
+      .findLast(button => button.getAttribute("aria-label") === copy(key) || button.textContent === copy(key))!;
+    try {
+      await page.render();
+      await act(() => page.dispatch("click", page.button("client.launch.change")));
+      await act(() => page.dispatch("click", Object.assign(provider("client.launch.temporaryTunnel"), { type: "radio", checked: true })));
+      await act(() => page.dispatch("submit", form()));
+      expect(page.container.textContent).toContain(copy("client.launch.restartNote"));
+      expect(page.container.getElementsByTagName("dialog")).toHaveLength(1);
+      if (scenario === "edited") {
+        await act(() => page.dispatch("click", Object.assign(provider("client.launch.tunnel"), { type: "radio", checked: true })));
+        expect(page.container.textContent).not.toContain(copy("client.launch.restartNote"));
+        expect(posts()).toHaveLength(0);
+        return;
+      }
+      expect(posts()).toHaveLength(0);
+      if (scenario === "replaced" || scenario === "external stop" || scenario === "cancel") {
+        if (scenario === "cancel") await act(() => page.dispatch("click", lastAction("common.cancel")));
+        else {
+          state = scenario === "external stop" ? { ...saved, publication } : { ...running, launchId: "other", publication };
+          await page.focus();
+        }
+        expect(page.container.textContent).not.toContain(copy("client.launch.restartNote"));
+        expect(provider("client.launch.temporaryTunnel").checked).toBe(true);
+        expect(posts()).toHaveLength(0);
+        return;
+      }
+      await act(() => page.dispatch("click", lastAction("client.launch.restart")));
+      expect(posts()[0]?.[0]).toBe("/api/app-launcher/restart");
+      expect(JSON.parse(String(posts()[0]?.[1]?.body))).toEqual({
+        launchId: "original", request: { mode: "link", port: saved.sitePort, language: "en" },
+      });
+      if (scenario === "restart") {
+        expect(posts().map(([url]) => url)).toEqual(["/api/app-launcher/restart", "/api/app-launcher/owner-entry"]);
+        expect(page.location.replace).toHaveBeenCalledOnce();
+      } else {
+        expect(posts()).toHaveLength(1);
+        expect(provider("client.launch.temporaryTunnel").checked).toBe(true);
+        if (scenario === "conflict" || scenario === "lost success") {
+          expect(page.container.textContent).not.toContain(copy("client.launch.error"));
+          expect(page.container.textContent).toContain(copy("client.launch.failure.launch_changed"));
+          expect(page.container.getElementsByTagName("dialog")).toHaveLength(1);
+        }
+        const stillRunning = scenario === "failed" || scenario === "conflict" || scenario === "lost success";
+        expect(page.button(stillRunning ? "client.launch.restart" : "common.retry")).toBeDefined();
+        expect(page.location.replace).not.toHaveBeenCalled();
+      }
+    } finally { await page.close(); }
+  },
+);
 
 it("reopens a healthy room without offering another mode or password", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
@@ -365,6 +532,17 @@ it("renders the complete App entry for the existing room before any click", () =
     expect(fragment.get("piik-theme")).toBe("light");
   }
   expect(entries.map(entry => entry.origin)).toEqual(["http://127.0.0.1:8787"]);
+});
+
+it("keeps room codes and incomplete numbers out of site address completion", () => {
+  for (const input of ["234567", " 001234 ", "234 567", "234-567", "23456"]) {
+    expect(siteEntryURL(input)).toBeNull();
+    expect(completeSiteAddress(input)).toBe(input);
+  }
+  for (const host of ["234567.piik.cc", "studio", "studio:8787", "192.168.1.1:8787", "[::1]:8787"]) {
+    expect(completeSiteAddress(host)).toBe(`https://${host}/`);
+  }
+  expect(siteEntryURL("http://234-567/")?.hostname).toBe("234-567");
 });
 
 it("selects only an HTTP(S) origin for explicit approval, including pasted full URLs", () => {

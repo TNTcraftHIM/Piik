@@ -10,6 +10,8 @@ import type { ChannelView } from "./types";
 
 /** The first delay before reconnecting, which doubles after each failure. */
 const reconnectFloorMs = 500;
+/** The longest base delay before reconnecting; each wait adds up to as much again at random. */
+const reconnectCeilingMs = 4_000;
 
 /** One socket's join, which the session builds from the identity it holds as the socket is created. */
 export interface JoinAttempt {
@@ -50,6 +52,8 @@ export class ChannelConnection {
   answersEveryRequest = false;
   private pendingRuntime?: Promise<void>;
   private retryFloorMs = reconnectFloorMs;
+  /** When the current socket's Welcome came, if it has: a connection that lasted starts the next delay from the first. */
+  private welcomedAt?: number;
   /** A reconnect waiting out its delay, which wake() may start at once. */
   private retry: { timer: ReturnType<typeof setTimeout>; connect(): void } | null = null;
   /** The socket whose liveness checkLiveness() is checking, so one check runs at a time. */
@@ -87,8 +91,8 @@ export class ChannelConnection {
     const socket = new WebSocket(url);
     const decoder = new ChannelEventDecoder();
     const join = attempt();
-    let welcomedAt: number | undefined;
     this.socket = socket;
+    this.welcomedAt = undefined;
     this.awaitingWelcome = { socket, since: performance.now() };
     this.session.patch({ connection: this.session.view().sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
@@ -123,7 +127,7 @@ export class ChannelConnection {
         if (this.awaitingWelcome?.socket === socket) this.awaitingWelcome = undefined;
       }
       try {
-        if (join.receive(event, wireBytes)) welcomedAt = performance.now();
+        if (join.receive(event, wireBytes)) this.welcomedAt = performance.now();
       } catch (error) {
         debugError("channel", "message-receive-failed", error, { type: event.type });
         try { this.session.close("disconnected"); }
@@ -133,20 +137,31 @@ export class ChannelConnection {
     socket.onclose = () => {
       socket.onmessage = null; // Retire this socket's picture decoder.
       if (this.socket !== socket || this.session.closed()) return;
-      // Count only the connection lifetime, excluding recovery and cleanup.
-      if (welcomedAt !== undefined && performance.now() - welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
-      this.socket = null;
-      this.session.lost();
-      const delay = this.retryFloorMs * (1 + Math.random());
-      this.retryFloorMs = Math.min(this.retryFloorMs * 2, 4_000);
-      const retry = { timer: setTimeout(() => retry.connect(), delay), connect: () => {
-        clearTimeout(retry.timer);
-        this.retry = null;
-        this.session.connect();
-      } };
-      this.retry = retry;
+      this.lose();
     };
     socket.onerror = () => { /* The close event owns retry. */ };
+  }
+
+  /** The current socket is lost, closed or given up: what waited on it fails, the wait shows, and the next attempt
+   *  waits out the reconnect delay, which starts again from the first after a connection that lasted. */
+  private lose(): void {
+    // Count only the connection lifetime, excluding recovery and cleanup.
+    if (this.welcomedAt !== undefined && performance.now() - this.welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
+    this.socket = null;
+    this.session.lost();
+    this.retryLater();
+  }
+
+  /** Starts the next attempt after the current delay, which doubles for the one after. */
+  private retryLater(): void {
+    const delay = this.retryFloorMs * (1 + Math.random());
+    this.retryFloorMs = Math.min(this.retryFloorMs * 2, reconnectCeilingMs);
+    const retry = { timer: setTimeout(() => retry.connect(), delay), connect: () => {
+      clearTimeout(retry.timer);
+      this.retry = null;
+      this.session.connect();
+    } };
+    this.retry = retry;
   }
 
   /** Writes on the open socket; with none open the command is dropped. */
@@ -229,9 +244,10 @@ export class ChannelConnection {
   };
 
   /** An open connection must answer a read that changes nothing within that read's own deadline, which already allows
-   *  for the server's largest frames ahead of the reply, or it is replaced. One check runs at a time and only while the
-   *  page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued sends defer it, as the
-   *  read would only wait behind them. */
+   *  for the server's largest frames ahead of the reply. Frames that keep arriving show only the way down, so a
+   *  connection that leaves the read unanswered is lost and joins again after the reconnect delay. One check runs at a
+   *  time and only while the page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued
+   *  sends defer it, as the read would only wait behind them. */
   checkLiveness = (): void => {
     const socket = this.socket;
     if (!socket || this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.bufferedAmount > 0 || document.hidden) return;
@@ -240,7 +256,10 @@ export class ChannelConnection {
     const hidden = () => { if (document.hidden) hiding.abort(); };
     document.addEventListener("visibilitychange", hidden);
     void this.session.request({ type: "profiles", ids: [] }, { signal: hiding.signal, liveness: true }).catch((error: unknown) => {
-      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) this.reconnect();
+      if (error instanceof Error && error.message === "request_timeout" && this.socket === socket) {
+        this.lose();
+        socket.close();
+      }
     }).finally(() => {
       document.removeEventListener("visibilitychange", hidden);
       if (this.livenessCheck === socket) this.livenessCheck = undefined;

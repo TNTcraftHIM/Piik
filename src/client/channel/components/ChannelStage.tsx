@@ -1,6 +1,6 @@
 import { elementVisible } from "../../ui/element-visible";
 import { hasPeerTransport } from "../../webrtc/availability";
-import { channelErrorPresentation } from "../../ui/error-presentation";
+import { channelErrorPresentation, watchTimeoutError } from "../../ui/error-presentation";
 import { udpPreparationCopy } from "../presentation";
 import { memberName, duplicateMemberNames } from "../member-name";
 import { createPortal } from "react-dom";
@@ -22,7 +22,7 @@ import type { RemoteControlMode } from "../../remote-control/protocol";
 import type { ChannelRemoteControlState, ChannelStopShortcut, NativeExternalInput } from "../app-link";
 import { ObsWaiting } from "./ChannelExternalInput";
 import { HostRemoteControl } from "../../components/living/HostRemoteControl";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout";
 import type { useTheaterMode } from "../../components/living/use-theater-mode";
 import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
@@ -317,11 +317,12 @@ export function SourceAudience({ people, joined = false }: { people: readonly Au
   const duplicates = duplicateMemberNames(people);
   const groups: Record<AudiencePerson["state"], AudiencePerson[]> = { active: [], preparing: [], failed: [], joined: [], notWatching: [] };
   for (const person of people) groups[person.state].push(person);
-  const count = joined ? people.length - groups.notWatching.length : groups.active.length;
-  const title = joined ? t("watch.viewersCount", { count: String(count) })
-    : new Intl.ListFormat(lang, { style: "narrow" }).format(audienceCounts
-      .filter(([state]) => state === "active" || groups[state].length)
-      .map(([state, key]) => t(key, { count: String(groups[state].length) })));
+  // A watch counts joined viewers even without a confirmed picture. Waiting and failed viewers have separate counts.
+  const count = groups.active.length + groups.joined.length;
+  const title = new Intl.ListFormat(lang, { style: "narrow" }).format(audienceCounts
+    .filter(([state]) => state === "active" || groups[state].length)
+    .map(([state, key]) => state === "active" && joined ? t("watch.viewersCount", { count: String(count) })
+      : t(key, { count: String(state === "active" ? count : groups[state].length) })));
   const label = t(joined ? "watch.joined" : "screen.viewers");
   return <span ref={trigger} className="c3-screen-audience">
     <Btn icon={joined ? viewingAppearance.joined.icon : "eye"} quiet size="dense" expanded={open} controls={id} popoverTarget={id}
@@ -411,6 +412,11 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
     onDecide={(id, allow) => onInputDecide(source.id, id, allow)}
     onShortcut={source.remoteControl.canSetStopShortcut ? shortcut : undefined}
     onSimultaneous={enabled => onInputSimultaneous(source.id, enabled)} />;
+}
+
+function isTileClick({ currentTarget, target }: MouseEvent<HTMLElement>) {
+  return target instanceof Element && currentTarget.contains(target)
+    && !target.closest("button, input, select, a, [popover], .lr-media-controls");
 }
 
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
@@ -619,13 +625,16 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
           const sourceLabel = `${title} / ${source.name} / ${source.roomName}${!waiting && source.localSource ? ` / ${t("screen.localPreview")}` : ""}`;
           const playbackFailed = !waiting && source.playbackError !== undefined;
           const failed = !waiting && !source.paused && Boolean(playbackFailed || source.deliveryFailed);
+          // After a failed delivery the room keeps looking for a route. Only while a new one is connecting is the picture on its
+          // way back; between attempts the tile shows the failure, in a large box and a small one alike.
+          const redelivering = failed && !playbackFailed && (source.stage?.step === "connecting" || source.stage?.step === "connected");
           const waitingForInput = !waiting && !source.localSource && canSubscribe && source.stage?.step === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, waitingForInput, playbackError: source.playbackError });
           const retryable = failed || !waiting && !waitingForInput;
           const comic: ComicKind | undefined = thumbnail || source.hidden ? undefined : waiting ? (source.recovering ? "recovering" : "share-ended")
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
-            : source.deliveryFailed ? "recovering" : !failed && source.stage ? screenStageComic(source.stage) : undefined;
+            : source.deliveryFailed ? (redelivering ? "recovering" : "route-failed") : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const canWaitForPicture = !waiting && source.subscribed && !source.owned && !source.localSource && !source.hidden && !thumbnail
             && canSubscribe && source.available !== false && !source.paused && !failed && !source.pictureFailure
             && !!source.stage;
@@ -649,28 +658,28 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
             data-publication-id={source.id} data-focusable={focusable || undefined} data-playback-controls-scope
             aria-label={sourceLabel}
             onClick={event => {
-              if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
-              onFocus(source.id);
+              if (focusable && isTileClick(event)) onFocus(source.id);
             }}>
             {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div>
               : source.obs ? <ObsWaiting input={source.obs} thumbnail={thumbnail} />
               : (canWaitForPicture || hasPicture(source)) ? <ScreenVideo pictured={hasPicture(source)} waitingGame={canWaitForPicture} waitActions={waitActions}
               onOpenConnections={!source.owned && !source.localSource && !source.hidden && !thumbnail && source.roomId === selectedRoomId ? onOpenConnections : undefined} onPlaybackSettings={onPlaybackSettings} stream={source.stream} owned={source.owned} localSource={source.localSource} sourcePaused={source.paused} stage={source.stage}
               onRetryPicture={onRetryPicture ? () => onRetryPicture(source.id) : undefined} retryAvailable={canSubscribe && source.available !== false && !source.pending}
-              failure={source.pictureFailure} clearFailure={source.clearPictureFailure}
+              failure={!source.subscribed && !source.owned ? watchTimeoutError(source.pictureFailure) : source.pictureFailure} clearFailure={source.clearPictureFailure}
               presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"} inputs={source.inputs} onPresentation={onPresentation} input={source.input}
               interaction={source.interaction}
               theaterMode={theater && isFocused} onToggleTheater={() => {
                 onFocus(source.id); setTheater(!theater);
               }}
               label={sourceLabel} />
-              : <div className="c3-monitor-wait" data-failed={failed || undefined}>
+              : <div className="c3-monitor-wait" data-failed={failed && !redelivering || undefined}>
                 {comic && <PictureComic kind={comic} />}
-                {source.paused || failed || waitingForInput ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
+                {source.paused || failed && !redelivering || waitingForInput
+                  ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
                 <span role="status">{source.paused ? t("host.pauseNotice") : playbackFailed && diagnosis ? t(diagnosis.message)
                   : source.deliveryFailed ? t("screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} /> : t("screen.connectingPicture")}</span>
                 {waitActions}
-                {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
+                {source.pictureFailure && <PictureFailure error={!source.subscribed && !source.owned ? watchTimeoutError(source.pictureFailure) : source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>}
             <footer>
               <div className="c3-monitor-source-row" data-tooltip-controls>
                 <div className="c3-monitor-source-info">
@@ -724,8 +733,8 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
             {source.paused && <PausedCaption />}
             <SourceOfferAction source={source} primary={!watching} disabled={!canSubscribe || source.available === false} onWatch={onWatch} />
           </div>
-          {source.kind === "watch" && source.actionFailure && <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} />}
-          {source.kind === "screen" && source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}
+          {source.kind === "watch" && source.actionFailure && <PictureFailure error={watchTimeoutError(source.actionFailure)} onDismiss={source.clearActionFailure} />}
+          {source.kind === "screen" && source.pictureFailure && <PictureFailure error={watchTimeoutError(source.pictureFailure)} onDismiss={source.clearPictureFailure} />}
         </div>)}
       </div>
     </section>}
@@ -745,7 +754,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
     className={`c3-monitor-tile${focused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
     style={style}
     aria-label={`${source.title} / ${source.name} / ${source.roomName}`} onClick={event => {
-      if (focusable && !(event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) onFocus(source.id);
+      if (focusable && isTileClick(event)) onFocus(source.id);
     }}>
     {source.player ? <ChannelWatchVideo player={source.player} activityId={source.id} owned={source.owned} paused={source.paused} label={source.title}
       actionFeedback={source.actionFailure || playbackAction.error || windowAction.error ? <>
@@ -766,7 +775,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
         // The player owns recovery failures, including a failed replacement.
         void source.onResume().catch(() => {});
       }} />
-      : <div className="c3-monitor-wait" role="status">{source.actionFailure ? <PictureFailure error={source.actionFailure} onDismiss={source.clearActionFailure} /> : source.website && !source.pending ? <><Glyph name="globe" size={25} /><span>{t(source.awaitingSource ? "watch.waiting" : "watch.browserFailed")}</span>
+      : <div className="c3-monitor-wait" role="status">{source.actionFailure ? <PictureFailure error={watchTimeoutError(source.actionFailure)} onDismiss={source.clearActionFailure} /> : source.website && !source.pending ? <><Glyph name="globe" size={25} /><span>{t(source.awaitingSource ? "watch.waiting" : "watch.browserFailed")}</span>
         {!source.owned && (source.onAppWatch
           ? <Btn icon="window" title="watch.openPage" cap="watch.openPage" disabled={source.available === false} onClick={source.onAppWatch} />
           : !(source.receiving?.peerAvailable && !source.receiving.peerUnavailable) && (source.originalPageUnavailable

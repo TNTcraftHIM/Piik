@@ -130,6 +130,14 @@ wait_for_health() {
   return 1
 }
 
+check_channel_writer() {
+  # The unauthenticated identity read takes a channel turn before rejecting
+  # the request. Go directly to the listener and create no guest or session.
+  local reply
+  reply="$(curl -q -sS --noproxy '*' --max-time 5 -w '%{http_code}' "$local_origin/channel/identity")" || return 1
+  test "$reply" = '{"error":"forbidden"}403'
+}
+
 recover() {
   local code="${1:-$?}" ok=1 link=''
   trap - ERR HUP INT TERM EXIT
@@ -303,6 +311,10 @@ pid="$(systemctl show piik3.service -p MainPID --value)"
 test "$pid" -gt 1
 test "$(readlink -f "/proc/${pid}/cwd")" = "$release"
 test "$(curl -fsS --max-time 5 "$local_origin/healthz")" = 'piik-channel'
+if ! check_channel_writer; then
+  printf 'channel_writer_check=failed\n' >&2
+  exit 1
+fi
 test "$(curl -fsS --max-time 8 "$public_origin/healthz")" = 'piik-channel'
 curl -fsS --max-time 5 "$local_origin/" | grep -Fq "$main_asset"
 curl -fsS --max-time 8 "$public_origin/" | grep -Fq "$main_asset"

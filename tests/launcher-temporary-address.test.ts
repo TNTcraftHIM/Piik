@@ -7,7 +7,10 @@ import { setCopy, t } from "../src/client/ui/copy";
 import { diagnosisGuideLabel } from "../src/client/ui/diagnosis";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 
-vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
+vi.mock("../src/client/components/living/Tooltip", () => ({
+  Tooltip: ({ children, text, tone }: { children: ReactNode; text?: string; tone?: string }) =>
+    tone === "warn" ? createElement("span", { "data-warning": text }, children) : children,
+}));
 // React detects text-input events when the DOM client loads.
 vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
 vi.stubGlobal("window", { document });
@@ -81,10 +84,11 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const first = show({ server, state: "connecting" });
   expect(first).toContain(t("en", "client.launch.tunnel.connecting", node));
   expect(actions(first)).toEqual([]);
-  // A kept address can be copied and revoked whatever the node is doing with it.
+  // A kept address can be copied and revoked whatever the node is doing with it; only one the node serves opens.
   for (const state of ["connecting", "active", "offline"] as const) {
     const shown = show({ server, state, url: tunnelURL });
-    expect(shown).toContain(`href="${tunnelURL}"`);
+    expect(shown.includes(`href="${tunnelURL}"`)).toBe(state === "active");
+    expect(shown).toContain(tunnelURL);
     expect(actions(shown)).toEqual([copy, revoke]);
   }
   expect(show({ server, state: "offline", url: tunnelURL })).toContain(t("en", "client.launch.tunnel.offline"));
@@ -92,8 +96,13 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const failed = show({ server, state: "unavailable", url: tunnelURL, reason: "transport" });
   expect(failed).toContain(t("en", "client.launch.tunnel.unavailable", node));
   expect(failed).toContain(t("en", "client.launch.tunnel.reason.transport"));
-  expect(actions(failed)).toEqual([retry, copy, revoke]);
+  expect(actions(failed)).toEqual([copy, revoke, retry]);
   expect(failed).not.toContain('type="password"');
+  // Like a temporary address that failed, it leads to the public address guide; a working node to none.
+  const guide = t("en", diagnosisGuideLabel("publicAddress"));
+  expect(failed).toContain(guide);
+  expect(show({ server, state: "active", url: tunnelURL })).not.toContain('class="c3-guide-link"');
+  expect(first).not.toContain('class="c3-guide-link"');
   expect(actions(show({ server, state: "unavailable", url: tunnelURL, reason: "transport" }, false))).toEqual([copy, revoke]);
   expect(show({ server, state: "unavailable", reason: "of-tomorrow" })).toContain(t("en", "client.launch.tunnel.reason.other"));
   // The join key a node asks for is typed beside the one retry that sends it.
@@ -129,11 +138,13 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const elsewhere = show({ server, state: "unavailable", url: tunnelURL, reason: "superseded" });
   expect(elsewhere).toContain(t("en", "client.launch.tunnel.superseded"));
   expect(elsewhere).not.toContain(t("en", "client.launch.tunnel.unavailable", node));
-  expect(actions(elsewhere)).toEqual([useHere, copy, revoke]);
+  expect(elsewhere).toContain(`href="${tunnelURL}"`);
+  expect(actions(elsewhere)).toEqual([copy, revoke, useHere]);
   // A node that no longer serves this App is not asked again: the way on is updating the App.
   const outdated = show({ server, state: "unavailable", url: tunnelURL, reason: "version_retired" });
   expect(outdated).toContain(t("en", "client.launch.tunnel.reason.versionRetired"));
   expect(outdated).toContain('class="c3-guide-link"');
+  expect(outdated).not.toContain(guide);
   expect(actions(outdated)).toEqual([copy, revoke]);
   // It does not take a revoke either: the revoke stays unconfirmed and is not asked again before the update.
   const outdatedRevoke = show({ server, state: "unavailable", url: tunnelURL, retiring: true, reason: "version_retired" });
@@ -529,7 +540,7 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
   }
 });
 
-test.each(["address", "private invitation", "code without address", "tunnel address", "channel heading", "room heading"])("ChannelRoomInvitation handles %s changes while open", async kind => {
+test.each(["address", "address warning", "private invitation", "code without address", "tunnel address", "channel heading", "room heading"])("ChannelRoomInvitation handles %s changes while open", async kind => {
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
   const page = new URL("http://127.0.0.1:8787/channel");
@@ -572,9 +583,10 @@ test.each(["address", "private invitation", "code without address", "tunnel addr
       const overview = kind === "channel heading";
       const address = origin + page.pathname;
       const incomingURL = address + "?ticket=test-ticket#room=friday&invite=test-invite&owner=test-owner";
-      const render = (siteURL: string | null) => act(async () => dom.root.render(createElement(RoomHeading, {
-        channel: { ...baseChannel, siteURL }, room: overview ? undefined : room, unlisted: false,
-        incomingURL, layout: "minimal", form: { phone: false, minimal: true, bar: true },
+      const render = (siteURL: string | null, rooms = [room]) => act(async () => dom.root.render(createElement(RoomHeading, {
+        channel: { ...baseChannel, siteURL, state: { ...baseChannel.state!, channel: { rooms } } } as typeof baseChannel,
+        room: overview ? undefined : room, unlisted: false,
+        incomingURL, form: { phone: false, minimal: true, bar: true },
         list: { open: false, coversRoom: false, scrim: false, expanded: false, compact: false, hidden: true,
           glimpse: { onPointerEnter() {}, onPointerLeave() {}, onFocus() {}, onBlur() {} }, sidebar: { current: null } },
         listToggle: null, toolHome: null, invitationRequested: false, onInvitationOpened() {}, onManageAccess() {},
@@ -602,13 +614,61 @@ test.each(["address", "private invitation", "code without address", "tunnel addr
       };
       unavailable();
       await render(address);
-      const expected = overview ? address : address + "#room=friday&l=m";
+      const expected = overview ? address : address + "#room=friday";
       expect(dialog.getElementsByTagName("input")[0]).toMatchObject({ value: expected });
+      const defaultView = document.defaultView;
       Object.assign(document, { defaultView: window });
       await act(async () => dom.dispatch("click", copy()!));
+      Object.assign(document, { defaultView });
       expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
       await render(null);
       unavailable();
+      // Without a public room the overview offers no channel address; a room's own invitation stays.
+      const inviteButton = () => Array.from(dom.container.getElementsByTagName("button"))
+        .some(button => button.getAttribute("aria-label") === (overview ? "Invite to channel" : "Invite to Friday"));
+      const offline = { ...room, available: false };
+      const unavailableRooms: (typeof room)[][] = [
+        [], [offline], [{ ...room, access: "private", hidden: true }], [{ ...room, access: "private", hidden: false }],
+      ];
+      for (const rooms of unavailableRooms) {
+        await render(address, rooms);
+        expect(inviteButton()).toBe(!overview);
+      }
+      await render(address, [offline, { ...room, id: "saturday" }]);
+      expect(inviteButton()).toBe(true);
+      return;
+    }
+    if (kind === "address warning") {
+      const dialog = await openPopover(baseChannel);
+      const warning = () => Array.from(dom.container.getElementsByTagName("span"))
+        .find(node => node.hasAttribute("data-warning"))?.getAttribute("data-warning");
+      const update = (values: Partial<typeof baseChannel>) => act(async () => dom.root.render(
+        createElement(ChannelRoomInvitation, { room, channel: { ...baseChannel, ...values } })));
+      expect(warning()).toBeUndefined();
+      baseChannel.state!.invitationStatus = "unavailable";
+      await update({});
+      expect(warning()).toBe(t("en", "client.launch.address.unavailable"));
+      for (const [reason, key] of [
+        ["superseded", "client.launch.tunnel.superseded"],
+        ["retired", "client.launch.tunnel.revoked"],
+        ["credential", "client.launch.tunnel.lapsed"],
+      ] as const) {
+        await update({ tunnelAddress: { server, state: "unavailable", reason } });
+        const line = t("en", key, { node: new URL(server).host });
+        expect(warning()).toBe(line);
+        expect(dialog.textContent).toContain(line);
+      }
+      const tunnelAddress: TunnelAddress = { server, state: "unavailable", retiring: true };
+      await update({ tunnelAddress });
+      expect(warning()).toBe(t("en", "client.launch.tunnel.retireFailed"));
+      await update({ tunnelAddress, temporaryAddress: { state: "unavailable", reason: "tunnel-stopped" } });
+      expect(warning()).toBe(t("en", "client.launch.address.stopped"));
+      await update({ tunnelAddress, temporaryAddress: { state: "acquiring", attempt: 1 } });
+      expect(warning()).toBeUndefined();
+      await update({ tunnelAddress, canManageSiteAddress: false });
+      expect(warning()).toBeUndefined();
+      await update({ tunnelAddress, siteURL: origin });
+      expect(warning()).toBeUndefined();
       return;
     }
     if (kind === "tunnel address") {
@@ -752,11 +812,11 @@ test.each(["address", "private invitation", "code without address", "tunnel addr
       const readInvite = vi.fn();
       const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
         dom.root.render(createElement(ChannelRoomInvitation, {
-          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL, layout: "minimal",
+          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL,
         }));
       });
       await renderGuest(link + "&owner=unrelated");
-      expect(input().value).toBe(link + "&l=m");
+      expect(input().value).toBe(link);
       expect(Array.from(dialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
         .toContain(t("en", "invite.room.forward"));
       await renderGuest(link.replace("friday", "another"));

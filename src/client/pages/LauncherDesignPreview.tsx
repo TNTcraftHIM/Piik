@@ -1,16 +1,18 @@
 import { useState } from "react";
 import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
+import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
-import { LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
+import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
-import { publicSiteOrigin, siteEntryURL } from "../lib/site-address";
+import { invalidSiteAddressMessage, publicSiteOrigin, siteEntryURL } from "../lib/site-address";
 import type { AppMode } from "../lib/app-launch";
 import "./launcher-design-preview.css";
 
@@ -69,6 +71,13 @@ export function LauncherDesignPreview() {
     "retire-failed": { server, state: "unavailable", url: tunnelURL, retiring: true },
   };
   const sampleTunnel = tunnelSamples[query.get("tunnel") ?? ""];
+  // A newer release with its authored headline, under everything else: `?update`.
+  const update = query.has("update") && <AppReleaseNotice update={{ kind: "update-available", version: "v3.2.1", revision: null,
+    headline: {
+      en: { title: "Keep the same channel address", description: "With Piik Tunnel, friends can use the same address after you restart your channel. You can also use a temporary address or your own domain." },
+      "zh-CN": { title: "重开频道，地址不变", description: "使用 Piik 隧道，重启频道后朋友仍能用原地址回来。你也可以继续用临时地址或自己的域名。" },
+    },
+    url: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.2.1", releaseURL: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.2.1" }} />;
   const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "settings">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(() => query.get("state") === "empty" ? [] : ["https://weekend.example"]);
@@ -77,8 +86,14 @@ export function LauncherDesignPreview() {
   const [invalid, setInvalid] = useState(false);
   const [mode, setMode] = useState<AppMode>("link");
   const [lanAddress, setLanAddress] = useState(sampleLAN[0]!.address);
-  const [port, setPort] = useState(8787);
+  const savedPort = 8787;
+  const [port, setPort] = useState(savedPort);
+  // A start that failed, as the App reports it: at the port, or for a reason the form cannot point to.
+  const failedReason = query.get("failure") ?? undefined;
+  const portFailed = failedReason === "local-port";
+  const failure = failedReason === undefined ? null : launchFailure(failedReason, "The room service stopped before it was ready.");
   const [publicEntry, setPublicEntry] = useState<PublicEntryDraft>({ source: "automatic", provider: "tunnel", origin: "https://piik.example", tunnelServer: PIIK_TUNNEL_SERVER });
+  const [confirming, setConfirming] = useState(false);
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
   const [defaultProfile, setDefaultProfile] = useState<{ name: string; avatar: string | null }>({ name: "", avatar: null });
@@ -113,33 +128,40 @@ export function LauncherDesignPreview() {
           }));
         },
       }}
-      ready={ready} onSettings={() => setDialog("settings")}
+      ready={ready} onSettings={() => setDialog("settings")} footer={update}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
           <Btn icon="arrowRight" size="compact" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
         </form>
-        {invalid && <p id="ld-invite-hint" role="alert">{t("client.bookmarks.invalidAddress")}</p>}
+        {invalid && <p id="ld-invite-hint" role="alert">{t(invalidSiteAddressMessage(address))}</p>}
       </>}
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
-      localSiteAction={!ready ? <span className="lr-launcher-host-actions">
-        <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
-        <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
-      </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
-    >{addressPanel}
+      localSiteAction={<div className="lr-launcher-host-actions">
+        <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => { setConfirming(false); setDialog("host"); }} />
+        {ready && <ChannelInlineConfirm icon="stop" quiet label={t("client.launch.stop")} question={t("client.launch.stopNote")}
+          onConfirm={() => setSiteState("configured")} />}
+        {!ready ? <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
+          : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
+      </div>}
+      >{dialog !== "host" && <ChannelSettingsError error={failure} />}{addressPanel}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setApproved(state === "empty" ? [] : ["https://weekend.example"]); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
     {(dialog === "bookmarks" || dialog === "add") && directory()}
     {dialog === "settings" && <AppQuitSettings available={false} onClose={() => setDialog(undefined)}
       startup={{ value: startupSite, canStartOwned: ready, sites: approved, busy: false, onChange: setStartupSite }} />}
-    {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
+    {dialog === "host" && <ChannelSettingsDialog title={t(ready ? "client.launch.change" : "client.launch.room")} error={portFailed ? null : failure}
+      onClose={() => setDialog(undefined)}>
       <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
         const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
         if (named !== undefined && !publicSiteOrigin(named)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
+        if (ready) { setConfirming(true); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
-        <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, onChange: setPort }}
+        <SiteStartControls restart={ready ? { confirming, cancel: () => setConfirming(false), confirm: () => setDialog(undefined) } : undefined}
+          form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
+          retry={failure !== null}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>

@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Btn } from "../../components/living/primitives";
+import { Btn, DisclosureSummary } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
 import type { GlyphName } from "../../ui/icons";
@@ -12,7 +12,7 @@ import { connectionPresentation } from "../presentation";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
-import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
+import { openLayers, reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { motionDuration } from "../../ui/animation";
 import "./channel-settings-dialog.css";
@@ -204,12 +204,24 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     data-closing={closing || undefined} inert={closing || undefined}
     closedby={closeDisabled ? "none" : dismissOnBackdrop && !integrated ? "any" : "closerequest"}
     // A close request the platform lets the dialog refuse takes the dialog's own way out; any other closes it at once.
-    onCancel={event => { event.preventDefault(); if (!closeDisabled) dismiss(); }}
+    onCancel={event => {
+      // React also delivers a child portal's cancel to the dialog that opened it.
+      if (event.target !== event.currentTarget) return;
+      event.preventDefault();
+      if (closeDisabled) return;
+      // A system back request can reach the dialog before the page's history.
+      const top = openLayers(event.currentTarget.ownerDocument, true).next().value;
+      if (typeof top === "function") top();
+      else dismiss();
+    }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={hasSubpage && subpageOpen ? subpageTitleId : titleId} aria-describedby={describedBy}
-    onClose={event => { if (!event.currentTarget.open) onClose(); }}
-    onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null; }}
+    onClose={event => { if (event.target === event.currentTarget && !event.currentTarget.open) onClose(); }}
+    onPointerDown={event => {
+      backdropPointer.current = event.button === 0 && event.target === event.currentTarget && dismissOnBackdrop
+        && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null;
+    }}
     onPointerUp={event => {
-      if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
+      if (event.target === event.currentTarget && !closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
       backdropPointer.current = null;
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
     {hasSubpage ? <>
@@ -278,9 +290,13 @@ export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat, 
   const { message } = channelErrorPresentation(copy, t, fallback, unsupportedVideoFormat);
   if (!message) return null;
   const topic = showHelp ? copy?.diagnosis?.topic : undefined;
-  if (!topic) return <p className="c3-settings-error" role="alert">{message}</p>;
+  if (!topic && !copy?.detail) return <p className="c3-settings-error" role="alert">{message}</p>;
   return <div className="c3-settings-error">
     <p role="alert">{message}</p>
-    <GuideLink topic={topic} />
+    {topic && <GuideLink topic={topic} />}
+    {copy?.detail && <details>
+      <DisclosureSummary>{t("common.technicalDetails")}</DisclosureSummary>
+      <p>{copy.detail}</p>
+    </details>}
   </div>;
 }

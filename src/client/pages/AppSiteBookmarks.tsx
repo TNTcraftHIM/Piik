@@ -6,7 +6,7 @@ import { Btn } from "../components/living/primitives";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { completeSiteAddress, openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
+import { completeSiteAddress, invalidSiteAddressMessage, openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
 import { launcherPost } from "../lib/launcher-request";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
@@ -51,7 +51,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [address, setAddress] = useState(entry.startup ?? "");
   const [externalOpen, setExternalOpen] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [pending, setPending] = useState<URL | "launcher">();
-  const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? "client.bookmarks.invalidAddress" : undefined);
+  const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? invalidSiteAddressMessage(entry.open) : undefined);
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
   const launcherReturn = useRef<HTMLDivElement>(null);
@@ -72,7 +72,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const externalApproved = externalURL && approved(externalURL);
   const openAction = openError ? "common.retry" : returning ? "client.bookmarks.returnLauncher"
     : windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite";
-  const invalidAddress = openError === "client.bookmarks.invalidAddress";
+  const invalidAddress = openError === "client.bookmarks.invalidAddress" || openError === "client.bookmarks.roomCode";
   const inlineOpen = !pending && !externalOpen;
   const retryInvitation = inlineOpen && !!openError && !invalidAddress;
   const cancelInvitation = inlineOpen && opening;
@@ -147,7 +147,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (busy || openRequest.current) return;
     const url = siteEntryURL(value);
     setOpenError(undefined);
-    if (!url) { setOpenError("client.bookmarks.invalidAddress"); return; }
+    if (!url) { setOpenError(invalidSiteAddressMessage(value)); return; }
     if (!saved) setAddress(completeSiteAddress(value));
     if (confirmSwitch) { setPending(url); return; }
     if (saved) setAddress(value);
@@ -211,7 +211,13 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     currentOrigin={activeSite} recentOrigin={recent}
     onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />;
   const editor = (compact?: boolean) => <>
-    {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
+    {!compact && loadError && <div className="lr-site-empty is-slot is-failed">
+      <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="alert" size={16} /></span>
+      <div>
+        <p role="alert">{t("client.bookmarks.loadFailed")}</p>
+        <Btn icon="refresh" quiet size="dense" title="common.retry" cap="common.retry" onClick={refreshBookmarks} />
+      </div>
+    </div>}
     {bookmarks ? directory(compact) : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
   </>;
   const invitationForm = <>

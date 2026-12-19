@@ -5,9 +5,10 @@ import { PictureComic } from "../src/client/channel/components/ChannelMedia";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelWatchVideo";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
-import type { AudiencePerson } from "../src/client/channel/presentation";
+import { watchAudience, type AudiencePerson } from "../src/client/channel/presentation";
 import { Glyph } from "../src/client/ui/icons";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
+import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMediaEvent, type WatchMediaPatch } from "../src/client/channel/watch-media";
 import { setCopy, t, type Lang } from "../src/client/ui/copy";
@@ -15,7 +16,7 @@ import { ChannelSettingsError } from "../src/client/channel/components/ChannelSe
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
 import { WatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
-import { completeWatchURL, hasUnsupportedWatchScheme, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
+import { completeWatchURL, hasUnsupportedWatchScheme, snapshotSchema, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
 import { channelErrorCopy } from "../src/client/ui/error-presentation";
 import { PrivateWatchPreview } from "../src/client/channel/components/PrivateWatchPreview";
 import type { WatchMedia } from "../src/client/channel/watch-media";
@@ -708,9 +709,22 @@ describe("Webpage watch presentation", () => {
     const receiving = { peerAvailable: true, mode: "direct" as const, browserSource: false, onPeer: vi.fn(), onDirect: vi.fn() };
     const unsupported = { ...source, onAppWatch: undefined, originalPageAvailable: false, originalPageUnavailable: t("en", "watch.pageUnsupported") };
     expect(render(unsupported)).toContain(t("en", "watch.pageUnsupported"));
+    expect(render(unsupported)).toContain("Piik App on a computer");
     expect(render(unsupported)).not.toContain("Connect Piik App");
     expect(render({ ...unsupported, browserSource: true })).not.toContain(t("en", "watch.pageUnsupported"));
     expect(render({ ...unsupported, receiving })).not.toContain(t("en", "watch.pageUnsupported"));
+    for (const [lang, desktopPhrase] of [
+      ["en", "Piik App on a computer"],
+      ["zh", "电脑上的 Piik App"],
+      ["zh-Hant", "電腦上的 Piik App"],
+      ["ja", "パソコンの Piik App"],
+      ["ko", "컴퓨터의 Piik App"],
+    ] as const) {
+      expect(t(lang, "watch.pageUnsupported"), lang).toContain(desktopPhrase);
+    }
+    const watchOfferTimeout = render({ ...source, browserSource: true, actionFailure: "request_timeout" });
+    expect(watchOfferTimeout).toContain(t("en", "channel.error.watchRequestTimeout"));
+    expect(watchOfferTimeout).not.toContain(t("en", "channel.error.requestTimeout"));
     const appAndForwarded = render({ ...source, receiving });
     expect(appAndForwarded).toContain('aria-label="Watch"');
     expect(appAndForwarded).not.toContain('aria-label="Receive from sharer"');
@@ -747,10 +761,37 @@ it("counts watch joins without claiming screen delivery readiness", () => {
   expect(joined).toContain('aria-label="1 watching together"');
   expect(joined).toContain("Joined this watch");
   expect(joined).not.toContain("Connecting");
-  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard" })) + '<span aria-hidden="true">1</span>');
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye" })) + '<span aria-hidden="true">1</span>');
   expect(audienceGroups(joined)).toEqual([["Joined this watch", 1, "friend"], ["In the room, not watching", 1, "idle"]]);
-  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "clapperboard", size: 14 })) + "Joined this watch");
+  expect(joined).toContain(renderToStaticMarkup(createElement(Glyph, { name: "eye", size: 14 })) + "Joined this watch");
   expect(joined).not.toContain("lr-spin");
+});
+
+it("counts each watch viewer once across devices and lists waiting and failed viewers separately", () => {
+  setCopy({ lang: "en" });
+  const users = ["owner", "watching", "joined", "waiting", "failed"];
+  const sessions = users.map(userId => ({ id: userId, userId, online: true, ...PRODUCT_VERSION }));
+  sessions.push({ id: "second-device", userId: "watching", online: true, ...PRODUCT_VERSION });
+  const state = snapshotSchema.parse({
+    channel: { id: "site", name: "Site", icon: "couch", ownerId: "owner", roomCreationPolicy: "ordinary", askUnnamedMemberName: false,
+      hostingMode: "lightweight", historyWindow: 1000, userCount: users.length, rooms: [{
+        id: "room", name: "Room", icon: "couch", creatorId: "owner", access: "public", hidden: false, hasPassword: false, voiceBitrate: 64000,
+        relayCapacity: 2, can: ["read"], available: true, reading: true, participantSessionIds: sessions.map(session => session.id),
+        lastMessageSeq: 0, fileActivity: [], capabilities: { attachments: true },
+      }] },
+    users: users.map(id => ({ id, name: id, version: "a".repeat(64) })), sessions,
+    publications: [], voice: [], subscriptions: [], watchSubscriptions: [], watchBytes: [], files: [], pairs: [], iceServers: [],
+    watchActivities: [{ id: "watch", roomId: "room", sessionId: "owner", userId: "owner", source: { kind: "website", url: "https://video.test/watch" },
+      playback: { timeline: "media", position: 0, paused: false, rate: 1, anchorTime: 0 },
+      viewers: [{ sessionId: "watching", state: "active" }, { sessionId: "second-device", state: "failed" },
+        { sessionId: "joined", state: "joined" }, { sessionId: "waiting", state: "preparing" }, { sessionId: "failed", state: "failed" }] }],
+  });
+  const html = renderAudience(watchAudience(state, state.watchActivities[0]), true);
+  expect(html).toContain('aria-label="2 watching together, 1 waiting, 1 can’t see it"');
+  expect(audienceGroups(html)).toEqual([
+    ["Video received", 1, "watching"], ["Waiting for video", 1, "waiting"],
+    ["Video unavailable", 1, "failed"], ["Joined this watch", 1, "joined"],
+  ]);
 });
 
 it("groups a screen's people in delivery order and says each state once, in its heading, with its glyph", () => {
@@ -832,7 +873,8 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for video…", "由 Dora 转发，正在等待画面", "connecting-p2p"],
       ["connected&picture-peer=site", "Server forwarding. Waiting for video…", "服务器转发，正在等待画面", "connecting-sfu"],
       ["slow", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
-      ["failed", "Couldn’t receive the shared screen.", "没收到分享的画面。", "recovering"],
+      ["failed", "No video yet.", "暂未收到画面。", "route-failed"],
+      ["recovering", "No video yet.", "暂未收到画面。", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
@@ -841,7 +883,7 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
       // A wait that may still turn slow keeps the slow line's place hidden; the line shows once it is slow.
       expect(status!.includes(`<small>${t(lang, "screen.stage.slow")}`)).toBe(sample === "slow");
-      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed");
+      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed" && sample !== "recovering");
       expect(status).not.toContain("-session");
       // One drawing, of this state, before the glyph it stands in for.
       expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);
@@ -851,11 +893,13 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
 });
 
 it.each([
-  { step: "routing", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: "signal-connecting" },
-  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: undefined },
-  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering" },
-  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused" },
-] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic }) => {
+  { step: "routing", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: "signal-connecting", failure: false },
+  { step: "connecting", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: undefined, failure: false },
+  // Between attempts a failed delivery is a failure; while the room connects a new route it is recovering.
+  { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "route-failed", failure: true },
+  { step: "connecting", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering", failure: false },
+  { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused", failure: false },
+] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic, failure }) => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
@@ -865,7 +909,9 @@ it.each([
     onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain('data-publication-id="picture"');
-  expect(html.includes('data-failed="true"')).toBe(deliveryFailed && !paused);
+  expect(html.includes('data-failed="true"')).toBe(failure);
+  // The glyph a small box shows in place of the drawing says the same.
+  expect(html.includes(renderToStaticMarkup(createElement(Glyph, { name: "x", size: 24 })))).toBe(failure);
   expect(html).toContain(t("en", label));
   expect(comicsIn(html)).toBe(comic ? 1 : 0);
   if (comic) expect(html).toContain(comicOf(comic));

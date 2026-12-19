@@ -4,9 +4,9 @@ import { Pawn, SKY, YOU } from "../../components/living/Comic";
 import { CouchShape } from "../../components/living/CouchBench";
 import { useCopy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
+import { interfaceOptions } from "./ChannelInterfaceControl";
 import "./channel-layout-choice.css";
 
-const LAYOUTS = ["full", "minimal"] as const satisfies readonly RoomLayout[];
 const FRIEND = "var(--pawn-5)";
 
 const who = (color: string) => ({ "--mini-who": color }) as CSSProperties;
@@ -55,6 +55,7 @@ function revealChoice(button: HTMLButtonElement | null) {
 /** The overview choice between the room layouts: a press applies its layout at once and stays reversible. */
 export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; onChange(value: RoomLayout): void }) {
   const { t } = useCopy();
+  const options = interfaceOptions(t);
   const id = useId();
   const [pointed, setPointed] = useState<RoomLayout>();
   const [focused, setFocused] = useState<RoomLayout>();
@@ -63,7 +64,7 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
   return <section className="c3-layout-choice" aria-labelledby={`${id}-heading`}>
     <h3 id={`${id}-heading`}>{t("channel.interfaceControl.chooseYourView")}</h3>
     <div className="c3-layout-options">
-      {LAYOUTS.map(layout => <button key={layout} type="button" className={`lr-tile c3-layout-option${value === layout ? " is-selected" : ""}`}
+      {options.map(({ value: layout, label }) => <button key={layout} type="button" className={`lr-tile c3-layout-option${value === layout ? " is-selected" : ""}`}
         ref={value === layout ? revealChoice : undefined}
         data-preview={preview === layout || undefined}
         aria-pressed={value === layout} aria-labelledby={`${id}-${layout}`} aria-describedby={`${id}-${layout}-description`}
@@ -73,14 +74,14 @@ export function ChannelLayoutChoice({ value, onChange }: { value: RoomLayout; on
         onBlur={() => setFocused(undefined)}
         onClick={() => onChange(layout)}>
         <LayoutMiniature layout={layout} />
-        <span id={`${id}-${layout}`} className="c3-layout-option-label">{t(`channel.interfaceControl.${layout}`)}</span>
+        <span id={`${id}-${layout}`} className="c3-layout-option-label">{label}</span>
       </button>)}
     </div>
     <div className="c3-layout-notes">
       <div className="c3-layout-descriptions">
-        {LAYOUTS.map(layout => <span key={layout} id={`${id}-${layout}-description`}
+        {options.map(({ value: layout, description }) => <span key={layout} id={`${id}-${layout}-description`}
           data-current={preview === layout || undefined}>
-          {t(`channel.interfaceControl.${layout}Description`)}
+          {description}
         </span>)}
       </div>
       <p>{before}<BrandMark size={16} />{after}</p>

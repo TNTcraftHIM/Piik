@@ -144,7 +144,17 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [/disconnect|closed|offline/i, "channel.error.disconnected", true],
 ];
 
-export function channelErrorCopy(code: string | null | undefined, fallback: CopyKey = "channel.error.actionFailed") {
+/** A failure as the interface presents it. */
+export interface ChannelErrorCopy {
+  code: string;
+  message: ErrorMessage;
+  diagnosis: ChannelDiagnosis | null;
+  connectionHelp: boolean;
+  /** The failing owner's own words, such as a system error, folded away for a technical reader. */
+  detail?: string;
+}
+
+export function channelErrorCopy(code: string | null | undefined, fallback: CopyKey = "channel.error.actionFailed"): ChannelErrorCopy | null {
   if (!code) return null;
   const rule = errorRules.find(([codes]) => codes instanceof RegExp ? codes.test(code) : codes.includes(code));
   const copy = rule?.[1] ?? fallback;
@@ -152,7 +162,17 @@ export function channelErrorCopy(code: string | null | undefined, fallback: Copy
     diagnosis: typeof copy === "object" ? copy : null, connectionHelp: rule?.[2] === true };
 }
 
-export type ChannelErrorInput = string | ReturnType<typeof channelErrorCopy>;
+export type ChannelErrorInput = string | ChannelErrorCopy | null;
+
+/** Name a watch-start timeout with where to verify whether watching opened before retrying. */
+export function watchTimeoutError(error: ChannelErrorInput): ChannelErrorInput;
+export function watchTimeoutError(error: ChannelErrorInput | undefined): ChannelErrorInput | undefined;
+export function watchTimeoutError(error: ChannelErrorInput | undefined): ChannelErrorInput | undefined {
+  if (typeof error !== "string") return error;
+  const copy = channelErrorCopy(error);
+  if (copy?.message !== "channel.error.requestTimeout") return error;
+  return { ...copy, message: "channel.error.watchRequestTimeout" };
+}
 
 /** Copy and recovery guidance describe the same current failure, without owning recovery. */
 export function channelErrorPresentation(error: ChannelErrorInput, t: Translate,

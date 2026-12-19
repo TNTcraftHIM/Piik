@@ -7,7 +7,7 @@ import { participantColor } from "../../components/living/participant-color";
 import { RoomReactionEffects } from "../../components/living/RoomReaction";
 import { Tooltip } from "../../components/living/Tooltip";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
-import { useElementWidth } from "../../lib/use-element-width";
+import { useElementWidth } from "../../lib/use-element-size";
 import { joinSentences, useCopy } from "../../ui/copy";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { ChannelAction } from "./ChannelAction";

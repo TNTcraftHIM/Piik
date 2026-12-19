@@ -1046,14 +1046,15 @@ fn issued_code(net: &mut RoomNetwork, creator: Uuid, id: &str, protected: bool, 
 }
 
 #[test]
-fn invite_code_miss_cools_only_the_trying_session_and_survives_its_reconnect() {
+fn room_code_misses_share_one_channel_limit_and_do_not_block_invitation_links() {
     let mut net = core();
     let [owner, visitor, second, resumed] = [(); 4].map(|_| Uuid::new_v4());
     admit(&mut net, owner, json!({"type":"join","name":"Host"}));
-    let id = room(&mut net, owner, "public", false);
+    let id = room(&mut net, owner, "private", true);
+    let link = invite(&mut net, owner, &id);
     let code = issued_code(&mut net, owner, &id, false, 100);
     let (session, key, _) = admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
-    admit(&mut net, second, json!({"type":"join","name":"Second","credential":key}));
+    admit(&mut net, second, json!({"type":"join","name":"Second"}));
     let enter = |value: &str| json!({"type":"enter_room_code","code":value,"requestId":"entry"});
     let miss = if code == "000000" { "000001" } else { "000000" };
     let check = |effects: Effects, expected: &str| {
@@ -1063,12 +1064,24 @@ fn invite_code_miss_cools_only_the_trying_session_and_survives_its_reconnect() {
     };
     let admitted = |effects: Effects| effects.events.iter().any(|(_, event)| matches!(event,
         Event::Reply { room_id: Some(room), result: ReplyResult::Done, .. } if room == &id));
-    check(net.command_at(visitor, enter(miss), 100), "room_access_required");
-    assert!(admitted(net.command_at(second, enter(&code), 101)));
+    for who in [visitor, second].into_iter().cycle().take(10) {
+        check(net.command_at(who, enter(miss), 100), "room_access_required");
+    }
+    let newcomer = Uuid::new_v4();
+    admit(&mut net, newcomer, json!({"type":"join","name":"New"}));
+    check(net.command_at(newcomer, enter(&code), 101), "rate_limited");
+    let linked = net.command_at(second, json!({"type":"enter_room","roomId":id,
+        "inviteKey":link,"requestId":"link"}), 101);
+    assert!(admitted(linked));
+    assert!(net.state(second).channel.rooms.iter().any(|room| room.id == id && room.reads()));
     net.authority.disconnect(visitor, 102);
     net.command_at(resumed, json!({"type":"join","name":"Visitor","credential":key,"sessionId":session}), 103);
-    check(net.command_at(resumed, enter(&code), 2_099), "rate_limited");
-    assert!(admitted(net.command_at(resumed, enter(&code), 2_100)));
+    check(net.command_at(resumed, enter(&code), 6_099), "rate_limited");
+    assert!(admitted(net.command_at(resumed, enter(&code), 6_100)));
+    // Successful uses leave the newly refilled slot available for the group.
+    assert!(admitted(net.command_at(newcomer, enter(&code), 6_100)));
+    check(net.command_at(newcomer, enter(miss), 6_100), "room_access_required");
+    check(net.command_at(second, enter(miss), 6_101), "rate_limited");
 }
 
 #[test]

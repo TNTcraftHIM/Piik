@@ -8,6 +8,7 @@ use tokio::sync::Notify;
 use crate::media::Relay;
 use crate::{
     capture::{AudioCapture, AudioControl as CaptureControl, AudioFrame},
+    media::mix::Mix,
     peer::{
         Event, InitialMedia, SourceAudioSettings, SourceAudioState, SourceMicrophoneSettings,
         SourceReady,
@@ -16,11 +17,7 @@ use crate::{
 use anyhow::{anyhow, Result};
 use futures_util::{future::BoxFuture, FutureExt};
 use rtc_shared::time::SystemInstant;
-use std::{
-    collections::VecDeque,
-    panic::AssertUnwindSafe,
-    time::{Duration, Instant},
-};
+use std::{panic::AssertUnwindSafe, time::Instant};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     task::JoinHandle,
@@ -534,193 +531,12 @@ async fn failed(mut input: Input, error: &str) {
     report_cleanup(close(input).await);
 }
 
-struct AlignedFrame {
-    frame: AudioFrame,
-    at: Instant,
-}
-struct InputAnchor {
-    segment: u64,
-    sample_position: u64,
-    at: Instant,
-}
-struct MixCursor {
-    alignment_end: Instant,
-    capture_end: Instant,
-    sample_position: u64,
-}
-
-/// Continuous PCM follows sample positions, not jitter in capture timestamps.
-/// One frame of lookahead aligns two inputs within the existing bounded queues.
-#[derive(Default)]
-struct Mix {
-    inputs: [VecDeque<AlignedFrame>; 2],
-    anchors: [Option<InputAnchor>; 2],
-    cursor: Option<MixCursor>,
-}
-impl Mix {
-    fn clear(&mut self, index: usize) {
-        self.inputs[index].clear();
-        self.anchors[index] = None;
-    }
-    fn push(&mut self, index: usize, frame: AudioFrame) {
-        let aligned = self.anchors[index]
-            .as_ref()
-            .filter(|anchor| anchor.segment == frame.segment)
-            .map(|anchor| {
-                if frame.sample_position >= anchor.sample_position {
-                    anchor.at + sample_duration(frame.sample_position - anchor.sample_position)
-                } else {
-                    anchor.at - sample_duration(anchor.sample_position - frame.sample_position)
-                }
-            });
-        let at = match aligned {
-            Some(at)
-                if !self.cursor.as_ref().is_some_and(|cursor| {
-                    // Independent device clocks can outlive the original alignment.
-                    // Recover a current capture, without reviving genuinely late PCM.
-                    at + Duration::from_millis(20) <= cursor.alignment_end
-                        && frame.presentation_time + Duration::from_millis(20)
-                            > cursor.capture_end
-                }) => at,
-            _ => {
-                let at = self
-                    .cursor
-                    .as_ref()
-                    .map_or(frame.presentation_time, |cursor| {
-                        if frame.presentation_time >= cursor.capture_end {
-                            cursor.alignment_end
-                                + frame.presentation_time.duration_since(cursor.capture_end)
-                        } else {
-                            cursor.alignment_end
-                                - cursor.capture_end.duration_since(frame.presentation_time)
-                        }
-                    });
-                self.anchors[index] = Some(InputAnchor {
-                    segment: frame.segment,
-                    sample_position: frame.sample_position,
-                    at,
-                });
-                at
-            }
-        };
-        let frames = &mut self.inputs[index];
-        if frames.len() == 2 {
-            frames.pop_front();
-        }
-        frames.push_back(AlignedFrame { frame, at });
-    }
-    fn pop(&mut self, two: bool, gain: f32) -> Option<AudioFrame> {
-        let duration = Duration::from_millis(20);
-        if let Some(cursor) = &self.cursor {
-            for queue in &mut self.inputs {
-                while queue
-                    .front()
-                    .is_some_and(|frame| frame.at + duration <= cursor.alignment_end)
-                {
-                    queue.pop_front();
-                }
-            }
-        }
-        let earliest = self
-            .inputs
-            .iter()
-            .filter_map(|q| q.front().map(|f| f.at))
-            .min()?;
-        let start = self
-            .cursor
-            .as_ref()
-            .map_or(earliest, |cursor| cursor.alignment_end.max(earliest));
-        let end = start + duration;
-        let latest = self
-            .inputs
-            .iter()
-            .filter_map(|q| q.back().map(|f| f.at))
-            .max()?;
-        if (two && latest < end) || (!two && latest + duration < end) {
-            return None;
-        }
-        if !two && self.inputs.iter().filter(|queue| !queue.is_empty()).count() == 1 {
-            let index = usize::from(self.inputs[0].is_empty());
-            if self.inputs[index].front().unwrap().at == start {
-                let mut frame = self.inputs[index].pop_front().unwrap().frame;
-                if index == 1 {
-                    for sample in &mut frame.samples {
-                        *sample *= gain;
-                    }
-                }
-                return Some(self.finish(frame, start));
-            }
-        }
-        let presentation_time = self
-            .inputs
-            .iter()
-            .flatten()
-            .find(|frame| frame.at <= start && frame.at + duration > start)
-            .map(|frame| {
-                frame.frame.presentation_time
-                    + sample_duration(duration_samples(start.duration_since(frame.at)))
-            })?;
-        let mut samples = vec![0.0; 1920];
-        for (index, queue) in self.inputs.iter_mut().enumerate() {
-            for frame in queue.iter() {
-                let offset = if frame.at >= start {
-                    duration_samples(frame.at.duration_since(start)) as i64
-                } else {
-                    -(duration_samples(start.duration_since(frame.at)) as i64)
-                };
-                for (at, pair) in frame.frame.samples.chunks_exact(2).enumerate() {
-                    let at = at as i64 + offset;
-                    if (0..960).contains(&at) {
-                        for channel in 0..2 {
-                            samples[at as usize * 2 + channel] +=
-                                pair[channel] * if index == 1 { gain } else { 1.0 };
-                        }
-                    }
-                }
-            }
-            while queue
-                .front()
-                .is_some_and(|frame| frame.at + duration <= end)
-            {
-                queue.pop_front();
-            }
-        }
-        Some(self.finish(
-            AudioFrame {
-                samples,
-                presentation_time,
-                segment: 0,
-                sample_position: 0,
-            },
-            start,
-        ))
-    }
-    fn finish(&mut self, mut frame: AudioFrame, start: Instant) -> AudioFrame {
-        let duration = Duration::from_millis(20);
-        frame.segment = 0;
-        frame.sample_position = self.cursor.as_ref().map_or(0, |cursor| {
-            cursor.sample_position + duration_samples(start.duration_since(cursor.alignment_end))
-        });
-        self.cursor = Some(MixCursor {
-            alignment_end: start + duration,
-            capture_end: frame.presentation_time + duration,
-            sample_position: frame.sample_position + 960,
-        });
-        frame
-    }
-}
-
-fn sample_duration(samples: u64) -> Duration {
-    Duration::from_secs(samples / 48_000)
-        + Duration::from_nanos(samples % 48_000 * 1_000_000_000 / 48_000)
-}
-fn duration_samples(duration: Duration) -> u64 {
-    ((duration.as_nanos() * 48_000 + 500_000_000) / 1_000_000_000) as u64
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
+    #[cfg(target_os = "windows")]
+    use std::collections::VecDeque;
 
     fn frame(epoch: Instant, millis: u64, values: [f32; 2]) -> AudioFrame {
         AudioFrame {
@@ -728,78 +544,6 @@ mod tests {
             presentation_time: epoch + Duration::from_millis(millis),
             segment: 0,
             sample_position: millis * 48,
-        }
-    }
-
-    #[test]
-    fn captured_pcm_alignment_preserves_stereo_gain_gaps_and_input_retirement() {
-        let at = Instant::now();
-        let mut mix = Mix::default();
-        mix.push(0, frame(at, 0, [0.2, 0.4]));
-        mix.push(1, frame(at, 10, [0.6, 0.8]));
-        assert!(mix.pop(true, 0.5).is_none());
-        mix.push(0, frame(at, 20, [0.2, 0.4]));
-        let first = mix.pop(true, 0.5).unwrap();
-        assert_eq!(first.presentation_time, at);
-        assert_eq!(first.sample_position, 0);
-        assert_eq!(&first.samples[..2], &[0.2, 0.4]);
-        assert_eq!(&first.samples[960..962], &[0.5, 0.8]);
-        // Retire only the system sound: the microphone's remaining half frame
-        // retains its position on the same output clock.
-        mix.clear(0);
-        assert!(mix.pop(false, 0.5).is_none());
-        mix.push(1, frame(at, 30, [0.6, 0.8]));
-        let next = mix.pop(false, 0.5).unwrap();
-        assert_eq!(next.presentation_time, at + Duration::from_millis(20));
-        assert_eq!(next.sample_position, 960);
-        assert!(next.samples.chunks_exact(2).all(|pair| pair == [0.3, 0.4]));
-        mix.clear(1);
-        mix.push(1, frame(at, 100, [0.6, 0.8]));
-        let gap = mix.pop(false, 0.0).unwrap();
-        assert_eq!(gap.presentation_time, at + Duration::from_millis(100));
-        assert_eq!(gap.sample_position, 4800);
-        assert!(gap.samples.iter().all(|sample| *sample == 0.0));
-        assert!(mix.pop(false, 1.0).is_none());
-        mix.push(0, frame(at, 20, [0.2, 0.4]));
-        assert!(mix.pop(false, 1.0).is_none());
-    }
-
-    #[test]
-    fn independent_capture_clocks_do_not_permanently_silence_either_input() {
-        for slower in 0..2 {
-            let epoch = Instant::now();
-            let mut mix = Mix::default();
-            let mut captured = [0_u64; 2];
-            let mut periods = [20_000_000_u64; 2];
-            periods[slower] += 2_000; // Controlled 100 ppm drift, not timestamp jitter.
-            let mut last_second = 0;
-            loop {
-                let arrivals = [
-                    (captured[0] + 1) * periods[0],
-                    (captured[1] + 1) * periods[1],
-                ];
-                let input = usize::from(arrivals[1] < arrivals[0]);
-                let now = arrivals[input];
-                if now > 300_000_000_000 {
-                    break;
-                }
-                let position = captured[input];
-                captured[input] += 1;
-                mix.push(input, AudioFrame {
-                    segment: 0,
-                    sample_position: position * 960,
-                    samples: if input == 0 { [0.2, 0.0] } else { [0.0, 0.4] }.repeat(960),
-                    presentation_time: epoch + Duration::from_nanos(position * periods[input]),
-                });
-                while let Some(frame) = mix.pop(true, 1.0) {
-                    if now > 299_000_000_000 {
-                        last_second += 1;
-                        assert!(frame.samples.chunks_exact(2).all(|pair| pair == [0.2, 0.4]),
-                            "input {slower} stopped contributing after its clock drifted");
-                    }
-                }
-            }
-            assert!(last_second >= 49);
         }
     }
 
@@ -1285,8 +1029,9 @@ mod tests {
             let (cancelled_lease, ready_system, _) = control.prepare_system(Some(cancelled_system)).await?;
             ready_system.await??;
             assert!(control.state.borrow().source_audio);
-            for millis in [60, 80] {
-                // Commentary is enabled but has no new PCM during this interval.
+            // Commentary stops after 60 ms. Supply the two frames of system
+            // lookahead needed to release that window without another mic frame.
+            for millis in [60, 80, 100] {
                 system_pcm
                     .send(frame(epoch, millis, [0.1, 0.2]))
                     .await?;

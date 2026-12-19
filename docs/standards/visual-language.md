@@ -255,8 +255,14 @@ only available tabs. Omit Chat when it already occupies the main area or
 the room window. Put the member count on People. Mark unread chat on its
 tab and the sidebar toggle. Reopen the last available tab chosen for the
 room, initially Chat when available. Switching tabs preserves drafts and
-playback. On phones, place the tabs below a picture or over the room
-content when there is no picture. Back closes the panel in one step.
+playback. On phones, place the tabs below the picture when the picture
+controls, panel and voice bar all fit. Otherwise open the panel over the
+room content and keep the voice bar in reach. Back closes the panel in one step.
+Keep the tabs compact and put search in the People heading. On phones,
+a horizontal swipe can change tabs or open a room list. Keep the buttons
+available. Leave screen edges, text input, horizontal lists, the picture and
+remote control to their own gestures. Cancelled or multi-touch gestures do
+not navigate.
 
 When two or more pictures are open, each picture offers Focus. The
 focused picture offers Grid view in the same place. In theater mode,
@@ -420,11 +426,14 @@ room card. Back restores the entry and returns focus to **Join a room**.
 On a phone, wait for a tap on the field before opening the keyboard. Accept a
 channel address, an invitation link or a six-digit code for this channel.
 Name the destination before switching to another channel. Offer a shortcut beside the join heading
-when the room list contains rooms and is collapsed. Inside a room the header offers **Invite
-friends**. The launcher sidebar owns saved addresses and App permissions.
+when the room list contains rooms and is collapsed. The overview offers **Invite**
+only when a public room is online. It shares the channel address. Inside a room,
+**Invite** shares that room's invitation.
+The launcher sidebar owns saved addresses and App permissions.
 App settings open in the main window.
-The recipient's saved choice takes precedence. Otherwise an invitation can
-suggest Minimal for this visit. Only an explicit choice saves a layout.
+Use Minimal until the recipient chooses a layout. Save an explicit choice
+immediately, including a selection of the current default. Keep older invitation
+links readable without overwriting the recipient's choice.
 The mascot, channel name and chevron open one menu at the top left. It
 contains the room overview, layout choices, and any available channel settings
 and return to the launcher. With the menu open, pressing the mascot again
@@ -432,7 +441,7 @@ opens the room overview. Pressing the chevron again dismisses the menu.
 Each site saves the choice on its own origin.
 Keep focus on the selected preview as the layout changes.
 
-Full is the default room layout. It keeps the room list and conversation in reach.
+Full keeps the room list and conversation in reach.
 Minimal puts sharing and playback first, retaining the shared navigation entry
 and revealing the room list and chat on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.
@@ -589,7 +598,8 @@ Storage offers hosted media cleanup only for targets this session can manage.
 Room and channel settings each group related controls under headings on one page.
 Room settings open only from the room's row. The current room keeps its
 settings button in view; other rows reveal theirs on hover or focus. More
-options lists troubleshooting, Report a problem and (on a phone) People.
+options lists Troubleshooting and Report a problem first. Group the tunnel
+operator's links after Piik's help and name the group by its tunnel domain.
 Keep diagnostic export visible in the feedback action's description. Website, GitHub
 and version information form a quieter footer reached by Tab.
 The same dialog handles report options and export in both workspaces.
@@ -744,6 +754,16 @@ the renderer does not decide compatibility, reset data or invent recovery.
 | An ongoing connection, share or playback needs attention | Its existing persistent status and contextual help; keep unrelated room activities usable |
 | The App cannot start and its usual interface is unavailable | One platform-native error surface; on desktop a blocking dialog can explain the failed launch and offer exit. On mobile use the existing foreground Activity; a background notification leads there |
 | A terminal or service operation fails | A useful stderr message and the existing failure exit status; no additional GUI |
+
+Use the field's own error text for an invalid value. A list that cannot load
+keeps its place and shows a short reason with a compact retry action.
+A failed dialog action uses the dialog's error bar beside its actions.
+A page that cannot open uses the existing page status.
+
+Keep **Report a problem** in the More menu. When a failure needs investigation
+beyond what the person can fix, also offer it at the start of the dialog
+footer or after the troubleshooting link on a page. For an editable field
+error, show the correction at the field.
 
 When a submitted value is refused, give its field a danger border and shake
 it once as it becomes invalid. A length warning while typing stays still.
@@ -1134,7 +1154,7 @@ warning triangle.
 | Repeat and disclosure / 重试与展开 | `refresh`, `chevron`, `arrowRight`, `arrowLeft` | Repeat/refresh, expand/collapse, proceed/enter and return. Direction follows the control's action; no arrow alone establishes delivery. |
 | Transfer and upgrade / 传输与更新 | `arrowUp`, `arrowDown` | Outbound/inbound or upload/download, qualified by the adjacent label. An explicit update label may use the upward arrow for upgrade; neither arrow is a connection-quality rating. |
 | File activity / 文件活动 | `fileUp`, `fileDown`, `fileTransfer` | A person is sending a file, receiving one, or doing both. Combine both directions in one badge. |
-| Diagnostics / 诊断 | `cpu` | Technical diagnostics in the labelled diagnostic control; in metrics the same processor identifies encoding work. The surrounding control or measured field states the scope. |
+| Problem report / 反馈问题 | `bug` | Open the report dialog from the menu or beside a failure. |
 | Help / 帮助 | `help`, `book` | Open product help or read a guide, respectively; current build identity belongs with this low-frequency information, separate from media settings and App connection state. |
 | Settings / 设置 | `sliders`, `mountain`, `balance`, `frames` | Settings, preserve image detail, balanced preference, preserve frame rate. The frame-rate preference uses the same frames as the measured value. |
 | More / 更多 | `more` | Disclose additional actions; does not imply a separate settings surface. |

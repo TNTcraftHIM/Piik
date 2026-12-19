@@ -387,7 +387,7 @@ test("Server-owned private invitations admit new users, conceal content and revo
   assert.equal((await creator.request({ type: "update_room", roomId, name: "Studio", icon: "couch", access: "public", hidden: false })).result.type, "done");
 });
 
-test("a lightweight room cancellation round-trips on the current channel protocol", { timeout: 30_000 }, async t => {
+test("lightweight room creation, liveness and another join settle before cancellation", { timeout: 30_000 }, async t => {
   const owner = await connect(t, { ownerKey });
   assert.equal(owner.welcome.type, "welcome");
   assert.equal(owner.welcome.major, version.major);
@@ -395,10 +395,21 @@ test("a lightweight room cancellation round-trips on the current channel protoco
   const existing = owner.welcome.state.channel.rooms.find(room => room.available)
     ?? (await owner.wait(event => event.type === "state" && event.state.channel.rooms.some(room => room.available),
       "registered fixture room")).state.channel.rooms.find(room => room.available);
-  const reservation = await owner.request({ type: "create_room", room: {
-    name: "Cancelled reservation", icon: "couch", access: "public", hidden: false,
-  } });
+  // The page can probe while creation is outstanding. A different socket
+  // must still join, and the creator must receive both correlated replies.
+  const [reservation, probe, visitor] = await Promise.all([
+    owner.request({ type: "create_room", room: {
+      name: "Cancelled reservation", icon: "couch", access: "private", hidden: true,
+    } }),
+    owner.request({ type: "profiles", ids: [] }),
+    connect(t),
+  ]);
   assert.equal(reservation.result.type, "room_created");
+  assert.equal(probe.result.type, "profiles");
+  assert.deepEqual(probe.result.profiles, []);
+  assert.equal(visitor.welcome.type, "welcome");
+  assert(!visitor.welcome.state.channel.rooms.some(room => room.id === reservation.result.room.id));
+  assert.equal((await visitor.request({ type: "profiles", ids: [] })).result.type, "profiles");
   assert.equal((await owner.request({ type: "cancel_room_creation", roomId: reservation.result.room.id })).result.type, "done");
   assert.equal((await owner.request({ type: "cancel_room_creation", roomId: existing.id })).result.type, "done");
   assert.equal((await owner.request({ type: "browse", roomId: existing.id, active: true })).result.type, "done");

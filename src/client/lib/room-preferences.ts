@@ -13,7 +13,7 @@ export const REMOTE_KEYBOARD_PAGES = ["letters", "symbols", "functions", "text"]
 const roomLayoutSchema = z.enum(["full", "minimal"]);
 export type RoomLayout = z.infer<typeof roomLayoutSchema>;
 /** The layout of a site with no saved choice. */
-export const DEFAULT_ROOM_LAYOUT: RoomLayout = "full";
+export const DEFAULT_ROOM_LAYOUT: RoomLayout = "minimal";
 const unitCoordinate = z.number().min(0).max(1);
 const stickPosition = z.object({ x: unitCoordinate, y: unitCoordinate });
 

@@ -62,16 +62,16 @@ export function MemberCardHost({ channel, roomId, target, onClose }: {
   const { mention, editProfile } = actions;
   // One card wherever it opens: in the page's body, no list's rules for its own rows restyle the person in it.
   return createPortal(<MemberCard key={user.id} user={user} name={name} called={called} trigger={target.trigger} anchor={target.anchor ?? target.trigger} state={state}
-    self={own} online={onlineUserIds(state).has(user.id)} owner={room?.creatorId === user.id}
+    self={own} online={onlineUserIds(state).has(user.id)} owner={room?.creatorId === user.id} channelOwner={state.channel.ownerId === user.id}
     onPreviewAvatar={() => { handBack(); setPreview(target); }}
     onOpenRoom={actions.openRoom} onClose={onClose}
     onMention={!own && mention ? () => { handBack(); onClose(); mention(user); } : undefined}
     onEditProfile={own && editProfile ? () => { handBack(); onClose(); editProfile(); } : undefined} />, target.trigger.ownerDocument.body);
 }
 
-function MemberCard({ user, name, called, trigger, anchor, state, self, online, owner, onPreviewAvatar, onClose, onOpenRoom, onMention, onEditProfile }: {
+function MemberCard({ user, name, called, trigger, anchor, state, self, online, owner, channelOwner, onPreviewAvatar, onClose, onOpenRoom, onMention, onEditProfile }: {
   user: User; name: string; called: string; trigger: HTMLElement; anchor: HTMLElement; state: NonNullable<ChannelController["state"]>;
-  self: boolean; online: boolean; owner: boolean; onPreviewAvatar(): void; onClose(): void; onOpenRoom?(id: string): void;
+  self: boolean; online: boolean; owner: boolean; channelOwner: boolean; onPreviewAvatar(): void; onClose(): void; onOpenRoom?(id: string): void;
   onMention?(): void; onEditProfile?(): void;
 }) {
   const { t } = useCopy();
@@ -86,7 +86,8 @@ function MemberCard({ user, name, called, trigger, anchor, state, self, online, 
     && room.participantSessionIds.some(id => sessions.has(id)));
   return <div ref={panelRef} popover="auto" role="dialog" aria-label={name} className="lr-floating-surface c3-member-card"
     onToggle={event => { if (event.target === event.currentTarget && !event.currentTarget.matches(":popover-open")) onClose(); }}>
-    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner} onPreviewAvatar={onPreviewAvatar}
+    <ChannelUser id={user.id} name={name} avatar={user.avatar ?? undefined} online={online} self={self} owner={owner} channelOwner={channelOwner}
+      onPreviewAvatar={onPreviewAvatar}
       description={t(online ? "channel.people.online" : "channel.people.offline")} />
     {rooms.map(room => {
       const label = <><ChannelIdentityMark icon={room.icon} size={18} /><span>{room.name}</span></>;

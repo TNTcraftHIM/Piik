@@ -229,7 +229,10 @@ impl DomainStorage {
     pub fn save_checkpoint(&mut self, authority: &Authority, checkpoint: &Checkpoint) -> StoreResult<()> {
         match checkpoint {
             Checkpoint::User(id, _) => self.save_member(&authority.channel, &authority.channel.identity.users[id]),
-            Checkpoint::Header(_) => self.save_header(authority),
+            Checkpoint::Header(rollback) => match &rollback.deleted_room {
+                Some(id) => self.save_room_removal(authority, id),
+                None => self.save_header(authority),
+            },
             Checkpoint::HostedSummary(id) => {
                 let room = &authority.channel.remote[id];
                 let result = self.save_room(&authority.channel, DirectoryRoom {
@@ -239,6 +242,20 @@ impl DomainStorage {
                 result
             }
         }
+    }
+
+    /// A removal changes one row and its restorable or pending-deletion
+    /// record. Finishing an offline deletion only clears the pending record.
+    pub fn save_room_removal(&mut self, authority: &Authority, id: &str) -> StoreResult<()> {
+        let channel = &authority.channel;
+        if self.header_pending.get() || channel.remote.contains_key(id) {
+            return self.save_header(authority);
+        }
+        let tx = self.connection.transaction()?;
+        Self::save_metadata(&tx, &channel.identity.owner_key, channel.directory_header())?;
+        tx.execute("DELETE FROM domain_room WHERE id=?1", [id])?;
+        tx.commit()?;
+        Ok(())
     }
 
     fn write_user(db: &Connection, user: &User) -> StoreResult<()> {
@@ -267,10 +284,7 @@ impl DomainStorage {
         Ok(())
     }
 
-    // Full checkpoints can change membership of the directory (deletion, import,
-    // policy recovery). The header and its rows must always describe one snapshot.
-    fn sync_directory(db: &Connection, owner_key: &str, mut header: DomainStateHeader) -> StoreResult<()> {
-        let rooms = std::mem::take(&mut header.hosted_rooms);
+    fn save_metadata(db: &Connection, owner_key: &str, header: DomainStateHeader) -> StoreResult<()> {
         let metadata = DomainMetadata {
             version: DomainMetadata::VERSION,
             state: DurableState {
@@ -281,6 +295,14 @@ impl DomainStorage {
             owner_key: owner_key.to_owned(),
         };
         db.execute(HEADER, [serde_json::to_string(&metadata)?])?;
+        Ok(())
+    }
+
+    // Full checkpoints can change membership of the directory (deletion, import,
+    // policy recovery). The header and its rows must always describe one snapshot.
+    fn sync_directory(db: &Connection, owner_key: &str, mut header: DomainStateHeader) -> StoreResult<()> {
+        let rooms = std::mem::take(&mut header.hosted_rooms);
+        Self::save_metadata(db, owner_key, header)?;
         let mut removed = Vec::new();
         let mut ids = db.prepare("SELECT id FROM domain_room")?;
         for id in ids.query_map([], |row| row.get::<_, String>(0))? {
@@ -366,6 +388,75 @@ mod tests {
         }
         db.execute(HEADER, [serde_json::to_string(&header).unwrap()]).unwrap();
         state
+    }
+
+    #[test]
+    fn deleting_one_room_does_not_upsert_the_remaining_directory() {
+        for mode in [HostingMode::Lightweight, HostingMode::Hosted] {
+            let path = std::env::temp_dir().join(format!("piik-delete-{}.sqlite", Uuid::new_v4()));
+            previous_directory(&path, mode);
+            let (mut store, site) = DomainStorage::open_for_host(&path, |_| Ok(()), vec![]).unwrap();
+            let mut site = site.unwrap();
+            let socket = Uuid::new_v4();
+            let join = json!({"type":"join","name":"Owner","ownerKey":"retained-owner",
+                "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+            store.handle(&mut site, socket, Request::parse(&join.to_string()).unwrap(), 0);
+            let before = store.load().unwrap().unwrap();
+            let delete = |store: &mut DomainStorage, site: &mut Authority, id: &str| {
+                let request = json!({"type":"delete_room","roomId":id,"deleteData":false,"requestId":"delete"});
+                store.handle(site, socket, Request::parse(&request.to_string()).unwrap(), 1)
+            };
+
+            // A failed row deletion must also roll back any pending hosted deletion in the header.
+            store.connection.execute_batch("CREATE TEMP TRIGGER fail_delete BEFORE DELETE ON domain_room
+                BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+            let mut effects = delete(&mut store, &mut site, "live");
+            let checkpoint = effects.checkpoint.take().unwrap();
+            assert!(store.save_checkpoint(&site, &checkpoint).is_err());
+            let Checkpoint::Header(rollback) = checkpoint else { panic!("missing deletion rollback") };
+            rollback.restore(&mut site, &mut effects, 1);
+            assert!(matches!(effects.events.as_slice(), [(_, crate::wire::Event::Reply {
+                result: crate::wire::ReplyResult::Error { code }, ..
+            })] if code == "storage_failed"));
+            assert!(site.channel.export_header() == before.state.header);
+            assert!(store.load().unwrap().unwrap() == before);
+
+            // BEFORE INSERT observes even an UPSERT whose WHERE would skip the UPDATE.
+            store.connection.execute_batch("DROP TRIGGER fail_delete;
+                CREATE TEMP TRIGGER no_replay BEFORE INSERT ON domain_room
+                BEGIN SELECT RAISE(ABORT,'unrelated room upsert'); END;").unwrap();
+            let effect = delete(&mut store, &mut site, "live");
+            store.save_checkpoint(&site, &effect.checkpoint.unwrap()).unwrap();
+            let mut expected = before;
+            let removed = expected.state.header.hosted_rooms.remove("live").unwrap();
+            if mode == HostingMode::Hosted {
+                expected.state.header.pending_room_deletions.insert("live".into(), removed.summary.creator_id);
+            }
+            assert!(store.load().unwrap().unwrap() == expected);
+
+            if mode == HostingMode::Hosted {
+                site.finish_hosted_deletion("live");
+                store.save_room_removal(&site, "live").unwrap();
+                expected.state.header.pending_room_deletions.remove("live");
+            } else {
+                // A failed summary write forces the next deletion to repair the directory,
+                // even when the deleted entry lives only in the header.
+                assert!(store.save_checkpoint(&site, &Checkpoint::HostedSummary("new".into())).is_err());
+                let effect = delete(&mut store, &mut site, "former");
+                let pending = effect.checkpoint.unwrap();
+                assert!(store.save_checkpoint(&site, &pending).is_err());
+                assert!(store.load().unwrap().unwrap() == expected);
+                store.connection.execute_batch("DROP TRIGGER no_replay").unwrap();
+                store.save_checkpoint(&site, &pending).unwrap();
+                assert!(!store.header_pending.get());
+                expected.state.header.restorable_rooms.remove("former");
+            }
+            store.close().unwrap();
+            let reopened = DomainStorage::open(&path).unwrap();
+            assert!(reopened.load().unwrap().unwrap() == expected);
+            reopened.close().unwrap();
+            std::fs::remove_file(path).unwrap();
+        }
     }
 
     #[test]
