@@ -1258,7 +1258,7 @@ export const ko = {
   "client.launch.lanHint": "친구와 같은 네트워크의 주소를 선택하세요.",
   "client.launch.sitePort": "포트",
   "client.launch.sitePortInvalid": "1~65535 범위의 포트를 입력하세요.",
-  "client.launch.sitePortHint": "이 기기 웹 페이지 설정은 포트별로 저장되어, 포트를 바꾸면 달라질 수 있어요.",
+  "client.launch.sitePortHint": "일부 설정은 포트별로 저장되어, 포트를 바꾸면 달라질 수 있어요.",
   "client.launch.localDetails": "로컬 연결 정보",
   "client.launch.lanUnavailable": "사용할 수 있는 로컬 네트워크 주소가 없어요. 네트워크에 연결한 뒤 페이지를 새로고침하세요.",
   "client.launch.go": "Piik 열기",
