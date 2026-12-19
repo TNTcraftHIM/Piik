@@ -52,6 +52,10 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   // Minimal's list on a wide window: a concealed rail, glimpsed while the pointer or focus is on it, or open.
   const [minimalList, setMinimalList] = useState<"closed" | "peek" | "open">("closed");
   const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
+  // A phone's room list takes the place of an open panel; closing it in the same room brings the panel back.
+  const [panelUnderList, setPanelUnderList] = useState<{ roomId: string; panel: RoomPanel } | null>(null);
+  // Changes no control was pressed for leave focus where it is, as a panel's return under a closing room list does.
+  const returningPanel = useRef<RoomPanel | null>(null);
 
   const hasPictures = pictureCount > 0;
   const connectionsAvailable = !overview && readable;
@@ -127,6 +131,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       return;
     }
     if (roomListForced && !roomListDocked) {
+      if (!roomListOpen && drawer) setPanelUnderList({ roomId, panel: drawer });
       setMobilePane(roomListOpen ? "room" : "rooms");
       return;
     }
@@ -165,8 +170,14 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     else if (phone && mobilePane === "room" && companion !== "auto" && companionShown) {
       setMobilePane(visibleCompanion);
       setCompanion("none");
+    } else if (mobilePane === "room" && panelUnderList) {
+      setPanelUnderList(null);
+      if (phone && panelUnderList.roomId === roomId) {
+        returningPanel.current = panelUnderList.panel;
+        setMobilePane(panelUnderList.panel);
+      }
     }
-  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companion, visibleCompanion, companionShown, loaded, setMobilePane, layerOpen]);
+  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companion, visibleCompanion, companionShown, loaded, setMobilePane, layerOpen, panelUnderList]);
 
   const chatPanel = useRef<HTMLDivElement>(null);
   const panelCoversRoom = phone && companionShown && !panelBelow;
@@ -197,7 +208,14 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   useEffect(() => {
     const previous = previousDrawer.current;
     previousDrawer.current = mobilePane;
-    if (!ownerDocument) return;
+    let quiet = false;
+    if (mobilePane !== "room") {
+      // The return is the next panel the panes come to.
+      quiet = returningPanel.current === mobilePane;
+      returningPanel.current = null;
+    }
+    if (quiet) drawerOpener.current = null;
+    if (!ownerDocument || quiet) return;
     if (mobilePane === "room") {
       const opener = drawerOpener.current;
       drawerOpener.current = null;
