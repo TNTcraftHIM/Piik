@@ -2548,6 +2548,19 @@ async fn app_external_origin_is_exact_and_owned_startup_restores_it() {
             .await;
             assert_eq!(status, 200);
             assert!(launched.get("localCertificate").is_none());
+            // Exercise the same JSON envelope and loopback port the running settings form uses.
+            let (_, running) = app_http(address, "GET", "/api/app-launcher", None, None).await;
+            let change = json!({
+                "launchId": running["launchId"],
+                "request": { "mode": "external", "publicOrigin": public, "port": site_address.port() }
+            });
+            let replace = "/api/app-launcher/restart";
+            let (status, next) = app_http(address, "POST", replace, Some(&local), Some(change.clone())).await;
+            assert_eq!(status, 200);
+            assert_eq!(next["target"], launched["target"]);
+            let (status, stale) = app_http(address, "POST", replace, Some(&local), Some(change)).await;
+            assert_eq!(status, 409);
+            assert_eq!(stale["reason"], "launch_changed");
         }
         let state = tokio::time::timeout(Duration::from_secs(5), async {
             loop {
