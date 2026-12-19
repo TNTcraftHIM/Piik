@@ -206,7 +206,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
               <p>{t("debug.privateContentExcluded")}</p>
             </div>
             <div className="lr-report-row-action">
-              <Btn size="dense" className="is-tonal" title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
+              <Btn size="dense" quiet title={failed ? "common.retry" : "debug.exportAction"} disabled={busy} busy={busy}
                 hint={failed ? "debug-export-failed" : "hint-debug-export"} hintText={failed ? "debug.exportFailed" : "debug.exportHint"}
                 hintTone={failed ? "bad" : busy ? "busy" : "off"} hintMotion={failed ? "still" : busy ? "progress" : "demo"}
                 icon={failed ? "alert" : "arrowDown"} cap={failed ? "common.retry" : "debug.exportAction"}
@@ -216,10 +216,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
           <div className="lr-report-options" role="group" aria-label={t("debug.options")}>
             <label className="c3-check lr-report-redact">
               <input type="checkbox" checked={redactAddresses} onChange={event => setRedactAddresses(event.currentTarget.checked)} />
-              <span className="lr-report-redact-text">
-                <span>{t("debug.redactAddresses")}</span>
-                <span className="lr-report-redact-hint">{t("debug.redactAddressesHint")}</span>
-              </span>
+              {t("debug.redactAddresses")}
             </label>
           </div>
           {offerPageOnly && <div className="lr-report-fallback">

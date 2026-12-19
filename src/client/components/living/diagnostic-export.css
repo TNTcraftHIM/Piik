@@ -30,16 +30,8 @@
   .lr-report-row-action { justify-self: start; }
   .lr-report-row-action .lr-btn.is-quiet { margin-inline: calc(-1 * var(--button-edge)) 0; }
 }
-/* Calm inline redaction checkbox replaces a high-saturation switch that competed with the primary CTA. */
+/* The export's option is a checkbox, as other options within a task are; it takes the settings' checkbox label. */
 .lr-report-options { display: grid; }
-.c3-report-dialog .lr-report-redact {
-  align-items: center;
-  font-size: var(--type-caption-size);
-  line-height: var(--type-caption-line);
-  color: var(--ink);
-}
-.lr-report-redact-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
-.lr-report-redact-hint { color: var(--muted); }
 .lr-report-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 /* Self-check findings expand neatly under the check row, label and value across. */
