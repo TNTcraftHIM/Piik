@@ -96,7 +96,7 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   const failed = show({ server, state: "unavailable", url: tunnelURL, reason: "transport" });
   expect(failed).toContain(t("en", "client.launch.tunnel.unavailable", node));
   expect(failed).toContain(t("en", "client.launch.tunnel.reason.transport"));
-  expect(actions(failed)).toEqual([retry, copy, revoke]);
+  expect(actions(failed)).toEqual([copy, revoke, retry]);
   expect(failed).not.toContain('type="password"');
   // Like a temporary address that failed, it leads to the public address guide; a working node to none.
   const guide = t("en", diagnosisGuideLabel("publicAddress"));
@@ -139,7 +139,7 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   expect(elsewhere).toContain(t("en", "client.launch.tunnel.superseded"));
   expect(elsewhere).not.toContain(t("en", "client.launch.tunnel.unavailable", node));
   expect(elsewhere).toContain(`href="${tunnelURL}"`);
-  expect(actions(elsewhere)).toEqual([useHere, copy, revoke]);
+  expect(actions(elsewhere)).toEqual([copy, revoke, useHere]);
   // A node that no longer serves this App is not asked again: the way on is updating the App.
   const outdated = show({ server, state: "unavailable", url: tunnelURL, reason: "version_retired" });
   expect(outdated).toContain(t("en", "client.launch.tunnel.reason.versionRetired"));

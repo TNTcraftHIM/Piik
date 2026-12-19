@@ -104,8 +104,8 @@ function useAddressBlock() {
   };
 }
 
-// The state and what can be done about it share the first line; what asking found follows, so a new message or a
-// countdown never moves an action.
+// A line and what can be done about it share a row: the address and its actions, the state and its request, why it
+// failed and the guide. A countdown keeps a line of its own below, so it never moves an action.
 function addressRequest(status: ReactNode, actions: ReactNode) {
   return <div className="lr-launcher-address-request">
     {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
@@ -157,10 +157,9 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     return <div {...block} className="lr-launcher-address" data-state="acquiring">
       {addressRequest(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
         vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />, (retryAction || cancelAction) && <>{retryAction}{cancelAction}</>)}
-      {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
-        {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
-      </p>}
-      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
+      {address.lastFailure ? addressRequest(<p>{explain(address.lastFailure)}</p>, <GuideLink topic="publicAddress" />)
+        : slowAcquiring && <GuideLink topic="publicAddress" />}
+      {address.lastFailure && address.retryAt !== undefined && <p><span role="timer">{retry.text}</span></p>}
       {requestNotice}
     </div>;
   }
@@ -170,19 +169,17 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       {addressRequest(<p role="status"><Glyph name={line.glyph} size={16} /><span>{t(line.key)}</span></p>,
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
-      {!stopped && <p>{explain(address)}</p>}
-      {!stopped && <GuideLink topic="publicAddress" />}
+      {!stopped && addressRequest(<p>{explain(address)}</p>, <GuideLink topic="publicAddress" />)}
       {requestNotice}
     </div>;
   }
   return <div {...block} className="lr-launcher-address" data-state="published">
-    <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
-      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
-    <div className="lr-launcher-address-actions">
+    {addressRequest(<p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
+      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>, <>
       <CopyAction value={address.origin} />
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
-    </div>
+    </>)}
     {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
   </div>;
@@ -265,15 +262,23 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   // could judge is said as what it is, a finding of this device's.
   const check = tunnel.check === "different_channel" ? "client.launch.tunnel.check.differentChannel"
     : tunnel.check === "unverified" ? "client.launch.tunnel.check.unverified" : undefined;
+  // A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
+  // no longer serves, to its update. The guide stands beside the line that says why, or below the state without one.
+  const guide = check || stuck && kept && !outdated ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />;
   return <div {...block} className="lr-launcher-address" data-state={stuck ? "unavailable" : tunnel.state}>
     {/* Only an address the node serves opens, here until a revoke is confirmed or on the device that took it over; the
         others stay readable and copyable. */}
-    {tunnel.url && !gone && <p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
+    {tunnel.url && !gone && addressRequest(<p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
       {tunnel.state === "active" || tunnel.state === "retiring" || elsewhere
-        ? <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a> : <span dir="ltr">{tunnel.url}</span>}</p>}
-    {check && <p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>}
+        ? <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a> : <span dir="ltr">{tunnel.url}</span>}</p>,
+      kept && onRetire && <>
+        <CopyAction value={tunnel.url} />
+        <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
+          question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
+      </>)}
+    {check && addressRequest(<p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>, guide)}
     {status && addressRequest(status, !askKey && retry)}
-    {why && <p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>}
+    {why && addressRequest(<p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>, !check && guide)}
     {askKey && <form key={tunnel.server} className="lr-launcher-address-request" onSubmit={event => {
       event.preventDefault();
       const input = joinKey.current!;
@@ -287,14 +292,7 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
         spellCheck={false} placeholder={t("client.launch.tunnel.joinKey")} aria-label={t("client.launch.tunnel.joinKey")} /></span>
       {retry}
     </form>}
-    {tunnel.url && kept && !gone && onRetire && <div className="lr-launcher-address-actions">
-      <CopyAction value={tunnel.url} />
-      <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
-        question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
-    </div>}
-    {/* A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
-        no longer serves, to its update. */}
-    {check || stuck && kept && !outdated ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
+    {!check && !why && guide}
     {notice}
   </div>;
 }

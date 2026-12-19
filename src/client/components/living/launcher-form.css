@@ -18,8 +18,8 @@
 /* The address wraps anywhere; it is a link only while it opens. */
 .lr-launcher-public-address > :last-child { overflow-wrap: anywhere; }
 .lr-launcher-public-address a { color: var(--action-text); text-underline-offset: 3px; }
-/* A temporary address: its state and what can be done about it, then what asking it found and help, each on its own
-   line, so a new message or countdown never moves an action. */
+/* An address block: the address, its state and why, each a line with what can be done about it at its end. A countdown
+   has a line of its own, so it never moves an action. */
 .lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }
 .lr-launcher-address p { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-address p.lr-launcher-public-address,
@@ -48,3 +48,5 @@
 .lr-launcher-address-request > :first-child:lang(ja) { word-break: auto-phrase; }
 .lr-launcher-address-request .lr-loading { text-align: start; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-address-request .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
+/* An open confirmation needs the row's width for its question, so its line moves above it until it is answered. */
+.lr-launcher-address-request:has(.c3-inline-confirm-panel) { grid-template-columns: minmax(0, 1fr); }
