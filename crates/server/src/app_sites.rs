@@ -323,7 +323,9 @@ impl Sites {
     }
     /// How this device's own site is published, as it last started. The form that starts the
     /// site opens from this record and a start with the App reads it; nothing else keeps a copy.
-    pub fn publication(&self) -> Result<Option<super::hosted::Publication>> {
+    /// Only an actual start may retain a new address. Editing a different mode keeps
+    /// the saved fields, never a server the launcher merely suggested.
+    pub fn saved_publication(&self) -> Result<Option<super::hosted::Publication>> {
         let saved: Option<String> = self
             .0
             .query_row(
@@ -334,6 +336,9 @@ impl Sites {
             .optional()?;
         // An unreadable record leaves the form as on a first run. The launcher still opens.
         Ok(saved.and_then(|value| serde_json::from_str(&value).ok()))
+    }
+    pub fn publication(&self) -> Result<Option<super::hosted::Publication>> {
+        Ok(self.saved_publication()?.map(super::hosted::Publication::resolved))
     }
     /// The language the console of the App last spoke, so that a start with nobody at the
     /// launcher speaks it again. It is the App's presentation and belongs to no site.
@@ -503,6 +508,61 @@ mod tests {
     }
 
     #[test]
+    fn legacy_automatic_publication_resolves_on_read_and_keeps_explicit_providers() -> Result<()> {
+        use super::super::hosted::Publication;
+        use serde_json::json;
+        let directory = tempfile::tempdir()?;
+        let sites = Sites::open(directory.path())?;
+        let port = NonZeroU16::new(8791).unwrap();
+        let raw = || sites.0.query_row("SELECT value FROM app_setting WHERE key='publication'", [], |row| row.get::<_, String>(0));
+        for (stored, mode, server) in [
+            (json!({"mode":"link"}), "tunnel", Some("https://piik.cc")),
+            (json!({"mode":"link","lanAddress":"192.0.2.7","publicOrigin":"https://previous.example"}), "tunnel", Some("https://piik.cc")),
+            (json!({"mode":"link","tunnelServer":"https://custom.example"}), "link", None),
+            (json!({"mode":"link","linkProvider":"cloudflare"}), "link", None),
+            (json!({"mode":"tunnel","tunnelServer":"https://custom.example"}), "tunnel", Some("https://custom.example")),
+            (json!({"mode":"local","lanAddress":"192.0.2.7"}), "local", None),
+            (json!({"mode":"external","publicOrigin":"https://site.example"}), "external", None),
+        ] {
+            sites.0.execute("INSERT OR REPLACE INTO app_setting(key,value) VALUES('publication',?1)", [stored.to_string()])?;
+            let saved = sites.publication()?.unwrap();
+            let request = saved.request(None);
+            request.validate()?;
+            let form = serde_json::to_value(&saved)?;
+            let start = serde_json::to_value(&request)?;
+            assert_eq!(form["mode"], mode, "{stored}");
+            assert_eq!(start["mode"], mode, "{stored}");
+            assert_eq!(start["tunnelServer"].as_str(), server, "{stored}");
+            for key in ["lanAddress", "publicOrigin", "tunnelServer"] {
+                if stored.get(key).is_some() { assert_eq!(form[key], stored[key]); }
+            }
+            assert_eq!(raw()?, stored.to_string());
+            sites.set_started(port, &Publication::started(sites.saved_publication()?, &request), None)?;
+            let written: serde_json::Value = serde_json::from_str(&raw()?)?;
+            assert_eq!(written["mode"], mode);
+            if mode == "link" { assert_eq!(written["linkProvider"], "cloudflare"); }
+            assert_eq!(serde_json::to_value(sites.publication()?.unwrap().request(None))?, start);
+        }
+        for choice in [json!({"mode":"external","publicOrigin":"https://my.example"}), json!({"mode":"local"})] {
+            sites.0.execute("UPDATE app_setting SET value=?1 WHERE key='publication'", [json!({"mode":"link"}).to_string()])?;
+            assert!(sites.publication()?.unwrap().tunnel_server.is_some());
+            let switched = Publication::started(sites.saved_publication()?, &serde_json::from_value(choice.clone())?);
+            sites.set_started(port, &switched, None)?;
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&raw()?)?, choice);
+        }
+        let explicit = Publication::started(None, &serde_json::from_value(json!({"mode":"link"}))?);
+        sites.set_started(port, &explicit, None)?;
+        sites.set_startup(&StartupIntent::Owned)?;
+        drop(sites);
+        let sites = Sites::open(directory.path())?;
+        assert!(matches!(sites.startup()?, StartupIntent::Owned));
+        let saved = sites.publication()?.unwrap();
+        assert_eq!(serde_json::to_value(&saved)?, json!({"mode":"link","linkProvider":"cloudflare"}));
+        assert_eq!(serde_json::to_value(saved.request(None))?["mode"], "link");
+        Ok(())
+    }
+
+    #[test]
     fn a_site_s_publication_is_one_record_and_the_startup_preference_carries_no_copy() -> Result<()> {
         let directory = tempfile::tempdir()?;
         let record: super::super::hosted::Publication = serde_json::from_value(
@@ -512,7 +572,7 @@ mod tests {
             let sites = Sites::open(directory.path())?;
             assert!(sites.publication()?.is_none());
             sites.set_started(NonZeroU16::new(8791).unwrap(), &record, Some("zh"))?;
-            let other = serde_json::from_value(serde_json::json!({"mode":"link"}))?;
+            let other = serde_json::from_value(serde_json::json!({"mode":"link","linkProvider":"cloudflare"}))?;
             sites.0.execute_batch("CREATE TEMP TRIGGER reject_language BEFORE INSERT ON app_setting
                 WHEN NEW.key='console_language' BEGIN SELECT RAISE(ABORT,'language refused'); END;")?;
             let failed = sites.set_started(NonZeroU16::new(9000).unwrap(), &other, Some("en")).unwrap_err();

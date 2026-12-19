@@ -119,7 +119,7 @@ function ProfileDialog({ connection, prompt, name, displayName, avatar, color, e
       {hint && <p className="c3-profile-status">{hint}</p>}
     </form>
     <ChannelSettingsActions>
-      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} onClick={onClose} />
+      <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} disabled={busy} onClick={onClose} />
       <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
         cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
     </ChannelSettingsActions>

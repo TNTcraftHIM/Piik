@@ -3,7 +3,7 @@
 This ledger holds unfinished work and the owner's holds.
 
 Prioritize reproducible failures in startup, room access, conversation, media,
-recovery and shutdown. Track 2.x fixes on the maintenance line.
+recovery and shutdown.
 
 ## Now
 
@@ -29,8 +29,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Mobile entry and viewing.** On an affected iPad, separate HTML delivery,
   script startup, browser support and channel admission. Check the first
   picture and message history independently on iOS browsers after reconnecting.
-  On the 2.9 maintenance line, trace an Android viewer whose App connects to
-  the page while the upstream remains in preparation without media.
 - [ ] **Windows startup and capture.** Retest on a machine reporting
   `E_NOINTERFACE` at startup and failing to create capture items for both
   displays and windows. Compare the WebView2 version and the capture
@@ -45,7 +43,7 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   outcome and the path that actually carried voice or video.
 - [ ] **Distribution.** Check that the maintenance release retains the feature headline on both
   release pages and in the website history. Reconcile the repository
-  descriptions with the public introduction. Ending 2.x maintenance is not decided.
+  descriptions with the public introduction.
 - [ ] **Recovery reports.** Check a restart after a normal call and after
   a process exit on physical Android and Windows devices. Verify automatic
   history inclusion and address redaction in the downloaded report.
@@ -253,17 +251,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   transient send-buffer growth alone must not close a usable input channel.
   Confirm that a source-only connection loss ends the controller's old input
   session and leaves a fresh control request available after recovery.
-- [ ] **2.x invitation and viewing failure (#583).** The public-address
-  allocator returned HTTP 429. A later viewing retry entered the room and was
-  still checking its P2P path when exported; the original disconnection is not
-  recorded. Direct further NAT testing to 3.0 or suggest a virtual LAN.
-  Further 2.x network investigation is deferred while the 3.0 mainline converges.
-- [ ] **Android 2.x screen picker waits (#582).** Trace one failed ColorOS /
-  Edge attempt across browser handoff, App request admission, system consent
-  and capture-service startup using the correlated permission stages in the
-  browser diagnostic report. The reporter identifies ColorOS 16.0.5 and says
-  the system consent window never appeared. Locate the missing handoff before
-  consent; the reporting device has not been retested with the candidate.
 - [ ] **Android self-preview loses its video track.** A beta.108 report on a
   Xiaomi 17 Ultra running Android 17 reproduces across browsers on the sharing
   phone. Its local ICE/DTLS connection succeeds,
@@ -272,15 +259,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   the Native output-retirement reason and negotiated video format with the
   completed capture diagnostics before changing capture or network policy;
   zero sent frames does not establish no encoder output.
-- [ ] **2.x SFU remote control recovery.** Field-test the maintenance candidate
-  for [#578](https://github.com/TNTcraftHIM/Piik/issues/578), where input becomes
-  unavailable while media continues. Identify the original close trigger and
-  verify that a fresh control request remains available on the reporting setup.
 - [ ] **Linux VA encoding colour corruption (#580).** Compare the reported
   Intel Arc low-resolution system-memory NV12 upload with packed-RGB input
   converted to VA memory on the same device. Verify image geometry and format
-  negotiation before changing the maintenance pipeline or its 3.0 counterpart;
-  inserting a converter after the affected NV12 upload may preserve the fault.
+  negotiation in the current capture pipeline. Adding a converter after the
+  affected NV12 upload may preserve the fault.
 - [ ] **Desktop sharing recaptures room voice.** Retest the 3.0 explicit Piik
   exclusion report after the WebView audio-process correction. The generated
   App capture control verifies the selected audio root; full-desktop exclusion
@@ -339,9 +322,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   Measure first load, admission, refresh, late joins and recovery after the
   entry expires on independent networks. Verify how clients without a direct
   path reconnect and how a self-hosted channel stays independent.
-  Prepare matching final 2.x packages for the next maintenance release, including
-  the input fixes in [#579](https://github.com/TNTcraftHIM/Piik/pull/579) and the
-  verified allocation-429 backport in [#584](https://github.com/TNTcraftHIM/Piik/pull/584).
   Both 2.x and 3.0 have recorded failed first allocations;
   existing failure-selected reports cannot compare their first-attempt success
   rates. Use complete per-attempt records, including success and cancellation,
@@ -376,11 +356,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Webpage viewer readiness.** Reproduce reports of a loading viewer shown
   as already watching, including Native original-page playback, in the viewer
   surface and the participant list.
-- [ ] **Virtual LAN invitation and page access.** For intermittent Android 2.x
-  failures across browsers, correlate the selected virtual address, effective
-  firewall rules and incoming requests. Establish whether page access or media
-  delivery failed. Where only the tab title appears, capture the stalled
-  document or script response.
 - [ ] **Intermittent App-to-Browser virtual LAN video.** After initial playback
   is reachable, correlate the reported connection replacement, about every 22
   seconds, with receiver frame counters and the first flow-retirement event.
@@ -426,11 +401,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Windows H.264 format changes.** Verify hardware output renegotiation on
   the Intel setup reported in [#452](https://github.com/TNTcraftHIM/Piik/issues/452).
   Injected notifications are separate from driver-generated changes.
-- [ ] **2.x periodic brief picture stalls.** With a particular Host or Viewer,
-  clear playback pauses for less than half a second every few seconds or tens
-  of seconds and skips several frames. Compare existing sender, relay and
-  receiver timing, frame dimensions and repair counters to find the cause. An
-  observed loss of about 2% is not yet correlated with the stalls.
 - [ ] **Windows shared sound only works with process exclusion.** One setup
   needs any process excluded for viewers to hear sound on beta.29 and works
   normally on beta.25. Compare default-endpoint packets and queue/output progress
@@ -524,6 +494,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   [invariants](../AGENTS.md#invariants).
 - [ ] **Public Demo capacity.** Compare peak traffic with the
   [isolated recovery test](./verification-status.md#current-evidence).
+  Bound the management inventory in the initial and resumed Welcome and
+  subsequent State messages. Measure owner pages and Server connections
+  before and after writer registration, with both hosting modes. Evaluate
+  paging the removable room list on demand while preserving access to
+  offline rooms, deletion retries, hosted room recovery and older clients.
   Time the queue, directory encoding, SQLite commit, delivery and first
   usable media separately. Check smaller directories with
   many simultaneous reconnects and compare grouped commits if durable
@@ -548,11 +523,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
 - [ ] **Release mirror platform integration.** Verify a supported way to create
   the platform's Release tag or trigger its immediate synchronization during
   publication. [Mirror operations](./operations/github.md#atomgit-download-mirror) owns setup.
-- [ ] **2.x: return LiveKit to an upstream pin.** Follow
-  [upstream #5016](https://github.com/livekit/livekit/pull/5016). Once upstream
-  supplies the allocator input Piik needs, verify recovery and remove the
-  temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#local-encoder-probe-demand)
-  owns the patch and removal boundary.
 - [ ] **Retire the vendored rtc-turn override.** Wait for a release with confirmed
   peer-IP permission lifetimes. Verify permission expiry, Refresh nonce rotation
   and Piik relay operation before removing the override.
@@ -577,12 +547,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   contribution rules. The
   [network design](./research/channel-network-design.md#implementation-boundary)
   owns its cause and validation; Piik does not bundle a compositor fork.
-- [ ] **2.x: return Pion to an upstream pin.** Follow
-  [upstream #3668](https://github.com/pion/webrtc/pull/3668), now merged into
-  `next` for v5. Wait for an equivalent v4 backport or release before replacing
-  the current v4 dependency. Then verify the receiver and forwarding
-  controls and remove the temporary replacement. [Dependency provenance](https://github.com/TNTcraftHIM/Piik/blob/eef70ffda0ffddce6aec109521ab70871e5b7c2f/internal/thirdparty/README.md#pion-h264-profile-matching)
-  owns the patch and removal boundary.
 
 ## Next
 
@@ -771,7 +735,11 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   **Recent** visits (lightweight with one-click pinning) and **Approved** sites
   (moved to permission management unless saved)—and reuse locally obtained
   channel icons on visited launcher bookmark rows without fetching favicons
-  for unvisited bookmarks.
+  for unvisited bookmarks. When starting with an existing public address,
+  show the local check result as Piik Tunnel does. If this device cannot
+  verify the address, let the channel start and explain that friends outside
+  the network may still reach it. Test with NAT loopback disabled and keep
+  rejecting addresses that lead to a different Piik channel.
   [#609](https://github.com/TNTcraftHIM/Piik/issues/609)
 - [ ] **Message drafts, lightbox and alignment polish.** Show image thumbnails
   in message drafts, scale small thumbnails proportionally in the image
@@ -842,8 +810,6 @@ recovery and shutdown. Track 2.x fixes on the maintenance line.
   because the controls rejected a reference guard and a longer averaging
   window as a complete repair. Concrete accounting or recovery defects remain
   ordinary bug fixes.
-- [ ] **2.x remote control across multiple screens.** Deferred. Remote input
-  is bound to one process-wide source.
 - [ ] **32-bit Windows/Linux Apps.** Deferred. There is no package or website
   option.
 - [ ] **Windows ARM64 App.** Deferred. Windows downloads are x64-only.

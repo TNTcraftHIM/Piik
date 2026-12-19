@@ -8,14 +8,18 @@
   /* Both address modes share room for a label, selector, two lines of help and two 6px gaps. */
   min-block-size: calc(var(--type-label-line) + var(--control-compact-size) + 2 * var(--type-caption-line) + 12px);
 }
+/* A port the App could not open says why under the field, where the field's note sits. */
+.lr-client-port-options > .c3-settings-error { margin: 8px 0 0; }
 @media (max-width: 600px) {
   .lr-site-start-fields { padding-inline: 16px; gap: 12px; }
   .lr-site-start-fields .lr-client-mode { min-height: 64px; }
 }
 
-.lr-launcher-public-address a { overflow-wrap: anywhere; color: var(--action-text); text-underline-offset: 3px; }
-/* A temporary address: its state and what can be done about it, then what asking it found and help, each on its own
-   line, so a new message or countdown never moves an action. */
+/* The address wraps anywhere; it is a link only while it opens. */
+.lr-launcher-public-address > :last-child { overflow-wrap: anywhere; }
+.lr-launcher-public-address a { color: var(--action-text); text-underline-offset: 3px; }
+/* An address block: the address, its state and why, each a line with what can be done about it at its end. A countdown
+   has a line of its own, so it never moves an action. */
 .lr-launcher-address { display: grid; min-width: 0; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-top: 4px; }
 .lr-launcher-address p { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .lr-launcher-address p.lr-launcher-public-address,
@@ -29,7 +33,9 @@
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
 .lr-launcher-address p:is([role="alert"], [data-check]) > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; }
-.lr-launcher-address-actions > .lr-btn.is-quiet:first-child { margin-inline-start: calc(-1 * var(--button-edge)); }
+/* A quiet action opening a row, alone or behind an inline confirmation, keeps its caption on the content edge. */
+.lr-launcher-address-actions > .lr-btn.is-quiet:first-child,
+.lr-launcher-address-actions > .c3-inline-confirm:first-child > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
 /* A second address, the tunnel node's after the temporary one, is a group of its own: twice the gap between the lines of one. */
 .lr-launcher-address + .lr-launcher-address { padding-top: 16px; }
 /* The block takes focus only when its focused control goes away: a place to continue from, not a control. */
@@ -37,8 +43,13 @@
 /* Let the status wrap beside its actions. Stop stays last, even when Retry appears. */
 .lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
 .lr-launcher-address-request > :first-child { min-width: 0; overflow-wrap: anywhere; margin: 0; }
+/* Keep Copy beside a readable stretch of the address, allowing for its overhanging target. Otherwise wrap the actions together. */
+.lr-launcher-address-request:has(> .lr-launcher-public-address) { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.lr-launcher-address-request > .lr-launcher-public-address { flex: 1 1 20ch; }
 /* A state that wraps beside its actions breaks between its phrases, as OBS's steps do, so no word is left alone. */
 .lr-launcher-address-request > :first-child:not(:lang(ja)) { word-break: keep-all; }
 .lr-launcher-address-request > :first-child:lang(ja) { word-break: auto-phrase; }
 .lr-launcher-address-request .lr-loading { text-align: start; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-address-request .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
+/* An open confirmation needs the row's width for its question, so its line moves above it until it is answered. */
+.lr-launcher-address-actions:has(.c3-inline-confirm-panel) { flex-basis: 100%; }

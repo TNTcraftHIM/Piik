@@ -100,10 +100,16 @@ print(json.dumps({
   const response = await request(new URL("/healthz", origin));
   assert.equal(response.status, 200);
   assert.equal(await response.text(), "piik-channel");
+  // Exercise the same writer as a channel join without creating a guest.
+  const writer = await fetch(new URL("/channel/identity", origin), {
+    redirect: "error", cache: "no-store", signal: AbortSignal.timeout(5_000),
+  });
+  assert.ok(writer.status === 403 && await writer.text() === '{"error":"forbidden"}',
+    "Unexpected channel writer response.");
   assert.equal(remote.service, "active");
   assert.equal(remote.runningPackage, true, "The running binary differs from the current release.");
   if (values.revision) assert.equal(remote.revision, values.revision, "The service is not running the expected release.");
-  return { ...remote, origin: origin.origin, health: true, passed: true };
+  return { ...remote, origin: origin.origin, health: true, channelWriter: true, passed: true };
 }
 
 try {

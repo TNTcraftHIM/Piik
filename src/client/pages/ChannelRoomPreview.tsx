@@ -24,7 +24,7 @@ const screenCounts = [0, 1, 2, 3, 4, 8];
 const pictureSamples = [
   ["playing", "播放中", "Playing"], ["requesting", "请求画面", "Requesting"],
   ["no-route", "等待线路", "Waiting for a route"], ["connecting", "连接中", "Connecting"],
-  ["connected", "已连通", "Connected"], ["slow", "耗时较长", "Taking longer"], ["failed", "传输重试", "Delivery retry"],
+  ["connected", "已连通", "Connected"], ["slow", "耗时较长", "Taking longer"], ["failed", "暂未收到画面", "No video yet"], ["recovering", "重新连接画面", "Reconnecting video"],
   ["ended", "分享已结束", "Share ended"],
 ] as const;
 /** A watched-picture sample shows that picture; a share that ended leaves its tile above a friend's share still offered. */
@@ -243,8 +243,9 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     .map(publication => {
       const audience = audienceSample ? users.filter(user => user.id !== publication.userId).slice(0, 5)
         .map((user, index) => ({ sessionId: `${user.id}-session`, state: index < 3 ? "active" as const : index === 3 ? "preparing" as const : "failed" as const })) : [];
-      // The room reports a failed picture in this endpoint's own audience entry.
-      const failed = publication.id === samplePictureId && omitSamplePicture && picture === "failed" && !unwatched.has(samplePictureId);
+      // The room reports a failed picture in this endpoint's own audience entry, also while it connects a new route.
+      const failed = publication.id === samplePictureId && omitSamplePicture && (picture === "failed" || picture === "recovering")
+        && !unwatched.has(samplePictureId);
       return { ...publication, title: titles[publication.id] ?? null, directLimit: directLimits[publication.id] ?? undefined, audience: failed
         ? [...audience.filter(viewer => viewer.sessionId !== sample.channel.sessionId), { sessionId: sample.channel.sessionId!, state: "failed" as const }] : audience };
     });
@@ -322,7 +323,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     const since = performance.now();
     switch (picture) {
       case "requesting": return { step: "requesting" };
-      case "connecting": return { step: "connecting", peerId: samplePeer, since };
+      case "connecting": case "recovering": return { step: "connecting", peerId: samplePeer, since };
       case "slow": case "connected": return { step: "connected", peerId: samplePeer, since: picture === "slow" ? since - LONG_WAIT_MS : since };
       default: return selectedSample ? { step: "connected", peerId: samplePeer, since } : { step: "routing", since };
     }

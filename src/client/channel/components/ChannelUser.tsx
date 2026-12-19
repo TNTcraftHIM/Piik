@@ -118,7 +118,7 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-type CardPerson = PersonActivity & { userId: string; name: string; avatar?: string; owner?: boolean };
+type CardPerson = PersonActivity & { userId: string; name: string; avatar?: string; owner?: boolean; channelOwner?: boolean };
 
 export function RoomMemberCard({ id, trigger, person, selfUserId, session, voicePlayback, onPreviewAvatar, onClose }: {
   id: string; trigger: HTMLButtonElement; person: CardPerson; selfUserId: string | null;
@@ -129,7 +129,8 @@ export function RoomMemberCard({ id, trigger, person, selfUserId, session, voice
   return <RoomQuickReactions id={id} trigger={trigger}
     identity={<div className="lr-person-menu-target">
       <ChannelUser id={person.userId} name={memberName(person.userId, person.name, true)} avatar={person.avatar}
-        self={person.userId === selfUserId} owner={!!person.owner} online roomActivity={person} onPreviewAvatar={onPreviewAvatar} />
+        self={person.userId === selfUserId} owner={!!person.owner} channelOwner={!!person.channelOwner} online roomActivity={person}
+        onPreviewAvatar={onPreviewAvatar} />
     </div>}
     detail={voicePlayback && person.userId !== selfUserId && <div className="lr-person-listening">
       <Btn icon={muted ? "speakerOff" : "speaker"} size="dense" quiet title="voice.listenPerson" textTooltip
@@ -142,8 +143,9 @@ export function RoomMemberCard({ id, trigger, person, selfUserId, session, voice
     onClose={onClose} />;
 }
 
-export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, onOpenMember }: {
-  id: string; name: string; self: boolean; owner: boolean; online: boolean;
+export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, channelOwner = false, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, onOpenMember }: {
+  /** `owner` is the room's creator, who wears the crown; the channel's owner is named beside it. */
+  id: string; name: string; self: boolean; owner: boolean; channelOwner?: boolean; online: boolean;
   roomActivity?: PersonActivity; description?: string;
   avatar?: string; voicePlayback?: VoicePlaybackControls; actions?: ReactNode; onPreviewAvatar?: () => void;
   onOpenMember?(id: string, trigger: HTMLButtonElement): void;
@@ -155,20 +157,21 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
   const listen = self ? undefined : voicePlayback;
   const { volume, muted } = listen?.voicePlaybackByUser.get(id) ?? { volume: 1, muted: false };
   const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} collaboration={roomActivity?.controlling} />;
+  const roles = [channelOwner && t("channel.user.channelOwner"), owner && t("channel.user.roomOwner")].filter(Boolean).join(" · ");
   return <div className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
     <div className="c3-person">
       {onOpenMember ? <button className="c3-person-identity c3-member-trigger" type="button" aria-haspopup="dialog"
         onClick={event => onOpenMember(id, event.currentTarget)}>
         {pawn}<span className="c3-person-copy">
           <strong><span className="c3-person-name">{name}</span>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>
-          {owner && <small>{t("channel.user.roomOwner")}</small>}
+          {roles && <small>{roles}</small>}
         </span>
       </button> : <div className="c3-person-identity">
         {avatar ? <Tooltip text={previewLabel}><button type="button" className="c3-avatar-preview" aria-haspopup="dialog"
           aria-label={previewLabel} onClick={() => onPreviewAvatar ? onPreviewAvatar() : setPreview(true)}>{pawn}</button></Tooltip> : pawn}
         <div className="c3-person-copy">
           <strong><Tooltip overflow={{ text: name, selector: ".c3-person-name" }}><span className="c3-person-name">{name}</span></Tooltip>{self && <span className="c3-you">{t("channel.user.you")}</span>}</strong>
-          {owner && <small>{t("channel.user.roomOwner")}</small>}
+          {roles && <small>{roles}</small>}
           {description && <small>{description}</small>}
         </div>
       </div>}

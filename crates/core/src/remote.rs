@@ -381,13 +381,21 @@ pub(crate) enum ReplyOwner {
 
 pub(crate) type RetiredRoomReply = (String, RoomReply);
 
+// A session can remain known across a rebind without a confirmed offline row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OfflineAccess {
+    Unconfirmed,
+    Listed,
+    Read,
+}
+
 #[derive(Clone)]
 pub(crate) struct RemoteRoom {
     pub(crate) installation: Option<Uuid>,
     summary: RoomSummary,
     reservation: Option<Uuid>,
     offline_reason: OfflineReason,
-    known_sessions: BTreeSet<Uuid>,
+    known_sessions: BTreeMap<Uuid, OfflineAccess>,
     binding: Option<Box<Binding>>,
     projection: Option<Box<RoomProjection>>,
 }
@@ -726,22 +734,17 @@ impl RemoteRoom {
     pub fn pause(&mut self, reason: OfflineReason) -> Vec<RetiredRoomReply> {
         self.offline_reason = reason;
         let replies = self.drain_replies();
-        self.binding = None;
-        if let Some(projection) = &mut self.projection {
-            projection.picture = None;
-            projection.next_route_deadline = None;
-            projection.flows.clear();
-            projection.publications.clear();
-            projection.watch_activities.clear();
-            projection.voice.clear();
-            projection.participant_session_ids.clear();
-            for view in projection.views.values_mut() {
-                view.subscriptions.clear();
-                view.watch_subscriptions.clear();
-                view.watch_bytes.clear();
-                view.files.clear();
-                view.reading = false;
-                view.transit_endpoint = None;
+        if self.binding.take().is_some() {
+            // Only the directory outlives a writer. A scoped grant can retain
+            // a private row before this device gets its own readable view.
+            let last = self.projection.take();
+            for (id, access) in &mut self.known_sessions {
+                *access = match last.as_deref() {
+                    None => OfflineAccess::Unconfirmed,
+                    Some(p) if p.summary.access == RoomAccess::Public
+                        || p.views.get(id).is_some_and(|view| view.reads()) => OfflineAccess::Read,
+                    Some(_) => OfflineAccess::Listed,
+                };
             }
         }
         replies
@@ -753,7 +756,7 @@ impl RemoteRoom {
             summary,
             reservation: None,
             offline_reason: OfflineReason::Unknown,
-            known_sessions: BTreeSet::new(),
+            known_sessions: BTreeMap::new(),
             binding: None,
             projection: None,
         }
@@ -775,11 +778,6 @@ impl RemoteRoom {
     #[cfg(test)]
     pub(crate) fn replace_projection(&mut self, projection: RoomProjection) {
         self.projection = Some(Box::new(projection));
-    }
-
-    pub(crate) fn known_installation_changed(&mut self, installation: Uuid) {
-        self.known_sessions.clear();
-        self.installation = Some(installation);
     }
 
     pub(crate) fn summary(&self) -> &RoomSummary {
@@ -810,16 +808,15 @@ impl RemoteRoom {
         self.binding.is_some()
     }
 
-    /// Without a writer, only a former reader with a retained view can
-    /// have a directory row alongside the creator. See directory_view.
+    /// Only confirmed offline rows need to reach anyone besides the creator.
     pub(crate) fn creator_only(&self) -> bool {
-        self.binding.is_none() && (self.projection.is_none() || self.known_sessions.is_empty())
+        self.binding.is_none() && self.known_sessions.values().all(|a| *a == OfflineAccess::Unconfirmed)
     }
 
     /// A hidden room can affect a non-creator's snapshot through a retained
     /// directory row or a projected view, including a transit-only view.
     pub(crate) fn directory_sessions(&self) -> impl Iterator<Item = &Uuid> {
-        self.known_sessions.iter().chain(self.projection.iter().flat_map(|p| p.views.keys()))
+        self.known_sessions.keys().chain(self.projection.iter().flat_map(|p| p.views.keys()))
     }
 
     fn hosted_by(&self, session: Uuid) -> bool {
@@ -912,10 +909,8 @@ impl RemoteRoom {
         Vec::new()
     }
 
-    /// Pauses and, unlike `pause`, also drops the projection, so the directory shows the
-    /// room by its summary alone. The creation policy uses it for a room it no longer permits.
-    pub(crate) fn pause_and_drop_projection(&mut self, reason: OfflineReason) -> Vec<RetiredRoomReply> {
-        self.projection = None;
+    /// A replacement or policy change also retires previous directory access.
+    pub(crate) fn pause_and_forget_readers(&mut self, reason: OfflineReason) -> Vec<RetiredRoomReply> {
         self.known_sessions.clear();
         self.pause(reason)
     }
@@ -954,7 +949,7 @@ impl RemoteRoom {
         // The first scoped projection can confirm a grant before it includes
         // the reader's session. Keep only its existing directory row until then.
         let grants = next.views.get(&binding.session).and_then(|view| view.members.as_ref());
-        self.known_sessions.retain(|id| match next.views.get(id) {
+        self.known_sessions.retain(|id, _| match next.views.get(id) {
             Some(view) => view.reads(),
             None => scoped_identity.and_then(|identity| identity.sessions.get(id))
                 .is_some_and(|s| grants.is_some_and(|users| users.contains(&s.user_id))),
@@ -971,7 +966,7 @@ impl RemoteRoom {
                             .files
                             .iter()
                             .any(|plan| plan.receiving || plan.source_id == Some(*id))))
-                .then_some(*id)
+                .then_some((*id, OfflineAccess::Unconfirmed))
             }));
         if let Some(current) = self.projection.as_deref_mut() {
             let previous = std::mem::replace(current, next);
@@ -1174,32 +1169,37 @@ impl RemoteRoom {
     }
 
     fn directory_view(&self, member: Member, session: Uuid, available: bool) -> Option<DirectoryView<'_>> {
+        let manager = member.user_id == self.summary.creator_id;
+        let known = self.known_sessions.get(&session);
+        let Some(binding) = &self.binding else {
+            let access = known.copied().unwrap_or(OfflineAccess::Unconfirmed);
+            return (manager || access != OfflineAccess::Unconfirmed).then_some(DirectoryView::Summary {
+                summary: &self.summary,
+                authorized: manager || access == OfflineAccess::Read,
+                can_manage: manager,
+                available: false,
+            });
+        };
         // Existing participant work can survive a signaling-only disconnect
         // until the binding retires. Public directory visitors see no such row.
-        let known = self.known_sessions.contains(&session);
-        if available || self.binding.as_ref().is_some_and(|b| known || b.reading_helpers.contains(&session)) {
+        if available || known.is_some() || binding.reading_helpers.contains(&session) {
             if let Some(projection) = &self.projection {
                 if let Some(view) = projection.views.get(&session) {
                     return Some(DirectoryView::Projected(projection, view));
                 }
             }
         }
-        let manager = member.user_id == self.summary.creator_id;
         let summary = self.listed_summary();
         let projected = self.projection.is_some();
         let discoverable = available && projected && !summary.hidden;
         // Keep the directory row through a writer rebind. Read authority comes
         // from the new projection, even for a previously public room.
-        let known_visible = known && (projected || self.binding.is_some());
-        if !manager && !discoverable && !known_visible {
+        if !manager && !discoverable && known.is_none() {
             return None;
         }
         Some(DirectoryView::Summary {
             summary,
-            authorized: manager || self.projection.as_ref().is_some_and(|p| {
-                summary.access == RoomAccess::Public
-                    || known && p.views.get(&session).is_some_and(|view| view.reads())
-            }),
+            authorized: manager || projected && summary.access == RoomAccess::Public,
             can_manage: manager,
             available: discoverable,
         })

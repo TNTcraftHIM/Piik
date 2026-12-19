@@ -2,7 +2,7 @@
 
 English · [简体中文](./network.zh-CN.md) · [Troubleshooting](./troubleshooting.md)
 
-If you run a Piik channel or manage its network, start with the symptom below. If the channel page opens and chat works, but picture, voice or file downloads will not connect, first confirm that **both the sharer and viewers have connected Piik App to this channel** (green checkmark beside **App** in the top bar; [first-step check](./troubleshooting.md#if-you-cant-watch-a-shared-picture)). Temporary tunnels, Piik Tunnel servers and `demo.piik.tv` carry signaling only, not media. If both sides have connected App (or a device stays in the browser), check the matching path below. If you cannot open the channel page or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
+If you run a Piik channel or manage its network, start with the symptom below. If the channel page opens and chat works, but picture, voice or file downloads will not connect, first confirm that **both the sharer and viewers have connected Piik App to this channel** (green checkmark beside **App** in the top bar; [first-step check](./troubleshooting.md#if-you-cant-watch-a-shared-picture)). Cloudflare Tunnel, Piik Tunnel servers and `demo.piik.tv` carry signaling only, not media. If both sides have connected App (or a device stays in the browser), check the matching path below. If you cannot open the channel page or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
 
 - **The same invitation works in another browser:** [check WebRTC restrictions](#browser-webrtc-restrictions).
 - **It works on a hotspot but not your usual network:** [compare connection options](#campus-networks-and-strict-nat).
@@ -29,7 +29,7 @@ firewall rules. A working web page does not establish that peer traffic is allow
   it as a fallback. If you manage the room, check **Use server forwarding** under
   **Room settings → Network**. If you turn it on, select **Save**.
 
-Piik selects routes automatically. The App's **Public access → Automatic** options (Piik Tunnel or a Temporary tunnel via Cloudflare) carry only the channel’s webpage and signaling. Picture, voice and file content still need a working WebRTC route.
+Piik selects routes automatically. The App's **Public access → Automatic** options (**Piik Tunnel** or **Cloudflare Tunnel**) carry only the channel’s webpage and signaling. Picture, voice and file content still need a working WebRTC route.
 [Cloudflare Tunnel routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)
 
 ## Browser WebRTC restrictions

@@ -45,6 +45,7 @@ const TOPIC_SYMPTOMS: Record<ChannelHelpTopic, FeedbackSymptom> = {
   site: "site-connect",
   publicAddress: "site-connect",
   frp: "site-connect",
+  existingAddress: "site-connect",
   app: "app-connect",
   appConnection: "app-connect",
   appVersion: "app-connect",
@@ -222,7 +223,7 @@ export function formatSelfCheckSummary(result: SelfCheckResult): string {
   return lines.join("\n");
 }
 
-interface SanitizedFeedbackFields {
+export interface SanitizedFeedbackFields {
   version: string | null;
   client: string | null;
   environment: string | null;
@@ -230,7 +231,8 @@ interface SanitizedFeedbackFields {
   checkSummary: string | null;
 }
 
-function resolveFields(input: FeedbackIssueInput = {}): SanitizedFeedbackFields {
+/** Resolve the exact allowlisted non-private fields carried into GitHub and the copyable summary. */
+export function resolveFeedbackFields(input: FeedbackIssueInput = {}): SanitizedFeedbackFields {
   const defaults = defaultBuildIdentity();
   const version = input.version !== undefined || input.revision !== undefined
     ? formatBuildVersion(input.version, input.revision)
@@ -252,7 +254,7 @@ function resolveFields(input: FeedbackIssueInput = {}): SanitizedFeedbackFields 
  * room IDs, IPs, ports, invite tokens, raw User-Agent strings, or full logs.
  */
 export function buildBugReportIssueUrl(input: FeedbackIssueInput = {}): string {
-  const fields = resolveFields(input);
+  const fields = resolveFeedbackFields(input);
   const url = new URL(GITHUB_BUG_REPORT_URL);
   url.searchParams.set("template", BUG_REPORT_TEMPLATE);
   if (fields.version) url.searchParams.set(BUG_REPORT_FIELD_IDS.version, fields.version);
@@ -268,7 +270,7 @@ export function buildBugReportIssueUrl(input: FeedbackIssueInput = {}): string {
  * so users who are not signed in to GitHub can share troubleshooting context safely.
  */
 export function formatFeedbackSummary(input: FeedbackIssueInput = {}): string {
-  const fields = resolveFields(input);
+  const fields = resolveFeedbackFields(input);
   const lines: string[] = [];
   if (fields.version) lines.push(`Piik version: ${fields.version}`);
   if (fields.client) lines.push(`Client: ${fields.client}`);

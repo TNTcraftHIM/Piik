@@ -4,13 +4,16 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, t
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill, SegmentedChoice } from "./primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { isCopyKey, useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
 import { completeSiteAddress, publicSiteOrigin } from "../../lib/site-address";
 import type { TunnelAddress, TunnelAddressAction, TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
+import { ReportProblemButton } from "./ReportProblem";
+import type { ChannelErrorCopy } from "../../ui/error-presentation";
+import defaultTunnel from "../../../shared/default-tunnel.txt?raw";
 import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
@@ -101,12 +104,21 @@ function useAddressBlock() {
   };
 }
 
-// The state and what can be done about it share the first line; what asking found follows, so a new message or a
-// countdown never moves an action.
+// A line and what can be done about it share a row: the address and its actions, the state and its request, why it
+// failed and the guide. A countdown keeps a line of its own below, so it never moves an action.
 function addressRequest(status: ReactNode, actions: ReactNode) {
   return <div className="lr-launcher-address-request">
     {status}{actions && <div className="lr-launcher-address-actions">{actions}</div>}
   </div>;
+}
+
+/** How a card reads a temporary address that is not served: stopped by its person, or unavailable. The invitation
+ *  trigger repeats its line. */
+export function readUnavailableAddress(address: { reason: string }) {
+  const stopped = address.reason === "tunnel-stopped";
+  const line: { key: CopyKey; glyph: GlyphName } = stopped
+    ? { key: "client.launch.address.stopped", glyph: "stop" } : { key: "client.launch.address.unavailable", glyph: "alert" };
+  return { stopped, line };
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
@@ -145,32 +157,29 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
     return <div {...block} className="lr-launcher-address" data-state="acquiring">
       {addressRequest(<LoadingStatus label={address.lastFailure ? "client.launch.address.attemptFailed" : "client.launch.address.acquiring"}
         vars={{ attempt: String(address.attempt) }} still={!!address.lastFailure} compact />, (retryAction || cancelAction) && <>{retryAction}{cancelAction}</>)}
-      {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
-        {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
-      </p>}
-      {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
+      {address.lastFailure ? addressRequest(<p>{explain(address.lastFailure)}</p>, <GuideLink topic="publicAddress" />)
+        : slowAcquiring && <GuideLink topic="publicAddress" />}
+      {address.lastFailure && address.retryAt !== undefined && <p><span role="timer">{retry.text}</span></p>}
       {requestNotice}
     </div>;
   }
   if (address.state === "unavailable") {
-    const stopped = address.reason === "tunnel-stopped";
+    const { stopped, line } = readUnavailableAddress(address);
     return <div {...block} className="lr-launcher-address" data-state={stopped ? "stopped" : "unavailable"}>
-      {addressRequest(<p role="status"><Glyph name={stopped ? "stop" : "alert"} size={16} /><span>{t(stopped ? "client.launch.address.stopped" : "client.launch.address.unavailable")}</span></p>,
+      {addressRequest(<p role="status"><Glyph name={line.glyph} size={16} /><span>{t(line.key)}</span></p>,
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
-      {!stopped && <p>{explain(address)}</p>}
-      {!stopped && <GuideLink topic="publicAddress" />}
+      {!stopped && addressRequest(<p>{explain(address)}</p>, <GuideLink topic="publicAddress" />)}
       {requestNotice}
     </div>;
   }
   return <div {...block} className="lr-launcher-address" data-state="published">
-    <p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
-      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>
-    <div className="lr-launcher-address-actions">
+    {addressRequest(<p className="lr-launcher-public-address"><span>{t("client.launch.temporaryAddress")}</span>{" "}
+      <a href={address.origin} target="_blank" rel="noopener noreferrer">{address.origin}</a></p>, <>
       <CopyAction value={address.origin} />
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
-    </div>
+    </>)}
     {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
   </div>;
@@ -184,6 +193,29 @@ const TUNNEL_REASONS: Record<string, CopyKey> = {
   invalid_origin: "client.launch.tunnel.reason.invalidOrigin",
   transport: "client.launch.tunnel.reason.transport",
 };
+
+/** How a card reads the App's state of a tunnel node's address. The invitation trigger repeats its status line. */
+export function readTunnelAddress(tunnel: TunnelAddress) {
+  const working = tunnel.state === "connecting" || tunnel.state === "retiring";
+  const kept = !tunnel.retiring && tunnel.state !== "retiring";
+  // The node did not take the last request: a kept address it does not serve, or a revoke it has not confirmed.
+  const stuck = tunnel.retiring ? !working : tunnel.state === "unavailable";
+  // What the node said when it did not take a request decides what can be asked of it.
+  const reason = stuck ? tunnel.reason : undefined;
+  // Another device serves the kept address now: this one takes it back with the same key, only when asked.
+  const elsewhere = kept && reason === "superseded";
+  // A kept address revoked here or elsewhere, or one the node no longer knows, is gone; a new one comes only on request.
+  const gone: CopyKey | undefined = !kept ? undefined
+    : tunnel.state === "offline" && !tunnel.url || reason === "retired" ? "client.launch.tunnel.revoked"
+    : reason === "credential" ? "client.launch.tunnel.lapsed" : undefined;
+  // The status line once the node works on no request; an address the node serves needs none.
+  const line: { key: CopyKey; glyph?: GlyphName } | undefined = working ? undefined
+    : elsewhere ? { key: "client.launch.tunnel.superseded", glyph: "display" }
+    : gone ? { key: gone, glyph: "linkOff" }
+    : stuck ? { key: kept ? "client.launch.tunnel.unavailable" : "client.launch.tunnel.retireFailed", glyph: "alert" }
+    : tunnel.state === "offline" ? { key: "client.launch.tunnel.offline" } : undefined;
+  return { working, kept, stuck, reason, elsewhere, gone, line };
+}
 
 /** The address a tunnel node keeps for the channel: friends keep it across starts until it is revoked. The App owns the
  *  address and its state; this shows it, copies it, asks the node again, with a join key when the node wants one, takes
@@ -206,29 +238,15 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   // The draft lives only in this node's current join form.
   const joinKey = useRef<HTMLInputElement>(null);
   const node = new URL(tunnel.server).host;
-  const working = tunnel.state === "connecting" || tunnel.state === "retiring";
-  const kept = !tunnel.retiring && tunnel.state !== "retiring";
-  // The node did not take the last request: a kept address it does not serve, or a revoke it has not confirmed.
-  const stuck = tunnel.retiring ? !working : tunnel.state === "unavailable";
-  // What the node said when it did not take a request decides what can be asked of it.
-  const reason = stuck ? tunnel.reason : undefined;
+  const { working, kept, stuck, reason, elsewhere, gone, line } = readTunnelAddress(tunnel);
   // A node that no longer serves this App takes no request from it, a revoke included, until the App is updated.
   const outdated = reason === "version_retired";
-  // Another device serves the kept address now: this one takes it back with the same key, only when asked.
-  const elsewhere = kept && reason === "superseded";
-  // A kept address revoked here or elsewhere, or one the node no longer knows, is gone; a new one comes only on request.
-  const gone: CopyKey | undefined = !kept ? undefined
-    : tunnel.state === "offline" && !tunnel.url || reason === "retired" ? "client.launch.tunnel.revoked"
-    : reason === "credential" ? "client.launch.tunnel.lapsed" : undefined;
   // Why the node did not take the request, where the state does not already say it. A revoke not yet confirmed says why
   // only when an update is the way on.
   const why = kept ? stuck && !elsewhere && !gone : outdated;
   const status = working ? <LoadingStatus label={kept ? "client.launch.tunnel.connecting" : "client.launch.tunnel.retiring"} vars={{ node }} compact />
-    : elsewhere ? <p role="status"><Glyph name="display" size={16} /><span>{t("client.launch.tunnel.superseded")}</span></p>
-    : gone ? <p role="status"><Glyph name="linkOff" size={16} /><span>{t(gone, { node })}</span></p>
-    : stuck ? <p role="status"><Glyph name="alert" size={16} />
-      <span>{t(kept ? "client.launch.tunnel.unavailable" : "client.launch.tunnel.retireFailed", { node })}</span></p>
-    : tunnel.state === "offline" && <p>{t("client.launch.tunnel.offline")}</p>;
+    : line?.glyph ? <p role="status"><Glyph name={line.glyph} size={16} /><span>{t(line.key, { node })}</span></p>
+    : line && <p>{t(line.key)}</p>;
   const ask = outdated ? undefined : !kept ? stuck && onRetire && (() => run("retire", onRetire))
     : gone ? onRenew && (() => run("renew", onRenew))
     : stuck && onRetry && (() => run("retry", () => onRetry()));
@@ -236,19 +254,31 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   const askKey = kept && reason === "join_key" ? onRetry : undefined;
   const again: CopyKey = gone ? "client.launch.tunnel.renew" : elsewhere ? "client.launch.tunnel.useHere" : "common.retry";
   // Each request is its own control, so one that goes away hands focus to the block, not to the next request.
-  const retry = ask && <Btn key={kept ? again : "retire"} icon={elsewhere ? "switchSource" : "refresh"} size="dense" title={again} cap={again}
+  // Beside the key's field the request takes the field's height; beside the status it is a row's tool.
+  const retry = ask && <Btn key={kept ? again : "retire"} icon={elsewhere ? "switchSource" : "refresh"} size={askKey ? "compact" : "dense"} title={again} cap={again}
     type={askKey ? "submit" : "button"}
     busy={busy === (!kept ? "retire" : gone ? "renew" : "retry")} disabled={!!busy} onClick={askKey ? undefined : ask} />;
   // The App opens an active address once. Another Piik answering it means friends are sent elsewhere; no answer the App
   // could judge is said as what it is, a finding of this device's.
   const check = tunnel.check === "different_channel" ? "client.launch.tunnel.check.differentChannel"
     : tunnel.check === "unverified" ? "client.launch.tunnel.check.unverified" : undefined;
+  // A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
+  // no longer serves, to its update. The guide stands beside the line that says why, or below the state without one.
+  const guide = check || stuck && kept && !outdated ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />;
   return <div {...block} className="lr-launcher-address" data-state={stuck ? "unavailable" : tunnel.state}>
-    {tunnel.url && !gone && <p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
-      <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a></p>}
-    {check && <p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>}
+    {/* Only an address the node serves opens, here until a revoke is confirmed or on the device that took it over; the
+        others stay readable and copyable. */}
+    {tunnel.url && !gone && addressRequest(<p className="lr-launcher-public-address"><span>{t("client.launch.tunnel.address")}</span>{" "}
+      {tunnel.state === "active" || tunnel.state === "retiring" || elsewhere
+        ? <a href={tunnel.url} target="_blank" rel="noopener noreferrer">{tunnel.url}</a> : <span dir="ltr">{tunnel.url}</span>}</p>,
+      kept && onRetire && <>
+        <CopyAction value={tunnel.url} />
+        <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
+          question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
+      </>)}
+    {check && addressRequest(<p role="status" data-check><Glyph name="alert" size={16} /><span>{t(check)}</span></p>, guide)}
     {status && addressRequest(status, !askKey && retry)}
-    {why && <p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>}
+    {why && addressRequest(<p>{t(TUNNEL_REASONS[tunnel.reason ?? ""] ?? "client.launch.tunnel.reason.other")}</p>, !check && guide)}
     {askKey && <form key={tunnel.server} className="lr-launcher-address-request" onSubmit={event => {
       event.preventDefault();
       const input = joinKey.current!;
@@ -262,12 +292,7 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
         spellCheck={false} placeholder={t("client.launch.tunnel.joinKey")} aria-label={t("client.launch.tunnel.joinKey")} /></span>
       {retry}
     </form>}
-    {tunnel.url && kept && !gone && onRetire && <div className="lr-launcher-address-actions">
-      <CopyAction value={tunnel.url} />
-      <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
-        question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
-    </div>}
-    {check ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
+    {!check && !why && guide}
     {notice}
   </div>;
 }
@@ -299,9 +324,7 @@ export type AddressProvider = "tunnel" | "temporary";
 /** The start form keeps the address. A requested join key belongs to the retry form. */
 export type PublicEntryDraft = { source: PublicSource; provider: AddressProvider; origin: string; tunnelServer: string };
 /** The node Piik runs for anyone to publish through. The start form offers it until the channel has used another. */
-export const PIIK_TUNNEL_SERVER = "https://piik.cc";
-/** A brand, the same in every language. */
-const CLOUDFLARE = "Cloudflare";
+export const PIIK_TUNNEL_SERVER = defaultTunnel.trim();
 /** The node a tunnel address names, or the address as typed while it names none. */
 function tunnelHost(address: string): string {
   const origin = publicSiteOrigin(address);
@@ -315,14 +338,24 @@ export function namedPublicAddress(draft: PublicEntryDraft): string | undefined 
 }
 
 const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: CopyKey }> = [
-  { source: "automatic", icon: "globe", label: "client.launch.automaticAddress" },
+  { source: "automatic", icon: "server", label: "client.launch.automaticAddress" },
   { source: "existing", icon: "link", label: "client.launch.existingAddress" },
 ];
 
+/** A start the App could not finish, as every failure is shown: the reason the App named, the guide for a start
+ *  that fails, and the App's own words. */
+export function launchFailure(reason?: string, detail?: string): ChannelErrorCopy {
+  const named = `client.launch.failure.${reason}`;
+  const message = isCopyKey(named) ? named : "client.launch.error";
+  return { code: reason ?? "launch", message, diagnosis: { message, topic: "appStartup" }, connectionHelp: false, detail };
+}
+
 export interface SiteStartControlsProps {
+  restart?: { confirming: boolean; cancel(): void; confirm(): void };
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
-  port?: { value: number; onChange(value: number): void };
+  /** The local page's port as edited, the one the App last used, and whether the last start could not open it. */
+  port?: { value: number; saved?: number; failed?: boolean; onChange(value: number): void };
   publicEntry?: PublicEntryDraft & {
     localAddress: string;
     error?: string;
@@ -337,27 +370,44 @@ export interface SiteStartControlsProps {
     selected: string;
     onChange: (address: string) => void;
   };
-  roomError?: ReactNode;
+  /** The last start failed, so the action retries it. A failure the port does not explain offers a report too. */
+  retry?: boolean;
   /** The form the start action submits from a dialog's footer. */
   form?: string;
 }
 
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
-  mode, onModeChange, port, publicEntry, target, localOrigin, onOpen,
-  entryURL = target => target, lan, roomError, form,
+  mode, onModeChange, port, publicEntry, target, localOrigin, onOpen, restart,
+  entryURL = target => target, lan, retry = false, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
+  const submit = retry ? "common.retry" : "client.launch.go";
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
   const accessHintId = useId();
   const AddressLabel = chooseLAN ? "label" : "div";
   // A draft changes one field at a time; the rest stays as the person left it.
   const changeEntry = (next: Partial<PublicEntryDraft>) => publicEntry?.onChange({ source: publicEntry.source, provider: publicEntry.provider,
     origin: publicEntry.origin, tunnelServer: publicEntry.tunnelServer, ...next });
-  // A tunnel node's address that the form cannot take is shown where it is typed.
+  // A setting the start could not use opens where it is typed: a tunnel node's address the form cannot take, or a
+  // port the App could not open, which says why under the field and is brought into view.
   const providerOptions = useRef<HTMLDetailsElement>(null);
+  const portOptions = useRef<HTMLDetailsElement>(null);
   const tunnelError = Boolean(publicEntry?.error) && publicEntry?.source === "automatic" && publicEntry.provider === "tunnel";
   useEffect(() => { if (tunnelError && providerOptions.current) providerOptions.current.open = true; }, [tunnelError]);
+  // The port stays marked until another is typed: the failure belongs to the value the App tried.
+  const [portEdited, setPortEdited] = useState(false);
+  useEffect(() => setPortEdited(false), [port?.failed]);
+  const portFailed = Boolean(port?.failed) && !portEdited;
+  useEffect(() => {
+    const options = portOptions.current;
+    if (!port?.failed || !options) return;
+    options.open = true;
+    // The dialog places its actions after this first pass; the field is revealed once they take their room.
+    const view = options.ownerDocument.defaultView;
+    const frame = view?.requestAnimationFrame(() => options.scrollIntoView({ block: "nearest" }));
+    return () => { if (frame !== undefined) view?.cancelAnimationFrame(frame); };
+  }, [port?.failed]);
   // A site named by its HTTPS address: the scheme may be left out, and is written in when the person moves on.
   const siteField = (label: CopyKey, icon: GlyphName, placeholder: string, value: string, change: (value: string) => void) => <>
     <label className="lr-client-public-field"><span className="c3-field-label">{t(label)}</span>
@@ -370,11 +420,10 @@ export function SiteStartControls({
     {publicEntry?.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}
   </>;
   return <>
-      {target ? <>{roomError}<a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
+      {target ? <><a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
         <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.launch.go")}</span>
       </a>{localOrigin && <LocalConnectionDetails origin={localOrigin} />}</> : <>
       <div className="lr-site-start-fields">
-      {roomError && <div>{roomError}</div>}
       <div
         className="lr-client-modes"
         role="radiogroup"
@@ -426,23 +475,21 @@ export function SiteStartControls({
             <div><code dir="ltr">{publicEntry.localAddress}</code><CopyAction value={publicEntry.localAddress} /></div>
           </div>
           <p>{t("client.launch.existingAddressHint")}</p>
+          <GuideLink topic="existingAddress" />
           <GuideLink topic="frp" />
         </> : <>
-          {/* What the address will be like is said first; who gives it is a choice kept with the port's. */}
-          <p>{t(publicEntry.provider === "tunnel" ? "client.launch.tunnel.addressHint" : "client.launch.automaticAddressHint")}</p>
-          <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
-            <DisclosureSummary><span>{t("client.launch.provider")}</span>
-              <span className="c3-settings-value" dir="ltr">{publicEntry.provider === "tunnel"
-                ? tunnelHost(publicEntry.tunnelServer) : CLOUDFLARE}</span></DisclosureSummary>
+          {/* Who gives the address is chosen right under its source. The tunnel's node is a setting of that provider,
+              kept with the port's. */}
+          <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
+            options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
+          {publicEntry.provider === "tunnel" && <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
+            <DisclosureSummary><span>{t("client.launch.tunnel.server")}</span>
+              <span className="c3-settings-value" dir="ltr">{tunnelHost(publicEntry.tunnelServer)}</span></DisclosureSummary>
             <div className="lr-client-provider">
-              <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
-                options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
-              {publicEntry.provider === "tunnel" && <>
-                {siteField("client.launch.tunnel.server", "server", "https://tunnel.example", publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
-                <p>{t("client.launch.tunnel.hint")}</p>
-              </>}
+              {siteField("client.launch.tunnel.server", "server", "https://tunnel.example",
+                publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
             </div>
-          </details>
+          </details>}
         </>}
       </div>}
 
@@ -464,26 +511,31 @@ export function SiteStartControls({
           </div>}
       </div>}
 
-      {port && <details className="lr-client-access-options lr-client-port-options">
+      {port && <details ref={portOptions} className="lr-client-access-options lr-client-port-options">
         <DisclosureSummary><span>{t("client.launch.sitePort")}</span>
           <span className="c3-settings-value">{port.value}</span></DisclosureSummary>
         <NumberControl value={port.value} min={1} max={65535} step={1} unit="" showUnit={false}
           name="site-port" label={t("client.launch.sitePort")} invalidMessage={t("client.launch.sitePortInvalid")}
-          disabled={false} onChange={port.onChange} className="lr-client-port">
+          failed={portFailed} describedBy={portFailed ? `${accessHintId}-port-error` : undefined}
+          disabled={false} onChange={value => { setPortEdited(true); port.onChange(value); }} className="lr-client-port">
           {input => <label><span>{t("client.launch.sitePort")}</span>{input}</label>}
         </NumberControl>
-        <p className="lr-client-access-hint">{t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>
+        {portFailed && <p id={`${accessHintId}-port-error`} className="c3-settings-error" role="alert">
+          {t("client.launch.failure.local-port")}</p>}
+        {/* What a new port changes is said once the port differs from the one the App last used. */}
+        {port.saved !== undefined && port.value !== port.saved && <p className="lr-client-access-hint">
+          {t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>}
       </details>}
       </div>
-      <ChannelSettingsActions><Btn
-        icon={roomError ? "refresh" : "arrowRight"}
-        title={roomError ? "common.retry" : "client.launch.go"}
-        cap={roomError ? "common.retry" : "client.launch.go"}
-        tone="primary"
-        type="submit"
-        form={form}
-        disabled={mode === "local" && lan !== undefined && !lan.selected}
-      /></ChannelSettingsActions>
+      <ChannelSettingsActions lead={retry && !port?.failed && <span hidden={restart?.confirming}>
+        <ReportProblemButton topic="appStartup" size="compact" quiet />
+      </span>}>
+        {restart && form ? <ChannelInlineConfirm icon="refresh" label={t("client.launch.restart")}
+          question={t("client.launch.restartNote")} form={{ id: form, confirming: restart.confirming, cancel: restart.cancel }}
+          disabled={mode === "local" && lan !== undefined && !lan.selected} onConfirm={restart.confirm} />
+          : <Btn icon={retry ? "refresh" : "arrowRight"} title={submit} cap={submit} tone="primary" type="submit"
+            form={form} disabled={mode === "local" && lan !== undefined && !lan.selected} />}
+      </ChannelSettingsActions>
       </>}
   </>;
 }

@@ -1595,7 +1595,8 @@ fn launcher_state_from_snapshot(
         sites::StartupIntent::Owned => invitation.as_deref().unwrap_or(""),
         sites::StartupIntent::None => "",
     };
-    // The running site says how it is published; when none runs, its record does.
+    // Older launcher tabs know one automatic startup mode. Keep its category
+    // stable across an App restart. The publication names the actual provider.
     let publication = &snapshot.publication;
     let running = registry.local.as_ref();
     let mode = match startup {
@@ -1603,6 +1604,10 @@ fn launcher_state_from_snapshot(
             .map(|local| &local.mode)
             .or_else(|| publication.as_ref().map(|record| &record.mode)),
         _ => None,
+    };
+    let startup_mode = match mode {
+        Some(hosted::Mode::Tunnel) => Some(&hosted::Mode::Link),
+        other => other,
     };
     let public_origin = match running {
         Some(local) if matches!(local.mode, hosted::Mode::External) => invitation.as_deref(),
@@ -1612,7 +1617,7 @@ fn launcher_state_from_snapshot(
             .and_then(|record| record.public_origin.as_deref()),
         _ => None,
     };
-    let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":mode,
+    let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":startup_mode,
         "canStartOwned":can_start_owned(publication.as_ref()),
         "ownedSites":registry.local.as_ref().map(|local| std::iter::once(local.origin.as_str())
             .chain(invitation.as_deref()).collect::<Vec<_>>()).unwrap_or_default(),
@@ -5664,6 +5669,38 @@ mod lifecycle_tests {
         server.abort();
         let _ = server.await;
         checks.unwrap_or_else(|panic| std::panic::resume_unwind(panic));
+    }
+
+    #[test]
+    fn launcher_and_owned_startup_agree_on_the_saved_address_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let registry = Registry { approvals: BTreeMap::new(), hosts: BTreeMap::new(), local: None };
+        let port = 8787;
+        for (stored, expected) in [
+            (json!({"mode":"link"}), "tunnel"),
+            (json!({"mode":"link","tunnelServer":"https://previous.example"}), "link"),
+            (json!({"mode":"link","linkProvider":"cloudflare"}), "link"),
+            (json!({"mode":"tunnel","tunnelServer":"https://tunnel.example"}), "tunnel"),
+        ] {
+            let record = serde_json::from_value(stored.clone()).unwrap();
+            sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
+            sites.set_startup(&sites::StartupIntent::Owned).unwrap();
+            let state = launcher_state(&registry, &sites, port).unwrap();
+            let reopen = sites.publication().unwrap().unwrap().request(None);
+            reopen.validate().unwrap();
+            let launch = serde_json::to_value(reopen).unwrap();
+            // An App launcher loaded before tunnel support must still see its own startup selection.
+            assert_eq!(state["startupMode"], "link");
+            assert_eq!(state["publication"]["mode"], expected);
+            assert_eq!(launch["mode"], expected);
+            if expected == "tunnel" {
+                assert_eq!(state["publication"]["tunnelServer"], launch["tunnelServer"]);
+            } else {
+                assert!(launch["tunnelServer"].is_null());
+            }
+            assert_eq!(serde_json::to_value(sites.saved_publication().unwrap().unwrap()).unwrap(), stored);
+        }
     }
 
     #[test]

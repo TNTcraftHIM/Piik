@@ -10,16 +10,22 @@ import { ChannelIdentityCrop } from "./ChannelIdentityCrop";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import "./channel-identity.css";
 
-export const CHANNEL_ICON_PRESETS: { icon: GlyphName; name: CopyKey }[] = [
+/** A preset's key is what a room or channel stores; its glyph is drawn when the key names a symbol that marks a status
+ *  elsewhere (the music key predates its notes, so the rooms that chose it keep their key). */
+export const CHANNEL_ICON_PRESETS: { icon: GlyphName; glyph?: GlyphName; name: CopyKey }[] = [
   { icon: "couch", name: "channel.identity.lounge" },
   { icon: "gamepad", name: "channel.identity.games" },
   { icon: "clapperboard", name: "channel.identity.movies" },
   { icon: "popcorn", name: "channel.identity.popcorn" },
-  { icon: "headphones", name: "channel.identity.music" },
+  { icon: "headphones", glyph: "music", name: "channel.identity.music" },
   { icon: "book", name: "channel.identity.reading" },
   { icon: "heart", name: "channel.identity.heart" },
   { icon: "star", name: "channel.identity.star" },
 ];
+
+function presetGlyph(preset: (typeof CHANNEL_ICON_PRESETS)[number] | undefined): GlyphName {
+  return preset?.glyph ?? preset?.icon ?? "couch";
+}
 
 /** Unknown decorative keys stay in the model; only their presentation falls back. */
 export function ChannelIdentityMark({ icon, picture, size = 24 }: { icon: string; picture?: string | null; size?: number }) {
@@ -27,7 +33,7 @@ export function ChannelIdentityMark({ icon, picture, size = 24 }: { icon: string
   const image = picture ?? icon;
   return <span className="c3-identity-mark" style={{ width: size, height: size }} aria-hidden="true">
     {isIdentityImage(image) && failed !== image ? <img src={image} alt="" onError={() => setFailed(image)} />
-      : <Glyph name={CHANNEL_ICON_PRESETS.find(value => value.icon === icon)?.icon ?? "couch"} size={size} />}
+      : <Glyph name={presetGlyph(CHANNEL_ICON_PRESETS.find(value => value.icon === icon))} size={size} />}
   </span>;
 }
 
@@ -39,7 +45,7 @@ export function ChannelIconChoices({ value, onChange, disabled = false }: {
     {CHANNEL_ICON_PRESETS.map(preset => {
       const title = t(preset.name);
       return <Chip key={preset.icon} title={title} selected={value === preset.icon} disabled={disabled}
-        onClick={() => onChange(preset.icon)}><Glyph name={preset.icon} size={21} /><span>{title}</span></Chip>;
+        onClick={() => onChange(preset.icon)}><Glyph name={presetGlyph(preset)} size={21} /><span>{title}</span></Chip>;
     })}
   </div>;
 }

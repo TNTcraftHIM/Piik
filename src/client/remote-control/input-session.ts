@@ -4,6 +4,7 @@ import { controlRequest, remoteInputStateSchema, remoteTextAvailable, remoteGame
 export type { RemoteInputState } from "./protocol";
 const MAX_QUEUED_PLAINTEXT_BYTES = 8192;
 const MAX_COALESCED_GAMEPAD_BYTES = 2048;
+const INITIAL_SYNC_DELAYS_MS = [1_000, 2_000, 4_000, 8_000];
 
 // Local virtual inputs have their own source. Physical devices use the default source.
 type KeyInput = { type: "key"; code: string; down: boolean; source?: symbol; repeat?: boolean };
@@ -35,6 +36,7 @@ export class RemoteInputSession {
   state: RemoteInputState | null = null;
   private intent: string | null = null;
   private disposed = false;
+  private syncTimer?: ReturnType<typeof setTimeout>;
   private readonly releaseDiagnostics?: () => void;
   private pointer: PointerInput | null = null;
   private pointerTimer: ReturnType<typeof setTimeout> | null = null;
@@ -50,10 +52,27 @@ export class RemoteInputSession {
     });
     channel.addEventListener("message", this.message);
     channel.addEventListener("close", this.closed);
+    this.syncInitialState(0);
+  }
+
+  // An open first hop does not mean every relay can forward the query or its reply yet.
+  // Retry only the initial state read. Some shares never provide remote control.
+  private syncInitialState(attempt: number): void {
+    if (this.disposed || this.state || this.channel.readyState !== "open") return;
+    const delay = INITIAL_SYNC_DELAYS_MS[attempt];
+    if (delay !== undefined) {
+      this.syncTimer = setTimeout(() => this.syncInitialState(attempt + 1), delay);
+    }
     this.send({ type: "sync" });
   }
 
+  private stopSync(): void {
+    clearTimeout(this.syncTimer);
+    this.syncTimer = undefined;
+  }
+
   private set(state: RemoteInputState | null): void {
+    this.stopSync();
     // Capability updates do not retire input belonging to the same active grant.
     if (state?.state !== "active" || this.state?.state !== "active" ||
         state.grant !== this.state.grant || state.intent !== this.state.intent) {
@@ -237,6 +256,7 @@ export class RemoteInputSession {
   }
 
   dispose(): void {
+    this.stopSync();
     this.release();
     this.clearPointer();
     this.releaseDiagnostics?.();

@@ -8,6 +8,7 @@ import type { ByteDelivery } from "./byte-delivery";
 import type { ChannelConversation } from "./conversation";
 import type { ChannelMedia } from "./media";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
+import { encodeRoutingSnapshot } from "./routing-snapshot";
 import type { SenderRates } from "./sender-rates";
 import type { ChannelView } from "./types";
 
@@ -133,7 +134,7 @@ export class ForwardingPlan {
     const limit = this.session.view().forwardingLimit;
     const budget = this.forwardingBudget;
     const result = userId && budget
-      ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, JSON.stringify(state),
+      ? JSON.parse(budget.apply(limit < 0 ? undefined : limit, sessionId, encodeRoutingSnapshot(state),
         connected, localApp)) as {
         snapshot: Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files">;
         commands: ChannelCommand[];
@@ -221,7 +222,7 @@ export class ForwardingPlan {
       if ("costBps" in pending) {
         const reference = activePairs[0];
         const fits = reference && rates
-          ? JSON.parse(budget.screen_reference_fits(JSON.stringify(state), JSON.stringify(rates), reference.id, pending.costBps)) as boolean | null
+          ? JSON.parse(budget.screen_reference_fits(encodeRoutingSnapshot(state), JSON.stringify(rates), reference.id, pending.costBps)) as boolean | null
           : null;
         if (budget.resolve_screen_reference(JSON.stringify(pending), fits ?? undefined)) this.apply(sessionId, state, userId);
         return;
@@ -241,7 +242,7 @@ export class ForwardingPlan {
       }
       if (reference && rates && !measuredCost && cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
       const fits = reference && rates
-        ? JSON.parse(budget.screen_copy_fits(JSON.stringify(state), JSON.stringify(rates), JSON.stringify(pending), reference.id)) as boolean | null
+        ? JSON.parse(budget.screen_copy_fits(encodeRoutingSnapshot(state), JSON.stringify(rates), JSON.stringify(pending), reference.id)) as boolean | null
         : null;
       const resolved = fits === null && pending.checkId
         ? budget.resolve_screen_copy_without_reference(JSON.stringify(pending))

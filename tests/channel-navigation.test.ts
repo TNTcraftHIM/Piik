@@ -34,11 +34,11 @@ afterEach(() => {
   vi.unstubAllGlobals(); vi.clearAllMocks();
 });
 
-test("a pasted invitation on this channel adopts only the room, invite and layout", () => {
+test("a pasted invitation on this channel adopts only the room and invite", () => {
   const here = new URL("https://friends.example/");
   const hash = roomHash("10000000-0000-4000-8000-000000000001", "10000000-0000-4000-8000-000000000002");
   expect(parseRoomLink(`  ${here}?lang=en#${hash}&other=value  `, here)).toEqual({ hash });
-  expect(parseRoomLink(`${here}#${hash}&l=m&owner=other`, here)).toEqual({ hash: `${hash}&l=m` });
+  expect(parseRoomLink(`${here}#${hash}&l=m&owner=other`, here)).toEqual({ hash });
   expect(parseRoomLink(`${here}#${hash}&l=other`, here)).toEqual({ hash });
   expect(parseRoomLink(`${here}#room=study`, here)).toEqual({ hash: "room=study" });
   expect(parseRoomLink(`${here}#room=study&invite=original`, here)).toEqual({ hash: "room=study&invite=original" });
@@ -46,7 +46,7 @@ test("a pasted invitation on this channel adopts only the room, invite and layou
 });
 
 test("an omitted scheme keeps this channel even on HTTP and defaults to HTTPS for other destinations", () => {
-  const hash = "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ&l=m";
+  const hash = "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ";
   for (const current of ["https://friends.example/", "http://friends.example/", "http://127.0.0.1:8080/piik/", "http://[::1]:443/"]) {
     const here = new URL(current);
     expect(parseRoomLink(`  ${here.host}${here.pathname}#${hash}  `, here)).toEqual({ hash });
@@ -78,8 +78,8 @@ test("bare channel addresses open the home without turning codes or damaged invi
 test("a different channel requires a destination and keeps only the invitation fragment", () => {
   const here = new URL("https://friends.example/");
   for (const address of ["https://other.example:8443/", "https://friends.example/another/"]) {
-    for (const hash of ["room=study", "room=study&invite=original&l=m", "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ&l=m"]) {
-      const target = parseRoomLink(address + "?piik-app-port=1&debug=1#" + hash + "&owner=discard&launch=discard&piik-app=1", here);
+    for (const hash of ["room=study", "room=study&invite=original", "r=ABEiM0RVRneImaq7zN3u_w&i=_-7M3ZmISrutzv4BI0VniQ"]) {
+      const target = parseRoomLink(address + "?piik-app-port=1&debug=1#" + hash + "&l=m&owner=discard&launch=discard&piik-app=1", here);
       expect(target !== "invalid" && target.destination?.href).toBe(address + "#" + hash);
     }
   }

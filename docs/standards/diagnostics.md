@@ -57,7 +57,7 @@ and on shutdown, so an abrupt exit can lose the most recent changes.
 Local launcher and terminal exports include recent checkpoints automatically.
 Linked pages keep their existing limit of one previous checkpoint.
 
-**Hide network addresses** is on by default for each export.
+**Redact** is on by default for each export.
 Turning it off includes observed endpoint IPs, hostnames and ports used by Piik.
 Both modes retain path type, address family, protocol and connection relationships.
 The option is independent of developer probes and does not start new measurements.

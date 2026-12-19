@@ -1,5 +1,8 @@
 .c3-settings-dialog { --sheet-away: 100%; --heading-block-start: 22px; --heading-inline: 24px; width: min(760px, calc(100vw - 24px)); max-height: min(90dvh, calc(var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px))) - 24px)); inset-block: var(--surface-inset-top, 0px) 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--paper); color: var(--ink); box-shadow: var(--panel-shadow); }
 .c3-settings-dialog:dir(rtl) { --sheet-away: -100%; }
+/* One task at a time: a dialog opened from this one takes its place until it starts to close, and this one keeps its
+   state out of sight meanwhile. Dialogs join the page in the order they open. */
+.c3-settings-dialog[open]:has(~ .c3-settings-dialog[open]:not([data-closing])) { visibility: hidden; }
 /* A task dialog keeps its top edge while its content grows or its tab changes; a confirmation and an image stay centred. */
 .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) { --dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
@@ -98,7 +101,6 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 /* The way back and the close control keep to the title's line, so the title stands at one height on every page. */
 .c3-settings-back, .c3-settings-dialog-heading > .lr-comic-tip-wrap { margin-block: calc((var(--type-title-line) - var(--control-compact-size)) / 2); }
 .c3-settings-dialog-heading h2 { margin: 0; font-size: var(--type-title-size); line-height: var(--type-title-line); font-weight: var(--type-weight-strong); overflow-wrap: anywhere; text-wrap: balance; }
-.c3-settings-dialog-heading h2[tabindex="-1"]:focus { outline: none; }
 .c3-settings-dialog-heading p { grid-column: 1 / -1; margin: 0 0 4px; color: var(--muted); }
 .c3-settings-dialog-heading > .lr-comic-tip-wrap:last-child > .lr-btn.is-quiet { margin-inline-end: var(--heading-offset); }
 .c3-settings-content, .c3-settings-body { display: flex; flex-direction: column; min-height: 0; }
@@ -123,10 +125,13 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-footer { flex: none; padding: 8px 24px 16px; border-block-start: 1px solid var(--line); }
 .c3-settings-footer .lr-btn:not(.is-dense) { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .c3-settings-footer:empty { display: none; }
+/* A confirmation asked in the footer is the footer's row, not a box inside it: the question takes the lead's place and
+   its answers stand where the action was. */
+.c3-settings-footer .c3-form-actions > .c3-inline-confirm:has(> .c3-inline-confirm-panel) { flex: 1; }
+.c3-settings-footer .c3-inline-confirm-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 0; border: 0; }
 /* A draft editor's parts are titled sections of one page, so Save and Cancel stay the one way to finish. */
 .c3-settings-section { display: grid; gap: 16px; }
 .c3-settings-section + .c3-settings-section { margin-block-start: 24px; padding-block-start: 24px; border-block-start: 1px solid var(--line); }
-.c3-settings-section > h3[tabindex="-1"]:focus { outline: none; }
 /* A section's title already opens its first group; a rule between them would read as another section. */
 .c3-settings-section > :is(h3, h4) + :is(.c3-backup-controls, .c3-room-removal) { padding-block-start: 0; border-block-start: 0; }
 .c3-settings-panels h4 { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
@@ -168,7 +173,7 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 
 .c3-confirm-dialog, .c3-report-dialog { display: grid; gap: 16px; }
 /* A paragraph in settings is supporting copy; a failure keeps the size of the option it stops. */
-.c3-settings-panels p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
+.c3-settings-panels p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-settings-panels :is(p.c3-settings-error, .c3-settings-error > p) { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 /* An option is a named row with its selector at the row's end; the full-width track is for tabs. */
 .c3-setting-row,
@@ -202,6 +207,12 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-panels > .c3-settings-offline { margin-bottom: 16px; }
 .c3-settings-error, p.c3-settings-error, .c3-settings-error > p { color: var(--danger-ink); }
 .c3-settings-error > p { margin: 0 0 10px; }
+/* The failing owner's own words stay quiet, and a long account scrolls instead of crowding the task. */
+.c3-settings-error > details { margin-block-start: 4px; color: var(--muted); }
+.c3-settings-error > details p {
+  max-block-size: 6lh; margin: 4px 0 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+  font: var(--type-caption-size)/var(--type-caption-line) var(--mono);
+}
 .c3-settings-status { color: var(--muted); }
 .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { flex: none; margin: 0; padding: 12px 24px 20px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 @media (max-width: 600px) {

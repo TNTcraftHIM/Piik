@@ -50,15 +50,16 @@
 .lr-launcher-welcome-mark { float: right; padding: 38px 0 0 18px; transform: rotate(8deg); }
 .lr-launcher-join { border-top: 1px solid var(--line); padding-top: 16px; }
 .lr-launcher-host h2 { margin: 0 0 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
-.lr-launcher-join form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 10px; }
+.lr-launcher-join form { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: flex-end; gap: 8px; }
 .lr-launcher-join .lr-input { flex: 1; min-width: 0; }
 .lr-launcher-join input { min-width: 0; width: 100%; }
 .lr-launcher-join p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 12px 0 0; color: var(--muted); }
 .lr-launcher-join p[role=alert] { color: var(--danger-ink); }
 .lr-launcher-host { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-block: 12px 18px; }
 .lr-launcher-host > .lr-launcher-host-summary { flex: 1 0 min(100%, 12rem); }
-.lr-launcher-host h2 > svg { color: var(--live-ink); }
-.lr-launcher-host h2 { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+/* The check follows the title's last word, also where the title wraps beside the actions. */
+.lr-launcher-host h2 > svg { display: inline-block; margin-inline-start: 8px; vertical-align: middle; color: var(--live-ink); }
+.lr-launcher-host h2 { margin-bottom: 8px; }
 .lr-launcher-host-summary > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; color: var(--muted); }
 /* Starting or entering the own channel is the page's lead action, a capsule. */
 .lr-launcher-host > .lr-btn { --button-radius: 999px; flex-shrink: 0; margin-inline-start: auto; }
@@ -102,15 +103,18 @@
 }
 .lr-launcher-join form > label > .lr-input { display: flex; }
 .lr-launcher-join form > label > span:first-child:not(.lr-input):not(.visually-hidden) { display: block; margin-bottom: 12px; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); }
-@media (max-height: 650px) and (min-width: 601px) {
-  .lr-launcher-shell { margin-block: 8px; }
-  .lr-launcher-main { padding-top: 16px; }
-  .lr-launcher-welcome > .lr-welcome, .lr-launcher-eyebrow { display: none; }
-}
-@media (max-height: 520px) and (min-width: 601px) {
-  .lr-launcher-main { padding-top: 12px; padding-bottom: 12px; }
-  .lr-launcher-welcome h1 { font-size: 28px; margin-bottom: 8px; }
-  .lr-launcher-welcome { padding-bottom: 4px; }
-  .lr-launcher-host { padding-block: 8px 12px; }
-  .lr-launcher-join { padding-top: 10px; }
-}
+/* The steps a window too short for the page takes in turn (LauncherWorkspace). First the welcome's eyebrow and
+   playful line go, then its headline and mark shrink; it keeps the headline and the description. Last an update keeps
+   its title and actions on one row where the width allows, the mirror beside the download; its notes keep the
+   summary. */
+.lr-launcher-shell:has(> .lr-launcher-main[data-fit]) { margin-block: 8px; }
+.lr-launcher-main[data-fit] { padding-top: 16px; }
+.lr-launcher-main[data-fit] :is(.lr-launcher-eyebrow, .lr-launcher-welcome > .lr-welcome) { display: none; }
+.lr-launcher-main:is([data-fit="compact"], [data-fit="tight"]) .lr-launcher-welcome { padding-bottom: 4px; }
+.lr-launcher-main:is([data-fit="compact"], [data-fit="tight"]) .lr-launcher-welcome h1 { font-size: 28px; margin-bottom: 8px; }
+.lr-launcher-main:is([data-fit="compact"], [data-fit="tight"]) .lr-launcher-welcome-mark { padding-top: 12px; }
+.lr-launcher-main:is([data-fit="compact"], [data-fit="tight"]) .lr-launcher-welcome-mark svg { width: 58px; height: 58px; }
+.lr-launcher-main[data-fit="tight"] .lr-client-release-summary { display: none; }
+.lr-launcher-main[data-fit="tight"] .lr-client-release { align-items: center; }
+.lr-launcher-main[data-fit="tight"] .lr-client-release-headline { flex-basis: 8rem; }
+.lr-launcher-main[data-fit="tight"] .lr-client-release-downloads { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; column-gap: 12px; }

@@ -86,6 +86,15 @@ it("adds the date to a message timestamp across local midnight", () => {
   expect(formats.clock(message, new Date(2027, 0, 1))).toContain("2026");
 });
 
+it("writes a message's hour as its language writes a short time", () => {
+  const at = new Date(Date.UTC(2026, 10, 20, 8, 5));
+  const later = new Date(Date.UTC(2026, 10, 22, 12));
+  expect(messageDateFormats("en-US", "UTC").clock(at, at)).toMatch(/^8:05\sAM$/);
+  expect(messageDateFormats("en-US", "UTC").clock(at, later)).toMatch(/^Nov 20, 8:05\sAM$/);
+  expect(messageDateFormats("zh-CN", "UTC").clock(at, at)).toBe("08:05");
+  expect(messageDateFormats("zh-CN", "UTC").clock(at, later)).toMatch(/08:05$/);
+});
+
 it("projects joined watch people independently of transport and deduplicates their endpoints", async () => {
   const sessions = [["owner-page", "owner"], ["owner-app", "owner"], ["viewer-web", "viewer"], ["viewer-app", "viewer"], ["direct-web", "direct"], ["relay-endpoint", "relay"]];
   const activity = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "owner-page", userId: "owner",
@@ -315,10 +324,12 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const rows = renderPeople().split('data-user-id="');
   const owner = rows.find(row => row.startsWith('self"'));
   const member = rows.find(row => row.startsWith('route"'));
-  expect(owner).toContain('<small>' + say("channel.user.roomOwner") + '</small>');
+  // The channel's owner who also created the room carries both roles on one line.
+  expect(owner).toContain('<small>' + say("channel.user.channelOwner") + ' · ' + say("channel.user.roomOwner") + '</small>');
   expect(owner).toContain("c3-member-trigger");
   expect(owner).not.toContain("c3-participant-status");
   expect(member).not.toContain(say("channel.user.roomOwner"));
+  expect(member).not.toContain(say("channel.user.channelOwner"));
   expect(member).toContain("c3-member-trigger");
   expect(member).not.toContain(say("channel.roomParticipants.receivingFiles"));
   const navigationDescriptions = () => {

@@ -2,6 +2,8 @@
 use super::{Format, MediaContext};
 #[path = "mpd_native.rs"]
 mod mpd_native;
+#[path = "segments.rs"]
+mod segments;
 use anyhow::{anyhow, bail, ensure, Result};
 use piik_native::byte_delivery::{ReadResult, Reader};
 use std::{
@@ -77,6 +79,7 @@ enum Resource {
         size: Option<u64>,
         retention: Retention,
         validator: Arc<FileValidator>,
+        vod_segment: bool,
     },
     Playlist {
         url: url::Url,
@@ -91,16 +94,19 @@ impl Resource {
             size,
             retention: Retention::default(),
             validator: Default::default(),
+            vod_segment: false,
         }
     }
 }
+#[derive(Clone)]
 pub struct OriginReader {
     pub root: Uuid,
     pub(super) context: MediaContext,
     stopped: watch::Receiver<bool>,
     direct_client: Arc<OnceCell<reqwest::Client>>,
     external_client: Arc<OnceCell<reqwest::Client>>,
-    resources: Mutex<BTreeMap<Uuid, Resource>>,
+    resources: Arc<Mutex<BTreeMap<Uuid, Resource>>>,
+    segments: Arc<Mutex<segments::Reads>>,
 }
 impl OriginReader {
     pub async fn read_metadata(
@@ -147,7 +153,8 @@ impl OriginReader {
             stopped,
             direct_client: Arc::default(),
             external_client: Arc::default(),
-            resources: Mutex::new(BTreeMap::from([(root, resource)])),
+            resources: Arc::new(Mutex::new(BTreeMap::from([(root, resource)]))),
+            segments: Default::default(),
         });
         Ok(reader)
     }
@@ -156,6 +163,7 @@ impl OriginReader {
         url: &url::Url,
         offset: u64,
         length: Option<usize>,
+        mut first_cookie: Option<Option<String>>,
     ) -> Result<(reqwest::Response, usize)> {
         let observed = self
             .context
@@ -198,7 +206,11 @@ impl OriginReader {
                 request = request.header(reqwest::header::RANGE, range.as_str());
             }
             if page_cookies {
-                if let Some(cookie) = (self.context.cookies)(target.to_string()).await? {
+                let cookie = match first_cookie.take() {
+                    Some(value) => value,
+                    None => (self.context.cookies)(target.to_string()).await?,
+                };
+                if let Some(cookie) = cookie {
                     request = request.header(reqwest::header::COOKIE, cookie);
                 }
             }
@@ -285,6 +297,24 @@ impl OriginReader {
                 .cloned()
                 .ok_or_else(|| anyhow!("watch_resource_unavailable"))?
         };
+        if let (Resource::File { url, vod_segment: true, .. }, Some(size)) = (&resource, length) {
+            if size <= piik_core::byte_delivery::RANGE_BYTES {
+                // Check the page context before joining work or serving a retained range.
+                let cookie = if url.origin() == url::Url::parse(&self.context.url)?.origin() {
+                    (self.context.cookies)(url.to_string()).await?
+                } else { None };
+                if cookie.is_none() {
+                    return self.segment(id, resource, offset, size).await;
+                }
+                self.retire_segment(id).await;
+                return self.fetch(id, resource, offset, length, Some(cookie), None).await;
+            }
+        }
+        self.fetch(id, resource, offset, length, None, None).await
+    }
+
+    async fn fetch(&self, id: Uuid, resource: Resource, offset: u64, length: Option<usize>,
+        first_cookie: Option<Option<String>>, mut reuse: Option<&mut segments::Reuse>) -> Result<ReadResult> {
         match resource {
             Resource::Memory { bytes, mime_type } => memory_read(&bytes, &mime_type, offset, length),
             Resource::Playlist {
@@ -315,6 +345,7 @@ impl OriginReader {
                 size,
                 retention,
                 validator,
+                vod_segment,
             } => {
                 let length = length.ok_or_else(|| anyhow!("invalid_watch_range"))?;
                 if let Some(size) = size {
@@ -327,8 +358,19 @@ impl OriginReader {
                         });
                     }
                 }
-                let (mut response, redirects) = self.response(&url, offset, Some(length)).await?;
+                let started = Instant::now();
+                let (mut response, redirects) = self.response(&url, offset, Some(length), first_cookie).await?;
                 let status = response.status().as_u16();
+                if let Some(reuse) = reuse.as_deref_mut() {
+                    *reuse = if redirects == 0 && status == 206 {
+                        segments::policy(response.headers(), started, strong_etag(response.headers()).is_some())
+                    } else {
+                        segments::Reuse::Never
+                    };
+                    if matches!(reuse, segments::Reuse::Never) {
+                        self.retire_segment(id).await;
+                    }
+                }
                 let range = response
                     .headers()
                     .get(reqwest::header::CONTENT_RANGE)
@@ -422,9 +464,7 @@ impl OriginReader {
                 );
                 // Live HLS owns segment identity for its advertised window and grace period.
                 if retention.grace.is_zero() {
-                    let strong_tag = response.headers().get(reqwest::header::ETAG).filter(|v| {
-                        matches!(v.as_bytes(), [b'"', opaque @ .., b'"'] if opaque.iter().all(|b| matches!(b, 0x21 | 0x23..=0x7e | 0x80..=0xff)))
-                    });
+                    let strong_tag = strong_etag(response.headers());
                     let validator = validator.get_or_init(|| {
                         strong_tag.map(|tag| {
                             let mut owner = response.url().clone();
@@ -437,12 +477,17 @@ impl OriginReader {
                             != response.url()[..url::Position::AfterQuery];
                         let etag_changed = strong_tag != Some(tag);
                         if url_changed || etag_changed {
+                            if vod_segment {
+                                self.retire_segment(id).await;
+                            }
                             log::warn!(
                                 target: "piik.app",
                                 "Watch media rejected: reason=etag_mismatch status={status} redirects={redirects} url_changed={url_changed} etag_changed={etag_changed}"
                             );
                             bail!("watch_media_unavailable");
                         }
+                    } else if let Some(reuse @ segments::Reuse::Fresh(_)) = reuse {
+                        *reuse = segments::Reuse::Concurrent;
                     }
                 }
                 if !retention.grace.is_zero() {
@@ -466,7 +511,7 @@ impl OriginReader {
         }
     }
     async fn read_manifest(&self, url: &url::Url) -> Result<(url::Url, Vec<u8>)> {
-        let (mut response, redirects) = self.response(url, 0, None).await?;
+        let (mut response, redirects) = self.response(url, 0, None, None).await?;
         if !response.status().is_success() {
             log::warn!(
                 target: "piik.app",
@@ -539,6 +584,12 @@ impl Reader for OriginReader {
         Box::pin(self.source_operation(self.window(id, offset, length)))
     }
 }
+fn strong_etag(headers: &reqwest::header::HeaderMap) -> Option<&reqwest::header::HeaderValue> {
+    headers.get(reqwest::header::ETAG).filter(|v| {
+        matches!(v.as_bytes(), [b'"', opaque @ .., b'"'] if opaque.iter().all(|b| matches!(b, 0x21 | 0x23..=0x7e | 0x80..=0xff)))
+    })
+}
+
 fn parse_range(value: &str) -> Result<(u64, u64, u64)> {
     let (span, total) = value
         .strip_prefix("bytes ")
@@ -725,7 +776,12 @@ fn rewrite(
             }
         })
         .collect();
-    let mut admit = |uri: &mut String, playlist: bool| -> Result<()> {
+    // A URL may appear in several roles. Once a key, map, session datum or live
+    // resource, it cannot become a reusable segment within this graph.
+    enum Role { Playlist, Segment, Other }
+    let mut exclude = BTreeSet::new();
+    let mut admit = |uri: &mut String, role: Role| -> Result<()> {
+        let segment = matches!(role, Role::Segment) && !live && !was_live;
         let url = base.join(uri)?;
         ensure!(super::valid_url(url.as_str()), "invalid_watch_url");
         let existing = known.get(url.as_str()).copied();
@@ -736,24 +792,27 @@ fn rewrite(
             known.insert(url.as_str().to_owned(), id);
             pending.insert(
                 id,
-                if playlist {
+                if matches!(role, Role::Playlist) {
                     Resource::Playlist {
                         url,
                         snapshot: None,
                         reload: Arc::new(Mutex::new(())),
                     }
                 } else {
-                    Resource::file(url, None)
+                    let mut file = Resource::file(url, None);
+                    if let Resource::File { vod_segment, .. } = &mut file { *vod_segment = segment; }
+                    file
                 },
             );
             id
         };
+        if !segment { exclude.insert(id); }
         children.insert(id, grace);
         *uri = id.to_string();
         Ok(())
     };
     let key = |key: &mut m3u8_rs::Key,
-               admit: &mut dyn FnMut(&mut String, bool) -> Result<()>|
+               admit: &mut dyn FnMut(&mut String, Role) -> Result<()>|
      -> Result<()> {
         ensure!(
             matches!(
@@ -763,7 +822,7 @@ fn rewrite(
             "watch_media_encryption_unsupported"
         );
         if let Some(uri) = &mut key.uri {
-            admit(uri, false)?;
+            admit(uri, Role::Other)?;
         }
         Ok(())
     };
@@ -772,12 +831,12 @@ fn rewrite(
             safe_unknown(&master.unknown_tags)?;
             for variant in &mut master.variants {
                 safe_attributes(variant.other_attributes.as_ref())?;
-                admit(&mut variant.uri, true)?;
+                admit(&mut variant.uri, Role::Playlist)?;
             }
             for alternative in &mut master.alternatives {
                 safe_attributes(alternative.other_attributes.as_ref())?;
                 if let Some(uri) = &mut alternative.uri {
-                    admit(uri, true)?;
+                    admit(uri, Role::Playlist)?;
                 }
             }
             for session in &mut master.session_key {
@@ -786,7 +845,7 @@ fn rewrite(
             for data in &mut master.session_data {
                 safe_attributes(data.other_attributes.as_ref())?;
                 if let SessionDataField::Uri(uri) = &mut data.field {
-                    admit(uri, false)?;
+                    admit(uri, Role::Other)?;
                 }
             }
         }
@@ -794,10 +853,12 @@ fn rewrite(
             safe_unknown(&media.unknown_tags)?;
             for segment in &mut media.segments {
                 safe_unknown(&segment.unknown_tags)?;
-                admit(&mut segment.uri, false)?;
+                // A byte-range playlist may put many different segments in one file.
+                let role = if segment.byte_range.is_none() { Role::Segment } else { Role::Other };
+                admit(&mut segment.uri, role)?;
                 if let Some(map) = &mut segment.map {
                     safe_attributes(Some(&map.other_attributes))?;
-                    admit(&mut map.uri, false)?;
+                    admit(&mut map.uri, Role::Other)?;
                 }
                 if let Some(encryption) = &mut segment.key {
                     key(encryption, &mut admit)?;
@@ -808,6 +869,9 @@ fn rewrite(
     let mut rewritten = vec![];
     playlist.write_to(&mut rewritten)?;
     resources.extend(pending);
+    for id in exclude {
+        if let Some(Resource::File { vod_segment, .. }) = resources.get_mut(&id) { *vod_segment = false; }
+    }
     Ok(Snapshot {
         bytes: rewritten,
         live,
@@ -1065,6 +1129,11 @@ mod tests {
 
     #[derive(Default)]
     struct LiveOrigin {
+        segment_reads: std::sync::atomic::AtomicUsize,
+        cacheable: std::sync::atomic::AtomicBool,
+        no_store: std::sync::atomic::AtomicBool,
+        changed: std::sync::atomic::AtomicBool,
+        hold_body: std::sync::atomic::AtomicBool,
         file_size: std::sync::atomic::AtomicU64,
         sequence: std::sync::atomic::AtomicUsize,
         ended: std::sync::atomic::AtomicBool,
@@ -1097,6 +1166,7 @@ mod tests {
                         return Response::builder().header("content-type","application/vnd.apple.mpegurl").body(Body::from(format!(
                             "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-MEDIA-SEQUENCE:{sequence}\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:{:02}Z\n#EXTINF:2,\ns{sequence}.ts\n#EXTINF:2,\ns{}.ts\n{tail}",sequence*2,sequence+1))).unwrap();
                     }
+                    state.segment_reads.fetch_add(1,SeqCst);
                     if path=="/s0.ts" && state.slow_manifest.load(SeqCst) {
                         state.entered.notify_one();state.release.notified().await;
                     }
@@ -1104,8 +1174,22 @@ mod tests {
                     if size>0 {
                         let range=request.headers().get("range").unwrap().to_str().unwrap().strip_prefix("bytes=").unwrap();
                         let (start,end)=range.split_once('-').unwrap();let start=start.parse::<u64>().unwrap();let end=end.parse::<u64>().unwrap().min(size-1);
-                        return Response::builder().status(206).header("content-type","video/mp2t").header("content-range",format!("bytes {start}-{end}/{size}"))
-                            .body(Body::from(vec![1u8;(end-start+1)as usize])).unwrap();
+                        let mut response = Response::builder().status(206);
+                        if state.cacheable.load(SeqCst) {
+                            let policy = if state.no_store.load(SeqCst) { "no-store" } else { "max-age=60" };
+                            response = response.header("cache-control", policy)
+                                .header("etag", if state.changed.load(SeqCst) { "\"new\"" } else { "\"old\"" });
+                        }
+                        let data = vec![1u8; (end-start+1) as usize];
+                        let body = if state.hold_body.swap(false, SeqCst) {
+                            Body::from_stream(futures_util::stream::once(async move {
+                                state.entered.notify_one();
+                                state.release.notified().await;
+                                Ok::<_, std::io::Error>(data)
+                            }))
+                        } else { Body::from(data) };
+                        return response.header("content-type","video/mp2t").header("content-range",format!("bytes {start}-{end}/{size}"))
+                            .body(body).unwrap();
                     }
                     origin(request).await
                 }
@@ -1113,6 +1197,160 @@ mod tests {
         });
         (base, state, server)
     }
+    #[tokio::test]
+    async fn concurrent_watch_segment_requests() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (base, state, server) = live_fixture().await;
+        state.ended.store(true, SeqCst);
+        let (ctx, _page, _) = context(format!("{base}/live.m3u8"), Format::Hls, None);
+        let (stop, stopped) = watch::channel(false);
+        let reader = OriginReader::prepare(ctx.clone(), stopped).await.unwrap();
+        let segment = segment_ids(&reader.read(reader.root, 0, None).await.unwrap().bytes)[0];
+        let range = || reader.read(segment, 0, Some(32));
+        let check = |reply: ReadResult| assert_eq!(reply.bytes, (0..32).collect::<Vec<_>>());
+
+        // With no freshness information, only requests already in flight can join.
+        check(range().await.unwrap());
+        check(range().await.unwrap());
+        assert_eq!(state.segment_reads.swap(0, SeqCst), 2);
+        state.slow_manifest.store(true, SeqCst);
+        let first = tokio::spawn({
+            let reader = reader.clone();
+            async move { reader.read(segment, 0, Some(32)).await }
+        });
+        tokio::time::timeout(Duration::from_secs(3), state.entered.notified()).await.unwrap();
+        let mut second = range();
+        assert!(futures_util::poll!(&mut second).is_pending());
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+        state.slow_manifest.store(false, SeqCst);
+        state.release.notify_one();
+        check(tokio::time::timeout(Duration::from_secs(3), second).await.unwrap().unwrap());
+        assert_eq!(state.segment_reads.swap(0, SeqCst), 1);
+
+        // A dropped last caller owns no background fetch. Poll the new read
+        // before releasing the old HTTP handler; it must open a new request.
+        state.slow_manifest.store(true, SeqCst);
+        let mut last = range();
+        tokio::select! {
+            _ = state.entered.notified() => {},
+            _ = &mut last => panic!("origin was not held"),
+            _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("no request"),
+        }
+        drop(last);
+        state.slow_manifest.store(false, SeqCst);
+        check(tokio::time::timeout(Duration::from_secs(3), range()).await.unwrap().unwrap());
+        state.release.notify_one();
+        assert_eq!(state.segment_reads.swap(0, SeqCst), 2);
+
+        // A cacheable reply cannot cross a source replacement, even at the same URL.
+        state.cacheable.store(true, SeqCst);
+        state.file_size.store(128, SeqCst);
+        // Start a new lease so the first accepted reply establishes a strong validator.
+        stop.send_replace(true);
+        assert!(range().await.is_err());
+        let (stop, stopped) = watch::channel(false);
+        let fresh = OriginReader::prepare(ctx.clone(), stopped).await.unwrap();
+        let id = segment_ids(&fresh.read(fresh.root, 0, None).await.unwrap().bytes)[0];
+        let read = |offset| fresh.read(id, offset, Some(32));
+        let (first, second) = tokio::join!(read(0), read(0));
+        assert_eq!(first.unwrap(), second.unwrap());
+        assert_eq!(read(0).await.unwrap().bytes.len(), 32);
+        assert_eq!(state.segment_reads.load(SeqCst), 1);
+        assert_eq!(read(32).await.unwrap().bytes.len(), 32);
+        assert_eq!(state.segment_reads.load(SeqCst), 2);
+        state.changed.store(true, SeqCst);
+        assert!(read(64).await.is_err());
+        assert!(read(0).await.is_err());
+        assert_eq!(state.segment_reads.load(SeqCst), 4);
+        state.changed.store(false, SeqCst);
+        assert!(read(0).await.is_ok());
+        stop.send_replace(true);
+        assert!(read(0).await.is_err());
+        let (_next, stopped) = watch::channel(false);
+        let next = OriginReader::prepare(ctx, stopped).await.unwrap();
+        let id = segment_ids(&next.read(next.root, 0, None).await.unwrap().bytes)[0];
+        assert!(next.read(id, 0, Some(32)).await.is_ok());
+        assert_eq!(state.segment_reads.load(SeqCst), 6);
+        state.no_store.store(true, SeqCst);
+        let read = || next.read(id, 32, Some(32));
+        let (one, two) = tokio::join!(read(), read());
+        assert_eq!(one.unwrap(), two.unwrap());
+        assert!(read().await.is_ok());
+        assert_eq!(state.segment_reads.load(SeqCst), 9);
+        let cache = Arc::downgrade(&next.segments);
+        drop(next);
+        assert!(cache.upgrade().is_none());
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn private_responses_and_changed_segments_release_other_readers() {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (base, state, server) = live_fixture().await;
+        state.ended.store(true, SeqCst);
+        state.cacheable.store(true, SeqCst);
+        state.file_size.store(128, SeqCst);
+        let (ctx, _page, _) = context(format!("{base}/live.m3u8"), Format::Hls, None);
+        let (_stop, stopped) = watch::channel(false);
+        let reader = OriginReader::prepare(ctx, stopped).await.unwrap();
+        let ids = segment_ids(&reader.read(reader.root, 0, None).await.unwrap().bytes);
+        let timeout = Duration::from_secs(3);
+
+        // An older range cannot re-populate the cache after a different
+        // range reported an incompatible version of this segment.
+        let read = |offset| reader.read(ids[0], offset, Some(32));
+        read(0).await.unwrap();
+        state.hold_body.store(true, SeqCst);
+        let first = tokio::spawn({
+            let reader = reader.clone();
+            let id = ids[0];
+            async move { reader.read(id, 32, Some(32)).await }
+        });
+        tokio::time::timeout(timeout, state.entered.notified()).await.unwrap();
+        state.changed.store(true, SeqCst);
+        assert!(read(64).await.is_err());
+        state.release.notify_one();
+        tokio::time::timeout(timeout, first).await.unwrap().unwrap().unwrap();
+        assert!(read(32).await.is_err());
+        assert_eq!(state.segment_reads.swap(0, SeqCst), 4);
+
+        // The second caller must not wait for the first no-store body.
+        state.no_store.store(true, SeqCst);
+        state.hold_body.store(true, SeqCst);
+        let first = tokio::spawn({
+            let reader = reader.clone();
+            let id = ids[1];
+            async move { reader.read(id, 0, Some(32)).await }
+        });
+        tokio::time::timeout(timeout, state.entered.notified()).await.unwrap();
+        let second = reader.read(ids[1], 0, Some(32));
+        tokio::time::timeout(timeout, second).await.unwrap().unwrap();
+        assert_eq!(state.segment_reads.load(SeqCst), 2);
+        state.release.notify_one();
+        tokio::time::timeout(timeout, first).await.unwrap().unwrap().unwrap();
+        server.abort();
+    }
+
+    #[test]
+    fn only_ended_media_segments_have_a_reuse_lease() {
+        let base = url::Url::parse("https://media.test/vod.m3u8").unwrap();
+        let mut graph = BTreeMap::new();
+        let playlist = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-PROGRAM-DATE-TIME:2026-11-15T00:00:00Z\n#EXTINF:2,\ns.ts\n#EXT-X-ENDLIST\n";
+        let snapshot = rewrite(playlist.to_vec(), &base, &mut graph, false).unwrap();
+        let segment = segment_ids(&snapshot.bytes)[0];
+        assert!(matches!(graph[&segment], Resource::File { vod_segment: true, .. }));
+        rewrite(playlist.to_vec(), &base, &mut graph, true).unwrap();
+        assert!(matches!(graph[&segment], Resource::File { vod_segment: false, .. }));
+
+        // Sharing a URL with a key or initialization map disqualifies a segment.
+        let mixed = b"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXT-X-KEY:METHOD=AES-128,URI=\"secret\"\n#EXT-X-MAP:URI=\"init\"\n#EXTINF:2,\nsecret\n#EXTINF:2,\ninit\n#EXT-X-ENDLIST\n";
+        let snapshot = rewrite(mixed.to_vec(), &base, &mut graph, false).unwrap();
+        for id in segment_ids(&snapshot.bytes) {
+            assert!(matches!(graph[&id], Resource::File { vod_segment: false, .. }));
+        }
+    }
+
     fn segment_ids(bytes: &[u8]) -> Vec<Uuid> {
         String::from_utf8_lossy(bytes)
             .lines()

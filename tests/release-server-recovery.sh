@@ -17,6 +17,7 @@ if grep -q '^cleanup_release() {' "$release_script"; then
   eval "$(extract_function cleanup_release)"
 fi
 eval "$(extract_function wait_for_health)"
+eval "$(extract_function check_channel_writer)"
 eval "$(extract_function recover)"
 eval "$(extract_function validate_version)"
 eval "$(extract_function validate_artifact_names)"
@@ -37,6 +38,23 @@ for port in '' 18787; do
     }
     sleep() { :; }
     wait_for_health
+    curl() {
+      [ "${!#}" = "$expected_origin/channel/identity" ] || return 1
+      case "$result" in
+        denied) printf '{"error":"forbidden"}403' ;;
+        unexpected) printf '{"error":"forbidden"}200' ;;
+        wrong_body) printf 'Forbidden403' ;;
+        timeout) return 28 ;;
+      esac
+    }
+    result=denied
+    check_channel_writer
+    for result in unexpected wrong_body timeout; do
+      if check_channel_writer; then
+        printf 'accepted a failed channel writer check: %s\n' "$result" >&2
+        exit 1
+      fi
+    done
   )
 done
 
@@ -295,7 +313,7 @@ run_recover 90
 test -d "$release"
 
 # A start attempt may write durable data even when systemctl reports failure.
-for failure in start digest; do
+for failure in start writer digest; do
   reset_release
   set_current "$release"
   cutover_phase=switching
@@ -313,6 +331,12 @@ for failure in start digest; do
       fi
     }
     source <(sed -n '/^test "$(readlink -f -- "$current")" = "$release"$/,/^wait_for_health$/p' "$release_script" | sed '/^wait_for_health$/q')
+    local_origin=http://127.0.0.1:8787
+    curl() {
+      if [ "$failure" = writer ]; then return 28; fi
+      printf '{"error":"forbidden"}403'
+    }
+    source <(sed -n '/^if ! check_channel_writer; then$/,/^fi$/p' "$release_script")
     main_asset='assets/index-test.js'
     public_origin=http://fixture.invalid
     manifest="$test_root/manifest"
@@ -328,7 +352,9 @@ for failure in start digest; do
   test "$(cat "$test_root/room-data")" = "$release"
   test "$(readlink -f -- "$current")" = "$release"
   test -d "$release"
-  if [ "$failure" = digest ]; then
+  if [ "$failure" = writer ]; then
+    grep -Fq "channel_writer_check=failed" "$test_root/result"
+  elif [ "$failure" = digest ]; then
     grep -Fq "asset_mismatch=assets/index-test.js" "$test_root/result"
   fi
 done

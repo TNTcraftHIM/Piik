@@ -97,7 +97,9 @@ within an approved maintenance window.
 
 `website-purge` clears those entry points from
 Cloudflare; visitors' Browser caches remain separate. `server-check` is a read-only
-SSH check of the Linux `piik3` service, running package and public health.
+check of the Linux `piik3` service and running package over SSH. It also checks
+public health and [channel writer progress](../deployment.md#postflight)
+through the public origin.
 After deployment, pass `--revision FULL_SOURCE_SHA` from the release descriptor to verify the running revision.
 Different Server targets use separate ignored env files or SSH aliases. For
 package upload, cutover and recovery, follow [Server deployment](../deployment.md).
@@ -247,10 +249,11 @@ The compatibility guide and links to both the GitHub and AtomGit archives
 remain available if both requests fail. Without JavaScript, the default
 links remain Windows x64, Apple silicon, Linux x64 and Android universal. ARM64
 Server packages alone do not enable an ARM64 App choice.
-Platform buttons say “Download from GitHub” /
-“GitHub 下载”; the secondary link says “China mirror (AtomGit)” /
-“AtomGit 国内镜像下载” (and the release archive link says “China mirror (AtomGit)” /
-“AtomGit 国内镜像”). Keep versions and archive formats out of these labels.
+Each download label leads with what it does and names its host in brackets.
+Platform buttons say “Download (GitHub)” / “下载（GitHub）”; the secondary
+link says “China mirror (AtomGit)” / “国内镜像下载（AtomGit）” (and the release
+archive link says “China mirror (AtomGit)” / “国内镜像（AtomGit）”). Keep
+versions and archive formats out of these labels.
 [Versioning](../standards/versioning.md#release-sources) owns package verification
 and completion of mirror publication. GitHub remains the primary source; the
 AtomGit download can temporarily lag while a mirror publication completes.

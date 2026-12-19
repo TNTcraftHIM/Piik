@@ -65,9 +65,11 @@ export function sameCalendarDay(a: Date, b: Date): boolean {
 }
 
 export function messageDateFormats(lang: string, timeZone: string) {
-  const clock = { hour: "2-digit", minute: "2-digit" } as const;
-  const withDate = { ...clock, month: "short", day: "numeric" } as const;
-  const today = new Intl.DateTimeFormat(lang, { ...clock, timeZone });
+  // Each language writes a short time its own way (zh-CN 08:05, en 8:05 AM), and a time beside a date keeps its hour.
+  const today = new Intl.DateTimeFormat(lang, { timeStyle: "short", timeZone });
+  const padded = new Intl.DateTimeFormat(lang, { timeStyle: "short", timeZone: "UTC" }).formatToParts(Date.UTC(2000, 0, 1, 1))
+    .find(part => part.type === "hour")?.value.length === 2;
+  const withDate = { hour: padded ? "2-digit" : "numeric", minute: "2-digit", month: "short", day: "numeric" } as const;
   const thisYear = new Intl.DateTimeFormat(lang, { ...withDate, timeZone });
   const otherYear = new Intl.DateTimeFormat(lang, { ...withDate, year: "numeric", timeZone });
   return {
@@ -211,7 +213,7 @@ interface LocalWatchPresentation {
   watchPlayers: ReadonlyMap<string, Pick<WatchPlayer, "blocked" | "waitingForPicture" | "hasUsablePicture" | "error">>;
 }
 export const viewingAppearance = {
-  joined: { icon: "clapperboard", label: "watch.joined", rank: 0 },
+  joined: { icon: "eye", label: "watch.joined", rank: 0 },
   failed: { icon: "alert", label: "screen.pictureFailed", rank: 1 },
   preparing: { icon: "loader", label: "screen.waitingPicture", rank: 2 },
   active: { icon: "eye", label: "screen.pictureReceived", rank: 3 },
@@ -456,6 +458,7 @@ export function roomPeople(state: ChannelSnapshot, roomId: string, profiles: Rea
   const online = onlineUserIds(state);
   return state.users.filter(user => users.has(user.id)).map(user => ({
     userId: user.id, name: user.name, avatar: profileAvatar(user, profiles.get(user.id)) ?? undefined, owner: user.id === room.creatorId,
+    channelOwner: user.id === state.channel.ownerId,
     online: online.has(user.id),
     ...(activity.get(user.id) ?? idleActivity()),
   }));

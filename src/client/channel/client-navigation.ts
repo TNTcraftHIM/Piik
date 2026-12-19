@@ -3,9 +3,9 @@ import { roomAddress, roomHash } from "./navigation";
 
 /** Admission removes invite from the address bar; only this page's memory retains it. */
 export function useClientNavigationTarget(roomId: string) {
-  const [enteredURL, setEnteredURL] = useState(() => incomingClientURL(location.href).href);
+  const [enteredURL, setEnteredURL] = useState(() => clientNavigationTarget(location.href));
   useEffect(() => {
-    const changed = () => setEnteredURL(incomingClientURL(location.href).href);
+    const changed = () => setEnteredURL(clientNavigationTarget(location.href));
     window.addEventListener("hashchange", changed);
     return () => window.removeEventListener("hashchange", changed);
   }, []);
@@ -18,20 +18,14 @@ export function useClientNavigationTarget(roomId: string) {
       return url.href;
     });
   }, []);
-  const { href: targetURL, suggestedLayout } = incomingClientURL(enteredURL, roomId);
-  return { targetURL, suggestedLayout, retireInvitation };
+  return { targetURL: clientNavigationTarget(enteredURL, roomId), retireInvitation };
 }
 
-export function clientNavigationTarget(enteredURL: string, roomId: string): string {
-  return incomingClientURL(enteredURL, roomId).href;
-}
-
-function incomingClientURL(value: string, selected?: string) {
-  const url = new URL(value);
-  const { room, invite, layout } = roomAddress(url.hash);
-  const target = selected ?? room;
+export function clientNavigationTarget(enteredURL: string, roomId?: string): string {
+  const url = new URL(enteredURL);
+  const { room, invite } = roomAddress(url.hash);
+  const target = roomId ?? room;
   const sameRoom = !!target && target === room;
-  const suggestedLayout = sameRoom ? layout : undefined;
-  url.hash = roomHash(target ?? "", sameRoom ? invite ?? undefined : undefined, suggestedLayout);
-  return { href: url.href, suggestedLayout };
+  url.hash = roomHash(target ?? "", sameRoom ? invite ?? undefined : undefined);
+  return url.href;
 }

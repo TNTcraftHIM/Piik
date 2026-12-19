@@ -279,6 +279,18 @@ than inventing its own target. The Piik HLS player owns these controls; a generi
 original webpage's local time cannot represent this program coordinate.
 The App returns one complete playlist snapshot per player reload. Room delivery
 frames that snapshot, and removed resources retire after their HLS grace.
+Within one selected source, the [App reader](../../crates/server/src/app_page/segments.rs)
+can share identical concurrent byte ranges of static HLS media segments.
+The last reader to cancel releases the request. The reader keeps at most
+32 MiB of completed ranges from the two most recently used segments in
+memory. Reuse requires a validated partial response, a strong ETag and
+explicit freshness. Cookies, redirects, varying responses and cache
+restrictions opt out. Source retirement ends reuse. Live streams, including
+streams that later end, keys, initialization data and byte-range playlists
+stay outside this cache. [HLS end markers](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.3.4)
+describe the playlist. [HTTP freshness](https://www.rfc-editor.org/rfc/rfc9111#section-4.2)
+determines when the bytes need another origin read.
+
 Low-latency sources with complete segments use ordinary segment playback.
 Partial-only windows, delta updates and missing or ambiguous PDT remain unsupported.
 Native-only HLS creation requires an inspected ended media playlist; an opaque or failed inspection retains the original-player/App-forward

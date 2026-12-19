@@ -4,6 +4,7 @@ import { EncryptedInput, type InputPacket, type InputTransport } from "../remote
 import { debugEvent } from "../lib/debug";
 import { loadRoomHosting } from "./hosting";
 import type { ChannelCommand, ChannelSnapshot } from "./protocol";
+import { encodeRoutingSnapshot } from "./routing-snapshot";
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;
 interface Context { sessionId: string | null; state: ChannelSnapshot | null; connected: boolean }
@@ -172,7 +173,7 @@ export class ChannelInput {
 
   private routes(runtime: Runtime, state: ChannelSnapshot, sessionId: string) {
     this.retainRouting(state, sessionId);
-    this.routing ??= { state, sessionId, routes: runtime.InputRouting.from_snapshot(sessionId, JSON.stringify(state)) };
+    this.routing ??= { state, sessionId, routes: runtime.InputRouting.from_snapshot(sessionId, encodeRoutingSnapshot(state)) };
     return this.routing.routes;
   }
 

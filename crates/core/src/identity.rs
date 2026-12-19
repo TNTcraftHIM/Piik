@@ -124,7 +124,6 @@ pub struct Session {
     pub helper_session_id: Option<Uuid>,
     pub(crate) app_forwarding_limit: Option<Option<u32>>,
     pub(crate) app_forwarding_seq: u64,
-    pub(crate) room_code_retry_at: u64,
 }
 
 impl Session {
@@ -535,7 +534,6 @@ impl Identity {
             helper_session_id: None,
             app_forwarding_limit: input.app_forwarding_limit,
             app_forwarding_seq: input.app_forwarding_seq,
-            room_code_retry_at: 0,
         });
 
         session.version = input.version;

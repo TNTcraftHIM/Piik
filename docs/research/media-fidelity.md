@@ -183,7 +183,7 @@ encoding. Exact 20 ms timestamps produced identical packets. The defect was in
 Piik's continuity before encoding, not in Opus or stereo.
 
 The mixer (`Mix` in
-[`media/local/audio.rs`](../../crates/native/src/media/local/audio.rs))
+[`media/mix.rs`](../../crates/native/src/media/mix.rs))
 therefore carries capture-segment sample positions: continuous frames keep their
 PCM order, and a new segment uses the current capture-time correlation for
 alignment. Audio RTP follows output sample positions, including known queue
@@ -191,11 +191,17 @@ losses, while sender reports keep the original capture timestamps. The recorded
 sequence then matched the direct-PCM control sample-for-sample after decoding.
 
 With two inputs 100 ppm apart, fixed input anchors made the slower input
-permanently expire after about 200 seconds. The mixer renews an expired
-alignment only when the frame's capture time is still current; genuinely late
-PCM stays discarded. Both inputs then recovered with one 20 ms missing-input
-frame instead of permanent silence. This is not asynchronous resampling:
-continued independent-clock drift can still require occasional realignment.
+expire after about 200 seconds. A smaller timing offset could also cut part
+of each microphone frame when the system sound arrived first. With 17 ms
+between capture clocks and another 5 ms of microphone delivery delay, the
+previous mixer cut the microphone signal 14,998 times in 300 simulated seconds.
+
+The mixer now waits for both active inputs to cover the output window.
+If one stalls, two frames of progress on the other suffice to release it.
+A continuing input that partly missed the window can realign only while
+its capture is current. The regression checks sample order across the full
+five minutes, including independent clocks running 100 ppm apart. Continued
+drift can still require occasional realignment.
 
 ## SDR Conversion
 

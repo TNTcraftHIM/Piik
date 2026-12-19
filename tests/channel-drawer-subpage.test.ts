@@ -58,6 +58,32 @@ function setupDialogDom(surfaceDuration: () => string) {
   return { root, container, page, dispatch };
 }
 
+test("a nested dialog owns its pointer and cancel events without dismissing the parent sheet", async () => {
+  const { root, page, container, dispatch } = setupDialogDom(() => "0s");
+  Object.assign(window, { piikNativeWindow: "integrated" });
+  try {
+    await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+      createElement(ChannelSettingsDialog, { title: "Start", sheet: true, dismissOnBackdrop: true, onClose: vi.fn(),
+        children: createElement(ChannelSettingsDialog, { title: "Report", onClose: vi.fn(), children: "Report body" }) }))));
+    const dialogs = Array.from(container.getElementsByTagName("dialog")) as unknown as HTMLDialogElement[];
+    const report = dialogs.find(dialog => dialog.textContent?.includes("Report body"))!;
+    const parent = dialogs.find(dialog => dialog !== report)!;
+    expect(parent.open && report.open).toBe(true);
+    const pressOutsideSheet = (target: HTMLDialogElement) => act(() => {
+      const pointer = { pointerId: 1, clientX: 520, clientY: 240 };
+      dispatch("pointerdown", target, undefined, pointer);
+      dispatch("pointerup", target, undefined, pointer);
+    });
+    await pressOutsideSheet(report);
+    expect(parent.open && report.open).toBe(true);
+    await act(() => dispatch("cancel", report));
+    expect(report.open).toBe(false);
+    expect(parent.open).toBe(true);
+    await pressOutsideSheet(parent);
+    expect(parent.open).toBe(false);
+  } finally { await act(() => root.unmount()); }
+});
+
 function PagedDrawerHarness() {
   const [section, setSection] = useState<string | null>(null);
   return createElement(ChannelSettingsDialog, {
@@ -77,6 +103,22 @@ function PagedDrawerHarness() {
     ),
   });
 }
+
+test("a native cancel backs out of the active settings page before closing its sheet", async () => {
+  const { root, container, page, dispatch } = setupDialogDom(() => "0s");
+  try {
+    await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+      createElement(PagedDrawerHarness))));
+    const dialog = container.getElementsByTagName("dialog")[0] as unknown as HTMLDialogElement;
+    await act(() => dispatch("click", page.getElementById("row-interface")!));
+    expect(container.textContent).toContain("panel:interface");
+    await act(() => dispatch("cancel", dialog));
+    expect(dialog.open).toBe(true);
+    expect(container.textContent).not.toContain("panel:interface");
+    await act(() => dispatch("cancel", dialog));
+    expect(dialog.open).toBe(false);
+  } finally { await act(() => root.unmount()); }
+});
 
 test("paged sheet keeps root stationary, animates subpage exit, survives rapid re-entry, and collapses under reduced motion", async () => {
   setCopy({ lang: "en" });

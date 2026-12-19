@@ -2,7 +2,7 @@
 
 [English](./network.md) · 简体中文 · [问题排查](./troubleshooting.zh-CN.md)
 
-如果你管理 Piik 频道或负责网络，请先按以下现象排查。频道页面能打开且能聊天，但画面、语音或文件下载连不上时，请先确认**分享者和观众双方都已将 Piik App 连入当前频道**（看顶栏 **App** 旁绿色对勾；[先核对第一步](./troubleshooting.zh-CN.md#如果看不到分享的画面)）。临时隧道、Piik 隧道和 `demo.piik.tv` 只传输网页和信令，不转发音视频。双方均已连接 App（或使用不支持 App 的设备）仍连不上时，再按下方现象继续排查。打不开频道页面或进不了房间时，查看[问题排查](./troubleshooting.zh-CN.md#常见问题)。
+如果你管理 Piik 频道或负责网络，请先按以下现象排查。频道页面能打开且能聊天，但画面、语音或文件下载连不上时，请先确认**分享者和观众双方都已将 Piik App 连入当前频道**（看顶栏 **App** 旁绿色对勾；[先核对第一步](./troubleshooting.zh-CN.md#如果看不到分享的画面)）。Cloudflare 隧道、Piik 隧道和 `demo.piik.tv` 只传输网页和信令，不转发音视频。双方均已连接 App（或使用不支持 App 的设备）仍连不上时，再按下方现象继续排查。打不开频道页面或进不了房间时，查看[问题排查](./troubleshooting.zh-CN.md#常见问题)。
 
 - **同一邀请在别的浏览器里正常**：[检查 WebRTC 限制](#浏览器限制了-webrtc)。
 - **换成热点就正常**：[检查原网络的 UDP、VPN 和防火墙](#校园网或严格-nat)。
@@ -24,7 +24,7 @@
 - 受管理的网络可请网络管理员检查 UDP 限制，或换用其他网络。
 - 如果加入的是 Piik Server 托管的频道，请问频道管理员是否为连不上的画面、语音或文件提供转发。有这项服务时，Piik 可以用它兜底。如果你管理房间，请在**房间设置 → 网络**中检查**使用服务器转发**，开启后点**保存**。
 
-线路由 Piik 自动选择。App 的**公网访问 → 自动地址**（无论使用 Piik 隧道还是 Cloudflare 临时隧道）只提供频道网页和信令，画面、语音和文件内容仍需可用的 WebRTC 线路。
+线路由 Piik 自动选择。App 的**公网访问 → 自动地址**（**Piik 隧道**或 **Cloudflare 隧道**）只提供频道网页和信令，画面、语音和文件内容仍需可用的 WebRTC 线路。
 [Cloudflare Tunnel 路由说明](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)（英文）
 
 ## 浏览器限制了 WebRTC

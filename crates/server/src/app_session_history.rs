@@ -70,7 +70,7 @@ fn read_checkpoint(path: &Path) -> io::Result<Option<Vec<u8>>> {
 struct Checkpoint {
     directory: PathBuf,
     started_at_ms: u128,
-    baseline: u64,
+    baseline: diagnostics::SessionBaseline,
     sequence: u64,
     events: Vec<diagnostics::SessionEvent>,
     trimmed_events: usize,
@@ -80,7 +80,7 @@ impl Checkpoint {
     fn open(directory: PathBuf) -> io::Result<Self> {
         fs::create_dir_all(&directory)?;
         rotate(&directory)?;
-        let baseline = diagnostics::current_sequence();
+        let baseline = diagnostics::session_baseline();
         let mut session = Self {
             directory,
             started_at_ms: SystemTime::now()
@@ -88,7 +88,7 @@ impl Checkpoint {
                 .unwrap_or_default()
                 .as_millis(),
             baseline,
-            sequence: baseline,
+            sequence: baseline.sequence,
             events: Vec::new(),
             trimmed_events: 0,
         };
@@ -97,9 +97,9 @@ impl Checkpoint {
     }
 
     fn write(&mut self, status: &str, force: bool) -> io::Result<()> {
-        if let Some(events) = diagnostics::session_tail_after(self.baseline, self.sequence) {
+        if let Some((events, trimmed)) = self.baseline.changes_since(self.sequence) {
             self.events = events;
-            self.trimmed_events = 0;
+            self.trimmed_events = trimmed;
         } else if !force {
             return Ok(());
         }
@@ -244,10 +244,12 @@ mod tests {
             let records = profile.join("diagnostics");
             diagnostics::install()?;
             let session = Session::start(&profile)?;
-            if std::env::var(STAGE)?.as_str() == "failure" {
+            let stage = std::env::var(STAGE)?;
+            if stage != "recovery" {
                 #[cfg(windows)]
                 diagnostics::webview_process_exited("workspace", "render_process_exited");
-                let padding = "p".repeat(MAX_BYTES / 32);
+                // Short records exercise only the count limit. Large ones also hit the byte limit.
+                let padding = if stage == "large" { "p".repeat(MAX_BYTES / 32) } else { String::new() };
                 for index in 0..150 {
                     log::warn!(target: "piik.capture", "checkpoint pressure {index}: {padding}");
                 }
@@ -261,7 +263,10 @@ mod tests {
                 assert!(!text.contains("checkpoint-private-value"));
                 assert!(!text.contains("ordinary lifecycle information"));
                 let value: serde_json::Value = serde_json::from_slice(&bytes)?;
-                assert!(value["trimmedEvents"].as_u64().unwrap() > 0);
+                let retained = value["events"].as_array().unwrap().len();
+                let recorded = 151 + usize::from(cfg!(windows));
+                assert!(retained < recorded);
+                assert_eq!(value["trimmedEvents"], recorded - retained);
                 assert_eq!(value["partial"], true);
                 return Ok(());
             }
@@ -285,12 +290,14 @@ mod tests {
             assert_eq!(previous(&records)?, Some(expected));
             return Ok(());
         }
-        let directory = tempfile::tempdir()?;
-        for stage in ["failure", "recovery"] {
-            let output = std::process::Command::new(std::env::current_exe()?)
-                .args(["--exact", "app::session_history::tests::failed_clean_session_keeps_bounded_causes_for_restart_export", "--nocapture"])
-                .env(PROFILE, directory.path()).env(STAGE, stage).output()?;
-            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+        for pressure in ["short", "large"] {
+            let directory = tempfile::tempdir()?;
+            for stage in [pressure, "recovery"] {
+                let output = std::process::Command::new(std::env::current_exe()?)
+                    .args(["--exact", "app::session_history::tests::failed_clean_session_keeps_bounded_causes_for_restart_export", "--nocapture"])
+                    .env(PROFILE, directory.path()).env(STAGE, stage).output()?;
+                assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            }
         }
         Ok(())
     }
@@ -512,6 +519,7 @@ mod tests {
             // Run 1 records a failure and WebView exit, then ends with service_error.
             let first = Session::start(&profile)?;
             diagnostics::webview_process_exited("workspace", "render_process_crashed");
+            for n in 0..150 { log::warn!(target: "piik.app", "earlier run {n}"); }
             log::error!(target: "piik.app", "run1 fatal failure errno=11");
             first.finish("service_error");
             assert!(records.join(CURRENT).exists());
@@ -533,6 +541,10 @@ mod tests {
             log::warn!(target: "piik.app", "run3 isolated warning errno=22");
             third.finish("clean");
             let run3_current = fs::read(records.join(CURRENT))?;
+            // Evicting older runs' records must not count as a loss in this one.
+            let record: serde_json::Value = serde_json::from_slice(&run3_current)?;
+            assert_eq!(record["trimmedEvents"], 0);
+            assert_eq!(record["partial"], false);
             let run3_text = String::from_utf8_lossy(&run3_current);
             assert!(run3_text.contains("run3 isolated warning errno=22"));
             assert!(!run3_text.contains("run1 fatal failure errno=11"));

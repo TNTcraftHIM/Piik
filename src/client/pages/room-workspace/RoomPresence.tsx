@@ -92,6 +92,7 @@ export function RoomVoiceDock({ channel, voice, room, connected, showRoomName, o
   const busy = actionPending(channel.pending, "voice", roomId);
   const joinVoice = room && can(room, "read") && (!voice.joined || busy || voice.join.error) ? <ChannelJoinVoice joined={voice.joined && !busy}
     disabled={voice.joined || !connected || !room.available || !hasPeerTransport()} busy={busy}
+    unavailable={!connected ? "screen.actionAfterReconnect" : !room.available ? "screen.actionWhenRoomOnline" : undefined}
     error={voice.join.error}
     onJoin={() => voice.joinRoom(false)}
     onJoinListenOnly={() => voice.joinRoom(true)} /> : null;

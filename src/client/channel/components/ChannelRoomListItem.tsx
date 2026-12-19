@@ -96,7 +96,7 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
         onSelect={() => onOpenRoom(room.id)} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
       {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}
-        self={person.userId === channel.self?.id} owner={person.owner} online={person.online} roomActivity={person}
+        self={person.userId === channel.self?.id} owner={person.owner} channelOwner={person.channelOwner} online={person.online} roomActivity={person}
         voicePlayback={person.voice && listening?.has(person.userId) ? channel : undefined} onOpenMember={openMember} />)}
     </div>}
     {member && <MemberCardHost channel={channel} roomId={room.id} target={member} onClose={() => setMember(null)} />}

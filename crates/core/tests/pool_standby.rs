@@ -628,3 +628,130 @@ fn idle_pool_fills_missing_pairs_once_and_retires_a_departed_endpoint() {
         }
     }
 }
+
+#[test]
+fn demo_scoped_commands_and_retries_never_broadcast_to_unrelated_rooms() {
+    use piik_core::wire::{HostingMode, RoomCreationPolicy};
+    use piik_core::StandbyScope;
+    use std::collections::BTreeSet;
+
+    let mut net = RoomNetwork::new();
+    net.authority.set_hosting_mode(HostingMode::Lightweight);
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+
+    let state_recipients = |effects: &Effects| -> BTreeSet<Uuid> {
+        effects
+            .events
+            .iter()
+            .filter_map(|&(conn, ref event)| matches!(event, Event::State { .. }).then_some(conn))
+            .collect()
+    };
+
+    let [owner, alice, bob, carol, dave, idle_guest] = [(); 6].map(|_| Uuid::new_v4());
+    let _owner_id = net
+        .command(owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}))
+        .events
+        .into_iter()
+        .find_map(|(_, e)| match e { Event::Welcome { session_id, .. } => Some(session_id), _ => None })
+        .unwrap();
+    let alice_id = join(&mut net, alice, "Alice");
+    let bob_id = join(&mut net, bob, "Bob");
+    let _carol_id = join(&mut net, carol, "Carol");
+    let _dave_id = join(&mut net, dave, "Dave");
+    let _idle_id = join(&mut net, idle_guest, "Idle");
+
+    let bystanders = BTreeSet::from([carol, dave, idle_guest]);
+    let assert_bystanders_quiet = |label: &str, effects: &Effects| {
+        let got = state_recipients(effects);
+        let leaked: Vec<_> = got.intersection(&bystanders).copied().collect();
+        assert!(leaked.is_empty(), "{label}: leaked Event::State to bystanders {leaked:?} (all recipients: {got:?})");
+    };
+
+    let room_a = net.create(alice, RoomAccess::Private, true);
+    invite(&mut net, alice, bob, &room_a);
+    read_room(&mut net, alice, &room_a, true);
+    read_room(&mut net, bob, &room_a, true);
+
+    let room_b = net.create(carol, RoomAccess::Private, true);
+    invite(&mut net, carol, dave, &room_b);
+    read_room(&mut net, carol, &room_b, true);
+    read_room(&mut net, dave, &room_b, true);
+
+    // 1. Confirm (alice, bob) standby pair and verify disconnected/reconnected signaling stays quiet for bystanders.
+    let ab_pair = confirm(&mut net, [(alice, alice_id), (bob, bob_id)]);
+    let disc = net.command_at(alice, json!({"type":"link_state","pairId":ab_pair,"state":"disconnected"}), 110);
+    assert_bystanders_quiet("link_state disconnected", &disc);
+    assert!(state_recipients(&disc).is_empty(), "unchanged pair disconnect should emit zero snapshots");
+    accepted(disc);
+
+    let reconn = net.command_at(alice, json!({"type":"link_state","pairId":ab_pair,"state":"connected"}), 120);
+    assert_bystanders_quiet("link_state reconnected", &reconn);
+    accepted(reconn);
+
+    // 2. LinkState::Failed on standby pair only notifies the two endpoints, never bystanders.
+    let failed = net.command_at(alice, json!({"type":"link_state","pairId":ab_pair,"state":"failed"}), 200);
+    assert_eq!(state_recipients(&failed), BTreeSet::from([alice, bob]));
+    accepted(failed);
+    assert!(pair(&net, alice, bob_id).is_none());
+    assert!(pair(&net, bob, alice_id).is_none());
+
+    // 3. Active subscription during retry cooldown queues a due retry; expire() notifies only the retried endpoints.
+    let pub_id = Uuid::new_v4();
+    accepted(net.command_at(
+        alice,
+        json!({"type":"publish","publication":{"id":pub_id,"roomId":room_a,"kind":"screen",
+        "source":{"kind":"screen","name":null},"videoSettings":{
+            "ceiling":{"resolution":{"width":1280,"height":720},
+                "maxFramerate":30,"maxBitrate":2500000},
+            "degradationPreference":"balanced"
+        }}}),
+        250,
+    ));
+    accepted(net.command_at(
+        bob,
+        json!({"type":"subscribe","publicationId":pub_id,"enabled":true}),
+        260,
+    ));
+    assert!(pair(&net, alice, bob_id).is_none(), "pair stays in cooldown until retry deadline");
+
+    let retried_effects = net.authority.expire(5_200);
+    let retried = net.deliver(retried_effects);
+    assert_bystanders_quiet("retry_due_connections", &retried);
+    assert_eq!(state_recipients(&retried), BTreeSet::from([alice, bob]));
+    let retried_pair = pair(&net, alice, bob_id).expect("due required pair recreated").id;
+    assert_eq!(pair(&net, bob, alice_id).unwrap().id, retried_pair);
+
+    // 4. Confirm the retried pair, verify InputPresence and active-flow LinkState::Failed stay scoped to room_a.
+    confirm(&mut net, [(alice, alice_id), (bob, bob_id)]);
+    let (active_pair, flow) = screen_input(&net, bob, alice_id, pub_id).unwrap();
+    command(&mut net, bob, json!({"type":"flow_state","pairId":active_pair,"flowId":flow.id,"state":"decoded"}));
+
+    // Register remote input and verify InputPresence only notifies room_a readers.
+    command(&mut net, bob, json!({
+        "type": "input_register",
+        "publicationId": pub_id,
+        "flowId": flow.id,
+        "secret": vec![7u8; 32]
+    }));
+    let presence = net.command_at(alice, json!({
+        "type": "input_presence",
+        "publicationId": pub_id,
+        "controllers": [{"controllerSessionId": bob_id, "flowId": flow.id}]
+    }), 5_300);
+    assert_eq!(state_recipients(&presence), BTreeSet::from([alice, bob]));
+    accepted(presence);
+
+    let active_fail = net.command_at(bob, json!({"type":"link_state","pairId":active_pair,"state":"failed"}), 5_400);
+    assert_bystanders_quiet("active flow link_state failed", &active_fail);
+    assert!(state_recipients(&active_fail).is_subset(&BTreeSet::from([alice, bob, owner])));
+    accepted(active_fail);
+
+    // 5. DeleteRoom on hidden private room only notifies room_a directory users + owner, never bystanders.
+    let deleted = net.command_at(alice, json!({"type":"delete_room","roomId":room_a,"deleteData":false}), 5_500);
+    assert_bystanders_quiet("delete hidden private room", &deleted);
+    accepted(deleted);
+    assert!(!net.state(alice).channel.rooms.iter().any(|r| r.id == room_a));
+    assert!(net.state(carol).channel.rooms.iter().any(|r| r.id == room_b));
+}

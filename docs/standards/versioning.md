@@ -48,17 +48,19 @@ in UUID order, encoded as unpadded Base64url. The browser and App preserve
 the whole pair. Existing `room` and `invite` links remain readable and carry
 opaque values; when either long key is present, do not mix in short keys.
 The URL representation does not change room IDs, invitation authority or
-stored data. The optional fragment field `l=m` suggests the Minimal view for
-this room when the recipient has no saved choice. Ignoring the hint preserves
-admission. Keep this entry point readable across compatible upgrades.
+stored data. Older clients may use the optional fragment field `l=m` to
+suggest Minimal when the recipient has no saved choice. From 3.2.1, Minimal
+is the default and the recipient's choice takes precedence. Ignoring the
+hint preserves admission. Keep this entry point readable across compatible upgrades.
 
 The client sends `enter_room_code` only when the Domain advertises
 `channel.roomInviteCodes`. Reading the code with `issue_room_code` also requires
 `room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
 string, preserving leading zeros. Reading the code does not rotate it or
-start an expiry timer. After a missing or ambiguous code, the Domain limits
-further code lookups on that session for the password retry interval. A
-password prompt allows immediate entry with the password.
+start an expiry timer. The Domain shares a budget for missing and ambiguous
+codes across all sessions in a channel. When the budget is exhausted, code
+lookups return `rate_limited` until a slot refills. Using a matching code or
+receiving a password prompt consumes no slot. Invitation links remain usable.
 The room's password governs code entry. The request's `requirePassword` field
 cannot change that policy. Clients use the full invitation link when code
 entry is unsupported or ambiguous. Existing
@@ -259,8 +261,8 @@ an active share just because an unrelated product/build label changed.
 
 ### Published 2.x
 
-The 2.x maintenance line owns its published compatibility baseline, wire
-identifiers and extension rules. See [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
+Maintenance ended with v2.9.0. The published compatibility baseline, wire
+identifiers and extension rules remain in [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
 
 ## Release And Recovery
 

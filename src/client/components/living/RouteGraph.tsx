@@ -1,5 +1,5 @@
 import { memo, useId, useMemo, useState, type KeyboardEvent } from "react";
-import { useElementWidth } from "../../lib/use-element-width";
+import { useElementWidth } from "../../lib/use-element-size";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";

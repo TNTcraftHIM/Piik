@@ -123,11 +123,9 @@ test("room settings group identity and network fields into their respective edit
   expect(network).not.toContain('name="access"');
   const submit = submitButton(markup);
   expect(submit).toHaveLength(1);
-  expect(submit?.[0]).not.toContain("disabled");
+  // As in the channel's settings, Save waits for a change.
+  expect(submit?.[0]).toContain("disabled");
   expect(submit?.[0]).toContain(`form="${identity?.match(/\bid="([^"]+)"/)?.[1]}"`);
-  const pending = submitButton(render(new Set(["room:garden"])));
-  expect(pending).toHaveLength(1);
-  expect(pending?.every(button => button.includes("disabled"))).toBe(true);
 });
 
 test.each(["invited", "recovering"])("unlisted admission keeps its form hidden while the room opens (%s)", phase => {
@@ -181,7 +179,7 @@ test("a password challenge belongs only to the submitted room code", async () =>
     await submit();
     expect(enterRoomCode).not.toHaveBeenCalled();
     expect(fields()[0].getAttribute("aria-invalid")).not.toBe("true");
-    await change(0, "001 234");
+    await change(0, "００１　２３４");
     await submit();
     expect(fields()).toHaveLength(2);
     // The password step stands in the code's place until it ends.

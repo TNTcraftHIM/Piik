@@ -4,7 +4,7 @@
 <p align="center">
   <a href="https://piik.tv/?lang=zh-CN">官网</a> ·
   <a href="https://github.com/TNTcraftHIM/Piik/releases">下载</a> ·
-  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">AtomGit 国内镜像</a> ·
+  <a href="https://atomgit.com/TNTcraftHIM/Piik/releases">国内镜像（AtomGit）</a> ·
   <a href="https://demo.piik.tv">在线版</a> ·
   <a href="./docs/guide/README.zh-CN.md">文档中心</a>
 </p>
@@ -72,7 +72,7 @@ Piik 默认跟随系统语言（支持简中、繁中、English、日本語、�
 
 [开始使用](./docs/guide/getting-started.zh-CN.md) · [分享与观看](./docs/guide/sharing.zh-CN.md) · [聊天与语音](./docs/guide/room-tools.zh-CN.md) · [远程控制](./docs/guide/remote-control.zh-CN.md) · [疑难解答](./docs/guide/troubleshooting.zh-CN.md) · [进阶网络排查](./docs/guide/network.zh-CN.md)
 
-> 浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 的自动公网访问通过 **Piik 隧道**或**临时隧道**（Cloudflare）传输网页与信令，音视频在设备间传输。链接打不开见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)，画面或语音连不上见[进阶网络排查](./docs/guide/network.zh-CN.md)。需要 2.x 维护版请见 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（[2.x 与 3.x 隔离部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
+> 浏览器采集、麦克风与远程控制需要 HTTPS 或 `localhost`。App 的自动公网访问通过 **Piik 隧道**或 **Cloudflare 隧道**传输网页与信令，音视频在设备间传输。链接打不开见[公网地址排查](./docs/guide/troubleshooting.zh-CN.md#如果朋友的链接打不开)，画面或语音连不上见[进阶网络排查](./docs/guide/network.zh-CN.md)。2.x 最后一个版本见 [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0)（[2.x 与 3.x 隔离部署](./docs/deployment.zh-CN.md#隔离-2x-与-30-部署)）。
 
 ## 自行部署
 

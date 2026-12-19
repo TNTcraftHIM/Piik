@@ -8,9 +8,9 @@
 - A local channel in Piik App is separate from a friend’s channel. To visit a friend’s channel, open their invitation. Approving a channel for App access, entering a room and granting remote control are separate decisions.
 - In lightweight mode, the creator’s browser or App hosts the room and writes its records. In hosted mode, Piik Server hosts the room. A channel backup and a room backup cover different data.
 - Public App and channel releases need matching major versions. For 2.x, use the [v2.9.0 documentation](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0).
-- The public access automatic modes use Piik Tunnel (`piik-server tunnel`) or a Temporary tunnel (Cloudflare Quick Tunnel) for web and signaling traffic; neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
+- The public access automatic modes use Piik Tunnel (`piik-server tunnel`) or Cloudflare Tunnel (a temporary Quick Tunnel) for web and signaling traffic; neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
 - Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Use server forwarding** setting.
-- Diagnostic exports are local and may be partial. **Hide network addresses** is on by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
+- Diagnostic exports are local and may be partial. **Redact** hides IP addresses, hostnames and ports by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
 
 ## User Guides (English)
 

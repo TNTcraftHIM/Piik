@@ -203,6 +203,8 @@ it("keeps a single App diagnostic export available from a slow join through fail
     expect(container.getElementsByTagName("details")).toHaveLength(1);
     expect(exportButtons()).toHaveLength(1);
     expect(exportButtons()[0]).toBe(waitingButton);
+    // A saved report leads to the issue; coming back to the entry starts again from the export.
+    await act(() => dispatch("click", waitingButton));
     await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);
@@ -212,6 +214,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
     await render("closed", "page_update_required");
     expect(exportButtons()).toHaveLength(1);
     expect(exportButtons()[0]).toBe(waitingButton);
+    await act(() => dispatch("click", waitingButton));
     await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
     expect(exportSpy.mock.calls[0][0]).toBe(43123);

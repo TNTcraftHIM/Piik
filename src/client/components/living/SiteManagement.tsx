@@ -3,7 +3,7 @@ import { DisclosureSummary, BackButton, Btn, Pill } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
-import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
+import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow, siteAddress } from "./SiteRow";
@@ -127,7 +127,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
   async function save(remove = false, draft = detail?.draft) {
     if (!draft || busy || !remove && !canSaveBookmark) return;
     const url = siteEntryURL(draft.origin);
-    if (!remove && !url) { setBookmarkError("client.bookmarks.invalidAddress"); return; }
+    if (!remove && !url) { setBookmarkError(invalidSiteAddressMessage(draft.origin)); return; }
     setPending(remove ? "remove" : "save");
     setBookmarkError(undefined);
     try {
@@ -153,7 +153,10 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
     <label><span>{t("client.bookmarks.name")}</span><span className="lr-input"><Glyph name="pencil" size={18} /><input autoComplete="off" maxLength={40} disabled={busy} value={detail.draft.name} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, name: event.target.value } })} /></span></label>
     <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin}
       onBlur={() => setDetail({ ...detail, draft: { ...detail.draft, origin: completeSiteAddress(detail.draft.origin) } })}
-      onChange={event => setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } })} /></span></label>
+      onChange={event => {
+        setBookmarkError(undefined);
+        setDetail({ ...detail, draft: { ...detail.draft, origin: event.target.value } });
+      }} /></span></label>
     <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
     <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="trash" tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
   </form>;
@@ -201,8 +204,8 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
             onBookmark={recent && !isQuickTunnelAddress(siteEntryURL(origin)) ? () => void save(false, savedDraft(origin)) : undefined}
             statuses={<span className="lr-site-statuses">
               {recent && <span className="lr-site-status"><Glyph name="clock" size={14} /><span>{t("client.sites.recent")}</span></span>}
-              {bookmark && <span className="lr-site-status"><Glyph name="star" size={14} /><span>{t("client.sites.saved")}</span></span>}
-              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="lock" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
+              {bookmark && <span className="lr-site-status"><Glyph name="starFilled" size={14} /><span>{t("client.sites.saved")}</span></span>}
+              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="check" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
               {opensOnStart(origin) && <span className="lr-site-status"><Glyph name="play" size={14} /><span>{t("client.sites.startup")}</span></span>}
               {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
             </span>} />

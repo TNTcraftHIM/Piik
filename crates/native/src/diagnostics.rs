@@ -754,25 +754,29 @@ pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
 }
 
 pub fn current_sequence() -> u64 {
-    let state = RECORDER.lock();
-    state.buffer.as_ref().map_or(0, |buffer| {
-        buffer
-            .sequence
-            .max(buffer.session.back().map_or(0, |event| event.sequence))
-    })
+    session_baseline().sequence
+}
+
+/// Snapshot both counters together. A process may host another run later.
+#[derive(Clone, Copy, Default)]
+pub struct SessionBaseline {
+    pub sequence: u64,
+    facts: usize,
+}
+
+pub fn session_baseline() -> SessionBaseline {
+    RECORDER.lock().buffer.as_ref().map(Buffer::baseline).unwrap_or_default()
+}
+
+impl SessionBaseline {
+    /// Return all retained facts for this run and the number already evicted.
+    pub fn changes_since(&self, after: u64) -> Option<(Vec<SessionEvent>, usize)> {
+        RECORDER.lock().buffer.as_ref()?.session_changes(*self, after)
+    }
 }
 
 pub fn session_tail_after(baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
-    let state = RECORDER.lock();
-    let events = &state.buffer.as_ref()?.session;
-    let threshold = after.max(baseline);
-    (events.back()?.sequence > threshold).then(|| {
-        events
-            .iter()
-            .filter(|event| event.sequence > baseline)
-            .cloned()
-            .collect()
-    })
+    RECORDER.lock().buffer.as_ref()?.tail_after(baseline, after)
 }
 
 pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
@@ -781,6 +785,7 @@ pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
 
 struct Buffer {
     session: VecDeque<SessionEvent>,
+    session_evictions: usize,
     started: Instant,
     started_at_ms: u64,
     events: VecDeque<Event>,
@@ -795,6 +800,7 @@ impl Buffer {
         Self {
             started: Instant::now(),
             session: VecDeque::new(),
+            session_evictions: 0,
             started_at_ms: now_ms(),
             events: VecDeque::new(),
             video_samples: VecDeque::new(),
@@ -804,8 +810,29 @@ impl Buffer {
             truncated: 0,
         }
     }
+    fn baseline(&self) -> SessionBaseline {
+        SessionBaseline {
+            sequence: self.sequence.max(self.session.back().map_or(0, |event| event.sequence)),
+            // Only capacity evictions count. A newer preview stage replaces its predecessor.
+            facts: self.session_evictions + self.session.len(),
+        }
+    }
+
+    fn tail_after(&self, baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
+        (self.session.back()?.sequence > after.max(baseline)).then(|| {
+            self.session.iter().filter(|event| event.sequence > baseline).cloned().collect()
+        })
+    }
+
+    fn session_changes(&self, start: SessionBaseline, after: u64) -> Option<(Vec<SessionEvent>, usize)> {
+        let events = self.tail_after(start.sequence, after)?;
+        let lost = self.baseline().facts.saturating_sub(start.facts + events.len());
+        Some((events, lost))
+    }
+
     fn note_session(&mut self, detail: serde_json::Value) -> u64 {
         if self.session.len() == SESSION_EVENTS {
+            self.session_evictions += 1;
             if let Some(oldest) = session_tail_removal_index(self.session.make_contiguous()) {
                 self.session.remove(oldest);
             } else {

@@ -107,22 +107,22 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity, p
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
-        {/* The tunnel's operator names its own pages: they lead the menu as a group named by the tunnel they come
-            from, apart from Piik's own help. */}
-        {operatorLinks.length > 0 && <>
-          <div role="group" className="lr-menu-group" aria-labelledby={tunnel.domain && `${id}-tunnel`}>
-            {tunnel.domain && <span id={`${id}-tunnel`} className="lr-menu-group-label">{t("help.tunnelFrom", { domain: tunnel.domain })}</span>}
-            {operatorLinks.map((link, index) => menuLink(link.url.href, link.title, "globe", index))}
-          </div>
-          <div role="separator" className="lr-menu-separator" />
-        </>}
         {menuLink(guide, t("help.troubleshooting"), "book")}
         {diagnostics && <ReportProblemButton renderTrigger={openReport =>
           <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
             aria-describedby={`${id}-report`} onClick={() => { dismiss(); openReport(); }}>
-            <Glyph name="cpu" size={16} />
+            <Glyph name="bug" size={16} />
             <span><span>{t("report.title")}</span><small className="lr-menu-description" id={`${id}-report`}>{t("report.description")}</small></span>
           </button>} />}
+        {/* The tunnel's operator names its own pages. They follow Piik's own help as a group named by the tunnel
+            they come from, so that name heads only its pages. */}
+        {operatorLinks.length > 0 && <>
+          <div role="separator" className="lr-menu-separator" />
+          <div role="group" className="lr-menu-group" aria-labelledby={tunnel.domain && `${id}-tunnel`}>
+            {tunnel.domain && <span id={`${id}-tunnel`} className="lr-menu-group-label">{t("help.tunnelFrom", { domain: tunnel.domain })}</span>}
+            {operatorLinks.map((link, index) => menuLink(link.url.href, link.title, "globe", index))}
+          </div>
+        </>}
       </div>
       <small className="lr-menu-footer">
         <a href={website} target="_blank" rel="noopener noreferrer" onClick={dismiss}

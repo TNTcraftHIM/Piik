@@ -362,6 +362,15 @@ The wrapper requires an already running packaged Rust release and the service
 layout described above. A new installation uses the matching service or container
 example; infrastructure changes follow the [release boundary](#release-boundary).
 
+Before a channel scheduling or presence change reaches a busy shared channel,
+exercise the candidate in an isolated sandbox. Start with the
+[Server checks](../crates/server/README.md#checks). Repeat the overlapping
+room creation, empty profile read and independent join with the target hosting
+mode, hidden rooms, reconnects and failed standby links. Use synthetic identities
+and a separate data directory. Record how many clients got Welcome, how many
+operations completed and their tail latencies. Check that unrelated clients
+cannot see hidden rooms. Investigate stalls before switching the live service.
+
 Run the tracked server entry with the uploaded descriptor:
 
 ```sh
@@ -387,8 +396,8 @@ The wrapper:
 3. extracts to a new release directory and verifies every file hash and size;
 4. verifies the executable, bundled frontend and required runtime libraries;
 5. proves the old and new releases share no regular-file inode;
-6. atomically switches `/opt/piik3/current`, starts the service, and polls
-   bounded local/public health; and
+6. atomically switches `/opt/piik3/current`, starts the service, and checks
+   local and public health plus [channel writer progress](#postflight); and
 7. restores the prior service on cutover failure until the new Server start is attempted.
 
 Never hard-link release files or recursively mutate permissions before the
@@ -427,6 +436,18 @@ behavior (`stream_close_delay` on Caddy) when co-hosting; see
 [Piik Tunnel](../crates/server/README.md#piik-tunnel).
 
 ## Postflight
+
+The HTTP server can answer `/healthz` while clients wait for Welcome. The
+wrapper also sends one credential-free `GET /channel/identity` directly to
+the loopback listener. The channel writer checks the request and returns
+HTTP 403 with `{"error":"forbidden"}` without creating a user or session.
+A timeout after five seconds or any other response fails postflight.
+Follow [Recovery](#recovery) and retain the current data.
+
+Check again under returning traffic. Compare `turnWaitMs` (queue and
+scheduling delay) with `expireMs` (expiry work and dispatch) in
+`slow_channel_tick` events. A `create_room` log ending in `reply_written`
+confirms the server wrote a response. Verify admission in a client as well.
 
 Verify only the surfaces relevant to the release:
 

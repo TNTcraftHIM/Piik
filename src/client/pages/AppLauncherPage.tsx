@@ -8,13 +8,13 @@ import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader } from "../components/living/Header";
 import { DiagnosticScope, ReportProblemButton } from "../components/living/ReportProblem";
-import { LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import { LauncherProfileBar, LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { Btn, DisclosureSummary, Pill } from "../components/living/primitives";
-import { hasCopyPreference, isCopyKey, useCopy, type CopyKey } from "../ui/copy";
+import { Btn, Pill } from "../components/living/primitives";
+import { hasCopyPreference, useCopy, type CopyKey } from "../ui/copy";
 import { chineseOrEnglish } from "../locales/meta";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
@@ -55,6 +55,7 @@ const launcherStateSchema = z.object({
   starting: z.boolean().optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  failedPort: z.number().int().min(1).max(65535).optional(),
   revision: z.string(),
   version: z.string().default("development"),
   packageTarget: z.string().optional(),
@@ -71,10 +72,7 @@ const launcherStateSchema = z.object({
   }).optional(),
 });
 const launcherResultSchema = z.object({ target: z.string().url() });
-const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
-
-// A launcher report includes the App's own records, whether or not the launcher could read its state.
-const LAUNCHER_SCOPE = { launcher: true };
+const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string().optional() });
 
 function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
   return mode === "external" || mode === "tunnel" ? "link" : mode || undefined;
@@ -86,6 +84,7 @@ export function AppLauncherPage() {
   useSyncExternalStore(subscribeTheme, currentThemePreference);
   const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
+  const [restart, setRestart] = useState<string>();
   const [stop, setStop] = useState<{ id: string; busy: boolean }>();
   const [mode, setMode] = useState<AppMode>("link");
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
@@ -95,7 +94,7 @@ export function AppLauncherPage() {
   const startupMode = startupModeFor(serverState?.startupMode);
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
-  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
+  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string; failedPort?: number; unconfirmedRestart?: string } | null>(null);
   const starting = error?.kind !== "load" && (launching || serverState?.starting === true);
   const [reload, setReload] = useState(0);
   const [lanAddress, setLanAddress] = useState<string>();
@@ -110,6 +109,8 @@ export function AppLauncherPage() {
     return address.origin;
   })();
   const build = serverState;
+  // The launcher reports the running App's build, falling back to the page only before the App responds.
+  const reportScope = { launcher: true, build: build && { version: build.version, revision: build.revision } };
   const version = build?.version === "development" && /^[a-f0-9]{40}$/i.test(build.revision)
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
   const [externalInvitation] = useState(() => new URLSearchParams(location.hash.slice(1)).has("open"));
@@ -213,6 +214,18 @@ export function AppLauncherPage() {
           if (pollDelay !== undefined) timer = setTimeout(() => void readState(pollDelay === watchEvery ? address : undefined), pollDelay);
         };
         setServerState(state);
+        setRestart(previous => previous === state.launchId ? previous : undefined);
+        // Keep local feedback on a repeated poll. A missing restart reply is
+        // resolved by the App's next state, never by repeating the restart.
+        const preserveFeedback = reconcileSite || watched === address;
+        setError(previous => {
+          if (preserveFeedback && !previous?.unconfirmedRestart) return previous;
+          if (state.detail) return { kind: "launch", reason: state.reason, detail: state.detail, failedPort: state.failedPort };
+          if (previous?.unconfirmedRestart && state.launchId && state.launchId !== previous.unconfirmedRestart)
+            return { kind: "launch", reason: "launch_changed" };
+          if (preserveFeedback) return previous;
+          return state.target || previous?.kind === "load" ? null : previous;
+        });
         // A stop has taken effect once this launch is gone, even if the reply was lost.
         setStop(previous => previous && previous.id === state.launchId ? { ...previous, busy: false } : undefined);
         if (reconcileSite) setSiteError(failure => {
@@ -228,21 +241,20 @@ export function AppLauncherPage() {
           }
           return failure.site && state.sites.includes(failure.site) === failure.accessEnabled ? undefined : failure;
         });
-        // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
-        if (reconcileSite || watched === address) return readAgain();
+        if (preserveFeedback) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
         }
         setLaunching(false);
-        setError(previous => state.detail ? { kind: "launch", reason: state.reason, detail: state.detail }
-          : state.target || previous?.kind === "load" ? null : previous);
         setLoading(false);
         // External startup is opened by the launcher's site-navigation controls.
         if (!openOwned && state.startupSite && !state.startupMode) enterOnReady = false;
         if (enterOnReady && (state.target || state.detail)) {
           enterOnReady = false;
           if (state.target) void enterOwnedSite(state.windowNavigation, state.controlPort);
+          // Give a failed automatic start the same editable retry as a manual start.
+          else setPanel(current => current ?? "launch");
         }
         readAgain();
       })
@@ -295,7 +307,7 @@ export function AppLauncherPage() {
     return clientLaunchURL(target, presentation, port);
   }
 
-  async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<void> {
+  async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<boolean> {
     try {
       const response = await launcherPost("owner-entry");
       if (!response.ok) throw new Error("site_unavailable");
@@ -303,7 +315,8 @@ export function AppLauncherPage() {
       const url = launchURL(target, port);
       if (integrated) await openLauncherSite(url);
       else window.location.replace(url);
-    } catch { setError({ kind: "launch" }); setLaunching(false); }
+      return true;
+    } catch { setError({ kind: "launch" }); setLaunching(false); return false; }
   }
 
   /** The form as the App's record of the last start has it. A draft lives only while the form is open. */
@@ -311,8 +324,7 @@ export function AppLauncherPage() {
     const published = state.publication, kept = published?.lanAddress;
     setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
     setMode(published?.mode === "local" ? "local" : "link");
-    // A kept address is offered again even after a start in another mode. A channel last published through Cloudflare
-    // keeps it; any other is offered a tunnel node.
+    // The App resolves saved provider choices for both this form and unattended startup.
     setPublicEntry({ source: published?.mode === "external" ? "existing" : "automatic", provider: published?.mode === "link" ? "temporary" : "tunnel",
       origin: published?.publicOrigin ?? "", tunnelServer: published?.tunnelServer ?? PIIK_TUNNEL_SERVER });
     setPublicEntryError(false);
@@ -320,50 +332,66 @@ export function AppLauncherPage() {
   }
 
   /** Asks the App for a start and enters the site. The App owns the start; this waits for its answer. */
-  async function startSite(path: "launch" | "reopen", request?: object): Promise<boolean> {
+  async function startSite(path: "launch" | "reopen" | "restart", request?: object): Promise<boolean> {
     const finish = beginStateChange();
     setLaunching(true);
     setError(null);
     try {
       const response = await launcherPost(path, request);
-      if (response.status === 409) {
+      if (response.status === 409 && path !== "restart") {
         setLoading(true);
         setReload(value => value + 1);
         return true;
       }
       if (!response.ok) {
         const failure = launcherErrorSchema.safeParse(await response.json().catch(() => null));
-        setError({ kind: "launch", ...(failure.success ? failure.data : {}) });
+        setError({ kind: "launch", ...(failure.success ? failure.data : {}), failedPort: sitePort });
         setLaunching(false);
         return false;
       }
       startTrigger.current = null;
-      await enterOwnedSite(windowNavigation);
+      const opened = await enterOwnedSite(windowNavigation);
+      // Another window may have taken the navigation. This launcher stays interactive.
+      if (windowNavigation) {
+        setLaunching(false);
+        if (opened) setPanel(undefined);
+      }
       return true;
     } catch {
-      setError({ kind: "launch" });
+      setError({ kind: "launch", unconfirmedRestart: path === "restart" ? launchId : undefined });
       setLaunching(false);
       return false;
-    } finally { finish(); }
+    } finally {
+      finish();
+      if (path === "restart" || windowNavigation) refreshSiteSettings.current?.();
+    }
   }
 
   // The form submits its draft; before a first start, one press submits its opening values and a
   // failure opens the form.
-  async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
+  async function launch(event?: FormEvent<HTMLFormElement>, confirmed?: string): Promise<void> {
     event?.preventDefault();
-    if (starting ||
+    if (starting || stopping || (target && !launchId) || (confirmed && confirmed !== launchId) ||
       (mode === "local" && lan !== undefined && !lan.selected)) return;
     const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
     const origin = named === undefined ? null : publicSiteOrigin(named);
     if (named !== undefined && !origin) { setPublicEntryError(true); return; }
-    const started = await startSite("launch", {
+    if (target && launchId && !confirmed) {
+      setRestart(launchId);
+      return;
+    }
+    const request = {
       ...(named === undefined ? { mode } : publicEntry.source === "existing" ? { mode: "external", publicOrigin: origin }
         : { mode: "tunnel", tunnelServer: origin }),
       port: sitePort,
       language: chineseOrEnglish(lang),
       ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
-    });
-    if (!started) setPanel("launch");
+    };
+    if (confirmed) {
+      setRestart(undefined);
+      setStop(undefined);
+      await startSite("restart", { launchId: confirmed, request });
+    } else if (!await startSite("launch", request)) setPanel("launch");
   }
 
   async function stopSite(id: string): Promise<void> {
@@ -515,20 +543,15 @@ export function AppLauncherPage() {
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
 
-  const errorKey = `client.launch.failure.${error?.reason}`;
   const home = !requestedSite && !bookmarksOnly;
   const systemApprovalWindow = window.piikNativeWindow === "system" && (requestedSite || externalInvitation);
   const homeReady = home && !loading && error?.kind !== "load";
-  const roomError = error?.kind === "launch" ? <>
-    <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
-    {isCopyKey(errorKey) && <p className="lr-client-launch-status">{t(errorKey)}</p>}
-    <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>
-    <ChannelDiagnosisHelp diagnosis={{ topic: "appStartup" }} report />
-    {error.detail && <details className="lr-client-launch-technical">
-      <DisclosureSummary>{t("client.launch.errorDetails")}</DisclosureSummary>
-      <p className="lr-client-launch-detail">{error.detail}</p>
-    </details>}
-  </> : undefined;
+  // Reopening a dismissed draft restores the saved port. An error for the discarded value belongs to that value alone.
+  const portError = error?.kind === "launch" && error.reason === "local-port";
+  const portFailed = portError && (error.failedPort === undefined || error.failedPort === sitePort);
+  const failure = target && launchId && stop?.id === launchId && !stopping
+    ? { code: "stop", message: "client.launch.stopFailed" as const, diagnosis: null, connectionHelp: false }
+    : error?.kind === "launch" && (!portError || portFailed) ? launchFailure(error.reason, error.detail) : null;
   const profile = {
     name: serverState?.defaultProfile.name ?? "",
     avatar: serverState?.defaultProfile.avatar ?? null,
@@ -539,7 +562,7 @@ export function AppLauncherPage() {
   const header = { appVersion: version };
   const footer = homeReady && update && <AppReleaseNotice update={update} />;
   return (
-    <DiagnosticScope.Provider value={LAUNCHER_SCOPE}><div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
+    <DiagnosticScope.Provider value={reportScope}><div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
       {!homeReady && !nativeBookmarkWindow && !systemApprovalWindow && <AppHeader {...header} homeHref="/app"
         appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>
@@ -598,26 +621,28 @@ export function AppLauncherPage() {
           profile={profile}
           ready={!!target} starting={starting} invitationForm={navigation.invitationForm} footer={footer}
           onSettings={() => setPanel("settings")}
-          localSiteAction={target ? <div className="lr-launcher-host-actions">
+          localSiteAction={<div className="lr-launcher-host-actions">
+            {(!target || launchId) && <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting || stopping}
+              onClick={event => {
+                startTrigger.current = event?.currentTarget ?? null;
+                if (serverState) openForm(serverState);
+                setPanel("launch");
+              }} />}
             {launchId && <ChannelInlineConfirm key={launchId} icon="stop" quiet label={t("client.launch.stop")}
               question={t("client.launch.stopNote")} disabled={starting} busy={stopping} onConfirm={() => void stopSite(launchId)} />}
-            <a className="lr-btn is-primary" href={stopping ? undefined : "/app?enter=1"} aria-disabled={stopping || undefined}
+            {target ? <a className="lr-btn is-primary" href={stopping ? undefined : "/app?enter=1"} aria-disabled={stopping || undefined}
               onClick={event => { event.preventDefault(); if (!stopping) void enterOwnedSite(windowNavigation); }}>
               <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.connect.continue")}</span>
-            </a>
-          </div> : <span className="lr-launcher-host-actions">
-            <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" disabled={starting} onClick={() => { startTrigger.current = null; if (serverState) openForm(serverState); setPanel("launch"); }} />
-            <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
-              onClick={event => { startTrigger.current = event?.currentTarget ?? null; void (published ? reopen() : launch()); }} />
-          </span>}
+            </a> : <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" busy={starting} disabled={starting}
+              onClick={event => { startTrigger.current = event?.currentTarget ?? null; void (published ? reopen() : launch()); }} />}
+          </div>}
           published={published?.mode && (published.mode === "external" && published.publicOrigin
             ? t("client.launcher.publishedExternal", { address: new URL(published.publicOrigin).host })
             : published.mode === "tunnel" && published.tunnelServer
             ? t("client.launcher.publishedTunnel", { address: new URL(published.tunnelServer).host })
             : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}
         >
-            {panel !== "launch" && roomError}
-            {target && launchId && stop?.id === launchId && !stopping && <p role="alert">{t("client.launch.stopFailed")}</p>}
+            {panel !== "launch" && <ChannelSettingsError error={failure} />}
             {localCertificate && <>
               <LocalConnectionDetails origin={localCertificate.origin} />
               <a href={diagnosisGuide("localAccess", lang)} target="_blank" rel="noopener noreferrer">
@@ -642,18 +667,26 @@ export function AppLauncherPage() {
           error: siteError?.startupTarget !== undefined ? t(siteError.key) : undefined,
           onChange: value => void changeSite(value, "startup-site"),
         }} onClose={() => { setSiteError(undefined); setPanel(undefined); }} />}
-      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t("client.launch.room")} closeDisabled={starting}
+      {homeReady && panel === "launch" && <ChannelSettingsDialog title={t(target ? "client.launch.change" : "client.launch.room")} closeDisabled={starting}
+        error={portFailed ? null : failure}
         onClose={() => {
           setPanel(undefined);
+          setRestart(undefined);
+          if (target || error?.reason === "launch_changed" || (portError && sitePort !== serverState?.sitePort)) setError(null);
           if (serverState) openForm(serverState);
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
         }}>
-        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} roomError={roomError}
-            target={target && "/app?enter=1"} localOrigin={localCertificate?.origin}
+        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel"
+          onInput={() => setRestart(undefined)} onChange={() => setRestart(undefined)} onSubmit={launch}>
+          <SiteStartControls form={launchFormId} mode={mode} onModeChange={next => { setRestart(undefined); setMode(next); }} retry={failure !== null}
+            restart={target && launchId ? {
+              confirming: restart === launchId, cancel: () => setRestart(undefined), confirm: () => void launch(undefined, launchId),
+            } : undefined}
+            target={target && !launchId ? "/app?enter=1" : undefined} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
-            port={sitePort === undefined ? undefined : { value: sitePort, onChange: setPortDraft }}
+            port={sitePort === undefined ? undefined : { value: sitePort, saved: serverState?.sitePort,
+              failed: portFailed, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
               error: publicEntryError ? t("client.launch.invalidPublicAddress") : undefined,
               onChange: value => { setPublicEntry(value); setPublicEntryError(false); } } : undefined}

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 
-export function NumberControl({ value, min, max, step, buttonSteps, unit, showUnit = true, name, label, placeholder, describedBy, invalidMessage, disabled, onChange, className, children }: {
+export function NumberControl({ value, min, max, step, buttonSteps, unit, showUnit = true, name, label, placeholder, describedBy, invalidMessage, failed, disabled, onChange, className, children }: {
   value: number | null;
   min: number;
   max: number;
@@ -16,6 +16,8 @@ export function NumberControl({ value, min, max, step, buttonSteps, unit, showUn
   describedBy?: string;
   /** The default sentence gives the range and unit of a whole number: a field with another step or no unit gives its own. */
   invalidMessage?: string;
+  /** The owner could not use the value, such as a port the App could not open; it says why through `describedBy`. */
+  failed?: boolean;
   disabled: boolean;
   onChange: (value: number) => void;
   className: string;
@@ -71,7 +73,7 @@ export function NumberControl({ value, min, max, step, buttonSteps, unit, showUn
     <input ref={input} type="number" inputMode={step < 1 ? "decimal" : "numeric"} name={name}
       defaultValue={savedValue} placeholder={placeholder} min={min} max={max} step={step} disabled={disabled}
       required={value !== null} aria-label={label}
-      aria-invalid={invalid || undefined}
+      aria-invalid={invalid || failed || undefined}
       aria-describedby={[describedBy, invalid ? errorId : undefined].filter(Boolean).join(" ") || undefined}
       onInput={() => setInvalid(false)}
       onKeyDown={event => {
