@@ -31,7 +31,7 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
       {major && <p id={warningId} className="lr-client-release-warning">
         {t("client.update.majorHint", { major: String(majorVersion(update.version)) })}
       </p>}
-      {headline?.description && <p>{headline.description}</p>}
+      {headline?.description && <p className="lr-client-release-summary">{headline.description}</p>}
     </div>
     <div className="lr-client-release-actions">
       <Btn icon="book" title="client.update.notes" cap="client.update.notes" size="compact" quiet

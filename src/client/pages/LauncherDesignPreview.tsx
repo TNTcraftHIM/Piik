@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
+import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
+import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
 import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
@@ -69,6 +71,13 @@ export function LauncherDesignPreview() {
     "retire-failed": { server, state: "unavailable", url: tunnelURL, retiring: true },
   };
   const sampleTunnel = tunnelSamples[query.get("tunnel") ?? ""];
+  // A newer release with its authored headline, under everything else: `?update`.
+  const update = query.has("update") && <AppReleaseNotice update={{ kind: "update-available", version: "v3.2.1", revision: null,
+    headline: {
+      en: { title: "Keep the same channel address", description: "With Piik Tunnel, friends can use the same address after you restart your channel. You can also use a temporary address or your own domain." },
+      "zh-CN": { title: "重开频道，地址不变", description: "使用 Piik 隧道，重启频道后朋友仍能用原地址回来。你也可以继续用临时地址或自己的域名。" },
+    },
+    url: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.2.1", releaseURL: "https://github.com/TNTcraftHIM/Piik/releases/tag/v3.2.1" }} />;
   const [dialog, setDialog] = useState<"bookmarks" | "add" | "host" | "settings">();
   const [managedOrigin, setManagedOrigin] = useState<string>();
   const [approved, setApproved] = useState(() => query.get("state") === "empty" ? [] : ["https://weekend.example"]);
@@ -119,7 +128,7 @@ export function LauncherDesignPreview() {
           }));
         },
       }}
-      ready={ready} onSettings={() => setDialog("settings")}
+      ready={ready} onSettings={() => setDialog("settings")} footer={update}
       invitationForm={<>
         <form onSubmit={event => { event.preventDefault(); const url = siteEntryURL(address); setInvalid(!url); if (url) openSite({ id: "invitation", name: url.hostname, origin: url.origin, invitation: url.href }); }}>
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
@@ -130,6 +139,8 @@ export function LauncherDesignPreview() {
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
       localSiteAction={<div className="lr-launcher-host-actions">
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => { setConfirming(false); setDialog("host"); }} />
+        {ready && <ChannelInlineConfirm icon="stop" quiet label={t("client.launch.stop")} question={t("client.launch.stopNote")}
+          onConfirm={() => setSiteState("configured")} />}
         {!ready ? <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
           : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
       </div>}

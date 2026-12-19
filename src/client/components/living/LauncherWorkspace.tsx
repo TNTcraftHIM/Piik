@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { BrandMark } from "./BrandMark";
 import { AppHeader } from "./Header";
@@ -16,6 +16,39 @@ import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
 
 function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }; }
+
+/**
+ * The page keeps to the window while it can. Past that, the welcome gives up its decoration first, then an update its
+ * summary, which the update's notes keep; a window too small even for that scrolls. Content only adds steps: an address
+ * that comes and goes never makes the welcome come and go with it, and a window that changes size starts again from the
+ * whole page. A step changes only the welcome and the update, never the parts watched, so it never calls for another.
+ */
+const FIT_STEPS = ["quiet", "compact", "tight"] as const;
+function useFitToWindow(main: RefObject<HTMLDivElement | null>) {
+  const fit = useCallback((afresh: boolean) => {
+    const element = main.current;
+    if (!element) return;
+    // The App's frame scrolls the content or the page beneath its caption; a browser scrolls the document.
+    const scrollers = [element, element.closest<HTMLElement>("main"), element.ownerDocument.documentElement];
+    if (afresh) element.removeAttribute("data-fit");
+    const taken = FIT_STEPS.indexOf(element.getAttribute("data-fit") as typeof FIT_STEPS[number]);
+    for (const step of FIT_STEPS.slice(taken + 1)) {
+      if (!scrollers.some(box => box && box.scrollHeight > box.clientHeight)) return;
+      element.setAttribute("data-fit", step);
+    }
+  }, [main]);
+  // An update or a failure arrives with a render; an address that changes on its own resizes its part.
+  useLayoutEffect(() => fit(false));
+  useLayoutEffect(() => {
+    const view = main.current?.ownerDocument.defaultView;
+    if (!view) return;
+    const changed = () => fit(false), resized = () => fit(true);
+    const observer = new view.ResizeObserver(changed);
+    for (const part of main.current!.querySelectorAll(".lr-launcher-host, .lr-launcher-join")) observer.observe(part);
+    view.addEventListener("resize", resized);
+    return () => { observer.disconnect(); view.removeEventListener("resize", resized); };
+  }, [main, fit]);
+}
 
 type LauncherProfile = {
   name: string;
@@ -72,6 +105,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
   const [drawerOpen, setDrawerOpen] = useState(false);
   if (!narrow && drawerOpen) setDrawerOpen(false);
   const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
+  useFitToWindow(main);
   useEffect(() => {
     if (narrow && drawerOpen) drawerHeading.current?.focus({ preventScroll: true });
   }, [narrow, drawerOpen]);
