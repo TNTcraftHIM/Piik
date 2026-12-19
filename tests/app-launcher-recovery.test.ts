@@ -309,6 +309,31 @@ it("keeps Cloudflare for a channel last published through it, and offers Piik's 
   } finally { await page.close(); }
 });
 
+it.each([
+  { automatic: false, reason: "local-port" },
+  { automatic: true, reason: "local-port" },
+  { automatic: false, reason: "local-server" },
+] as const)("returns to the start form and expands only the failed port ($automatic, $reason)", async ({ automatic, reason }) => {
+  const failure = { reason, detail: "Start failed" };
+  const page = mount(async url => {
+    if (url === "/api/app-launcher") return Response.json(automatic ? { ...saved, startupMode: "tunnel", ...failure } : saved);
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/launch") return Response.json(failure, { status: 503 });
+    throw new Error("Unexpected request: " + url);
+  }, automatic ? "?start=1" : "");
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    if (!automatic) await act(() => page.dispatch("click", page.button("client.launch.startAgain")));
+    expect(page.container.textContent).toContain(copy(`client.launch.failure.${reason}`));
+    const port = Array.from(page.container.getElementsByTagName("details"))
+      .find(row => row.getAttribute("class")?.includes("lr-client-port-options"))!;
+    expect(port).toBeDefined();
+    expect("open" in port && port.open === true).toBe(reason === "local-port");
+    expect(page.location.replace).not.toHaveBeenCalled();
+  } finally { await page.close(); }
+});
+
 it("keeps mode choices and the submit action available after a failed room start", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "link",

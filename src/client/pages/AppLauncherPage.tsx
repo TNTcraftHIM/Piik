@@ -242,6 +242,8 @@ export function AppLauncherPage() {
         if (enterOnReady && (state.target || state.detail)) {
           enterOnReady = false;
           if (state.target) void enterOwnedSite(state.windowNavigation, state.controlPort);
+          // Give a failed automatic start the same editable retry as a manual start.
+          else setPanel(current => current ?? "launch");
         }
         readAgain();
       })
