@@ -428,7 +428,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
               onClick={() => { if (tab !== visibleCompanion) openPanel(tab); }}>
               {tab === "chat" ? <span className={unreadChat ? "c3-room-list-unread" : undefined}>{t("conversation.chat")}
                 {unreadChat && <span className="visually-hidden"> {t("room.item.unread")}</span>}</span>
-                : tab === "people" ? <>{t("channel.people.users")}<small>{state?.channel.userCount}</small></> : t("connection.short")}
+                : tab === "people" ? t("channel.people.users") : t("connection.short")}
             </button>)}
           </WrappingSegmentedControl>
           {/* The open page's own tools. */}

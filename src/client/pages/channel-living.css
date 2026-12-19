@@ -208,7 +208,6 @@
     content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width));
   }
 }
-.c3-companion-tabs small { font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }
 .c3-companion-tabs .c3-room-list-unread::after { inset-inline-end: -9px; top: 0; }
 /* The layout alone places the sheet slot, in the companion's area, so a settings sheet takes the companion's place
    whether or not a companion is open. It holds nothing and takes no input. A phone's sheet fills the screen. */
