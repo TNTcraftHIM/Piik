@@ -1303,7 +1303,7 @@ export const zh = {
   "client.update.available": "发现新的 Piik 版本",
   "client.update.major": "发现新的 Piik 大版本",
   "client.update.majorHint": "新版 App 需要 {major}.x 频道。升级前请先确认频道版本。",
-  "client.update.downloads": "AtomGit 国内镜像",
+  "client.update.downloads": "国内镜像（AtomGit）",
   "client.update.download": "下载 {version}",
   "client.update.notes": "更新内容",
   "client.update.notesEmpty": "这个版本没有更新说明。",

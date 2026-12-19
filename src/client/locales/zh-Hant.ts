@@ -1289,7 +1289,7 @@ export const zhHant = {
   "client.update.available": "發現新的 Piik 版本",
   "client.update.major": "發現新的 Piik 大版本",
   "client.update.majorHint": "新版 App 需要 {major}.x 頻道。升級前請先確認頻道版本。",
-  "client.update.downloads": "AtomGit 中國大陸鏡像",
+  "client.update.downloads": "中國大陸鏡像（AtomGit）",
   "client.update.download": "下載 {version}",
   "client.update.notes": "更新內容",
   "client.update.notesEmpty": "這個版本沒有更新說明。",
