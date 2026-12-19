@@ -22,7 +22,7 @@ import type { RemoteControlMode } from "../../remote-control/protocol";
 import type { ChannelRemoteControlState, ChannelStopShortcut, NativeExternalInput } from "../app-link";
 import { ObsWaiting } from "./ChannelExternalInput";
 import { HostRemoteControl } from "../../components/living/HostRemoteControl";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
 import { stageFocusSidebar, fittedStage, type StageTile } from "../stage-layout";
 import type { useTheaterMode } from "../../components/living/use-theater-mode";
 import { VoiceMicrophoneButton } from "../../room-voice/VoiceAudioButtons";
@@ -414,6 +414,11 @@ function SourceControl({ source, onInputPolicy, onInputDecide, onInputSimultaneo
     onSimultaneous={enabled => onInputSimultaneous(source.id, enabled)} />;
 }
 
+function isTileClick({ currentTarget, target }: MouseEvent<HTMLElement>) {
+  return target instanceof Element && currentTarget.contains(target)
+    && !target.closest("button, input, select, a, [popover], .lr-media-controls");
+}
+
 /** Subscription belongs to the caller. Focus only changes the layout of existing players. */
 export function ChannelStage({ companion, theaterMode: [theater, setTheater], onPlaybackSettings, sources, preparations, hasPublishedShare, focusedId, canSubscribe, selectedRoomId, onOpenConnections, onFocus: onChangeFocus, onWatch, onUnwatch, onRetryPicture, onPause, onStop, onPresentation,
   onInputPolicy, onInputDecide, onInputSimultaneous, onInputShortcut }: ChannelStageProps) {
@@ -653,8 +658,7 @@ export function ChannelStage({ companion, theaterMode: [theater, setTheater], on
             data-publication-id={source.id} data-focusable={focusable || undefined} data-playback-controls-scope
             aria-label={sourceLabel}
             onClick={event => {
-              if (!focusable || (event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) return;
-              onFocus(source.id);
+              if (focusable && isTileClick(event)) onFocus(source.id);
             }}>
             {waiting ? <div className="c3-monitor-wait">{comic && <PictureComic kind={comic} />}<Glyph name="tv" size={24} /><span role="status">{t(source.recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name: source.name, title })}</span></div>
               : source.obs ? <ObsWaiting input={source.obs} thumbnail={thumbnail} />
@@ -750,7 +754,7 @@ function WatchStageTile({ source, thumbnail, compactCaption, focused, focusable,
     className={`c3-monitor-tile${focused ? " is-focused" : ""}${thumbnail ? " is-thumbnail" : ""}`}
     style={style}
     aria-label={`${source.title} / ${source.name} / ${source.roomName}`} onClick={event => {
-      if (focusable && !(event.target instanceof Element && event.target.closest("button, input, select, a, [popover], .lr-media-controls"))) onFocus(source.id);
+      if (focusable && isTileClick(event)) onFocus(source.id);
     }}>
     {source.player ? <ChannelWatchVideo player={source.player} activityId={source.id} owned={source.owned} paused={source.paused} label={source.title}
       actionFeedback={source.actionFailure || playbackAction.error || windowAction.error ? <>

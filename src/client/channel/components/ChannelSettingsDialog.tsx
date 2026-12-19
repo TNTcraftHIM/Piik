@@ -12,7 +12,7 @@ import { connectionPresentation } from "../presentation";
 import { ChannelAction } from "./ChannelAction";
 import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
-import { reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
+import { openLayers, reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { motionDuration } from "../../ui/animation";
 import "./channel-settings-dialog.css";
@@ -208,13 +208,20 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       // React also delivers a child portal's cancel to the dialog that opened it.
       if (event.target !== event.currentTarget) return;
       event.preventDefault();
-      if (!closeDisabled) dismiss();
+      if (closeDisabled) return;
+      // A system back request can reach the dialog before the page's history.
+      const top = openLayers(event.currentTarget.ownerDocument, true).next().value;
+      if (typeof top === "function") top();
+      else dismiss();
     }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={hasSubpage && subpageOpen ? subpageTitleId : titleId} aria-describedby={describedBy}
     onClose={event => { if (event.target === event.currentTarget && !event.currentTarget.open) onClose(); }}
-    onPointerDown={event => { backdropPointer.current = dismissOnBackdrop && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null; }}
+    onPointerDown={event => {
+      backdropPointer.current = event.button === 0 && event.target === event.currentTarget && dismissOnBackdrop
+        && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null;
+    }}
     onPointerUp={event => {
-      if (!closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
+      if (event.target === event.currentTarget && !closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
       backdropPointer.current = null;
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
     {hasSubpage ? <>

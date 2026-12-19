@@ -22,19 +22,21 @@ export function mountReactDOM() {
   vi.stubGlobal("document", page);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
-  const dispatch = (type: "click" | "change" | "submit" | "cancel" | "keydown" | "focusin" | "focusout", target: unknown, key?: string) => {
+  const dispatch = (type: "click" | "change" | "submit" | "cancel" | "pointerdown" | "pointerup" | "keydown" | "focusin" | "focusout",
+    target: unknown, key?: string, pointer?: Pick<PointerEvent, "clientX" | "clientY" | "pointerId">) => {
+    const event = { type, target, key, button: 0, ...pointer };
     // React delegates portal events from the portal container before the root.
     let node = target as Node | null;
     while (node && node !== container as unknown as Node) {
       const listener = vi.mocked(node.addEventListener)?.mock?.calls.find(([name, , capture]) => name === type && !capture)?.[1];
       if (listener) {
-        (listener as (event: object) => void)({ type, target, key, button: 0 });
+        (listener as (event: object) => void)(event);
         return;
       }
       node = node.parentNode;
     }
     const listener = listen.mock.calls.find(([name, , capture]) => name === type && !capture)![1];
-    listener({ type, target, key, button: 0 });
+    listener(event);
   };
   return { container, root, dispatch };
 }
