@@ -10,7 +10,9 @@ vi.mock("../src/client/ui/copy", async importOriginal => ({
 }));
 
 test("six digits keep leading zeros with either group separator", () => {
-  for (const value of ["001234", " 001 234 ", "001-234"]) expect(normalizeRoomInviteCode(value)).toBe("001234");
+  for (const value of ["001234", " 001 234 ", "001-234", "００１２３４", "００１　２３４", "００１－２３４", "0０1-２34"]) {
+    expect(normalizeRoomInviteCode(value)).toBe("001234");
+  }
   for (const value of ["00123", "0012345", "00123A", "001--234", "0001-23"]) expect(normalizeRoomInviteCode(value)).toBeUndefined();
 });
 

@@ -220,7 +220,8 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
     const form = container.getElementsByTagName("form")[0]!;
     const input = form.getElementsByTagName("input")[0]!;
     // Enter submits directly. Clicking Open first runs address completion on blur.
-    for (const [value, blur] of [["234567", false], ["001234", true], ["001-234", true], ["001 234", false]] as const) {
+    for (const [value, blur] of [["234567", false], ["001234", true], ["001-234", true], ["001 234", false],
+      ["１２３４５６", true], ["００１－２３４", false]] as const) {
       await act(() => dispatch("change", Object.assign(input, { type: "text", value })));
       if (blur) await act(() => dispatch("focusout", input));
       await act(async () => dispatch("submit", form));
@@ -229,12 +230,12 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
       expect(container.textContent).toContain("Open the channel first, then enter the room code.");
       expect(fetchLauncher).toHaveBeenCalledTimes(2);
     }
-    await act(() => dispatch("change", Object.assign(input, { type: "text", value: "invite.example/room#invite=sample" })));
+    await act(() => dispatch("change", Object.assign(input, { type: "text", value: "invite.example/room#invite=sample１２３４５６" })));
     expect(input.getAttribute("aria-invalid")).toBe("false");
     await act(async () => dispatch("submit", form));
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");
-    expect(input.value).toBe("https://invite.example/room#invite=sample");
+    expect(input.value).toBe("https://invite.example/room#invite=sample" + encodeURIComponent("１２３４５６"));
     expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: input.value });
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

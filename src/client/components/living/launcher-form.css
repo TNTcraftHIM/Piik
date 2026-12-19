@@ -43,10 +43,13 @@
 /* Let the status wrap beside its actions. Stop stays last, even when Retry appears. */
 .lr-launcher-address-request { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px 8px; }
 .lr-launcher-address-request > :first-child { min-width: 0; overflow-wrap: anywhere; margin: 0; }
+/* Keep Copy beside a readable stretch of the address, allowing for its overhanging target. Otherwise wrap the actions together. */
+.lr-launcher-address-request:has(> .lr-launcher-public-address) { display: flex; flex-wrap: wrap; column-gap: 16px; }
+.lr-launcher-address-request > .lr-launcher-public-address { flex: 1 1 20ch; }
 /* A state that wraps beside its actions breaks between its phrases, as OBS's steps do, so no word is left alone. */
 .lr-launcher-address-request > :first-child:not(:lang(ja)) { word-break: keep-all; }
 .lr-launcher-address-request > :first-child:lang(ja) { word-break: auto-phrase; }
 .lr-launcher-address-request .lr-loading { text-align: start; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-launcher-address-request .lr-btn.is-quiet:last-child { margin-inline-end: calc(-1 * var(--button-edge)); }
 /* An open confirmation needs the row's width for its question, so its line moves above it until it is answered. */
-.lr-launcher-address-request:has(.c3-inline-confirm-panel) { grid-template-columns: minmax(0, 1fr); }
+.lr-launcher-address-actions:has(.c3-inline-confirm-panel) { flex-basis: 100%; }

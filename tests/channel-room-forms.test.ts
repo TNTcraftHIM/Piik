@@ -179,7 +179,7 @@ test("a password challenge belongs only to the submitted room code", async () =>
     await submit();
     expect(enterRoomCode).not.toHaveBeenCalled();
     expect(fields()[0].getAttribute("aria-invalid")).not.toBe("true");
-    await change(0, "001 234");
+    await change(0, "００１　２３４");
     await submit();
     expect(fields()).toHaveLength(2);
     // The password step stands in the code's place until it ends.
