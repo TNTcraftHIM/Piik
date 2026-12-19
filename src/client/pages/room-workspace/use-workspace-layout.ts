@@ -203,10 +203,12 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   // Closing a drawer returns focus to the control that opened it, as a dialog does: one opened from a menu returns to
   // the menu's button, which holds focus once the menu closes. The drawer's own toggle stands in when that control is
   // gone. A panel's drawer that a wider window turns into its column stays open, so focus stays where it is.
-  const previousDrawer = useRef<typeof mobilePane>("room");
+  // A page that loads with a pane open, as a reload does, has changed nothing, so focus starts where the page puts it.
+  const previousDrawer = useRef(mobilePane);
   const drawerOpener = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const previous = previousDrawer.current;
+    if (previous === mobilePane) return;
     previousDrawer.current = mobilePane;
     let quiet = false;
     if (mobilePane !== "room") {
@@ -219,7 +221,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     if (mobilePane === "room") {
       const opener = drawerOpener.current;
       drawerOpener.current = null;
-      if (previous !== "room" && (phone || previous === "rooms")) {
+      if (phone || previous === "rooms") {
         // As a popover does, a drawer gives focus back only from inside it or once it is lost: what the drawer led to,
         // such as the composer a mention went to, keeps it.
         const active = ownerDocument.activeElement;
