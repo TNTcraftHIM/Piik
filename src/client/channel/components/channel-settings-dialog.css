@@ -122,6 +122,10 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-footer { flex: none; padding: 8px 24px 16px; border-block-start: 1px solid var(--line); }
 .c3-settings-footer .lr-btn:not(.is-dense) { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .c3-settings-footer:empty { display: none; }
+/* A confirmation asked in the footer is the footer's row, not a box inside it: the question takes the lead's place and
+   its answers stand where the action was. */
+.c3-settings-footer .c3-form-actions > .c3-inline-confirm:has(> .c3-inline-confirm-panel) { flex: 1; }
+.c3-settings-footer .c3-inline-confirm-panel { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 0; border: 0; }
 /* A draft editor's parts are titled sections of one page, so Save and Cancel stay the one way to finish. */
 .c3-settings-section { display: grid; gap: 16px; }
 .c3-settings-section + .c3-settings-section { margin-block-start: 24px; padding-block-start: 24px; border-block-start: 1px solid var(--line); }
