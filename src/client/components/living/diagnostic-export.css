@@ -1,24 +1,102 @@
-.lr-diagnostic-export { display: grid; gap: 8px; min-width: 0; }
+/* Mature task-dialog hierarchy: quiet optional diagnostic rows in the body, visible prefill summary directly above
+   the pinned footer, and one unmistakable primary GitHub action at the bottom right. */
+.c3-report-dialog { display: grid; gap: 0; }
+.lr-report-row, .lr-report-summary-section { min-width: 0; }
+.lr-report-row { display: grid; gap: 10px; padding-block: 14px; }
+.lr-report-row:first-child { padding-block-start: 0; }
+.lr-report-row + .lr-report-row { border-block-start: 1px solid var(--line); }
+.c3-report-shell .c3-settings-footer { padding-block: 12px 16px; }
+.lr-report-row-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px 16px; }
+.lr-report-row-copy { display: grid; gap: 2px; min-width: 0; }
+.c3-report-dialog .lr-report-row-copy h3 {
+  margin: 0;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
+  font-weight: var(--type-weight-strong);
+  color: var(--ink);
+}
+.c3-report-dialog .lr-report-row-copy p {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--muted);
+}
+.lr-report-row-action { display: flex; align-items: center; }
+/* A quiet control ending a row aligns its caption to the content edge, matching settings rows. */
+.lr-report-row-action .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+@media (max-width: 320px) {
+  .lr-report-row-head { grid-template-columns: minmax(0, 1fr); }
+  .lr-report-row-action { justify-self: start; }
+  .lr-report-row-action .lr-btn.is-quiet { margin-inline: calc(-1 * var(--button-edge)) 0; }
+}
+/* Calm inline redaction checkbox replaces a high-saturation switch that competed with the primary CTA. */
+.lr-report-options { display: grid; }
+.c3-report-dialog .lr-report-redact {
+  align-items: center;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink);
+}
+.lr-report-redact-text { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.lr-report-redact-hint { color: var(--muted); }
+.lr-report-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.lr-report-fields { display: grid; gap: 12px; margin-bottom: 12px; }
-.lr-report-fields p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-/* The check is a step of its own before the report, so a rule closes it as the dialog's sections are closed. */
-.lr-report-check { display: grid; justify-items: start; gap: 12px; padding-block-end: 16px; border-block-end: 1px solid var(--line); }
-/* The button belongs to the title's line; the description takes the full width below so it does not wrap beside it. */
-.lr-report-check-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; width: 100%; }
-.lr-report-check-head p { grid-column: 1 / -1; }
-/* A quiet control that ends the heading's row ends its caption on the content line. */
-.lr-report-check-head .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
-/* What each stage found reads across as label and value, like OBS's options. */
-.lr-report-check dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+/* Self-check findings expand neatly under the check row, label and value across. */
+.lr-report-check-results {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-frame);
+}
+.lr-report-check-results dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; margin: 0; }
 .lr-report-check-row { display: contents; }
-.lr-report-check :is(dt, dd) { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
-.lr-report-check dt { color: var(--muted); }
-.lr-report-check dd { display: flex; align-items: center; gap: 6px; color: var(--ink); overflow-wrap: anywhere; }
-/* Every finding keeps room for a mark, so one without a conclusion stays unmarked yet lines up with the others. The mark
-   is the size of the guide link's glyph below it. */
+.lr-report-check-results :is(dt, dd) { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-report-check-results dt { color: var(--muted); }
+.lr-report-check-results dd { display: flex; align-items: center; gap: 6px; color: var(--ink); overflow-wrap: anywhere; }
+/* Every finding keeps room for a mark, so one without a conclusion stays unmarked yet lines up with the others. */
 .lr-report-check-mark { display: inline-flex; flex: none; inline-size: 15px; }
 .lr-report-check-mark > .lr-glyph { inline-size: 100%; block-size: auto; }
 .lr-report-check-row[data-tone="live"] .lr-glyph { color: var(--live); }
 .lr-report-check-row[data-tone="warn"] .lr-glyph { color: var(--warn); }
-.lr-report-issue { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+/* Environment summary sits directly above the footer actions that consume it (copy & GitHub). */
+.lr-report-summary-section {
+  display: grid;
+  gap: 8px;
+  padding-block: 14px 4px;
+  border-block-start: 1px solid var(--line);
+}
+.lr-report-preview {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-frame);
+}
+.lr-report-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: var(--type-badge-size);
+  line-height: var(--type-badge-line);
+  font-weight: var(--type-weight-strong);
+  color: var(--muted);
+}
+.c3-report-dialog .lr-report-facts {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.lr-report-facts-check { display: inline-flex; align-items: center; gap: 4px; color: var(--live); }
+.c3-report-dialog .lr-report-public-note {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-caption-line);
+  color: var(--muted);
+}
+.lr-report-github { text-decoration: none; }

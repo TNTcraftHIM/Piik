@@ -233,7 +233,9 @@ ul { margin: 0; padding: 0; list-style: none; }
 /* A group's name starts where its items' words do: after the row's inset, the menu's icon column and the row's gap. */
 .lr-menu-group { display: grid; gap: 4px; }
 .lr-menu-group-label { overflow-wrap: anywhere; padding: 4px var(--menu-row-inset) 0 var(--menu-label-start); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.lr-menu.lr-more-menu { --menu-label-start: calc(var(--menu-row-inset) + 16px + 10px); grid-auto-rows: auto; }
+.lr-menu.lr-more-menu { --menu-label-start: var(--menu-row-inset); grid-auto-rows: auto; }
+.lr-more-menu .lr-menu-group { gap: 0; }
+.lr-more-menu .lr-menu-group-label { padding: 6px var(--menu-row-inset) 0; }
 .lr-more-menu [role="menu"] { display: grid; grid-auto-rows: 1fr; gap: 4px; }
 .lr-more-menu .lr-choice-menu-item { grid-template-columns: 16px 1fr auto; text-decoration: none; }
 .lr-menu-footer {
