@@ -160,15 +160,20 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   const [checkResult, setCheckResult] = useState<SelfCheckResult | null>(null);
   const [open, setOpen] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
+  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
   function openReport() {
-    setRedactAddresses(true);
+    // Keep an active download and its original redaction choice together across a close and reopen.
+    if (!busy) {
+      setDebugExport("idle");
+      setCoverage(null);
+      setRedactAddresses(true);
+    }
     setCheckResult(null);
     returnFocus.current = owner?.activeElement?.closest<HTMLElement>("button, a[href]") ?? null;
     setOpen(true);
   }
   const appWaitStarted = useMemo(() => debugExport === "app-pending" ? performance.now() : undefined, [debugExport]);
   const offerPageOnly = useLongWait(appWaitStarted);
-  const busy = debugExport === "app-pending" || debugExport === "busy" || debugExport === "requested" || debugExport === "started";
   const failed = debugExport === "failed";
   const result = debugExport === "saved" ? "debug.saved"
     : debugExport === "cancelled" ? "channel.attachment.downloadCancelled"
@@ -215,7 +220,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
           </div>
           <div className="lr-report-options" role="group" aria-label={t("debug.options")}>
             <label className="c3-check lr-report-redact">
-              <input type="checkbox" checked={redactAddresses} onChange={event => setRedactAddresses(event.currentTarget.checked)} />
+              <input type="checkbox" checked={redactAddresses} disabled={busy} onChange={event => setRedactAddresses(event.currentTarget.checked)} />
               {t("debug.redactAddresses")}
             </label>
           </div>

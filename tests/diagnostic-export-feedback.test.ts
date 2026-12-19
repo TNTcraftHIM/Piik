@@ -351,6 +351,35 @@ test("the issue link carries the failure's category and a check only the person 
   } finally { await act(() => root.unmount()); }
 });
 
+test("reopening a report keeps an active download but clears its result on the next visit", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  let update!: (outcome: files.DownloadOutcome) => void;
+  const download = vi.spyOn(files, "downloadBlob").mockImplementation((_blob, _name, options) => {
+    update = options!.outcome!;
+    update("started");
+  });
+  const open = () => act(() => { control("report.title").onClick?.({} as never); });
+  const close = () => act(() => { controls.dialog.mock.lastCall![0].onClose(); });
+  try {
+    await act(() => root.render(createElement(ReportProblemButton)));
+    await open();
+    const option = redactCheckbox(container);
+    await act(() => { option.checked = false; dispatch("click", option); });
+    await act(() => { control("debug.exportAction").onClick?.({} as never); });
+    await close();
+    await open();
+    expect(control("debug.exportAction").busy).toBe(true);
+    expect(redactCheckbox(container).checked).toBe(false);
+    await act(() => update("saved"));
+    expect(container.textContent).toContain(say("debug.pageOnlyNormal"));
+    await close();
+    await open();
+    expect(container.textContent).not.toContain(say("debug.pageOnlyNormal"));
+    expect(redactCheckbox(container).checked).toBe(true);
+    expect(download).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); }
+});
+
 test("closing the report stops a check that is still running", async () => {
   const { root } = mountReactDOM();
   let signal: AbortSignal | undefined;
