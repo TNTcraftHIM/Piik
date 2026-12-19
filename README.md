@@ -75,7 +75,7 @@ Piik follows your browser language across English, Simplified/Traditional Chines
 
 [Get started](./docs/guide/getting-started.md) · [Share and watch](./docs/guide/sharing.md) · [Chat and voice](./docs/guide/room-tools.md) · [Remote control](./docs/guide/remote-control.md) · [Troubleshooting](./docs/guide/troubleshooting.md) · [Network checks](./docs/guide/network.md)
 
-> Browser capture, microphone access, and remote control require HTTPS or `localhost`. Piik App’s automatic public access uses **Piik Tunnel** or a **Temporary tunnel** (Cloudflare) for web and signaling; media travels between participants. See [public address help](./docs/guide/troubleshooting.md#if-a-friends-link-wont-open) if a link won’t open, or [network checks](./docs/guide/network.md) if media won’t connect. For the 2.x maintenance line, see [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) ([keeping 2.x and 3.x separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
+> Browser capture, microphone access, and remote control require HTTPS or `localhost`. Piik App’s automatic public access uses **Piik Tunnel** or a **Temporary tunnel** (Cloudflare) for web and signaling; media travels between participants. See [public address help](./docs/guide/troubleshooting.md#if-a-friends-link-wont-open) if a link won’t open, or [network checks](./docs/guide/network.md) if media won’t connect. For the final 2.x release, see [`v2.9.0`](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0) ([keeping 2.x and 3.x separate](./docs/deployment.md#keep-2x-and-30-installations-separate)).
 
 ## Self-hosting
 

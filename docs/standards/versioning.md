@@ -260,8 +260,8 @@ an active share just because an unrelated product/build label changed.
 
 ### Published 2.x
 
-The 2.x maintenance line owns its published compatibility baseline, wire
-identifiers and extension rules. See [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
+Maintenance ended with v2.9.0. The published compatibility baseline, wire
+identifiers and extension rules remain in [2.x versioning](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/versioning.md).
 
 ## Release And Recovery
 
