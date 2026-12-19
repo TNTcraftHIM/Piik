@@ -6,10 +6,10 @@ English · [简体中文](#安全策略)
 
 | Version | Supported |
 | --- | --- |
-| `3.x` (latest stable release) | Yes |
+| `3.x` | Active (`main` / current release line) |
 | `2.x` (ended at `v2.9.0`) | No |
 
-Security fixes ship on the latest `3.x` release line. Older `3.x` releases and the retired `2.x` line do not receive backports.
+Security fixes are developed on the active `3.x` release line. The `2.x` line ended at `v2.9.0` and no longer receives updates.
 
 ## Reporting a vulnerability
 
@@ -35,12 +35,12 @@ Known, documented trade-offs are not treated as undisclosed vulnerabilities—fo
 
 ## 支持的版本
 
-| 版本 | 是否维护安全修复 |
+| 版本 | 维护状态 |
 | --- | --- |
-| `3.x`（最新正式版） | 是 |
+| `3.x` | 活跃维护（`main` / 当前版本线） |
 | `2.x`（已于 `v2.9.0` 收口） | 否 |
 
-安全修复仅在最新的 `3.x` 版本线上发布，旧版 `3.x` 与已停止维护的 `2.x` 不再反向移植补丁。
+安全修复在当前活跃的 `3.x` 版本线上进行。`2.x` 维护线已于 `v2.9.0` 收口，不再更新。
 
 ## 报告漏洞
 
