@@ -10,7 +10,7 @@ import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEdi
 import type { ProfileUpdate } from "../../channel/protocol";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { useElementWidthLayout } from "../../lib/use-element-width";
+import { useElementLayout } from "../../lib/use-element-size";
 import { PHONE_WIDTH } from "../../lib/workspace-metrics";
 import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
@@ -67,7 +67,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
   const drawerHeading = useRef<HTMLHeadingElement>(null);
   const sidebarId = useId();
   const toggleId = useId(), sidebar = useRef<HTMLElement>(null);
-  const [workspace, { narrow }] = useElementWidthLayout(() => window.innerWidth, launcherLayout);
+  const [workspace, { narrow }] = useElementLayout(() => [window.innerWidth, window.innerHeight] as const, launcherLayout);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   if (!narrow && drawerOpen) setDrawerOpen(false);

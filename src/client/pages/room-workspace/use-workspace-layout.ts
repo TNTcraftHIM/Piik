@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import type { RoomPanel, useRoomPane } from "../../channel/use-room-pane";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../../lib/room-preferences";
-import { useElementWidthLayout } from "../../lib/use-element-width";
+import { useElementLayout } from "../../lib/use-element-size";
 import { workspaceLayout } from "../../lib/workspace-metrics";
 import { motionDuration } from "../../ui/animation";
 import { useLayer } from "../../ui/layer-history";
@@ -37,7 +37,8 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   pane: ReturnType<typeof useRoomPane>;
 }) {
   const ownerDocument = useSurfaceDocument();
-  const [workspaceElement, workspace] = useElementWidthLayout(() => ownerDocument?.documentElement.clientWidth ?? 640, workspaceLayout);
+  const [workspaceElement, workspace] = useElementLayout(() => [ownerDocument?.documentElement.clientWidth ?? 640,
+    ownerDocument?.documentElement.clientHeight ?? 720] as const, workspaceLayout);
   const { phone } = workspace;
   const { pane: mobilePane, navigate: setMobilePane, layerOpen } = pane;
   const minimal = layout === "minimal";
@@ -56,7 +57,9 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const connectionsAvailable = !overview && readable;
   const mainChatOpen = connectionsAvailable && !hasPictures && !minimal && !roomToolOpen;
   const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
-  const defaultCompanion = !minimal && chatInPanel && (phone ? pictureCount === 1 : workspace.picturesFitWithChat) ? "chat" : "none";
+  // A phone shows the panel below its pictures while both stay usable; otherwise the panel covers the room when opened.
+  const panelBelow = phone && hasPictures && workspace.panelFitsBelowPicture;
+  const defaultCompanion = !minimal && chatInPanel && (phone ? panelBelow && pictureCount === 1 : workspace.picturesFitWithChat) ? "chat" : "none";
   const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
   const requested = (phone && drawer) || (companion === "auto" ? defaultCompanion : companion);
   const visibleCompanion = overview || (phone && mobilePane === "rooms")
@@ -166,7 +169,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companion, visibleCompanion, companionShown, loaded, setMobilePane, layerOpen]);
 
   const chatPanel = useRef<HTMLDivElement>(null);
-  const panelCoversRoom = phone && companionShown && !hasPictures;
+  const panelCoversRoom = phone && companionShown && !panelBelow;
   const conversationHidden = (!overview && !readable) || (!roomToolOpen &&
     (theaterVisible || panelCoversRoom && mainChatOpen || phone && roomListOpen || !(mainChatOpen || visibleCompanion === "chat")));
   useLayoutEffect(() => {
@@ -250,7 +253,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       "data-room-list-open": roomListOpen || undefined,
       "data-overview": overview || undefined,
       "data-companion": visibleCompanion,
-      "data-panel-below": phone && hasPictures && companionShown || undefined,
+      "data-panel-below": panelBelow && companionShown || undefined,
     },
     form: { phone, minimal, bar },
     roomList: {

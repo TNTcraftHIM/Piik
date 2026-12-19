@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from "vitest";
-import * as measurements from "../src/client/lib/use-element-width";
+import * as measurements from "../src/client/lib/use-element-size";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ChannelActivityIndicators, ChannelUser, RoomMemberCard } from "../src/client/channel/components/ChannelUser";
