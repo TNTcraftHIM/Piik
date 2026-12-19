@@ -269,9 +269,9 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     const last = lastPanels.get(roomId);
     openPanel(last && panelTabs.includes(last) ? last : panelTabs[0]!);
   };
-  // A phone's panes also follow a sideways swipe, as its drawers do in mature chat apps: the room list comes from the
-  // left, the panel from the right and its pages turn in between. Each swipe takes the path of the button it stands for.
+  // Follow the same routes as the buttons. The overview has a room list but no room panel.
   const followSwipe = useEffectEvent(({ from, toward }: RoomSwipe) => {
+    if (overview && from === "room" && toward === "left") return;
     swiped.current = true;
     if (from === "rooms") {
       if (toward === "left" && roomListOpen) toggleRoomList();
