@@ -219,7 +219,18 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
 
     const form = container.getElementsByTagName("form")[0]!;
     const input = form.getElementsByTagName("input")[0]!;
+    // Enter submits directly. Clicking Open first runs address completion on blur.
+    for (const [value, blur] of [["234567", false], ["001234", true], ["001-234", true], ["001 234", false]] as const) {
+      await act(() => dispatch("change", Object.assign(input, { type: "text", value })));
+      if (blur) await act(() => dispatch("focusout", input));
+      await act(async () => dispatch("submit", form));
+      expect(input.value).toBe(value);
+      expect(input.getAttribute("aria-invalid")).toBe("true");
+      expect(container.textContent).toContain("Open the channel first, then enter the room code.");
+      expect(fetchLauncher).toHaveBeenCalledTimes(2);
+    }
     await act(() => dispatch("change", Object.assign(input, { type: "text", value: "invite.example/room#invite=sample" })));
+    expect(input.getAttribute("aria-invalid")).toBe("false");
     await act(async () => dispatch("submit", form));
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");

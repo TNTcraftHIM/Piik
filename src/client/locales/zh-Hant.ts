@@ -1224,6 +1224,7 @@ export const zhHant = {
   "client.bookmarks.temporaryAddress": "提供臨時網址的 App 重啟後，網址會變。請用固定網址收藏這個頻道。",
   "client.bookmarks.temporaryUnavailable": "App 無法打開這個網址。請用瀏覽器打開同一個連結試試，還打不開的話，請發連結的人檢查一下。",
   "client.bookmarks.invalidAddress": "請輸入 HTTP 或 HTTPS 網址。",
+  "client.bookmarks.roomCode": "請先開啟對應的頻道，再輸入房間碼。",
   "client.connect.siteAddress": "頻道網址",
   "client.connect.continue": "繼續",
   "client.connect.openOnStart": "啟動 App 時打開這個網址",

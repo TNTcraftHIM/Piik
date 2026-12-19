@@ -1226,6 +1226,7 @@ export const ko = {
   "client.bookmarks.temporaryAddress": "임시 주소를 제공하는 App을 다시 시작하면 주소가 바뀌어요. 이 채널을 저장하려면 고정 주소를 쓰세요.",
   "client.bookmarks.temporaryUnavailable": "App에서 이 주소를 열지 못했어요. 같은 링크를 브라우저에서 열어 보시고, 그래도 안 열리면 링크를 보낸 사람에게 확인해 달라고 하세요.",
   "client.bookmarks.invalidAddress": "HTTP 또는 HTTPS 주소를 입력하세요.",
+  "client.bookmarks.roomCode": "먼저 해당 채널을 열고 방 코드를 입력하세요.",
   "client.connect.siteAddress": "채널 주소",
   "client.connect.continue": "계속",
   "client.connect.openOnStart": "App 시작 시 이 주소 열기",

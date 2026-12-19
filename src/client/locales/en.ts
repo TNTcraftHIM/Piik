@@ -1240,6 +1240,7 @@ export const en: Record<CopyKey, string> = {
   "client.bookmarks.temporaryAddress": "A temporary address changes when the App providing it restarts. Use a stable address to save this channel.",
   "client.bookmarks.temporaryUnavailable": "The App couldn’t open this address. Try the same link in your browser. If it still doesn’t open, ask the sender to check it.",
   "client.bookmarks.invalidAddress": "Enter an HTTP or HTTPS address.",
+  "client.bookmarks.roomCode": "Open the channel first, then enter the room code.",
   "client.connect.siteAddress": "Channel address",
   "client.connect.continue": "Continue",
   "client.connect.openOnStart": "Open this address when the App starts",

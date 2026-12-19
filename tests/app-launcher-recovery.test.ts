@@ -5,7 +5,7 @@ import { PIIK_TUNNEL_SERVER, SiteStartControls, type AddressProvider, type Publi
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { launcherReturn } from "../src/client/native/activation";
 import { clientLaunchURL } from "../src/client/lib/app-launch";
-import { isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
+import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
 
 vi.mock("../src/client/components/living/Tooltip", () => ({ Tooltip: ({ children }: { children: ReactNode }) => children }));
@@ -404,6 +404,17 @@ it("renders the complete App entry for the existing room before any click", () =
     expect(fragment.get("piik-theme")).toBe("light");
   }
   expect(entries.map(entry => entry.origin)).toEqual(["http://127.0.0.1:8787"]);
+});
+
+it("keeps room codes and incomplete numbers out of site address completion", () => {
+  for (const input of ["234567", " 001234 ", "234 567", "234-567", "23456"]) {
+    expect(siteEntryURL(input)).toBeNull();
+    expect(completeSiteAddress(input)).toBe(input);
+  }
+  for (const host of ["234567.piik.cc", "studio", "studio:8787", "192.168.1.1:8787", "[::1]:8787"]) {
+    expect(completeSiteAddress(host)).toBe(`https://${host}/`);
+  }
+  expect(siteEntryURL("http://234-567/")?.hostname).toBe("234-567");
 });
 
 it("selects only an HTTP(S) origin for explicit approval, including pasted full URLs", () => {

@@ -10,7 +10,7 @@ import type { SiteBookmark } from "../lib/site-address";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
-import { publicSiteOrigin, siteEntryURL } from "../lib/site-address";
+import { invalidSiteAddressMessage, publicSiteOrigin, siteEntryURL } from "../lib/site-address";
 import type { AppMode } from "../lib/app-launch";
 import "./launcher-design-preview.css";
 
@@ -120,7 +120,7 @@ export function LauncherDesignPreview() {
           <label><span>{t("client.bookmarks.openInvitation")}</span><span className="lr-input"><Glyph name="link" size={21} /><input value={address} onChange={event => { setAddress(event.target.value); setInvalid(false); }} aria-label={t("client.bookmarks.invitationAddress")} placeholder={t("client.bookmarks.invitationAddress")} inputMode="url" autoCapitalize="none" spellCheck={false} aria-invalid={invalid} aria-describedby={invalid ? "ld-invite-hint" : undefined} /></span></label>
           <Btn icon="arrowRight" size="compact" type="submit" title="client.bookmarks.open" cap="client.bookmarks.open" />
         </form>
-        {invalid && <p id="ld-invite-hint" role="alert">{t("client.bookmarks.invalidAddress")}</p>}
+        {invalid && <p id="ld-invite-hint" role="alert">{t(invalidSiteAddressMessage(address))}</p>}
       </>}
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
       localSiteAction={!ready ? <span className="lr-launcher-host-actions">

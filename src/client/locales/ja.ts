@@ -1224,6 +1224,7 @@ export const ja = {
   "client.bookmarks.temporaryAddress": "一時アドレスを提供する App を再起動するとアドレスは変わります。このチャンネルを保存するには固定アドレスを使ってください。",
   "client.bookmarks.temporaryUnavailable": "App でこのアドレスを開けませんでした。同じリンクをブラウザーで開いてみてください。それでも開けない場合は送ってきた人に確認してもらってください。",
   "client.bookmarks.invalidAddress": "HTTP または HTTPS のアドレスを入力してください。",
+  "client.bookmarks.roomCode": "先にチャンネルを開いてから、ルームコードを入力してください。",
   "client.connect.siteAddress": "チャンネルのアドレス",
   "client.connect.continue": "続ける",
   "client.connect.openOnStart": "App の起動時にこのアドレスを開く",

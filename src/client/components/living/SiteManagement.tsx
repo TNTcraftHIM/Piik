@@ -3,7 +3,7 @@ import { DisclosureSummary, BackButton, Btn, Pill } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
-import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
+import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow, siteAddress } from "./SiteRow";
@@ -127,7 +127,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
   async function save(remove = false, draft = detail?.draft) {
     if (!draft || busy || !remove && !canSaveBookmark) return;
     const url = siteEntryURL(draft.origin);
-    if (!remove && !url) { setBookmarkError("client.bookmarks.invalidAddress"); return; }
+    if (!remove && !url) { setBookmarkError(invalidSiteAddressMessage(draft.origin)); return; }
     setPending(remove ? "remove" : "save");
     setBookmarkError(undefined);
     try {

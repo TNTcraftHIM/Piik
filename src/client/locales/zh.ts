@@ -1238,6 +1238,7 @@ export const zh = {
   "client.bookmarks.temporaryAddress": "提供临时地址的 App 重启后，地址会变。请用固定地址收藏这个频道。",
   "client.bookmarks.temporaryUnavailable": "App 没能打开这个地址。请用浏览器打开同一个链接试试，还打不开的话，请发链接的人检查一下。",
   "client.bookmarks.invalidAddress": "请输入 HTTP 或 HTTPS 地址。",
+  "client.bookmarks.roomCode": "请先打开对应的频道，再输入房间码。",
   "client.connect.siteAddress": "频道地址",
   "client.connect.continue": "继续",
   "client.connect.openOnStart": "启动 App 时打开这个地址",
