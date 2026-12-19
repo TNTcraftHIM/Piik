@@ -31,7 +31,9 @@
 .lr-launcher-address[data-state="unavailable"] p[role="status"] > svg,
 .lr-launcher-address p:is([role="alert"], [data-check]) > svg { color: var(--warn); }
 .lr-launcher-address-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 8px; }
-.lr-launcher-address-actions > .lr-btn.is-quiet:first-child { margin-inline-start: calc(-1 * var(--button-edge)); }
+/* A quiet action opening a row, alone or behind an inline confirmation, keeps its caption on the content edge. */
+.lr-launcher-address-actions > .lr-btn.is-quiet:first-child,
+.lr-launcher-address-actions > .c3-inline-confirm:first-child > .lr-btn.is-quiet { margin-inline-start: calc(-1 * var(--button-edge)); }
 /* A second address, the tunnel node's after the temporary one, is a group of its own: twice the gap between the lines of one. */
 .lr-launcher-address + .lr-launcher-address { padding-top: 16px; }
 /* The block takes focus only when its focused control goes away: a place to continue from, not a control. */
