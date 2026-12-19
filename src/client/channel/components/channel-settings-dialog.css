@@ -200,6 +200,12 @@ html[data-reduced-motion] .c3-settings-subpage-layer,
 .c3-settings-panels > .c3-settings-offline { margin-bottom: 16px; }
 .c3-settings-error, p.c3-settings-error, .c3-settings-error > p { color: var(--danger-ink); }
 .c3-settings-error > p { margin: 0 0 10px; }
+/* The failing owner's own words stay quiet, and a long account scrolls instead of crowding the task. */
+.c3-settings-error > details { margin-block-start: 4px; color: var(--muted); }
+.c3-settings-error > details p {
+  max-block-size: 6lh; margin: 4px 0 0; overflow: auto; overflow-wrap: anywhere; white-space: pre-wrap;
+  font: var(--type-caption-size)/var(--type-caption-line) var(--mono);
+}
 .c3-settings-status { color: var(--muted); }
 .c3-settings-dialog > :is(.c3-settings-status, .c3-settings-error) { flex: none; margin: 0; padding: 12px 24px 20px; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 @media (max-width: 600px) {

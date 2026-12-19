@@ -8,6 +8,8 @@
   /* Both address modes share room for a label, selector, two lines of help and two 6px gaps. */
   min-block-size: calc(var(--type-label-line) + var(--control-compact-size) + 2 * var(--type-caption-line) + 12px);
 }
+/* A port the App could not open says why under the field, where the field's note sits. */
+.lr-client-port-options > .c3-settings-error { margin: 8px 0 0; }
 @media (max-width: 600px) {
   .lr-site-start-fields { padding-inline: 16px; gap: 12px; }
   .lr-site-start-fields .lr-client-mode { min-height: 64px; }

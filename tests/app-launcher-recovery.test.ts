@@ -338,9 +338,8 @@ it("keeps mode choices and the submit action available after a failed room start
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "link",
     onModeChange() {},
-    roomError: createElement("p", { role: "alert" }, "Connection timed out"),
+    retry: true,
   }));
-  expect(html).toContain("Connection timed out");
   expect(html).toContain('role="radiogroup"');
   expect(html).not.toContain('type="password"');
   expect(html).toMatch(/type="submit"[^>]*aria-label="(?:Retry|重试)"/);

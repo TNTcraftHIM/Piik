@@ -1,6 +1,6 @@
 import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { Btn } from "../../components/living/primitives";
+import { Btn, DisclosureSummary } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { UnsupportedVideoFormat } from "../../native/wire";
 import type { GlyphName } from "../../ui/icons";
@@ -278,9 +278,13 @@ export function ChannelSettingsError({ error, fallback, unsupportedVideoFormat, 
   const { message } = channelErrorPresentation(copy, t, fallback, unsupportedVideoFormat);
   if (!message) return null;
   const topic = showHelp ? copy?.diagnosis?.topic : undefined;
-  if (!topic) return <p className="c3-settings-error" role="alert">{message}</p>;
+  if (!topic && !copy?.detail) return <p className="c3-settings-error" role="alert">{message}</p>;
   return <div className="c3-settings-error">
     <p role="alert">{message}</p>
-    <GuideLink topic={topic} />
+    {topic && <GuideLink topic={topic} />}
+    {copy?.detail && <details>
+      <DisclosureSummary>{t("common.technicalDetails")}</DisclosureSummary>
+      <p>{copy.detail}</p>
+    </details>}
   </div>;
 }

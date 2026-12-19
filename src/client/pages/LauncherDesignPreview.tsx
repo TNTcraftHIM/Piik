@@ -1,13 +1,13 @@
 import { useState } from "react";
 import { AppQuitSettings } from "./AppQuitSettings";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
-import { Btn, Pill } from "../components/living/primitives";
+import { Btn } from "../components/living/primitives";
 import { LauncherWorkspace } from "../components/living/LauncherWorkspace";
-import { LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import type { TunnelAddress, TemporaryAddress } from "../native/temporary-address";
 import { SiteManagement } from "../components/living/SiteManagement";
 import type { SiteBookmark } from "../lib/site-address";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy } from "../ui/copy";
 import { invalidSiteAddressMessage, publicSiteOrigin, siteEntryURL } from "../lib/site-address";
@@ -79,8 +79,10 @@ export function LauncherDesignPreview() {
   const [lanAddress, setLanAddress] = useState(sampleLAN[0]!.address);
   const savedPort = 8787;
   const [port, setPort] = useState(savedPort);
-  // A start that could not open the port, as the App reports it.
-  const portFailed = query.get("failure") === "local-port";
+  // A start that failed, as the App reports it: at the port, or for a reason the form cannot point to.
+  const failedReason = query.get("failure") ?? undefined;
+  const portFailed = failedReason === "local-port";
+  const failure = failedReason === undefined ? null : launchFailure(failedReason, "The room service stopped before it was ready.");
   const [publicEntry, setPublicEntry] = useState<PublicEntryDraft>({ source: "automatic", provider: "tunnel", origin: "https://piik.example", tunnelServer: PIIK_TUNNEL_SERVER });
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
@@ -130,13 +132,14 @@ export function LauncherDesignPreview() {
         {!ready ? <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
           : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
       </div>}
-      >{addressPanel}
+      >{dialog !== "host" && <ChannelSettingsError error={failure} />}{addressPanel}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setApproved(state === "empty" ? [] : ["https://weekend.example"]); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
     {(dialog === "bookmarks" || dialog === "add") && directory()}
     {dialog === "settings" && <AppQuitSettings available={false} onClose={() => setDialog(undefined)}
       startup={{ value: startupSite, canStartOwned: ready, sites: approved, busy: false, onChange: setStartupSite }} />}
-    {dialog === "host" && <ChannelSettingsDialog title={t(ready ? "client.launch.change" : "client.launch.room")} onClose={() => setDialog(undefined)}>
+    {dialog === "host" && <ChannelSettingsDialog title={t(ready ? "client.launch.change" : "client.launch.room")} error={portFailed ? null : failure}
+      onClose={() => setDialog(undefined)}>
       <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
         const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
@@ -144,8 +147,7 @@ export function LauncherDesignPreview() {
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
         <SiteStartControls restart={ready} form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
-          roomError={portFailed ? <><Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
-            <p className="lr-client-launch-status">{t("client.launch.failure.local-port")}</p></> : undefined}
+          retry={failure !== null}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />
       </form>

@@ -4,13 +4,15 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type FocusEvent, t
 import { NumberControl } from "./NumberControl";
 import { DisclosureSummary, Btn, Pill, SegmentedChoice } from "./primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { isCopyKey, useCopy, type CopyKey } from "../../ui/copy";
 import type { AppMode } from "../../lib/app-launch";
 import { completeSiteAddress, publicSiteOrigin } from "../../lib/site-address";
 import type { TunnelAddress, TunnelAddressAction, TemporaryAddress } from "../../native/temporary-address";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
+import { ReportProblemButton } from "./ReportProblem";
+import type { ChannelErrorCopy } from "../../ui/error-presentation";
 import defaultTunnel from "../../../shared/default-tunnel.txt?raw";
 import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
@@ -342,6 +344,14 @@ const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: Copy
   { source: "existing", icon: "link", label: "client.launch.existingAddress" },
 ];
 
+/** A start the App could not finish, as every failure is shown: the reason the App named, the guide for a start
+ *  that fails, and the App's own words. */
+export function launchFailure(reason?: string, detail?: string): ChannelErrorCopy {
+  const named = `client.launch.failure.${reason}`;
+  const message = isCopyKey(named) ? named : "client.launch.error";
+  return { code: reason ?? "launch", message, diagnosis: { message, topic: "appStartup" }, connectionHelp: false, detail };
+}
+
 export interface SiteStartControlsProps {
   restart?: boolean;
   mode: AppMode;
@@ -362,7 +372,8 @@ export interface SiteStartControlsProps {
     selected: string;
     onChange: (address: string) => void;
   };
-  roomError?: ReactNode;
+  /** The last start failed, so the action retries it. A failure the port does not explain offers a report too. */
+  retry?: boolean;
   /** The form the start action submits from a dialog's footer. */
   form?: string;
 }
@@ -370,10 +381,10 @@ export interface SiteStartControlsProps {
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
   mode, onModeChange, port, publicEntry, target, localOrigin, onOpen, restart,
-  entryURL = target => target, lan, roomError, form,
+  entryURL = target => target, lan, retry = false, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
-  const submit = restart ? "client.launch.restart" : roomError ? "common.retry" : "client.launch.go";
+  const submit = restart ? "client.launch.restart" : retry ? "common.retry" : "client.launch.go";
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
   const accessHintId = useId();
   const AddressLabel = chooseLAN ? "label" : "div";
@@ -381,12 +392,24 @@ export function SiteStartControls({
   const changeEntry = (next: Partial<PublicEntryDraft>) => publicEntry?.onChange({ source: publicEntry.source, provider: publicEntry.provider,
     origin: publicEntry.origin, tunnelServer: publicEntry.tunnelServer, ...next });
   // A setting the start could not use opens where it is typed: a tunnel node's address the form cannot take, or a
-  // port the App could not open.
+  // port the App could not open, which says why under the field and is brought into view.
   const providerOptions = useRef<HTMLDetailsElement>(null);
   const portOptions = useRef<HTMLDetailsElement>(null);
   const tunnelError = Boolean(publicEntry?.error) && publicEntry?.source === "automatic" && publicEntry.provider === "tunnel";
   useEffect(() => { if (tunnelError && providerOptions.current) providerOptions.current.open = true; }, [tunnelError]);
-  useEffect(() => { if (port?.failed && portOptions.current) portOptions.current.open = true; }, [port?.failed]);
+  // The port stays marked until another is typed: the failure belongs to the value the App tried.
+  const [portEdited, setPortEdited] = useState(false);
+  useEffect(() => setPortEdited(false), [port?.failed]);
+  const portFailed = Boolean(port?.failed) && !portEdited;
+  useEffect(() => {
+    const options = portOptions.current;
+    if (!port?.failed || !options) return;
+    options.open = true;
+    // The dialog places its actions after this first pass; the field is revealed once they take their room.
+    const view = options.ownerDocument.defaultView;
+    const frame = view?.requestAnimationFrame(() => options.scrollIntoView({ block: "nearest" }));
+    return () => { if (frame !== undefined) view?.cancelAnimationFrame(frame); };
+  }, [port?.failed]);
   // A site named by its HTTPS address: the scheme may be left out, and is written in when the person moves on.
   const siteField = (label: CopyKey, icon: GlyphName, placeholder: string, value: string, change: (value: string) => void) => <>
     <label className="lr-client-public-field"><span className="c3-field-label">{t(label)}</span>
@@ -399,11 +422,10 @@ export function SiteStartControls({
     {publicEntry?.error && <p id={`${accessHintId}-public-error`} role="alert">{publicEntry.error}</p>}
   </>;
   return <>
-      {target ? <>{roomError}<a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
+      {target ? <><a className="lr-btn is-primary" href={entryURL(target)} onClick={onOpen} aria-label={t("client.launch.go")}>
         <Glyph name="arrowRight" size={19} /><span className="lr-cap">{t("client.launch.go")}</span>
       </a>{localOrigin && <LocalConnectionDetails origin={localOrigin} />}</> : <>
       <div className="lr-site-start-fields">
-      {roomError && <div>{roomError}</div>}
       <div
         className="lr-client-modes"
         role="radiogroup"
@@ -496,16 +518,19 @@ export function SiteStartControls({
           <span className="c3-settings-value">{port.value}</span></DisclosureSummary>
         <NumberControl value={port.value} min={1} max={65535} step={1} unit="" showUnit={false}
           name="site-port" label={t("client.launch.sitePort")} invalidMessage={t("client.launch.sitePortInvalid")}
-          disabled={false} onChange={port.onChange} className="lr-client-port">
+          failed={portFailed} describedBy={portFailed ? `${accessHintId}-port-error` : undefined}
+          disabled={false} onChange={value => { setPortEdited(true); port.onChange(value); }} className="lr-client-port">
           {input => <label><span>{t("client.launch.sitePort")}</span>{input}</label>}
         </NumberControl>
+        {portFailed && <p id={`${accessHintId}-port-error`} className="c3-settings-error" role="alert">
+          {t("client.launch.failure.local-port")}</p>}
         {/* What a new port changes is said once the port differs from the one the App last used. */}
         {port.saved !== undefined && port.value !== port.saved && <p className="lr-client-access-hint">
           {t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>}
       </details>}
       </div>
-      <ChannelSettingsActions><Btn
-        icon={restart || roomError ? "refresh" : "arrowRight"} title={submit} cap={submit}
+      <ChannelSettingsActions lead={retry && !port?.failed && <ReportProblemButton topic="appStartup" size="compact" quiet />}><Btn
+        icon={restart || retry ? "refresh" : "arrowRight"} title={submit} cap={submit}
         tone="primary"
         type="submit"
         form={form}

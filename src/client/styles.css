@@ -1249,9 +1249,6 @@ input.c3-input[aria-invalid="true"], .lr-input:has(> input[aria-invalid="true"])
 .lr-client-approval-actions > .lr-comic-tip-wrap { min-width: 0; }
 .lr-client-approval-actions .lr-btn { width: 100%; min-width: 0; padding: 0 12px; justify-content: center; }
 .lr-client-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 8px clamp(16px, 4vw, 44px) 16px; color: var(--muted); font-size: 11.5px; }
-.lr-client-launch-status { color: var(--ink); font-size: 14px; font-weight: 650; }
-.lr-client-launch-technical { width: 100%; min-width: 0; color: var(--muted); font-size: 13px; text-align: start; }
-.lr-client-launch-detail { max-width: 100%; overflow-wrap: anywhere; white-space: pre-wrap; font: 13px/1.6 var(--mono); }
 .lr-client-release {
   display: flex; flex-wrap: wrap; align-items: start; gap: 12px 24px;
   width: 100%; min-width: 0; padding-top: 16px; border-top: 1px solid var(--line); text-align: start;

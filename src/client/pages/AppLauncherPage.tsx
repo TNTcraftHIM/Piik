@@ -8,13 +8,13 @@ import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader } from "../components/living/Header";
 import { DiagnosticScope, ReportProblemButton } from "../components/living/ReportProblem";
-import { LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import { LauncherProfileBar, LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
-import { ChannelConfirmDialog, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelConfirmDialog, ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
-import { Btn, DisclosureSummary, Pill } from "../components/living/primitives";
-import { hasCopyPreference, isCopyKey, useCopy, type CopyKey } from "../ui/copy";
+import { Btn, Pill } from "../components/living/primitives";
+import { hasCopyPreference, useCopy, type CopyKey } from "../ui/copy";
 import { chineseOrEnglish } from "../locales/meta";
 import { Glyph } from "../ui/icons";
 import { currentThemePreference, subscribeTheme } from "../ui/theme";
@@ -545,20 +545,14 @@ export function AppLauncherPage() {
     onResetWebsitePermissions: serverState?.websitePermissionReset ? (site: string) => manageSite(site, "website-permissions") : undefined,
   };
 
-  const errorKey = `client.launch.failure.${error?.reason}`;
   const home = !requestedSite && !bookmarksOnly;
   const systemApprovalWindow = window.piikNativeWindow === "system" && (requestedSite || externalInvitation);
   const homeReady = home && !loading && error?.kind !== "load";
-  const roomError = error?.kind === "launch" ? <>
-    <Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
-    {isCopyKey(errorKey) && <p className="lr-client-launch-status">{t(errorKey)}</p>}
-    <p className="lr-client-launch-status">{t("client.launch.retryHint")}</p>
-    <ChannelDiagnosisHelp diagnosis={{ topic: "appStartup" }} report />
-    {error.detail && <details className="lr-client-launch-technical">
-      <DisclosureSummary>{t("client.launch.errorDetails")}</DisclosureSummary>
-      <p className="lr-client-launch-detail">{error.detail}</p>
-    </details>}
-  </> : undefined;
+  const failure = target && launchId && stop?.id === launchId && !stopping
+    ? { code: "stop", message: "client.launch.stopFailed" as const, diagnosis: null, connectionHelp: false }
+    : error?.kind === "launch" ? launchFailure(error.reason, error.detail) : null;
+  // The start form says why a port could not be opened under the port itself, and any other failure in its error bar.
+  const portFailed = error?.kind === "launch" && error.reason === "local-port";
   const profile = {
     name: serverState?.defaultProfile.name ?? "",
     avatar: serverState?.defaultProfile.avatar ?? null,
@@ -649,8 +643,7 @@ export function AppLauncherPage() {
             ? t("client.launcher.publishedTunnel", { address: new URL(published.tunnelServer).host })
             : t(published.mode === "local" ? "client.launcher.publishedLocal" : "client.launcher.publishedLink"))}
         >
-            {panel !== "launch" && roomError}
-            {panel !== "launch" && target && launchId && stop?.id === launchId && !stopping && <p role="alert">{t("client.launch.stopFailed")}</p>}
+            {panel !== "launch" && <ChannelSettingsError error={failure} />}
             {localCertificate && <>
               <LocalConnectionDetails origin={localCertificate.origin} />
               <a href={diagnosisGuide("localAccess", lang)} target="_blank" rel="noopener noreferrer">
@@ -676,6 +669,7 @@ export function AppLauncherPage() {
           onChange: value => void changeSite(value, "startup-site"),
         }} onClose={() => { setSiteError(undefined); setPanel(undefined); }} />}
       {homeReady && panel === "launch" && <ChannelSettingsDialog title={t(target ? "client.launch.change" : "client.launch.room")} closeDisabled={starting}
+        error={portFailed ? null : failure}
         onClose={() => {
           setPanel(undefined);
           setRestart(undefined);
@@ -684,12 +678,11 @@ export function AppLauncherPage() {
           startTrigger.current = null;
         }}>
         {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          {target && launchId && stop?.id === launchId && !stopping && <p role="alert">{t("client.launch.stopFailed")}</p>}
-          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} roomError={roomError}
+          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} retry={failure !== null}
             restart={!!target && !!launchId} target={target && !launchId ? "/app?enter=1" : undefined} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, saved: serverState?.sitePort,
-              failed: error?.kind === "launch" && error.reason === "local-port", onChange: setPortDraft }}
+              failed: portFailed, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
               error: publicEntryError ? t("client.launch.invalidPublicAddress") : undefined,
               onChange: value => { setPublicEntry(value); setPublicEntryError(false); } } : undefined}
