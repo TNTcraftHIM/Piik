@@ -190,11 +190,18 @@
 .c3-companion[hidden], .c3-companion > [hidden], .c3-shell > .c3-chat-panel[hidden] { display: none; }
 .c3-companion > [role="tabpanel"] { flex: 1; }
 /* The panel's head: its tabs, which hug their words so a phone keeps its height for the page, and the open page's own
-   tools at the end. The tabs' selection, not their clear track, stands on the content line. */
+   tools at the end. The tabs' selection, not their clear track, stands on the content line. Tabs that do not fit
+   beside the tools wrap, as the shared wrapping track does; their rows stand apart by what a finger's target adds to
+   a tab, so neighbouring targets meet without overlapping. */
 .c3-companion-head { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px var(--room-inset) 0; }
-.c3-companion-tabs.lr-toggle.is-wrapping { display: inline-flex; gap: 0; margin-inline-start: calc(-1 * (var(--control-border-width) + 4px)); }
+.c3-companion-tabs.lr-toggle.is-wrapping { display: inline-flex; flex-wrap: wrap; gap: calc(var(--control-compact-size) - var(--selection-item-size)) 0;
+  min-width: 0; margin-inline-start: calc(-1 * (var(--control-border-width) + 4px)); }
 .c3-companion-tabs.lr-toggle button { white-space: nowrap; }
-.c3-companion-tools { display: flex; margin-inline-start: auto; }
+/* The open page's tools hold one dense tool's place on the first row on every page, so the tabs do not move when a
+   page with tools opens. As a quiet control that ends a row does, the place reaches past the content line by the
+   tool's edge, so its glyph stands on the line. */
+.c3-companion-tools { display: flex; flex: none; align-self: flex-start; align-items: center; min-inline-size: var(--control-dense-size);
+  min-block-size: var(--control-compact-size); margin-inline: auto calc((var(--control-dense-icon-size) - var(--control-dense-size)) / 2); }
 /* A tool in the head serves its page beside the tabs, so it is dense; a finger still reaches the compact target. */
 @media (pointer: coarse) {
   .c3-companion-tools .lr-btn::after {
