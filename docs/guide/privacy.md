@@ -45,7 +45,7 @@ Each host you contact sees the address the request comes from. The check does no
 
 ## Diagnostic reports
 
-You can download a report from **More options → Report a problem** or from the App launcher. Piik saves the report locally and does not upload it. The **Hide IP addresses, hostnames and ports** checkbox is selected by default.
+Open **More options → Report a problem** on the page or the App launcher and select **Export diagnostic report**. Redaction is on by default and hides IP addresses, hostnames and ports. Piik does not upload the report. The webpage cannot confirm that the file was saved. Check your downloads or the location you chose before sharing it.
 
 Reports exclude authentication secrets, invitation details that grant access, chat, files, media contents and input events. App keeps diagnostic logs for the current run and up to nine previous runs in the local profile, with a limit of 128 KiB per run.
 

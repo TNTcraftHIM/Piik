@@ -214,6 +214,11 @@ Open **Personal settings** (the sliders icon beside your name at the bottom-left
 <details>
 <summary>Change channel settings</summary>
 
+**Signing in as the owner of an existing standalone Piik Server channel?** Skip these steps for a local channel hosted by Piik App.
+
+1. On the Server host, open another terminal using the same OS account and data directory as the running Server. Run `./piik-server owner-link` (Windows: `.\piik-server.exe owner-link`). With Docker Compose, run `docker compose exec piik /app/piik-server owner-link` in the directory containing `compose.yaml` and `.env`. [Other deployment layouts](../deployment.md#open-the-channel-as-its-owner)
+2. Open the printed link within 60 seconds in the browser profile you use as the channel owner. The link works once. Keep it private. The browser saves your owner credential for later visits.
+
 If you own the channel, open **Channel settings** from the channel menu at the top left. You can decide who creates rooms, switch **Where are rooms hosted?** on a standalone Piik Server when existing rooms and presence settings permit, and remove rooms from the channel. Opening a private room still requires access to that room.
 
 Turn on **Ask members without a nickname to choose one** if you want visitors to be prompted for a name. This option starts off.

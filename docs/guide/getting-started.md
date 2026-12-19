@@ -38,7 +38,7 @@ To invite friends before sharing, switch to **Full** and select **Create your fi
 
 Friends can select **Watch** when they see your share in the room.
 
-**Note:** If your channel is already running, select **Continue** (or select **Stop channel** on the launcher to adjust **Change settings** without quitting Piik App). To invite people to a room you already use, open it and select the invitation button beside the room title.
+**Note:** If your channel is already running, select **Continue** to enter it. You can also review **Change settings** on the launcher without stopping the channel. To invite people to a room you already use, open it and select the invitation button beside the room title.
 
 Keep Piik App open while friends are in the room. Your rooms and chat history are there when you start it again. If friends can’t get in with the old link, send them a fresh room link.
 
@@ -81,13 +81,15 @@ Access applies to each exact web address. Once approved, that channel can host r
 
 ### Choose an App mode
 
-On the launcher, select **Change settings** before starting your channel. Under **Public access → Automatic**, choose **Piik Tunnel** for a fixed address across restarts or **Cloudflare Tunnel** for a temporary address. To use your own tunnel server, select **Piik Tunnel**, expand **Piik Tunnel server address** and replace the default `https://piik.cc`. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
+On the launcher, select **Change settings**. Under **Public access → Automatic**, choose **Piik Tunnel** for a fixed address across restarts or **Cloudflare Tunnel** for a temporary address. To use your own tunnel server, select **Piik Tunnel**, expand **Piik Tunnel server address** and replace the default `https://piik.cc`. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
+
+If the channel is running, **Change settings** opens with the current settings selected. Viewing or cancelling leaves the channel running. To apply changes, select **Restart channel** and confirm. The App stops the channel, interrupting calls and shares, then automatically starts it with the new settings. If startup fails, you can edit the draft and retry. If the address changes, send friends a new invitation.
 
 Piik App opens the **Launcher** by default. In **App settings → On startup**, choose **Local channel (last settings)** to start your channel using the public access or local network settings you used last time.
 
 **Upgrading to 3.2.1 with a temporary address?** If the App has no record of a tunnel server or an explicit provider choice, the next manual or automatic start uses **Piik Tunnel** at `https://piik.cc`. The App cannot distinguish the old default from choosing Cloudflare in 3.2.0 without ever using a tunnel server. A running channel stays on its current provider. The App keeps your LAN, own domain or configured tunnel server. It also keeps Cloudflare Tunnel if you switched back to it after using a tunnel server.
 
-To keep using Cloudflare Tunnel, set **App settings → On startup → Launcher** before upgrading if your channel starts automatically. In the updated App, choose **Change settings → Public access → Automatic → Cloudflare Tunnel**, then start the channel to save your choice. If it’s already running, **Stop channel** first. This interrupts calls and shares. [What the tunnel operator can see](./privacy.md#piik-tunnel)
+To keep using Cloudflare Tunnel, set **App settings → On startup → Launcher** before upgrading if your channel starts automatically. In the updated App, choose **Change settings → Public access → Automatic → Cloudflare Tunnel**, then start the channel to save your choice. If the channel is already running, select **Restart channel** and confirm. [What the tunnel operator can see](./privacy.md#piik-tunnel)
 
 Friends can open the invitation directly. If their browser shows a [local certificate warning](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the link in Piik App on Android or Windows.
 

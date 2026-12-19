@@ -351,7 +351,7 @@ If you sent the link:
 - If you use **Cloudflare Tunnel**: open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
   - If a network request fails before the App gets an address, it can retry up to three times at one-second intervals. For **HTTP 429**, the App waits at least as long as Cloudflare requests, even on the first attempt. Repeated failures cause longer waits. Select **Stop** to cancel automatic retries.
 - If you use **Piik Tunnel** (`piik.cc` or self-hosted):
-  - The App retries the same server after a temporary connection failure. If it stays unavailable, select **Use Cloudflare Tunnel** in the launcher. Confirming stops the channel and interrupts calls and shares. In the start form, keep **Cloudflare Tunnel** or select **Piik Tunnel** and expand **Piik Tunnel server address** to enter another server. Start the channel and send friends the new link. Your previous fixed address is kept on its original server.
+  - The App retries the same server after a temporary connection failure. If it stays unavailable, you can switch tunnels as described below. Your fixed address stays on its original server.
   - If the tunnel server asks for a **Join key**, enter it beside **Retry** and retry.
   - If the address says it is in use on another device, select **Use here** on the device you want to publish from.
   - If the address was revoked or is no longer valid, select **Get a new address** while running in Piik Tunnel mode.
@@ -362,8 +362,7 @@ If you sent the link:
 **If you can't get a public address or friends still can't open the page**
 
 - **Meet now.** Create a room at [demo.piik.tv](https://demo.piik.tv) and send friends the new invitation.
-- **Keep your local channel.** If the temporary address fails, select **Use Piik Tunnel** in the launcher. Stopping the channel interrupts sharing and calls. Once you confirm, Piik Tunnel is selected in settings. Select **Open Piik** to restart the channel and send a new invitation.
-- **Choose another provider.** In the launcher, select **Stop channel**, then **Change settings → Public access → Automatic**. Choose **Piik Tunnel** or **Cloudflare Tunnel**.
+- **Switch tunnels on your local channel.** On the launcher, select **Change settings → Public access → Automatic**. The current provider is selected. Choose **Piik Tunnel** or **Cloudflare Tunnel**. To change nodes, expand **Piik Tunnel server address**. Viewing or cancelling leaves the channel running. Select **Restart channel** and confirm. This interrupts calls and shares. The App automatically starts the channel with the new settings. If startup fails, edit the draft and retry. Send friends the new invitation once the address is ready.
 - **Use your own domain or DDNS.** Under **Public access → Your own**, set up a [reverse proxy](./network.md#use-an-existing-public-address) or [frp](./frp.md). If everyone can join the same [virtual LAN](./network.md#optional-a-virtual-lan), you can also use **Local network**.
 
 **If the page opens and chat works, but voice or video won’t connect:** first verify that **both the sharer and viewers have connected Piik App to this channel** (look for the green checkmark beside **App** in the top bar). Cloudflare Tunnel, Piik Tunnel servers and `demo.piik.tv` only carry the webpage and signaling, never video or voice—see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture) for the media checklist.
@@ -507,30 +506,33 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 ## Reporting a problem
 
-Before refreshing or closing the affected page, open **More options → Report a problem**
-and select **Export report**. When a connected App responds, Piik includes its records in the ZIP.
-If no App is available, Piik can still save a page report. If the App is taking a
-while to respond, choose **Save page report only**.
+Before refreshing or closing the affected page, open **More options → Report a problem**.
+Redaction is on by default and hides IP addresses, hostnames and ports. Keep it on for public reports.
+Select **Export diagnostic report**. The webpage cannot confirm that the file was saved.
+Check your downloads or the location you chose.
+
+When a connected App responds, Piik includes its records in the ZIP. If the App is unavailable,
+you can still export the webpage records. If **Save page report only** appears while you wait,
+you can use it to export without the App records.
 
 In a channel, **Connection check** shows what the page reaches: the channel, the App
 and the network addresses the browser finds. It runs only when you select **Check**.
 
-**Report on GitHub** opens a public issue form filled in with a short summary. Check the
-diagnostic report before you decide whether to attach it. Without a GitHub account,
-select **Copy summary** and ask someone to report the problem for you.
+Review the report, then select **Report on GitHub** to open a public issue form with a short summary.
+You decide whether to attach the file. Without a GitHub account, select **Copy summary**
+and ask someone to report the problem for you.
 
 After restarting the App, select **Report a problem** on the launcher to export a report.
-It automatically includes recent App activity. Browser reports cover the current page only.
+Check the report for recent App activity. Webpage records cover the current page only.
 
 If the page won't open and Piik shows a full-screen terminal, press **L** to
 view details, then **D** to save an App report. The terminal shows the file
 path. Press **Esc** to return.
 
-**Hide IP addresses, hostnames and ports** is checked by default. The report keeps connection types,
-timing and errors. To compare direct connections privately, both people can clear
-the checkbox before exporting. The recipient will see IP addresses, hostnames and
-ports. Keep it checked for public reports. Reports exclude credentials, chat, and file contents and stay
-on your device until you share them.
+The report keeps connection types, timing and errors. To compare direct connections privately,
+both people can turn off redaction before exporting. The recipient will see IP addresses,
+hostnames and ports. Reports exclude credentials, chat and file contents and stay on your
+device until you share them.
 
 When you [report the problem](https://github.com/TNTcraftHIM/Piik/issues/new/choose), describe
 what you were trying to do, what happened, and when. Do not paste private channel

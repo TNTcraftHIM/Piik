@@ -214,6 +214,11 @@ macOS 使用 Command 代替 Ctrl。同时加入多个房间的语音时，快捷
 <details>
 <summary>更改频道设置</summary>
 
+**以独立 Piik Server 的频道所有者身份进入已有频道**。使用 Piik App 托管本机频道时，无需以下步骤。
+
+1. 在 Server 主机上另开终端，使用与运行中的 Server 相同的系统账号和数据目录，执行 `./piik-server owner-link`（Windows 使用 `.\piik-server.exe owner-link`）。使用 Docker Compose 时，在 `compose.yaml` 和 `.env` 所在目录执行 `docker compose exec piik /app/piik-server owner-link`。[其他部署方式](../deployment.zh-CN.md#以频道所有者身份打开频道)
+2. 在 60 秒内，用你管理频道的浏览器配置打开输出的链接。链接只能使用一次，请勿转发或公开。浏览器会保存频道所有者凭据，方便下次进入。
+
 如果你是频道所有者，可以在左上角的频道菜单里打开**频道设置**。你可以决定谁能创建房间、在独立 Piik Server 上当现有房间与可见性设置允许时切换**房间开在哪里？**，也可以把房间从频道移除。打开私密房间仍需要获得那间房间的访问资格。
 
 如果希望访客填写名字，打开**提示没有昵称的成员填写昵称**。这个选项默认关闭。
