@@ -340,8 +340,6 @@ export type AddressProvider = "tunnel" | "temporary";
 export type PublicEntryDraft = { source: PublicSource; provider: AddressProvider; origin: string; tunnelServer: string };
 /** The node Piik runs for anyone to publish through. The start form offers it until the channel has used another. */
 export const PIIK_TUNNEL_SERVER = defaultTunnel.trim();
-/** A brand, the same in every language. */
-const CLOUDFLARE = "Cloudflare";
 /** The node a tunnel address names, or the address as typed while it names none. */
 function tunnelHost(address: string): string {
   const origin = publicSiteOrigin(address);
@@ -472,7 +470,7 @@ export function SiteStartControls({
           {/* Who gives the address is chosen right under its source. The tunnel's node is a setting of that provider,
               kept with the port's. */}
           <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
-            options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: CLOUDFLARE }]} />
+            options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
           {publicEntry.provider === "tunnel" && <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
             <DisclosureSummary><span>{t("client.launch.tunnel.server")}</span>
               <span className="c3-settings-value" dir="ltr">{tunnelHost(publicEntry.tunnelServer)}</span></DisclosureSummary>
