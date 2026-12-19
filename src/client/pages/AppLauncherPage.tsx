@@ -73,9 +73,6 @@ const launcherStateSchema = z.object({
 const launcherResultSchema = z.object({ target: z.string().url() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
-// A launcher report includes the App's own records, whether or not the launcher could read its state.
-const LAUNCHER_SCOPE = { launcher: true };
-
 function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
   return mode === "external" || mode === "tunnel" ? "link" : mode || undefined;
 }
@@ -110,6 +107,8 @@ export function AppLauncherPage() {
     return address.origin;
   })();
   const build = serverState;
+  // The launcher reports the running App's build, falling back to the page only before the App responds.
+  const reportScope = { launcher: true, build: build && { version: build.version, revision: build.revision } };
   const version = build?.version === "development" && /^[a-f0-9]{40}$/i.test(build.revision)
     ? `${build.version} (${build.revision.slice(0, 7)})` : build?.version;
   const [externalInvitation] = useState(() => new URLSearchParams(location.hash.slice(1)).has("open"));
@@ -552,7 +551,7 @@ export function AppLauncherPage() {
   const header = { appVersion: version };
   const footer = homeReady && update && <AppReleaseNotice update={update} />;
   return (
-    <DiagnosticScope.Provider value={LAUNCHER_SCOPE}><div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
+    <DiagnosticScope.Provider value={reportScope}><div className={`lr-app${homeReady ? " lr-launcher-page" : ""}`}>
       {!homeReady && !nativeBookmarkWindow && !systemApprovalWindow && <AppHeader {...header} homeHref="/app"
         appIdentity={<BrandLockup size={30} className="is-compact" suffix={<small>App</small>} />} />}
       <main className={homeReady ? undefined : "lr-client-launch"}>

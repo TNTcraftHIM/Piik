@@ -23,7 +23,7 @@ import "./diagnostic-export.css";
  * channel's connection, error and ICE servers. Without a channel there is nothing for a check to reuse, so a page
  * that has none offers the report alone.
  */
-export const DiagnosticScope = createContext<SelfCheckContext>({});
+export const DiagnosticScope = createContext<SelfCheckContext & { build?: Pick<FeedbackIssueInput, "version" | "revision"> }>({});
 
 /** The side of Piik a report comes from, by the same facts the export uses to expect App records. */
 function reportingClient(scope: SelfCheckContext, owner: Document | null): FeedbackClient {
@@ -202,7 +202,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
         </div>
         <p>{t("report.githubNote")}</p>
       </div>
-      <ChannelSettingsActions lead={<IssueAction issue={{ client: reportingClient(scope, owner), topic, selfCheck: checkResult }} />}>
+      <ChannelSettingsActions lead={<IssueAction issue={{ ...scope.build, client: reportingClient(scope, owner), topic, selfCheck: checkResult }} />}>
         {exportAction}
       </ChannelSettingsActions>
     </ChannelSettingsDialog>}

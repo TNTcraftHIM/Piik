@@ -361,12 +361,18 @@ test("closing the report stops a check that is still running", async () => {
   } finally { await act(() => root.unmount()); }
 });
 
-test("a page without a channel offers the report alone", async () => {
-  const { root } = mountReactDOM();
+test("the launcher offers its own build and environment without a channel check", async () => {
+  const { root, container } = mountReactDOM();
+  const build = { version: "3.2.1", revision: "a1b2c3d4e5f6" };
+  vi.stubGlobal("navigator", { userAgent: "Mozilla/5.0 (Windows NT 10.0) Chrome/141.0.0.0" });
   try {
-    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { launcher: true } }, createElement(ReportProblemButton))));
+    await act(() => root.render(createElement(DiagnosticScope.Provider, { value: { launcher: true, build } }, createElement(ReportProblemButton))));
     await act(() => { control("report.title").onClick?.({} as never); });
     expect(control("debug.exportAction")).toBeDefined();
     expect(control("report.check.run")).toBeUndefined();
-  } finally { await act(() => root.unmount()); }
+    const fields = new URL(issueLink(container)).searchParams;
+    expect(fields.get("version")).toBe("v3.2.1 (a1b2c3d)");
+    expect(fields.get("client")).toBe("Piik App");
+    expect(fields.get("environment")).toBe("Windows / Chrome 141");
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
