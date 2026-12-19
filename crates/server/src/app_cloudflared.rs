@@ -26,8 +26,8 @@ const EXIT_OUTPUT_GRACE: Duration = Duration::from_secs(1);
 // https://github.com/cloudflare/cloudflared/commit/11136385a2
 const CREATION_RETRY_FIRST: Duration = Duration::from_secs(10);
 const CREATION_RETRY_MAX: Duration = Duration::from_secs(60);
-// Like the 2.9 launcher, give an initial allocation four serial attempts.
-// The same counter survives a cancelled wait and a launcher restart.
+// As in 2.9, allow four serial attempts for a transient failure before allocation.
+// A 429 with an explicit cooldown also constrains the first retry.
 const STARTUP_ATTEMPTS: u64 = 4;
 const STARTUP_PAUSE: Duration = Duration::from_secs(1);
 const RATE_LIMIT_RETRY_MAX: Duration = CREATION_RETRY_MAX.saturating_mul(2);
@@ -278,15 +278,23 @@ pub struct Link {
 }
 
 fn retry_delay(window: &mut Duration, attempt: u64, progress: Progress) -> Duration {
+    // After an address is issued, restarting the child would allocate a different one.
+    // Don't accelerate registration failures, unclassified exits or permanent refusals.
+    if attempt < STARTUP_ATTEMPTS && matches!(progress,
+        Progress::RequestingAddress | Progress::AddressRequestFailed |
+        Progress::AllocationHttpStatus { status: 408 | 502 | 504, .. }
+    ) {
+        return STARTUP_PAUSE;
+    }
     let random = f64::from(Uuid::new_v4().as_fields().0) / f64::from(u32::MAX);
     let jitter = 0.5 + random * 0.5;
     if let Progress::AllocationHttpStatus { status: 429, retry_after, .. } = progress {
+        let minimum = Duration::from_secs(retry_after.unwrap_or_default());
         if attempt < STARTUP_ATTEMPTS {
-            return STARTUP_PAUSE;
+            return STARTUP_PAUSE.max(minimum);
         }
         let stage = (attempt - STARTUP_ATTEMPTS).min(4);
         let backoff = (CREATION_RETRY_FIRST * (1 << stage)).min(RATE_LIMIT_RETRY_MAX);
-        let minimum = Duration::from_secs(retry_after.unwrap_or_default());
         return backoff.mul_f64(jitter).max(minimum);
     }
     let current = *window;
@@ -944,7 +952,7 @@ mod tests {
     }
 
     #[test]
-    fn throttled_startup_has_three_short_pauses_before_sustained_backoff() {
+    fn throttled_startup_keeps_short_pauses_unless_the_provider_requests_more_time() {
         let mut window = CREATION_RETRY_FIRST;
         let limited = Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: None };
         for (attempt, floor) in [(4, 5), (5, 10), (6, 20), (7, 40), (8, 60), (u64::MAX, 60)] {
@@ -961,13 +969,77 @@ mod tests {
             "errorCode":10000,"retryAfterSeconds":600})));
         assert_eq!(full.observe("failed to read quick-tunnel response: EOF", None), full);
         for attempt in 1..=3 {
-            for response in [limited, full] {
-                assert_eq!(retry_delay(&mut window, attempt, response), Duration::from_secs(1));
-            }
+            assert_eq!(retry_delay(&mut window, attempt, limited), STARTUP_PAUSE);
+            assert_eq!(retry_delay(&mut window, attempt, full), Duration::from_secs(600));
         }
         assert_eq!(retry_delay(&mut window, 4, full), Duration::from_secs(600));
         let delay = retry_delay(&mut window, 5, Progress::AwaitingEdgeRegistration);
         assert!(delay <= CREATION_RETRY_FIRST);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_provider_wait_on_the_first_attempt_survives_cancel_and_reopen() {
+        let progress = Progress::AllocationHttpStatus { status: 429, error_code: None, retry_after: Some(23) };
+        let failure = Ended { progress, ..Ended::of("tunnel-exited") };
+        let mut link = Link {
+            executable: "missing".into(), local_origin: LOCAL.into(), retry: CREATION_RETRY_FIRST,
+            cooldown: None, carrier: Carrier::Unavailable(failure),
+        };
+        let now = Instant::now();
+        let (_, retry_at) = link.backoff(1, failure);
+        assert_eq!(retry_at, now + Duration::from_secs(23));
+        link.carrier = Carrier::Waiting { attempt: 1, failure, retry_at };
+        let saved = link.close().await;
+        let mut reopened = Link::acquiring("missing".into(), LOCAL.into(), saved);
+        tokio::time::advance(Duration::from_millis(22_999)).await;
+        assert!(matches!(reopened.retry_now(), Address::Waiting { attempt: 1, .. }));
+        assert!(matches!(reopened.replace().await, Address::Waiting { attempt: 1, .. }));
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert_eq!(reopened.retry_now(), Address::Acquiring { attempt: 2 });
+        assert_eq!(reopened.retry_now(), Address::Acquiring { attempt: 2 });
+        reopened.close().await;
+    }
+
+    #[test]
+    fn a_transient_allocation_exit_gets_three_short_pauses_but_registration_does_not() {
+        let http = |status| Progress::AllocationHttpStatus { status, error_code: None, retry_after: None };
+        for failure in [Progress::RequestingAddress, Progress::AddressRequestFailed, http(408), http(502), http(504)] {
+            let mut window = CREATION_RETRY_FIRST;
+            let total: Duration = (1..=3).map(|attempt| retry_delay(&mut window, attempt, failure)).sum();
+            assert_eq!(total, Duration::from_secs(3), "{failure:?}");
+            for (attempt, floor) in [(4, 5), (5, 10), (6, 20), (7, 30)] {
+                let delay = retry_delay(&mut window, attempt, failure);
+                assert!((Duration::from_secs(floor)..=Duration::from_secs(floor * 2)).contains(&delay));
+            }
+        }
+        for progress in [Progress::AwaitingEdgeRegistration, Progress::AddressRejected, Progress::NotObserved, http(403), http(503)] {
+            let mut window = CREATION_RETRY_FIRST;
+            assert!(retry_delay(&mut window, 1, progress) >= Duration::from_secs(5));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_failed_allocation_retries_then_publishes_without_a_second_live_child() {
+        let directory = tempfile::tempdir().unwrap();
+        let program = stand_in::create(directory.path(), "recovered-after-timeout");
+        #[cfg(windows)]
+        let script = "@echo off\r\necho failed to request quick Tunnel: timeout 1>&2\r\nexit /b 1\r\n";
+        #[cfg(unix)]
+        let script = "#!/bin/sh\necho 'failed to request quick Tunnel: timeout' >&2\nexit 1\n";
+        std::fs::write(&program, script).unwrap();
+        let before = Instant::now();
+        let mut link = Link::acquiring(program, LOCAL.into(), None);
+        let Address::Waiting { attempt: 1, failure, retry_at, manual_at: None } = next(&mut link).await else {
+            panic!("expected retry after allocation timeout");
+        };
+        assert_eq!(failure.progress, Progress::AddressRequestFailed);
+        assert!((before + STARTUP_PAUSE..=Instant::now() + STARTUP_PAUSE).contains(&retry_at));
+        stand_in::create(directory.path(), "after-timeout");
+        assert_eq!(next(&mut link).await, Address::Acquiring { attempt: 2 });
+        assert_eq!(link.retry_now(), Address::Acquiring { attempt: 2 });
+        assert_eq!(next(&mut link).await, published("after-timeout", None));
+        link.close().await;
+        assert_eq!(std::fs::read_to_string(directory.path().join("starts.txt")).unwrap().lines().count(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -1144,8 +1216,8 @@ mod tests {
             ("public_address_attempt_started", 1, None),
             ("public_address_attempt_finished", 1, Some("succeeded")),
         ];
-        // Other tests can write to the same recorder. Only this test schedules a 429 retry or
-        // reaches attempts two and three.
+        // Other tests can write to the same recorder. Only this test records a 429 failure
+        // and a successful third attempt.
         let mut remaining = relevant.iter();
         let mut failed_providers = [&with_code, &without_code, &without_code].into_iter();
         for (event, attempt, outcome) in expected {

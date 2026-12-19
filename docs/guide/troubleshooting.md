@@ -349,7 +349,7 @@ If you sent the link:
 - Keep Piik App running and your device awake. Restarting the App preserves a **Fixed address** from **Piik Tunnel**, whereas a **Temporary tunnel** (`Cloudflare`) address may change.
 - In the room, open the invitation beside the room title and select **Copy** beside the link.
 - If you use **Temporary tunnel** (`Cloudflare`): open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
-  - If Cloudflare returns **HTTP 429**, App makes up to four attempts one second apart, then waits for the longer of Cloudflare’s suggested delay and its own retry interval. Select **Stop** to cancel automatic retries.
+  - If a network request fails before the App gets an address, it can retry up to three times at one-second intervals. For **HTTP 429**, the App waits at least as long as Cloudflare requests, even on the first attempt. Repeated failures cause longer waits. Select **Stop** to cancel automatic retries.
 - If you use **Piik Tunnel** (`piik.cc` or self-hosted):
   - If the tunnel server asks for a **Join key**, enter it beside **Retry** and retry.
   - If the address says it is in use on another device, select **Use here** on the device you want to publish from.

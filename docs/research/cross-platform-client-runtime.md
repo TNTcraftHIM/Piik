@@ -136,16 +136,20 @@ Before publication the App retries Quick Tunnel until success or
 cancellation. Address management shows the attempt and
 remaining wait. A missing or inaccessible helper requires local repair.
 Every child restart starts a new allocation, including after an address was
-allocated but edge registration failed. Ordinary acquisition failures use
-the randomized exponential backoff from Cloudflare's own
+allocated but edge registration failed. A request that exits before assignment
+while requesting the address, reports a transport failure or returns HTTP
+408, 502 or 504 gets one-second pauses within the first four attempts.
+Slow registration keeps its child. Registration failures, other unclassified
+exits and retries beyond that initial window use randomized backoff from
+Cloudflare's own
 [Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2).
 The intervals are 5–10, 10–20, 20–40, then 30–60 seconds.
 For HTTP 429 the packaged helper reports the provider's
 [Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
 The initial sequence covers four attempts, including the first request.
-After each of the first three 429s the App waits one second before starting
-the next attempt, even when the response includes `Retry-After`. Each child
-exits before its successor starts. From the fourth consecutive 429 onward,
+After a 429 in the first three attempts the App waits at least one second
+and respects a longer `Retry-After`. Each child exits before its successor
+starts. For a 429 on the fourth or later attempt,
 the longer of the provider delay and the App’s bounded exponential backoff
 determines the automatic retry time. The same profile retains the remaining
 extended wait across cancellation, reopening and restart. Success resets the

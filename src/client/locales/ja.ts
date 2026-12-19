@@ -1267,7 +1267,7 @@ export const ja = {
   "client.launch.stopFailed": "チャンネルが停止したか確認できませんでした。もう一度お試しください。",
   "client.launch.change": "設定を変更",
   "client.launcher.publishedExternal": "前回は {address} で公開しました。",
-  "client.launcher.publishedTunnel": "前回は {address} 経由で公開しました。",
+  "client.launcher.publishedTunnel": "起動時に Piik トンネル（{address}）を使用します。",
   "client.launcher.publishedLink": "前回は一時アドレスで公開しました。",
   "client.launcher.publishedLocal": "前回はローカルネットワークで公開しました。",
   "client.launch.retryHint": "再試行するか、起動時の設定を調整してください。",

@@ -1269,7 +1269,7 @@ export const ko = {
   "client.launch.stopFailed": "채널이 중지되었는지 확인할 수 없어요. 다시 시도해 주세요.",
   "client.launch.change": "설정 변경",
   "client.launcher.publishedExternal": "지난번에 {address} 주소로 공개했어요.",
-  "client.launcher.publishedTunnel": "지난번에 {address} 터널로 공개했어요.",
+  "client.launcher.publishedTunnel": "시작할 때 Piik 터널({address})을 사용해요.",
   "client.launcher.publishedLink": "지난번에 임시 주소로 열었어요.",
   "client.launcher.publishedLocal": "지난번에 로컬 네트워크에서 공개했어요.",
   "client.launch.retryHint": "다시 시도하거나 시작 설정을 조정하세요.",

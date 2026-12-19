@@ -1281,7 +1281,7 @@ export const zh = {
   "client.launch.stopFailed": "没能确认频道已停止，请重试。",
   "client.launch.change": "修改设置",
   "client.launcher.publishedExternal": "上次用 {address} 发布。",
-  "client.launcher.publishedTunnel": "上次通过隧道 {address} 发布。",
+  "client.launcher.publishedTunnel": "启动时使用 Piik 隧道（{address}）。",
   "client.launcher.publishedLink": "上次用临时地址发布。",
   "client.launcher.publishedLocal": "上次在局域网发布。",
   "client.launch.retryHint": "可以重试，也可以调整启动设置。",

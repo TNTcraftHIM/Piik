@@ -1283,7 +1283,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.stopFailed": "Couldn’t confirm whether the channel stopped. Try again.",
   "client.launch.change": "Change settings",
   "client.launcher.publishedExternal": "Last published at {address}.",
-  "client.launcher.publishedTunnel": "Last published through {address}.",
+  "client.launcher.publishedTunnel": "Uses Piik Tunnel ({address}) on startup.",
   "client.launcher.publishedLink": "Last published at a temporary address.",
   "client.launcher.publishedLocal": "Last published on the local network.",
   "client.launch.retryHint": "Try again or adjust the startup settings.",

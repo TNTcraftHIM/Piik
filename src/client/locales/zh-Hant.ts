@@ -1267,7 +1267,7 @@ export const zhHant = {
   "client.launch.stopFailed": "無法確認頻道是否已停止，請再試一次。",
   "client.launch.change": "變更設定",
   "client.launcher.publishedExternal": "上次透過 {address} 發布。",
-  "client.launcher.publishedTunnel": "上次透過隧道 {address} 發布。",
+  "client.launcher.publishedTunnel": "啟動時使用 Piik 隧道（{address}）。",
   "client.launcher.publishedLink": "上次用臨時網址發布。",
   "client.launcher.publishedLocal": "上次在區域網路發布。",
   "client.launch.retryHint": "可以重試，也可以調整啟動設定。",
