@@ -23,8 +23,10 @@ export function observeRoomSwipe(shell: HTMLElement, onSwipe: (swipe: RoomSwipe)
     const touch = event.touches[0];
     if (event.touches.length !== 1 || !touch) return;
     if (touch.clientX < SYSTEM_EDGE || touch.clientX > view.innerWidth - SYSTEM_EDGE || touch.clientY > view.innerHeight - SYSTEM_EDGE) return;
-    const target = event.target as Element;
-    if (target.closest(OWN_GESTURES)) return;
+    // A touch on text may name the text itself; its element is what the finger is on.
+    const touched = event.target as Node;
+    const target = touched instanceof view.Element ? touched : touched.parentElement;
+    if (!target || target.closest(OWN_GESTURES)) return;
     // A list that scrolls sideways takes a sideways swipe as its own.
     for (let node: Element | null = target; node && node !== shell; node = node.parentElement) {
       if (node.scrollWidth > node.clientWidth && /auto|scroll/.test(view.getComputedStyle(node).overflowX)) return;
