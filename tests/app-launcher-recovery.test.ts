@@ -391,22 +391,27 @@ it.each([
   } finally { await page.close(); }
 });
 
-it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop", "port conflict"] as const)(
+it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop", "port conflict", "conflict", "edited"] as const)(
   "applies a draft only after confirming the current launch and its retirement (%s)", async scenario => {
     const publication = { mode: "tunnel", tunnelServer: "https://tunnel.example" };
     let state: object = { ...running, launchId: "original", publication };
     const fetcher = vi.fn<typeof fetch>(async url => {
       if (url === "/api/app-launcher") return Response.json(state);
       if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
-      if (url === "/api/app-launcher/stop") {
+      if (url === "/api/app-launcher/restart") {
         if (scenario === "failed") return Response.json({ detail: "Not stopped" }, { status: 503 });
+        if (scenario === "conflict") {
+          state = { ...running, launchId: "other", publication };
+          return Response.json({ reason: "launch_changed" }, { status: 409 });
+        }
         state = { ...saved, publication };
         if (scenario === "lost reply") throw new Error("reply lost");
-        return Response.json({ stopped: true });
+        if (scenario === "port conflict")
+          return Response.json({ reason: "local-port", detail: "Port in use" }, { status: 503 });
+        state = { ...running, launchId: "new", publication: { mode: "link" } };
+        return Response.json({ target });
       }
-      if (url === "/api/app-launcher/launch" && scenario === "port conflict")
-        return Response.json({ reason: "local-port", detail: "Port in use" }, { status: 503 });
-      if (url === "/api/app-launcher/launch" || url === "/api/app-launcher/owner-entry") return Response.json({ target });
+      if (url === "/api/app-launcher/owner-entry") return Response.json({ target });
       throw new Error("Unexpected request: " + url);
     });
     const page = mount(fetcher);
@@ -423,6 +428,13 @@ it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop
       await act(() => page.dispatch("click", Object.assign(provider("client.launch.temporaryTunnel"), { type: "radio", checked: true })));
       await act(() => page.dispatch("submit", form()));
       expect(page.container.textContent).toContain(copy("client.launch.restartNote"));
+      expect(page.container.getElementsByTagName("dialog")).toHaveLength(1);
+      if (scenario === "edited") {
+        await act(() => page.dispatch("click", Object.assign(provider("client.launch.tunnel"), { type: "radio", checked: true })));
+        expect(page.container.textContent).not.toContain(copy("client.launch.restartNote"));
+        expect(posts()).toHaveLength(0);
+        return;
+      }
       expect(posts()).toHaveLength(0);
       if (scenario === "replaced" || scenario === "external stop" || scenario === "cancel") {
         if (scenario === "cancel") await act(() => page.dispatch("click", lastAction("common.cancel")));
@@ -436,24 +448,19 @@ it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop
         return;
       }
       await act(() => page.dispatch("click", lastAction("client.launch.restart")));
-      expect(posts()[0]?.[0]).toBe("/api/app-launcher/stop");
-      expect(JSON.parse(String(posts()[0]?.[1]?.body))).toEqual({ launchId: "original" });
-      if (scenario === "failed" || scenario === "lost reply") {
+      expect(posts()[0]?.[0]).toBe("/api/app-launcher/restart");
+      expect(JSON.parse(String(posts()[0]?.[1]?.body))).toEqual({
+        launchId: "original", request: { mode: "link", port: saved.sitePort, language: "en" },
+      });
+      if (scenario === "restart") {
+        expect(posts().map(([url]) => url)).toEqual(["/api/app-launcher/restart", "/api/app-launcher/owner-entry"]);
+        expect(page.location.replace).toHaveBeenCalledOnce();
+      } else {
         expect(posts()).toHaveLength(1);
         expect(provider("client.launch.temporaryTunnel").checked).toBe(true);
-        expect(page.button(scenario === "failed" ? "client.launch.restart" : "common.retry")).toBeDefined();
-        if (scenario === "failed") expect(page.container.textContent).toContain(copy("client.launch.stopFailed"));
-        return;
-      }
-      expect(posts()[1]?.[0]).toBe("/api/app-launcher/launch");
-      expect(JSON.parse(String(posts()[1]?.[1]?.body))).toEqual({ mode: "link", port: saved.sitePort, language: "en" });
-      if (scenario === "port conflict") {
-        expect(page.button("common.retry")).toBeDefined();
-        expect(provider("client.launch.temporaryTunnel").checked).toBe(true);
-        expect(posts()).toHaveLength(2);
-      } else {
-        expect(page.location.replace).toHaveBeenCalledOnce();
-        expect(posts()).toHaveLength(3);
+        const running = scenario === "failed" || scenario === "conflict";
+        expect(page.button(running ? "client.launch.restart" : "common.retry")).toBeDefined();
+        expect(page.location.replace).not.toHaveBeenCalled();
       }
     } finally { await page.close(); }
   },

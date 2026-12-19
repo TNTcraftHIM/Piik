@@ -1262,7 +1262,7 @@ export const ja = {
   "client.launch.startAgain": "起動",
   "client.launch.stop": "チャンネルを停止",
   "client.launch.restart": "チャンネルを再起動",
-  "client.launch.restartNote": "新しい設定でチャンネルを再起動しますか？通話と共有は中断されます。アドレスが変わったら、新しいリンクを友達に送ってください。",
+  "client.launch.restartNote": "通話と共有は中断されます。",
   "client.launch.stopNote": "この端末のチャンネルを停止しますか？チャンネル内の共有と通話が中断されます。",
   "client.launch.stopFailed": "チャンネルが停止したか確認できませんでした。もう一度お試しください。",
   "client.launch.change": "設定を変更",

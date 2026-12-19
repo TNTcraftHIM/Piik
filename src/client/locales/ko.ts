@@ -1264,7 +1264,7 @@ export const ko = {
   "client.launch.startAgain": "시작",
   "client.launch.stop": "채널 중지",
   "client.launch.restart": "채널 다시 시작",
-  "client.launch.restartNote": "새 설정으로 채널을 다시 시작할까요? 통화와 공유가 중단돼요. 주소가 바뀌면 친구에게 새 링크를 보내 주세요.",
+  "client.launch.restartNote": "통화와 공유가 중단돼요.",
   "client.launch.stopNote": "이 기기의 채널을 중지할까요? 채널에서 진행 중인 공유와 통화가 끊겨요.",
   "client.launch.stopFailed": "채널이 중지되었는지 확인할 수 없어요. 다시 시도해 주세요.",
   "client.launch.change": "설정 변경",

@@ -1276,7 +1276,7 @@ export const zh = {
   "client.launch.startAgain": "启动",
   "client.launch.stop": "停止频道",
   "client.launch.restart": "重启频道",
-  "client.launch.restartNote": "按新设置重启频道？当前的通话和分享会中断。地址变化后，请把新链接发给朋友。",
+  "client.launch.restartNote": "当前的通话和分享会中断。",
   "client.launch.stopNote": "停止本机频道？频道里的分享和通话会中断。",
   "client.launch.stopFailed": "没能确认频道已停止，请重试。",
   "client.launch.change": "修改设置",

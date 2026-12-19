@@ -389,6 +389,7 @@ pub(super) fn routes() -> axum::Router<Arc<App>> {
     axum::Router::new()
         .route("/api/app-launcher/launch", post(launch))
         .route("/api/app-launcher/stop", post(stop_site))
+        .route("/api/app-launcher/restart", post(restart_site))
         .route("/api/app-launcher/reopen", post(reopen))
         .route("/api/app-launcher/owner-entry", post(owner_entry))
         .route("/api/app-launcher/address/replace", post(replace_address))
@@ -607,20 +608,40 @@ struct StopSite {
     launch_id: Uuid,
 }
 
+async fn stop_current(app: &App, current: &mut Option<Launch>, id: Uuid) -> Result<(), (StatusCode, Json<Value>)> {
+    if *app.closing.borrow() || !current.as_ref().is_some_and(|launch| {
+        matches!(&*launch.progress.borrow(), Progress::Ready(ready) if ready.launch_id == id)
+    }) {
+        return Err((StatusCode::CONFLICT, Json(json!({"reason":"launch_changed"}))));
+    }
+    if !current.take().unwrap().close().await {
+        return Err(Failure::new("local-server", "Could not stop the local service").response());
+    }
+    Ok(())
+}
+
 async fn stop_site(State(app): State<Arc<App>>, Json(request): Json<StopSite>) -> ApiResult {
     // Keep the launch slot locked through retirement even if the launcher tab closes.
     tokio::spawn(async move {
         let mut current = app.launch.lock().await;
-        if *app.closing.borrow() || !current.as_ref().is_some_and(|launch| {
-            matches!(&*launch.progress.borrow(), Progress::Ready(ready) if ready.launch_id == request.launch_id)
-        }) {
-            return Err((StatusCode::CONFLICT, Json(json!({"reason":"launch_changed"}))));
-        }
-        if !current.take().unwrap().close().await {
-            return Err(Failure::new("local-server", "Could not stop the local service").response());
-        }
+        stop_current(&app, &mut current, request.launch_id).await?;
         Ok(Json(json!({"stopped":true})))
     }).await.map_err(|error| Failure::new("local-server", error).response())?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RestartSite {
+    launch_id: Uuid,
+    request: Request,
+}
+
+async fn restart_site(State(app): State<Arc<App>>, Json(restart): Json<RestartSite>) -> ApiResult {
+    // The App owns retirement and replacement together, even if the requester goes away.
+    let progress = tokio::spawn(async move {
+        begin_with_probe(&app, restart.request, public_probe(), Some(restart.launch_id)).await
+    }).await.map_err(|error| Failure::new("local-server", error).response())??;
+    started(progress).await
 }
 
 /// Starts this device's site as it last started. The record is the App's, so the App builds the
@@ -665,7 +686,7 @@ pub(super) async fn begin(
     app: &Arc<App>,
     request: Request,
 ) -> Result<watch::Receiver<Progress>, (StatusCode, Json<Value>)> {
-    begin_with_probe(app, request, public_probe()).await
+    begin_with_probe(app, request, public_probe(), None).await
 }
 
 /// `begin`, with the way a public address is asked for given by the caller.
@@ -673,6 +694,7 @@ async fn begin_with_probe(
     app: &Arc<App>,
     request: Request,
     probe: Probe,
+    replace: Option<Uuid>,
 ) -> Result<watch::Receiver<Progress>, (StatusCode, Json<Value>)> {
     request.validate().map_err(|error| {
         (
@@ -681,6 +703,10 @@ async fn begin_with_probe(
         )
     })?;
     let mut current = app.launch.lock().await;
+    if let Some(id) = replace {
+        // Keep this guard until the new launch occupies the slot.
+        stop_current(app, &mut current, id).await?;
+    }
     if *app.closing.borrow() {
         return Err(Failure::new("local-server", "Piik App is closing").response());
     }
@@ -1464,7 +1490,7 @@ mod tests {
                 mode: Mode::External, port: NonZeroU16::new(address.port()), lan_address: None,
                 language: None, public_origin: Some("https://proxy.test".into()),
                 tunnel_server: None, tunnel_join_key: None,
-            }, probe).await.unwrap();
+            }, probe, None).await.unwrap();
             let result = started(progress).await;
             let saved = app.sites.lock().await.publication().unwrap();
             let registry = app.registry.lock().await;
@@ -1479,6 +1505,67 @@ mod tests {
                 assert_eq!(saved.unwrap().public_origin, domain.invitation_origin());
             }
         }
+        app.launch.lock().await.take().unwrap().close().await;
+    }
+
+    #[tokio::test]
+    async fn restart_validates_before_stopping_and_only_replaces_the_confirmed_launch() {
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "<html><head></head><body>Test</body></html>").unwrap();
+        let app = fixture_app(data.path(), Default::default());
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        let draft = |origin: &str| serde_json::from_value::<Request>(json!({
+            "mode":"external", "port":port, "publicOrigin":origin
+        })).unwrap();
+        let probe: Probe = Arc::new(|_, _| Box::pin(async { true }));
+        let original = begin_with_probe(&app, draft("https://first.test"), probe.clone(), None).await.unwrap();
+        let _ = started(original.clone()).await.unwrap();
+        let id = match &*original.borrow() {
+            Progress::Ready(ready) => ready.launch_id,
+            _ => panic!("missing initial launch"),
+        };
+        let invalid = Json(RestartSite { launch_id: id, request: draft("http://invalid.test") });
+        let (status, Json(error)) = restart_site(State(app.clone()), invalid).await.unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["reason"], "configuration");
+        assert!(matches!(&*original.borrow(), Progress::Ready(_)));
+
+        // Two windows confirmed the same launch. Only the first may replace it, on the same port.
+        let mut replacement = begin_with_probe(&app, draft("https://second.test"), probe, Some(id)).await.unwrap();
+        assert!(matches!(&*original.borrow(), Progress::Stopped));
+        let stale = Json(RestartSite { launch_id: id, request: serde_json::from_value(json!({"mode":"local", "port":port})).unwrap() });
+        let (status, Json(error)) = restart_site(State(app.clone()), stale).await.unwrap_err();
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["reason"], "launch_changed");
+        let _ = started(replacement.clone()).await.unwrap();
+        let replacement_id = match &*replacement.borrow() {
+            Progress::Ready(ready) => ready.launch_id,
+            _ => panic!("missing replacement"),
+        };
+        assert_ne!(id, replacement_id);
+
+        // Drop the HTTP waiter before the App can take the slot. The replacement still
+        // runs, and its bind failure must leave the last successful settings in place.
+        let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let restart = serde_json::from_value(json!({
+            "launchId": replacement_id, "request": {"mode":"local", "port":occupied.local_addr().unwrap().port()}
+        })).unwrap();
+        let guard = app.launch.lock().await;
+        let mut waiter = Box::pin(restart_site(State(app.clone()), Json(restart)));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        drop(waiter);
+        drop(guard);
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            drop(replacement.wait_for(|progress| matches!(progress, Progress::Stopped)).await.unwrap());
+            let progress = app.launch.lock().await.as_ref().unwrap().progress.clone();
+            let (status, Json(error)) = started(progress).await.unwrap_err();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(error["reason"], "local-port");
+        }).await.unwrap();
+        let saved = app.sites.lock().await.publication().unwrap().unwrap();
+        assert_eq!(saved.public_origin.as_deref(), Some("https://second.test"));
         app.launch.lock().await.take().unwrap().close().await;
     }
 
@@ -1509,7 +1596,7 @@ mod tests {
         let mut progress = begin_with_probe(&app, Request {
             mode: Mode::Link, port: NonZeroU16::new(port), lan_address: None, language: None, public_origin: None,
             tunnel_server: None, tunnel_join_key: None,
-        }, probe).await.unwrap();
+        }, probe, None).await.unwrap();
         let domain = tokio::time::timeout(Duration::from_secs(20), async {
             loop {
                 match progress.borrow().clone() {

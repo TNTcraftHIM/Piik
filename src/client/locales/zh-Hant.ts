@@ -1262,7 +1262,7 @@ export const zhHant = {
   "client.launch.startAgain": "啟動",
   "client.launch.stop": "停止頻道",
   "client.launch.restart": "重新啟動頻道",
-  "client.launch.restartNote": "要套用新設定並重新啟動頻道嗎？目前的通話和分享會中斷。若網址變更，請將新連結傳給朋友。",
+  "client.launch.restartNote": "目前的通話和分享會中斷。",
   "client.launch.stopNote": "停止本機頻道？頻道裡的分享和通話會中斷。",
   "client.launch.stopFailed": "無法確認頻道是否已停止，請再試一次。",
   "client.launch.change": "變更設定",

@@ -84,6 +84,7 @@ export function LauncherDesignPreview() {
   const portFailed = failedReason === "local-port";
   const failure = failedReason === undefined ? null : launchFailure(failedReason, "The room service stopped before it was ready.");
   const [publicEntry, setPublicEntry] = useState<PublicEntryDraft>({ source: "automatic", provider: "tunnel", origin: "https://piik.example", tunnelServer: PIIK_TUNNEL_SERVER });
+  const [confirming, setConfirming] = useState(false);
   const [publicError, setPublicError] = useState<string>();
   const [notice, setNotice] = useState("");
   const [defaultProfile, setDefaultProfile] = useState<{ name: string; avatar: string | null }>({ name: "", avatar: null });
@@ -128,7 +129,7 @@ export function LauncherDesignPreview() {
       </>}
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
       localSiteAction={<div className="lr-launcher-host-actions">
-        <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
+        <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => { setConfirming(false); setDialog("host"); }} />
         {!ready ? <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
           : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
       </div>}
@@ -144,9 +145,11 @@ export function LauncherDesignPreview() {
         event.preventDefault();
         const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
         if (named !== undefined && !publicSiteOrigin(named)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
+        if (ready) { setConfirming(true); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
-        <SiteStartControls restart={ready} form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
+        <SiteStartControls restart={ready ? { confirming, cancel: () => setConfirming(false), confirm: () => setDialog(undefined) } : undefined}
+          form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
           retry={failure !== null}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}
           lan={{ addresses: sampleLAN, selected: lanAddress, onChange: setLanAddress }} />

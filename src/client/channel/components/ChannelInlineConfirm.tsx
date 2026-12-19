@@ -8,17 +8,20 @@ import "./channel-inline-confirm.css";
 // Confirms an action that cannot be undone, such as removing or replacing. `size` is the opening action's: a dense one
 // stands beside the heading it serves, while Cancel and Confirm at the foot of the panel stay compact.
 export function ChannelInlineConfirm({ label, accessibleLabel = label, confirmLabel, question, describedBy, size = "compact", icon = "trash",
-  quiet = false, disabled, busy, onConfirm }: {
+  quiet = false, disabled, busy, onConfirm, form }: {
   label: string; icon?: GlyphName; accessibleLabel?: string; confirmLabel?: string; question: string; describedBy?: string; size?: "compact" | "dense";
   quiet?: boolean; disabled?: boolean; busy?: boolean; onConfirm(): void;
+  /** A submit button lets the form validate a draft before revealing this confirmation. */
+  form?: { id: string; confirming: boolean; cancel(): void };
 }) {
-  const [open, setOpen] = useState(false);
+  const [prompt, setPrompt] = useState(false);
+  const open = form?.confirming ?? prompt;
   const panelId = useId();
   const container = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
   const cancel = () => {
     returnFocus.current = true;
-    setOpen(false);
+    if (form) form.cancel(); else setPrompt(false);
   };
   useLayer(open, cancel, true);
   useLayoutEffect(() => {
@@ -43,11 +46,11 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, confirmLa
         <Btn icon={icon} size="compact" tone="danger" title={{ text: confirmLabel ?? accessibleLabel }} cap={{ text: confirmLabel ?? label }}
           disabled={disabled || busy} onClick={() => {
             container.current?.focus({ preventScroll: true });
-            setOpen(false);
+            setPrompt(false);
             onConfirm();
           }} />
       </div>
-    </div> : <Btn icon={icon} size={size} tone={quiet ? undefined : "danger"} quiet={quiet} title={{ text: accessibleLabel }}
-      cap={{ text: label }} busy={busy} disabled={disabled || busy} onClick={() => setOpen(true)} />}
+    </div> : <Btn icon={icon} size={size} tone={form ? "primary" : quiet ? undefined : "danger"} quiet={quiet} title={{ text: accessibleLabel }}
+      cap={{ text: label }} busy={busy} disabled={disabled || busy} type={form ? "submit" : "button"} form={form?.id} onClick={form ? undefined : () => setPrompt(true)} />}
   </div>;
 }

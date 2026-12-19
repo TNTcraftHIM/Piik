@@ -353,7 +353,7 @@ export function launchFailure(reason?: string, detail?: string): ChannelErrorCop
 }
 
 export interface SiteStartControlsProps {
-  restart?: boolean;
+  restart?: { confirming: boolean; cancel(): void; confirm(): void };
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
   /** The local page's port as edited, the one the App last used, and whether the last start could not open it. */
@@ -384,7 +384,7 @@ export function SiteStartControls({
   entryURL = target => target, lan, retry = false, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
-  const submit = restart ? "client.launch.restart" : retry ? "common.retry" : "client.launch.go";
+  const submit = retry ? "common.retry" : "client.launch.go";
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
   const accessHintId = useId();
   const AddressLabel = chooseLAN ? "label" : "div";
@@ -529,13 +529,13 @@ export function SiteStartControls({
           {t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>}
       </details>}
       </div>
-      <ChannelSettingsActions lead={retry && !port?.failed && <ReportProblemButton topic="appStartup" size="compact" quiet />}><Btn
-        icon={restart || retry ? "refresh" : "arrowRight"} title={submit} cap={submit}
-        tone="primary"
-        type="submit"
-        form={form}
-        disabled={mode === "local" && lan !== undefined && !lan.selected}
-      /></ChannelSettingsActions>
+      <ChannelSettingsActions lead={retry && !port?.failed && !restart?.confirming && <ReportProblemButton topic="appStartup" size="compact" quiet />}>
+        {restart && form ? <ChannelInlineConfirm icon="refresh" label={t("client.launch.restart")}
+          question={t("client.launch.restartNote")} form={{ id: form, confirming: restart.confirming, cancel: restart.cancel }}
+          disabled={mode === "local" && lan !== undefined && !lan.selected} onConfirm={restart.confirm} />
+          : <Btn icon={retry ? "refresh" : "arrowRight"} title={submit} cap={submit} tone="primary" type="submit"
+            form={form} disabled={mode === "local" && lan !== undefined && !lan.selected} />}
+      </ChannelSettingsActions>
       </>}
   </>;
 }

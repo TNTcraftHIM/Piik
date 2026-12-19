@@ -11,7 +11,7 @@ import { DiagnosticScope, ReportProblemButton } from "../components/living/Repor
 import { launchFailure, LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
 import { LauncherProfileBar, LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
-import { ChannelConfirmDialog, ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { ChannelDiagnosisHelp } from "../components/ChannelDiagnosisHelp";
 import { Btn, Pill } from "../components/living/primitives";
 import { hasCopyPreference, useCopy, type CopyKey } from "../ui/copy";
@@ -73,17 +73,6 @@ const launcherStateSchema = z.object({
 const launcherResultSchema = z.object({ target: z.string().url() });
 const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
 
-async function readLauncher(signal?: AbortSignal) {
-  const response = await fetch("/api/app-launcher", { cache: "no-store", signal });
-  if (!response.ok) throw new Error("site_unavailable");
-  return launcherStateSchema.parse(await response.json());
-}
-
-async function stopLaunch(launchId: string): Promise<boolean> {
-  const response = await launcherPost("stop", { launchId });
-  return response.ok && (await response.json()).stopped === true;
-}
-
 function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
   return mode === "external" || mode === "tunnel" ? "link" : mode || undefined;
 }
@@ -94,7 +83,7 @@ export function AppLauncherPage() {
   useSyncExternalStore(subscribeTheme, currentThemePreference);
   const [loading, setLoading] = useState(true);
   const [launching, setLaunching] = useState(false);
-  const [restart, setRestart] = useState<{ id: string; request: object }>();
+  const [restart, setRestart] = useState<string>();
   const [stop, setStop] = useState<{ id: string; busy: boolean }>();
   const [mode, setMode] = useState<AppMode>("link");
   const [serverState, setServerState] = useState<z.infer<typeof launcherStateSchema>>();
@@ -210,7 +199,11 @@ export function AppLauncherPage() {
       }
       watched = watching;
       const read = stateRead.current = new AbortController();
-      void readLauncher(read.signal)
+      void fetch("/api/app-launcher", { cache: "no-store", signal: read.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        return launcherStateSchema.parse(await response.json());
+      })
       .then((state) => {
         if (read.signal.aborted) return;
         const address = JSON.stringify([state.invitation ?? null, state.tunnel ?? null]);
@@ -220,7 +213,7 @@ export function AppLauncherPage() {
           if (pollDelay !== undefined) timer = setTimeout(() => void readState(pollDelay === watchEvery ? address : undefined), pollDelay);
         };
         setServerState(state);
-        setRestart(previous => previous?.id === state.launchId ? previous : undefined);
+        setRestart(previous => previous === state.launchId ? previous : undefined);
         // A stop has taken effect once this launch is gone, even if the reply was lost.
         setStop(previous => previous && previous.id === state.launchId ? { ...previous, busy: false } : undefined);
         if (reconcileSite) setSiteError(failure => {
@@ -329,27 +322,13 @@ export function AppLauncherPage() {
   }
 
   /** Asks the App for a start and enters the site. The App owns the start; this waits for its answer. */
-  async function startSite(path: "launch" | "reopen", request?: object, replaceId?: string): Promise<boolean> {
+  async function startSite(path: "launch" | "reopen" | "restart", request?: object): Promise<boolean> {
     const finish = beginStateChange();
     setLaunching(true);
     setError(null);
     try {
-      // Only a confirmed stop of this launch may apply the draft. A lost reply or
-      // another window taking over leaves the next start to the person editing it.
-      if (replaceId) {
-        setStop(undefined);
-        const stopped = await stopLaunch(replaceId).catch(() => false);
-        const current = await readLauncher();
-        setServerState(current);
-        if (!stopped || current.starting || current.target) {
-          if (current.launchId === replaceId) setStop({ id: replaceId, busy: false });
-          else if (!current.starting) setError({ kind: "launch" });
-          setLaunching(false);
-          return false;
-        }
-      }
       const response = await launcherPost(path, request);
-      if (response.status === 409 && !replaceId) {
+      if (response.status === 409 && path !== "restart") {
         setLoading(true);
         setReload(value => value + 1);
         return true;
@@ -369,19 +348,23 @@ export function AppLauncherPage() {
       return false;
     } finally {
       finish();
-      if (replaceId) refreshSiteSettings.current?.();
+      if (path === "restart") refreshSiteSettings.current?.();
     }
   }
 
   // The form submits its draft; before a first start, one press submits its opening values and a
   // failure opens the form.
-  async function launch(event?: FormEvent<HTMLFormElement>): Promise<void> {
+  async function launch(event?: FormEvent<HTMLFormElement>, confirmed?: string): Promise<void> {
     event?.preventDefault();
-    if (starting || stopping || restart || (target && !launchId) ||
+    if (starting || stopping || (target && !launchId) || (confirmed && confirmed !== launchId) ||
       (mode === "local" && lan !== undefined && !lan.selected)) return;
     const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
     const origin = named === undefined ? null : publicSiteOrigin(named);
     if (named !== undefined && !origin) { setPublicEntryError(true); return; }
+    if (target && launchId && !confirmed) {
+      setRestart(launchId);
+      return;
+    }
     const request = {
       ...(named === undefined ? { mode } : publicEntry.source === "existing" ? { mode: "external", publicOrigin: origin }
         : { mode: "tunnel", tunnelServer: origin }),
@@ -389,11 +372,11 @@ export function AppLauncherPage() {
       language: chineseOrEnglish(lang),
       ...(mode === "local" && lan ? { lanAddress: lan.selected } : {}),
     };
-    if (target && launchId) {
-      setRestart({ id: launchId, request });
-      return;
-    }
-    if (!await startSite("launch", request)) setPanel("launch");
+    if (confirmed) {
+      setRestart(undefined);
+      setStop(undefined);
+      await startSite("restart", { launchId: confirmed, request });
+    } else if (!await startSite("launch", request)) setPanel("launch");
   }
 
   async function stopSite(id: string): Promise<void> {
@@ -401,7 +384,7 @@ export function AppLauncherPage() {
     setStop({ id, busy: true });
     setError(null);
     try {
-      await stopLaunch(id);
+      await launcherPost("stop", { launchId: id });
     } catch {
       // The App may have stopped before the reply arrived. Read its state before offering another action.
     } finally {
@@ -677,24 +660,22 @@ export function AppLauncherPage() {
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
         }}>
-        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel" onSubmit={launch}>
-          <SiteStartControls form={launchFormId} mode={mode} onModeChange={setMode} retry={failure !== null}
-            restart={!!target && !!launchId} target={target && !launchId ? "/app?enter=1" : undefined} localOrigin={localCertificate?.origin}
+        {starting ? <LoadingStatus label="client.launch.starting" waitingCaption /> : <form id={launchFormId} className="c3-settings-panels lr-client-launch-panel"
+          onInput={() => setRestart(undefined)} onChange={() => setRestart(undefined)} onSubmit={launch}>
+          <SiteStartControls form={launchFormId} mode={mode} onModeChange={next => { setRestart(undefined); setMode(next); }} retry={failure !== null}
+            restart={target && launchId ? {
+              confirming: restart === launchId, cancel: () => setRestart(undefined), confirm: () => void launch(undefined, launchId),
+            } : undefined}
+            target={target && !launchId ? "/app?enter=1" : undefined} localOrigin={localCertificate?.origin}
             onOpen={event => { event.preventDefault(); void enterOwnedSite(windowNavigation); }}
             port={sitePort === undefined ? undefined : { value: sitePort, saved: serverState?.sitePort,
               failed: portFailed, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
               error: publicEntryError ? t("client.launch.invalidPublicAddress") : undefined,
-              onChange: value => { setPublicEntry(value); setPublicEntryError(false); } } : undefined}
+              onChange: value => { setRestart(undefined); setPublicEntry(value); setPublicEntryError(false); } } : undefined}
             lan={lan && { ...lan, onChange: setLanAddress }} />
         </form>}
       </ChannelSettingsDialog>}
-      {restart && restart.id === launchId && <ChannelConfirmDialog key={restart.id} icon="refresh" danger
-        title={t("client.launch.restart")} question={t("client.launch.restartNote")} label={t("client.launch.restart")}
-        onClose={() => setRestart(undefined)} onConfirm={() => {
-          setRestart(undefined);
-          void startSite("launch", restart.request, restart.id);
-        }} />}
     </div></DiagnosticScope.Provider>
   );
 }

@@ -1278,7 +1278,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.startAgain": "Start",
   "client.launch.stop": "Stop channel",
   "client.launch.restart": "Restart channel",
-  "client.launch.restartNote": "Restart with the new settings? Calls and shares will stop. If the address changes, send friends the new link.",
+  "client.launch.restartNote": "Calls and shares will stop.",
   "client.launch.stopNote": "Stop the channel on this device? This will interrupt sharing and calls in the channel.",
   "client.launch.stopFailed": "Couldn’t confirm whether the channel stopped. Try again.",
   "client.launch.change": "Change settings",
