@@ -16,7 +16,7 @@ To open another channel, enter its address in the same field and select **Open c
 
 If you haven’t chosen a layout, Piik opens in **Minimal**. The TV offers **Open room** or **Start sharing**. In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access.
 
-Select the TV in the top left to open the channel menu. Select it again to return to the room overview, where you can also select **Invite to channel** to copy or share the channel address itself (room invitations and six-digit room codes stay inside each room). In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
+Select the TV at the top left and choose **Rooms** to return to the overview. In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
 
 If you use **Temporary tunnel** (`Cloudflare`), each new address is treated as a separate site by browsers. [Which records carry over?](../../cmd/piik-app/README.md#public-access)
 
@@ -38,11 +38,13 @@ To invite friends before sharing, switch to **Full** and select **Create your fi
 
 Friends can select **Watch** when they see your share in the room.
 
-**Note:** If your channel is already running, select **Continue** (or select **Stop channel** on the launcher to adjust **Change settings** without quitting Piik App). To invite people to a room you already use, open it and select the invitation button beside the room title; to invite people to the channel overview first, select **Invite to channel** on the overview.
+**Note:** If your channel is already running, select **Continue** (or select **Stop channel** on the launcher to adjust **Change settings** without quitting Piik App). To invite people to a room you already use, open it and select the invitation button beside the room title.
 
 Keep Piik App open while friends are in the room. Your rooms and chat history are there when you start it again. If friends can’t get in with the old link, send them a fresh room link.
 
 ## Invite friends
+
+When a public room is online, **Invite** on the **Rooms** overview shares the channel address. Friends can then choose a public room. To invite someone to a private room, send that room’s invitation.
 
 Open the invitation beside the room title. When the channel does not have a reachable address yet, the invitation card shows the address status instead of a room code or QR code.
 

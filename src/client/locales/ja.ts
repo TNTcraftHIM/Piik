@@ -1289,7 +1289,7 @@ export const ja = {
   "client.update.available": "新しい Piik のリリースがあります",
   "client.update.major": "Piik の新しいメジャーリリース",
   "client.update.majorHint": "新しい App には {major}.x のチャンネルが必要です。更新前にチャンネルのバージョンを確認してください。",
-  "client.update.downloads": "中国ミラー (AtomGit)",
+  "client.update.downloads": "中国ミラー（AtomGit）",
   "client.update.download": "{version}をダウンロード",
   "client.update.notes": "更新内容",
   "client.update.notesEmpty": "このバージョンのリリースノートはありません。",

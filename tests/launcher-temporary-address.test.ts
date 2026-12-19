@@ -606,9 +606,10 @@ test.each(["address", "address warning", "private invitation", "code without add
       const overview = kind === "channel heading";
       const address = origin + page.pathname;
       const incomingURL = address + "?ticket=test-ticket#room=friday&invite=test-invite&owner=test-owner";
-      const render = (siteURL: string | null) => act(async () => dom.root.render(createElement(RoomHeading, {
-        channel: { ...baseChannel, siteURL }, room: overview ? undefined : room, unlisted: false,
-        incomingURL, layout: "minimal", form: { phone: false, minimal: true, bar: true },
+      const render = (siteURL: string | null, rooms = [room]) => act(async () => dom.root.render(createElement(RoomHeading, {
+        channel: { ...baseChannel, siteURL, state: { ...baseChannel.state!, channel: { rooms } } } as typeof baseChannel,
+        room: overview ? undefined : room, unlisted: false,
+        incomingURL, form: { phone: false, minimal: true, bar: true },
         list: { open: false, coversRoom: false, scrim: false, expanded: false, compact: false, hidden: true,
           glimpse: { onPointerEnter() {}, onPointerLeave() {}, onFocus() {}, onBlur() {} }, sidebar: { current: null } },
         listToggle: null, toolHome: null, invitationRequested: false, onInvitationOpened() {}, onManageAccess() {},
@@ -636,13 +637,28 @@ test.each(["address", "address warning", "private invitation", "code without add
       };
       unavailable();
       await render(address);
-      const expected = overview ? address : address + "#room=friday&l=m";
+      const expected = overview ? address : address + "#room=friday";
       expect(dialog.getElementsByTagName("input")[0]).toMatchObject({ value: expected });
+      const defaultView = document.defaultView;
       Object.assign(document, { defaultView: window });
       await act(async () => dom.dispatch("click", copy()!));
+      Object.assign(document, { defaultView });
       expect(writeText).toHaveBeenCalledExactlyOnceWith(expected);
       await render(null);
       unavailable();
+      // Without a public room the overview offers no channel address; a room's own invitation stays.
+      const inviteButton = () => Array.from(dom.container.getElementsByTagName("button"))
+        .some(button => button.getAttribute("aria-label") === (overview ? "Invite to channel" : "Invite to Friday"));
+      const offline = { ...room, available: false };
+      const unavailableRooms: (typeof room)[][] = [
+        [], [offline], [{ ...room, access: "private", hidden: true }], [{ ...room, access: "private", hidden: false }],
+      ];
+      for (const rooms of unavailableRooms) {
+        await render(address, rooms);
+        expect(inviteButton()).toBe(!overview);
+      }
+      await render(address, [offline, { ...room, id: "saturday" }]);
+      expect(inviteButton()).toBe(true);
       return;
     }
     if (kind === "address warning") {
@@ -819,11 +835,11 @@ test.each(["address", "address warning", "private invitation", "code without add
       const readInvite = vi.fn();
       const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
         dom.root.render(createElement(ChannelRoomInvitation, {
-          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL, layout: "minimal",
+          channel: { ...channel, refusedInvitation, getRoomInvite: readInvite }, room: guest, incomingURL,
         }));
       });
       await renderGuest(link + "&owner=unrelated");
-      expect(input().value).toBe(link + "&l=m");
+      expect(input().value).toBe(link);
       expect(Array.from(dialog.getElementsByTagName("button"), button => button.getAttribute("aria-label")))
         .toContain(t("en", "invite.room.forward"));
       await renderGuest(link.replace("friday", "another"));

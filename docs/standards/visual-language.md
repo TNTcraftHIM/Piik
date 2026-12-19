@@ -421,8 +421,10 @@ room card. Back restores the entry and returns focus to **Join a room**.
 On a phone, wait for a tap on the field before opening the keyboard. Accept a
 channel address, an invitation link or a six-digit code for this channel.
 Name the destination before switching to another channel. Offer a shortcut beside the join heading
-when the room list contains rooms and is collapsed. Inside a room the header offers **Invite
-friends**. The launcher sidebar owns saved addresses and App permissions.
+when the room list contains rooms and is collapsed. The overview offers **Invite**
+only when a public room is online. It shares the channel address. Inside a room,
+**Invite** shares that room's invitation.
+The launcher sidebar owns saved addresses and App permissions.
 App settings open in the main window.
 Use Minimal until the recipient chooses a layout. Save an explicit choice
 immediately, including a selection of the current default. Keep older invitation

@@ -128,7 +128,7 @@ test("App handoff preserves compact links and never pairs fields from different 
   const key = "_-7M3ZmISrutzv4BI0VniQ";
   const url = site + "#r=" + compact;
   expect(clientNavigationTarget(url + "&i=" + key + "&owner=other", room)).toBe(url + "&i=" + key);
-  expect(clientNavigationTarget(url + "&i=" + key + "&l=m", room)).toBe(url + "&i=" + key + "&l=m");
+  expect(clientNavigationTarget(url + "&i=" + key + "&l=m", room)).toBe(url + "&i=" + key);
   expect(clientNavigationTarget(url + "&i=" + key + "&l=m", "another")).toBe(site + "#room=another");
   expect(clientNavigationTarget(url + "&invite=legacy", room)).toBe(url);
   expect(clientNavigationTarget(site + "#room=" + compact + "&i=" + key, compact)).toBe(site + "#room=" + compact);

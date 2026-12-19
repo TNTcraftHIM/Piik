@@ -5,8 +5,7 @@ import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { absoluteURL, isLoopbackHost } from "../../lib/absolute-url";
 import { isLoopbackPage } from "../../native/discovery";
 import type { ChannelRoom, RoomInvitationState } from "../protocol";
-import { roomAddress, roomHash, withRoomLayout } from "../navigation";
-import type { RoomLayout } from "../../lib/room-preferences";
+import { roomAddress, roomHash } from "../navigation";
 import type { ChannelController } from "../types";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelInlineConfirm } from "./ChannelInlineConfirm";
@@ -19,9 +18,9 @@ import "./channel-room-invitation.css";
 import { can } from "../protocol";
 import { TitledCard } from "../../components/living/TitledCard";
 
-export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onManageAccess, openRequested, onOpened }: {
+export function ChannelRoomInvitation({ channel, room, incomingURL, onManageAccess, openRequested, onOpened }: {
   channel: ChannelController; room: ChannelRoom | null; onManageAccess?(): void;
-  incomingURL?: string; layout?: RoomLayout;
+  incomingURL?: string;
   openRequested?: boolean; onOpened?(): void;
 }) {
   const { t } = useCopy();
@@ -50,7 +49,7 @@ export function ChannelRoomInvitation({ channel, room, layout, incomingURL, onMa
       }}>
       <div className="c3-room-invitation-content">
         {open && (room
-          ? <RoomInvitation channel={channel} room={room} layout={layout} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
+          ? <RoomInvitation channel={channel} room={room} incomingURL={incomingURL} onClose={close} onManageAccess={onManageAccess} />
           : <ChannelInvitation channel={channel} />)}
       </div>
     </TitledCard>
@@ -127,9 +126,9 @@ function InvitationAddressStatus({ channel }: { channel: ChannelController }) {
     <ChannelSettingsError error={error} /></>;
 }
 
-function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageAccess }: {
+function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }: {
   channel: ChannelController; room: ChannelRoom; onClose(): void; onManageAccess?(): void;
-  incomingURL?: string; layout?: RoomLayout;
+  incomingURL?: string;
 }) {
   const { t, lang } = useCopy();
   const detailsGroup = useId();
@@ -187,7 +186,7 @@ function RoomInvitation({ channel, room, layout, incomingURL, onClose, onManageA
   };
   if (!roomURL) return <InvitationAddressStatus channel={channel} />;
 
-  const link = invite ? withRoomLayout(invite, layout) : undefined;
+  const link = invite || undefined;
   const chooseAccess = room.access === "private" && room.hasPassword && manage;
   const showCode = supportsCode && !busy && (!codeFromInvitation || invitation.state === "available");
   // A reset stands beside the link it replaces, and names the code too when the code is made from the invitation.

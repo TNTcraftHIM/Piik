@@ -348,7 +348,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
           {/* The room's edge, or the entry page before any room, states the connection; only the phone's open room list covers both. */}
           {connectionState && phone && roomListOpen && <LedStrip state={connectionState.tone} label={t(connectionState.label)} comic={connectionState.comic} />}
         </div>
-        <RoomHeading channel={channel} room={room} unlisted={unlistedRoom} layout={layout} incomingURL={incomingURL} form={workspace.form}
+        <RoomHeading channel={channel} room={room} unlisted={unlistedRoom} incomingURL={incomingURL} form={workspace.form}
           list={workspace.roomList} listToggle={roomListToggle} toolHome={setToolTriggerHome}
           invitationRequested={invitationRoom === roomId && newRoom === null && mobilePane === "room"}
           onInvitationOpened={() => setInvitationRoom(null)} onManageAccess={management.manage} />
