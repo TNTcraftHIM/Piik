@@ -32,7 +32,13 @@ settings** to choose **Public access** (**Automatic** or **Your own**)
 or **Local network**, then select **Open Piik**. App remembers a successful
 setup. To return to a running channel, select **Continue**.
 
-To change a running local channel's setup, return to the launcher, select **Stop channel** (confirming if active rooms or shares will be interrupted), and select **Change settings**—no App restart is needed, and saved rooms and fixed tunnel addresses stay intact. Alternatively, set **App settings → On startup** to **Launcher** and quit App normally before reopening.
+If the local channel is already running, return to the launcher and select
+**Change settings**. You can review the current settings or cancel without
+interrupting the channel. To switch modes, choose the new settings, select
+**Restart channel** and confirm. Calls and shares stop while App restarts the
+channel with the new settings. Saved rooms and fixed tunnel addresses remain
+intact. If startup fails, you can edit the draft and retry. If the address
+changes, send friends a new invitation.
 
 ### Local Network
 

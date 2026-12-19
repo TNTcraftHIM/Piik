@@ -334,6 +334,37 @@ it.each([
   } finally { await page.close(); }
 });
 
+it("leaves the browser launcher interactive when the App takes the navigation", async () => {
+  let started = false;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher") return Response.json({ ...(started ? running : saved), windowNavigation: true });
+    if (url === "/api/app-launcher/launch") { started = true; return Response.json({ target }); }
+    if (url === "/api/app-launcher/owner-entry") return Response.json({ target });
+    if (url === "/api/app-launcher/open") return Response.json({ opened: true });
+    throw new Error("Unexpected request: " + url);
+  });
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.startAgain")));
+    expect(page.location.replace).not.toHaveBeenCalled();
+    expect(page.container.textContent).toContain(copy("client.connect.continue"));
+    expect(page.container.textContent).not.toContain(copy("client.launch.starting"));
+  } finally { await page.close(); }
+});
+
+it("leaves the saved port unmarked after a failed attempt on another port", async () => {
+  const page = mount(async url => url === "/api/app-launcher/bookmarks" ? Response.json({ bookmarks: [] })
+    : Response.json({ ...saved, reason: "local-port", failedPort: 8788, detail: "Occupied" }));
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    await act(() => page.dispatch("click", page.button("client.launch.change")));
+    expect(page.container.textContent).not.toContain(copy("client.launch.failure.local-port"));
+    expect(page.button("client.launch.go")).toBeDefined();
+  } finally { await page.close(); }
+});
+
 it("keeps mode choices and the submit action available after a failed room start", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "link",

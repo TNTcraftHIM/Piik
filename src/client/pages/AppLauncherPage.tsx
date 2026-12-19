@@ -55,6 +55,7 @@ const launcherStateSchema = z.object({
   starting: z.boolean().optional(),
   reason: z.string().optional(),
   detail: z.string().optional(),
+  failedPort: z.number().int().min(1).max(65535).optional(),
   revision: z.string(),
   version: z.string().default("development"),
   packageTarget: z.string().optional(),
@@ -93,7 +94,7 @@ export function AppLauncherPage() {
   const startupMode = startupModeFor(serverState?.startupMode);
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
-  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string; unconfirmedRestart?: string } | null>(null);
+  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string; failedPort?: number; unconfirmedRestart?: string } | null>(null);
   const starting = error?.kind !== "load" && (launching || serverState?.starting === true);
   const [reload, setReload] = useState(0);
   const [lanAddress, setLanAddress] = useState<string>();
@@ -219,7 +220,7 @@ export function AppLauncherPage() {
         const preserveFeedback = reconcileSite || watched === address;
         setError(previous => {
           if (preserveFeedback && !previous?.unconfirmedRestart) return previous;
-          if (state.detail) return { kind: "launch", reason: state.reason, detail: state.detail };
+          if (state.detail) return { kind: "launch", reason: state.reason, detail: state.detail, failedPort: state.failedPort };
           if (previous?.unconfirmedRestart && state.launchId && state.launchId !== previous.unconfirmedRestart)
             return { kind: "launch", reason: "launch_changed" };
           if (preserveFeedback) return previous;
@@ -306,7 +307,7 @@ export function AppLauncherPage() {
     return clientLaunchURL(target, presentation, port);
   }
 
-  async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<void> {
+  async function enterOwnedSite(integrated: boolean, port = controlPort): Promise<boolean> {
     try {
       const response = await launcherPost("owner-entry");
       if (!response.ok) throw new Error("site_unavailable");
@@ -314,7 +315,8 @@ export function AppLauncherPage() {
       const url = launchURL(target, port);
       if (integrated) await openLauncherSite(url);
       else window.location.replace(url);
-    } catch { setError({ kind: "launch" }); setLaunching(false); }
+      return true;
+    } catch { setError({ kind: "launch" }); setLaunching(false); return false; }
   }
 
   /** The form as the App's record of the last start has it. A draft lives only while the form is open. */
@@ -343,12 +345,17 @@ export function AppLauncherPage() {
       }
       if (!response.ok) {
         const failure = launcherErrorSchema.safeParse(await response.json().catch(() => null));
-        setError({ kind: "launch", ...(failure.success ? failure.data : {}) });
+        setError({ kind: "launch", ...(failure.success ? failure.data : {}), failedPort: sitePort });
         setLaunching(false);
         return false;
       }
       startTrigger.current = null;
-      await enterOwnedSite(windowNavigation);
+      const opened = await enterOwnedSite(windowNavigation);
+      // Another window may have taken the navigation. This launcher stays interactive.
+      if (windowNavigation) {
+        setLaunching(false);
+        if (opened) setPanel(undefined);
+      }
       return true;
     } catch {
       setError({ kind: "launch", unconfirmedRestart: path === "restart" ? launchId : undefined });
@@ -356,7 +363,7 @@ export function AppLauncherPage() {
       return false;
     } finally {
       finish();
-      if (path === "restart") refreshSiteSettings.current?.();
+      if (path === "restart" || windowNavigation) refreshSiteSettings.current?.();
     }
   }
 
@@ -539,11 +546,12 @@ export function AppLauncherPage() {
   const home = !requestedSite && !bookmarksOnly;
   const systemApprovalWindow = window.piikNativeWindow === "system" && (requestedSite || externalInvitation);
   const homeReady = home && !loading && error?.kind !== "load";
+  // Reopening a dismissed draft restores the saved port. An error for the discarded value belongs to that value alone.
+  const portError = error?.kind === "launch" && error.reason === "local-port";
+  const portFailed = portError && (error.failedPort === undefined || error.failedPort === sitePort);
   const failure = target && launchId && stop?.id === launchId && !stopping
     ? { code: "stop", message: "client.launch.stopFailed" as const, diagnosis: null, connectionHelp: false }
-    : error?.kind === "launch" ? launchFailure(error.reason, error.detail) : null;
-  // The start form says why a port could not be opened under the port itself, and any other failure in its error bar.
-  const portFailed = error?.kind === "launch" && error.reason === "local-port";
+    : error?.kind === "launch" && (!portError || portFailed) ? launchFailure(error.reason, error.detail) : null;
   const profile = {
     name: serverState?.defaultProfile.name ?? "",
     avatar: serverState?.defaultProfile.avatar ?? null,
@@ -664,7 +672,7 @@ export function AppLauncherPage() {
         onClose={() => {
           setPanel(undefined);
           setRestart(undefined);
-          if (error?.reason === "launch_changed") setError(null);
+          if (target || error?.reason === "launch_changed" || (portError && sitePort !== serverState?.sitePort)) setError(null);
           if (serverState) openForm(serverState);
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
@@ -681,7 +689,7 @@ export function AppLauncherPage() {
               failed: portFailed, onChange: setPortDraft }}
             publicEntry={localAddress ? { ...publicEntry, localAddress,
               error: publicEntryError ? t("client.launch.invalidPublicAddress") : undefined,
-              onChange: value => { setRestart(undefined); setPublicEntry(value); setPublicEntryError(false); } } : undefined}
+              onChange: value => { setPublicEntry(value); setPublicEntryError(false); } } : undefined}
             lan={lan && { ...lan, onChange: setLanAddress }} />
         </form>}
       </ChannelSettingsDialog>}

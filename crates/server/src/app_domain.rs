@@ -337,6 +337,9 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
             Progress::Failed(failure) => {
                 state["reason"] = json!(failure.reason);
                 state["detail"] = json!(failure.display_detail());
+                if let Some(bind) = failure.bind {
+                    state["failedPort"] = json!(bind.port());
+                }
             }
         }
         // A temporary public address can be on its way, there, or gone while its site runs.
@@ -1563,6 +1566,10 @@ mod tests {
             let (status, Json(error)) = started(progress).await.unwrap_err();
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(error["reason"], "local-port");
+            let mut state = json!({});
+            describe(&app, &mut state).await.unwrap();
+            assert_eq!(state["failedPort"], occupied.local_addr().unwrap().port());
+            assert_eq!(state["sitePort"], port);
         }).await.unwrap();
         let saved = app.sites.lock().await.publication().unwrap().unwrap();
         assert_eq!(saved.public_origin.as_deref(), Some("https://second.test"));

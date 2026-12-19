@@ -527,7 +527,9 @@ export function SiteStartControls({
           {t(mode === "link" && publicEntry?.source === "existing" ? "client.launch.forwardPortHint" : "client.launch.sitePortHint")}</p>}
       </details>}
       </div>
-      <ChannelSettingsActions lead={retry && !port?.failed && !restart?.confirming && <ReportProblemButton topic="appStartup" size="compact" quiet />}>
+      <ChannelSettingsActions lead={retry && !port?.failed && <span hidden={restart?.confirming}>
+        <ReportProblemButton topic="appStartup" size="compact" quiet />
+      </span>}>
         {restart && form ? <ChannelInlineConfirm icon="refresh" label={t("client.launch.restart")}
           question={t("client.launch.restartNote")} form={{ id: form, confirming: restart.confirming, cancel: restart.cancel }}
           disabled={mode === "local" && lan !== undefined && !lan.selected} onConfirm={restart.confirm} />
