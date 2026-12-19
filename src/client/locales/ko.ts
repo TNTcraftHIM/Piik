@@ -1278,6 +1278,7 @@ export const ko = {
   "client.launch.failure.tunnel-start": "임시 주소를 시작하지 못했어요. 기술 정보를 확인하세요.",
   "client.launch.failure.tunnel-stopped": "임시 주소 연결이 끊겼어요. 채널을 다시 시작하고 친구들에게 새 링크를 보내세요.",
   "client.launch.failure.different-channel": "이 주소는 다른 Piik 채널을 가리키고 있어요. 그 채널에 들어가려면 시작 화면으로 돌아가 ‘채널 또는 초대 링크 열기’를 고르세요.",
+  "client.launch.failure.launch_changed": "채널 상태가 바뀌었어요. 설정을 닫고 현재 채널을 확인해 주세요.",
   "client.launch.failure.local-port": "포트가 사용 중이거나 열 수 없어요. 사용 중인 앱을 닫거나 다른 포트를 골라 다시 시도하세요.",
   "client.launch.failure.local-network": "로컬 네트워크 주소를 사용할 수 없어요. 네트워크를 확인하고 로컬 주소를 다시 선택하세요.",
   "client.launch.failure.configuration": "App 설정을 적용하지 못했어요. 기술 정보를 확인하세요.",

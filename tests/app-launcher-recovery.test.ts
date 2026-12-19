@@ -391,7 +391,7 @@ it.each([
   } finally { await page.close(); }
 });
 
-it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop", "port conflict", "conflict", "edited"] as const)(
+it.each(["restart", "cancel", "failed", "lost reply", "lost success", "replaced", "external stop", "port conflict", "conflict", "edited"] as const)(
   "applies a draft only after confirming the current launch and its retirement (%s)", async scenario => {
     const publication = { mode: "tunnel", tunnelServer: "https://tunnel.example" };
     let state: object = { ...running, launchId: "original", publication };
@@ -409,6 +409,7 @@ it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop
         if (scenario === "port conflict")
           return Response.json({ reason: "local-port", detail: "Port in use" }, { status: 503 });
         state = { ...running, launchId: "new", publication: { mode: "link" } };
+        if (scenario === "lost success") throw new Error("reply lost");
         return Response.json({ target });
       }
       if (url === "/api/app-launcher/owner-entry") return Response.json({ target });
@@ -458,8 +459,13 @@ it.each(["restart", "cancel", "failed", "lost reply", "replaced", "external stop
       } else {
         expect(posts()).toHaveLength(1);
         expect(provider("client.launch.temporaryTunnel").checked).toBe(true);
-        const running = scenario === "failed" || scenario === "conflict";
-        expect(page.button(running ? "client.launch.restart" : "common.retry")).toBeDefined();
+        if (scenario === "conflict" || scenario === "lost success") {
+          expect(page.container.textContent).not.toContain(copy("client.launch.error"));
+          expect(page.container.textContent).toContain(copy("client.launch.failure.launch_changed"));
+          expect(page.container.getElementsByTagName("dialog")).toHaveLength(1);
+        }
+        const stillRunning = scenario === "failed" || scenario === "conflict" || scenario === "lost success";
+        expect(page.button(stillRunning ? "client.launch.restart" : "common.retry")).toBeDefined();
         expect(page.location.replace).not.toHaveBeenCalled();
       }
     } finally { await page.close(); }

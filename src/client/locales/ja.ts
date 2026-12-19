@@ -1276,6 +1276,7 @@ export const ja = {
   "client.launch.failure.tunnel-start": "一時アドレスを起動できませんでした。技術的な詳細を確認してください。",
   "client.launch.failure.tunnel-stopped": "一時アドレスが切断されました。チャンネルを起動し直して、新しいリンクを友だちに送ってください。",
   "client.launch.failure.different-channel": "このアドレスは別の Piik チャンネルを指しています。そのチャンネルに入るには起動画面に戻って「チャンネルまたは招待を開く」を選んでください。",
+  "client.launch.failure.launch_changed": "チャンネルの状態が変わりました。設定を閉じて、現在のチャンネルを確認してください。",
   "client.launch.failure.local-port": "ポートが使用中か開けません。使っているアプリを閉じるか、別のポートでお試しください。",
   "client.launch.failure.local-network": "ローカルネットワークのアドレスを利用できません。ネットワークを確認し、ローカルアドレスを選び直してください。",
   "client.launch.failure.configuration": "App の設定を適用できませんでした。技術的な詳細を確認してください。",

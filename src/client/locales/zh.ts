@@ -1290,6 +1290,7 @@ export const zh = {
   "client.launch.failure.tunnel-start": "临时地址没能启动，请查看技术详情。",
   "client.launch.failure.tunnel-stopped": "临时地址断开了。请重新启动频道，把新链接发给朋友。",
   "client.launch.failure.different-channel": "这个地址指向另一个 Piik 频道。要加入那个频道，请返回启动页，选择“打开频道或邀请”。",
+  "client.launch.failure.launch_changed": "频道状态已更改。请关闭设置，查看当前频道。",
   "client.launch.failure.local-port": "端口被占用或打不开。请关掉占用它的应用，或换个端口再试。",
   "client.launch.failure.local-network": "局域网地址不可用。请检查网络并重新选择局域网地址。",
   "client.launch.failure.configuration": "没能应用 App 设置，请查看技术详情。",

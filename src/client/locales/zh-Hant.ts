@@ -1276,6 +1276,7 @@ export const zhHant = {
   "client.launch.failure.tunnel-start": "臨時網址無法啟動，請查看技術詳細資訊。",
   "client.launch.failure.tunnel-stopped": "臨時網址斷開了。請重新啟動頻道，把新連結發給朋友。",
   "client.launch.failure.different-channel": "這個網址指向另一個 Piik 頻道。要加入那個頻道，請返回啟動頁，選擇「開啟頻道或邀請」。",
+  "client.launch.failure.launch_changed": "頻道狀態已變更。請關閉設定，查看目前的頻道。",
   "client.launch.failure.local-port": "連接埠被占用或打不開。請關掉占用它的應用程式，或換個連接埠再試。",
   "client.launch.failure.local-network": "區域網路位址無法使用。請檢查網路後重新選擇區域網路位址。",
   "client.launch.failure.configuration": "無法套用 App 設定，請查看技術詳細資訊。",

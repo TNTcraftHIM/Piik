@@ -1292,6 +1292,7 @@ export const en: Record<CopyKey, string> = {
   "client.launch.failure.tunnel-start": "The temporary address couldn’t start. Check the technical details.",
   "client.launch.failure.tunnel-stopped": "The temporary address disconnected. Start the channel again and send friends the new link.",
   "client.launch.failure.different-channel": "This address points to a different Piik channel. To join it, return to the launcher and choose “Open a channel or invitation”.",
+  "client.launch.failure.launch_changed": "The channel state changed. Close settings to check the current channel.",
   "client.launch.failure.local-port": "The port is in use or can’t be opened. Close the app using it, or choose another port and try again.",
   "client.launch.failure.local-network": "The local network address is unavailable. Check your network and select the local address again.",
   "client.launch.failure.configuration": "Couldn’t apply App settings. Check the technical details.",

@@ -71,7 +71,7 @@ const launcherStateSchema = z.object({
   }).optional(),
 });
 const launcherResultSchema = z.object({ target: z.string().url() });
-const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string() });
+const launcherErrorSchema = z.object({ reason: z.string().optional(), detail: z.string().optional() });
 
 function startupModeFor(mode: z.infer<typeof launcherStateSchema>["startupMode"]): AppMode | undefined {
   return mode === "external" || mode === "tunnel" ? "link" : mode || undefined;
@@ -93,7 +93,7 @@ export function AppLauncherPage() {
   const startupMode = startupModeFor(serverState?.startupMode);
   const published = serverState?.publication;
   const [openOnApproval, setOpenOnApproval] = useState(false);
-  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string } | null>(null);
+  const [error, setError] = useState<{ kind: "load" | "launch"; reason?: string; detail?: string; unconfirmedRestart?: string } | null>(null);
   const starting = error?.kind !== "load" && (launching || serverState?.starting === true);
   const [reload, setReload] = useState(0);
   const [lanAddress, setLanAddress] = useState<string>();
@@ -214,6 +214,17 @@ export function AppLauncherPage() {
         };
         setServerState(state);
         setRestart(previous => previous === state.launchId ? previous : undefined);
+        // Keep local feedback on a repeated poll. A missing restart reply is
+        // resolved by the App's next state, never by repeating the restart.
+        const preserveFeedback = reconcileSite || watched === address;
+        setError(previous => {
+          if (preserveFeedback && !previous?.unconfirmedRestart) return previous;
+          if (state.detail) return { kind: "launch", reason: state.reason, detail: state.detail };
+          if (previous?.unconfirmedRestart && state.launchId && state.launchId !== previous.unconfirmedRestart)
+            return { kind: "launch", reason: "launch_changed" };
+          if (preserveFeedback) return previous;
+          return state.target || previous?.kind === "load" ? null : previous;
+        });
         // A stop has taken effect once this launch is gone, even if the reply was lost.
         setStop(previous => previous && previous.id === state.launchId ? { ...previous, busy: false } : undefined);
         if (reconcileSite) setSiteError(failure => {
@@ -229,15 +240,12 @@ export function AppLauncherPage() {
           }
           return failure.site && state.sites.includes(failure.site) === failure.accessEnabled ? undefined : failure;
         });
-        // A repeated invitation can still carry new site settings. Keep local launch feedback during that poll.
-        if (reconcileSite || watched === address) return readAgain();
+        if (preserveFeedback) return readAgain();
         if (!restoredSettings) {
           openForm(state);
           restoredSettings = true;
         }
         setLaunching(false);
-        setError(previous => state.detail ? { kind: "launch", reason: state.reason, detail: state.detail }
-          : state.target || previous?.kind === "load" ? null : previous);
         setLoading(false);
         // External startup is opened by the launcher's site-navigation controls.
         if (!openOwned && state.startupSite && !state.startupMode) enterOnReady = false;
@@ -343,7 +351,7 @@ export function AppLauncherPage() {
       await enterOwnedSite(windowNavigation);
       return true;
     } catch {
-      setError({ kind: "launch" });
+      setError({ kind: "launch", unconfirmedRestart: path === "restart" ? launchId : undefined });
       setLaunching(false);
       return false;
     } finally {
@@ -656,6 +664,7 @@ export function AppLauncherPage() {
         onClose={() => {
           setPanel(undefined);
           setRestart(undefined);
+          if (error?.reason === "launch_changed") setError(null);
           if (serverState) openForm(serverState);
           startTrigger.current?.focus({ preventScroll: true });
           startTrigger.current = null;
