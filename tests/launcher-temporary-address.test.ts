@@ -95,6 +95,24 @@ const server = "https://tunnel.example";
 const tunnelURL = "https://k7qmvxrw3nfpld5s.tunnel.example";
 const node = { node: "tunnel.example" };
 
+test("the alternate provider is only offered for a running channel with an unavailable tunnel", () => {
+  setCopy({ lang: "en" });
+  const action = t("en", "client.launch.address.useTemporary");
+  const show = (tunnel: TunnelAddress, running = true) => renderToStaticMarkup(createElement(LauncherTunnelAddress, {
+    tunnel, onRetry: running ? async () => {} : undefined, onUseTemporary: running ? async () => {} : undefined,
+  }));
+  const down = { state: "unavailable" as const, server, url: tunnelURL, reason: "transport" };
+  expect(show(down)).toContain(action);
+  expect(show(down, false)).not.toContain(action);
+  expect(show({ ...down, retiring: true })).not.toContain(action);
+  for (const state of ["active", "offline", "connecting", "retiring"] as const) {
+    expect(show({ server, state, url: tunnelURL })).not.toContain(action);
+  }
+  for (const reason of ["superseded", "retired", "join_key", "credential"]) {
+    expect(show({ ...down, reason })).not.toContain(action);
+  }
+});
+
 test("a tunnel node's address is said in each of its states, and the node is asked again only while the channel runs through it", () => {
   setCopy({ lang: "en" });
   const show = (tunnel: TunnelAddress, running = true) => renderToStaticMarkup(createElement(LauncherTunnelAddress, {

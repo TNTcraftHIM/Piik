@@ -1105,6 +1105,8 @@ export const ja = {
   "client.launch.address.stage.disconnected": "一時アドレスの接続が切れました。",
   "client.launch.address.unavailable": "一時アドレスは今使えません。",
   "client.launch.address.useTunnel": "Piik トンネルに切り替え",
+  "client.launch.address.useTemporary": "一時トンネルに切り替え",
+  "client.launch.address.useTemporaryNote": "チャンネルを停止して Cloudflare に切り替えますか？通話と共有は中断されます。再起動後に新しいリンクを友だちに送ってください。",
   "client.launch.address.useTunnelNote": "この端末のチャンネルを停止して、Piik トンネルに切り替えますか？チャンネル内の共有と通話が中断されます。",
   "client.launch.address.acquire": "アドレスを取得",
   "client.launch.address.reason.exited": "一時アドレスのサービスが止まりました（コード {status}）。",

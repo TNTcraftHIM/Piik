@@ -375,6 +375,45 @@ it("leaves a temporary address that fails for Piik's tunnel node: the channel st
   } finally { await page.close(); }
 });
 
+it.each(["transport", "capacity", "rate_limited", "version_retired", "stop failed"])("offers a temporary address after a tunnel outage without retiring the saved address (%s)", async reason => {
+  const server = "https://tunnel.example";
+  const publication = { mode: "tunnel", tunnelServer: server };
+  const tunnel = { state: "unavailable", server, reason: reason === "stop failed" ? "transport" : reason };
+  let state: object = { ...running, launchId: "test-launch", publication, tunnel };
+  const fetcher = vi.fn<typeof fetch>(async url => {
+    if (url === "/api/app-launcher") return Response.json(state);
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/stop") {
+      if (reason === "stop failed") throw new Error("stop failed");
+      state = { ...saved, publication };
+      return Response.json({ stopped: true });
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  const page = mount(fetcher);
+  Object.assign(document, { body: page.container, querySelectorAll: () => [] });
+  const posts = () => fetcher.mock.calls.filter(([, init]) => init?.method === "POST").map(([url]) => url);
+  try {
+    await page.render();
+    expect(posts()).toEqual([]);
+    await act(() => page.dispatch("click", page.button("client.launch.address.useTemporary")));
+    expect(page.container.textContent).toContain(copy("client.launch.address.useTemporaryNote"));
+    expect(posts()).toEqual([]);
+    await act(() => page.dispatch("click", page.button("client.launch.address.useTemporary")));
+    expect(posts()).toEqual(["/api/app-launcher/stop"]);
+    if (reason === "stop failed") {
+      expect(page.container.textContent).toContain(copy("client.launch.stopFailed"));
+      return;
+    }
+    const option = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
+      .find(label => label.textContent?.endsWith(copy(key)) || label.firstChild?.textContent === copy(key))!.getElementsByTagName("input")[0]!;
+    expect(option("client.launch.temporaryTunnel").checked).toBe(true);
+    await act(() => page.dispatch("click", Object.assign(option("client.launch.tunnel"), { type: "radio", checked: true })));
+    expect(option("client.launch.tunnel.server").value).toBe(server);
+    expect(posts()).toEqual(["/api/app-launcher/stop"]);
+  } finally { await page.close(); }
+});
+
 it("reopens a healthy room without offering another mode or password", () => {
   const html = renderToStaticMarkup(createElement(SiteStartControls, {
     mode: "local", target: "http://127.0.0.1:8787/#piik-app=1",

@@ -8,7 +8,7 @@ import { LoadingStatus, PageLoading } from "../components/living/WaitingStatus";
 import { AppReleaseNotice } from "../components/living/AppReleaseNotice";
 import { AppHeader } from "../components/living/Header";
 import { DiagnosticScope, ReportProblemButton } from "../components/living/ReportProblem";
-import { LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type PublicEntryDraft } from "../components/living/LauncherForm";
+import { LauncherTunnelAddress, LauncherTemporaryAddress, LocalConnectionDetails, SiteStartControls, PIIK_TUNNEL_SERVER, namedPublicAddress, type AddressProvider, type PublicEntryDraft } from "../components/living/LauncherForm";
 import { LauncherProfileBar, LauncherWorkspace } from "../components/living/LauncherWorkspace";
 import { ChannelInlineConfirm } from "../channel/components/ChannelInlineConfirm";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
@@ -378,18 +378,22 @@ export function AppLauncherPage() {
     }
   }
 
-  // A temporary address that fails is given up for a tunnel node's: once the App has stopped the channel, its start form
-  // opens with Piik's tunnel node chosen, and starting is the person's. A stop that failed leaves the launcher as it was.
-  const [tunnelNext, setTunnelNext] = useState(false);
+  // Switch only the draft after the App confirms that the old channel stopped.
+  // Starting through the other provider is an explicit action and keeps the fixed address.
+  const [nextProvider, setNextProvider] = useState<AddressProvider>();
+  const offerProvider = (provider: AddressProvider) => launchId && !stopping ? async () => {
+    setNextProvider(provider);
+    await stopSite(launchId);
+  } : undefined;
   useEffect(() => {
-    if (!tunnelNext || stopping) return;
-    setTunnelNext(false);
+    if (!nextProvider || stopping) return;
+    setNextProvider(undefined);
     if (!serverState || serverState.target) return;
     openForm(serverState);
-    setPublicEntry(entry => ({ ...entry, source: "automatic", provider: "tunnel" }));
+    setPublicEntry(entry => ({ ...entry, source: "automatic", provider: nextProvider }));
     startTrigger.current = null;
     setPanel("launch");
-  }, [tunnelNext, stopping, serverState]);
+  }, [nextProvider, stopping, serverState]);
 
   // Reload authoritative address status even when the command reply is lost.
   async function askAddress(action: TemporaryAddressAction): Promise<void> {
@@ -512,9 +516,10 @@ export function AppLauncherPage() {
   const publicAddress = serverState && (serverState.invitation || tunnel) && <>
     {serverState.invitation && <LauncherTemporaryAddress address={serverState.invitation}
       onRetry={() => askAddress("retry")} onReplace={() => askAddress("replace")} onCancel={() => askAddress("cancel")}
-      onUseTunnel={launchId ? async () => { setTunnelNext(true); await stopSite(launchId); } : undefined} />}
+      onUseTunnel={offerProvider("tunnel")} />}
     {tunnel && <LauncherTunnelAddress tunnel={tunnel} onRetire={() => askTunnel(tunnel, "retire")}
       {...target && published?.mode === "tunnel" ? {
+        onUseTemporary: offerProvider("temporary"),
         onRetry: (joinKey?: string) => askTunnel(tunnel, "retry", joinKey), onRenew: () => askTunnel(tunnel, "renew"),
       } : {}} />}
   </>;

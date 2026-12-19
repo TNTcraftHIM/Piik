@@ -351,6 +351,7 @@ If you sent the link:
 - If you use **Temporary tunnel** (`Cloudflare`): open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
   - If a network request fails before the App gets an address, it can retry up to three times at one-second intervals. For **HTTP 429**, the App waits at least as long as Cloudflare requests, even on the first attempt. Repeated failures cause longer waits. Select **Stop** to cancel automatic retries.
 - If you use **Piik Tunnel** (`piik.cc` or self-hosted):
+  - The App retries the same server after a temporary connection failure. If it stays unavailable, select **Use a temporary tunnel** in the launcher. Confirming stops the channel and interrupts calls and shares. In the start form, use Cloudflare or select **Piik Tunnel** and enter another server. Start the channel and send friends the new link. Your previous fixed address is kept on its original server.
   - If the tunnel server asks for a **Join key**, enter it beside **Retry** and retry.
   - If the address says it is in use on another device, select **Use here** on the device you want to publish from.
   - If the address was revoked or is no longer valid, select **Get a new address** while running in Piik Tunnel mode.

@@ -1105,6 +1105,8 @@ export const zhHant = {
   "client.launch.address.stage.disconnected": "臨時網址的連線斷了。",
   "client.launch.address.unavailable": "臨時網址現在無法使用。",
   "client.launch.address.useTunnel": "改用 Piik 隧道",
+  "client.launch.address.useTemporary": "改用臨時隧道",
+  "client.launch.address.useTemporaryNote": "停止頻道並切換到 Cloudflare？通話和分享會中斷。重新啟動後，請把新連結傳給朋友。",
   "client.launch.address.useTunnelNote": "停止本機頻道，改用 Piik 隧道？頻道裡的分享和通話會中斷。",
   "client.launch.address.acquire": "重新取得位址",
   "client.launch.address.reason.exited": "臨時網址服務停止了（代碼 {status}）。",

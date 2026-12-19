@@ -1113,6 +1113,8 @@ export const zh = {
   "client.launch.address.replaceNote": "更换地址？通过旧地址进入的朋友会断开，需要用新链接重新进入。",
   "client.launch.address.unavailable": "临时地址现在用不了。",
   "client.launch.address.useTunnel": "改用 Piik 隧道",
+  "client.launch.address.useTemporary": "改用临时隧道",
+  "client.launch.address.useTemporaryNote": "停止频道并切换到 Cloudflare？通话和分享会中断。重启后，请把新链接发给朋友。",
   "client.launch.address.useTunnelNote": "停止本机频道，改用 Piik 隧道？频道里的分享和通话会中断。",
   "client.launch.address.notHostedHere": "这个 App 没有这个频道的临时地址。",
   "client.launch.address.acquire": "重新获取地址",

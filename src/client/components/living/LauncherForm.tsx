@@ -234,8 +234,9 @@ export function readTunnelAddress(tunnel: TunnelAddress) {
  *  forgotten by the node, is followed by a new one only on request.
  *  The node is asked again only while the channel runs through it, as `onRetry` and `onRenew` are then given: an
  *  address it gave to no running channel would lapse. */
-export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
+export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire, onUseTemporary }: {
   tunnel: TunnelAddress;
+  onUseTemporary?(): Promise<void>;
   onRetry?(joinKey?: string): Promise<void>;
   /** A new address under a new key. */
   onRenew?(): Promise<void>;
@@ -243,7 +244,7 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   onRetire?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const { busy, run, notice } = useAddressRequest<TunnelAddressAction>();
+  const { busy, run, notice } = useAddressRequest<TunnelAddressAction | "temporary">();
   const block = useAddressBlock();
   // The draft lives only in this node's current join form.
   const joinKey = useRef<HTMLInputElement>(null);
@@ -298,6 +299,11 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
       <CopyAction value={tunnel.url} />
       <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
         question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
+    </div>}
+    {onUseTemporary && kept && stuck && !elsewhere && !gone && !askKey && <div className="lr-launcher-address-actions">
+      <ChannelInlineConfirm icon="server" size="dense" quiet label={t("client.launch.address.useTemporary")}
+        question={t("client.launch.address.useTemporaryNote")} busy={busy === "temporary"} disabled={!!busy}
+        onConfirm={() => run("temporary", onUseTemporary)} />
     </div>}
     {/* A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
         no longer serves, to its update. */}

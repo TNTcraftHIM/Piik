@@ -1115,6 +1115,8 @@ export const en: Record<CopyKey, string> = {
   "client.launch.address.replaceNote": "Replace this address? Friends using it will disconnect and need the new link.",
   "client.launch.address.unavailable": "The temporary address isn’t available right now.",
   "client.launch.address.useTunnel": "Use Piik Tunnel",
+  "client.launch.address.useTemporary": "Use a temporary tunnel",
+  "client.launch.address.useTemporaryNote": "Stop the channel and switch to Cloudflare? Calls and shares will stop. Send friends the new link after restarting.",
   "client.launch.address.useTunnelNote": "Stop the channel on this device and switch to Piik Tunnel? This will interrupt sharing and calls in the channel.",
   "client.launch.address.notHostedHere": "This App has no temporary address for this channel.",
   "client.launch.address.acquire": "Get an address",
