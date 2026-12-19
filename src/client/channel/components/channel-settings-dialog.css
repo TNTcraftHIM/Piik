@@ -1,5 +1,8 @@
 .c3-settings-dialog { --sheet-away: 100%; --heading-block-start: 22px; --heading-inline: 24px; width: min(760px, calc(100vw - 24px)); max-height: min(90dvh, calc(var(--dialog-available-height, calc(100dvh - var(--surface-inset-top, 0px))) - 24px)); inset-block: var(--surface-inset-top, 0px) 0; margin: auto; padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--c3-surface-radius); background: var(--paper); color: var(--ink); box-shadow: var(--panel-shadow); }
 .c3-settings-dialog:dir(rtl) { --sheet-away: -100%; }
+/* One task at a time: a dialog opened from this one takes its place until it starts to close, and this one keeps its
+   state out of sight meanwhile. Dialogs join the page in the order they open. */
+.c3-settings-dialog[open]:has(~ .c3-settings-dialog[open]:not([data-closing])) { visibility: hidden; }
 /* A task dialog keeps its top edge while its content grows or its tab changes; a confirmation and an image stay centred. */
 .c3-settings-dialog:not([role="alertdialog"], [data-modal-material="image"]) { --dialog-gutter: max(12px, calc(var(--dialog-available-height, 100dvh) * .05)); margin-block: var(--dialog-gutter) auto; max-height: calc(var(--dialog-available-height, 100dvh) - 2 * var(--dialog-gutter)); }
 .c3-settings-dialog[data-compact] { width: min(520px, calc(100vw - 24px)); }
