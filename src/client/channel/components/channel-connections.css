@@ -1,4 +1,5 @@
-.c3-connections-content { display: flex; flex-direction: column; gap: 12px; overflow: auto; padding: 0 var(--room-inset) var(--room-inset); }
+/* The routes fill and scroll in the space their panel is given and, like People's list, never size the room's rows. */
+.c3-connections-content { flex: 1; display: flex; flex-direction: column; gap: 12px; contain: size; overflow: auto; padding: 0 var(--room-inset) var(--room-inset); }
 .c3-connections-content > * { flex: none; }
 .c3-connection-scope { display: flex; align-items: center; gap: 10px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-connection-scope > span { flex: none; }
