@@ -196,7 +196,7 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   const issue: FeedbackIssueInput = { ...scope.build, client: reportingClient(scope, owner), topic, selfCheck: checkResult };
   const hasCheck = !scope.launcher && (scope.channelConnection !== undefined || scope.iceServers !== undefined);
   return <>
-    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="cpu" title="report.title" cap="report.title"
+    {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="bug" title="report.title" cap="report.title"
       hint="hint-debug-export" hintText="report.description" onClick={openReport} />}
     {open && <ChannelSettingsDialog compact className="c3-report-shell" title={t("report.title")} onClose={() => {
       setOpen(false);

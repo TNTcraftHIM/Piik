@@ -111,7 +111,7 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity, p
         {diagnostics && <ReportProblemButton renderTrigger={openReport =>
           <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"
             aria-describedby={`${id}-report`} onClick={() => { dismiss(); openReport(); }}>
-            <Glyph name="cpu" size={16} />
+            <Glyph name="bug" size={16} />
             <span><span>{t("report.title")}</span><small className="lr-menu-description" id={`${id}-report`}>{t("report.description")}</small></span>
           </button>} />}
         {/* The tunnel's operator names its own pages. They follow Piik's own help as a group named by the tunnel

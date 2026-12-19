@@ -114,6 +114,7 @@ const PATHS = {
   balance: { body: (<><path pathLength={1} d="M12 4v16m-5 0h10"/><path pathLength={1} d="m12 6-6 1.5L3.5 13a3.1 3.1 0 0 0 5 0L6 7.5M12 6l6 1.5 2.5 5.5a3.1 3.1 0 0 1-5 0L18 7.5"/></>) },
   branch: { body: (<><circle pathLength={1} cx="6" cy="6" r="2.5"/><circle pathLength={1} cx="6" cy="18" r="2.5"/><circle pathLength={1} cx="18" cy="8" r="2.5"/><path pathLength={1} d="M6 8.5v7M6 13c5 0 5.5-2 9.3-3.2"/></>) },
   clock: { body: (<><circle pathLength={1} cx="12" cy="12" r="9"/><path pathLength={1} d="M12 7v5.2l3.4 2"/></>) },
+  bug: { body: (<><rect pathLength={1} x="7" y="7" width="10" height="13" rx="5"/><path pathLength={1} d="M9 8a3 3 0 0 1 6 0M10 6 8 4m6 2 2-2M12 11v9M7.4 10 4 8m3 5.5H3m4.4 3.5L4 19m12.6-9L20 8m-3 5.5h4m-4.4 3.5 3.4 2"/></>) },
   cpu: { body: (<><rect pathLength={1} x="7" y="7" width="10" height="10" rx="2"/><path pathLength={1} d="M10 2v3m4-3v3M10 19v3m4-3v3M2 10h3M2 14h3m14-4h3m-3 4h3"/></>) },
   cast: { body: (<><path pathLength={1} d="M3 8V7a3 3 0 0 1 3-3h12a3 3 0 0 1 3 3v10a3 3 0 0 1-3 3h-3M3 12a8 8 0 0 1 8 8M3 16a4 4 0 0 1 4 4"/><circle pathLength={1} cx="3" cy="20" r="1.35" fill="currentColor" stroke="none"/></>) },
   sun: { body: (<><circle pathLength={1} cx="12" cy="12" r="4"/><path pathLength={1} d="M12 2v2m0 16v2M4.9 4.9l1.4 1.4m11.4 11.4 1.4 1.4M2 12h2m16 0h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></>) },
