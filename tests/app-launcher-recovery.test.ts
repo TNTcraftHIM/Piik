@@ -297,13 +297,14 @@ it("keeps Cloudflare for a channel last published through it, and offers Piik's 
   const page = mount(fetcher);
   // The form is a dialog in the page's body, and React looks a radio's group up from the document.
   Object.assign(document, { body: page.container, querySelectorAll: () => [] });
-  const labelled =(key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
-    .find(label => label.textContent?.endsWith(copy(key)) || label.firstChild?.textContent === copy(key))!.getElementsByTagName("input")[0]!;
+  const labelledText = (text: string) => Array.from(page.container.getElementsByTagName("label"))
+    .find(label => label.textContent?.endsWith(text) || label.firstChild?.textContent === text)!.getElementsByTagName("input")[0]!;
+  const labelled = (key: Parameters<typeof t>[1]) => labelledText(copy(key));
   try {
     await page.render();
     await act(() => page.dispatch("click", page.button("client.launch.change")));
     expect(page.container.textContent).toContain(copy("client.launch.automaticAddressHint"));
-    expect(labelled("client.launch.temporaryTunnel").checked).toBe(true);
+    expect(labelledText("Cloudflare").checked).toBe(true);
     expect(Array.from(page.container.getElementsByTagName("label")).some(label => label.firstChild?.textContent === copy("client.launch.tunnel.server"))).toBe(false);
     await act(() => page.dispatch("click", Object.assign(labelled("client.launch.tunnel"), { type: "radio", checked: true })));
     expect(labelled("client.launch.tunnel.server").value).toBe(PIIK_TUNNEL_SERVER);
@@ -405,9 +406,10 @@ it.each(["transport", "capacity", "rate_limited", "version_retired", "stop faile
       expect(page.container.textContent).toContain(copy("client.launch.stopFailed"));
       return;
     }
-    const option = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("label"))
-      .find(label => label.textContent?.endsWith(copy(key)) || label.firstChild?.textContent === copy(key))!.getElementsByTagName("input")[0]!;
-    expect(option("client.launch.temporaryTunnel").checked).toBe(true);
+    const optionText = (text: string) => Array.from(page.container.getElementsByTagName("label"))
+      .find(label => label.textContent?.endsWith(text) || label.firstChild?.textContent === text)!.getElementsByTagName("input")[0]!;
+    const option = (key: Parameters<typeof t>[1]) => optionText(copy(key));
+    expect(optionText("Cloudflare").checked).toBe(true);
     await act(() => page.dispatch("click", Object.assign(option("client.launch.tunnel"), { type: "radio", checked: true })));
     expect(option("client.launch.tunnel.server").value).toBe(server);
     expect(posts()).toEqual(["/api/app-launcher/stop"]);

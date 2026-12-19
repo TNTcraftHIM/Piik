@@ -89,7 +89,7 @@ export function LauncherDesignPreview() {
   const addressPanel = (sampleAddress || sampleTunnel) && <>
     {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}}
       onUseTunnel={async () => {}} />}
-    {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {} } : {}}
+    {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {}, onUseTemporary: async () => {} } : {}}
       onRetire={async () => {}} />}
   </>;
   const directory = (compact?: boolean) => <SiteManagement bookmarks={sites} sites={approved} initialOrigin={compact === undefined ? managedOrigin : undefined} adding={compact === undefined && dialog === "add"}

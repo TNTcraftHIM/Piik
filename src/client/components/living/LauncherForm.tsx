@@ -469,19 +469,19 @@ export function SiteStartControls({
           <GuideLink topic="existingAddress" />
           <GuideLink topic="frp" />
         </> : <>
-          {/* What the address will be like is said first; who gives it is a choice kept with the port's. */}
+          {/* Who gives the address is chosen right under its source, and what the address will be like follows. The
+              tunnel's node is a setting of that provider, kept with the port's. */}
+          <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
+            options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: CLOUDFLARE }]} />
           <p>{t(publicEntry.provider === "tunnel" ? "client.launch.tunnel.addressHint" : "client.launch.automaticAddressHint")}</p>
-          <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
-            <DisclosureSummary><span>{t("client.launch.provider")}</span>
-              <span className="c3-settings-value" dir="ltr">{publicEntry.provider === "tunnel"
-                ? tunnelHost(publicEntry.tunnelServer) : CLOUDFLARE}</span></DisclosureSummary>
+          {publicEntry.provider === "tunnel" && <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
+            <DisclosureSummary><span>{t("client.launch.tunnel.server")}</span>
+              <span className="c3-settings-value" dir="ltr">{tunnelHost(publicEntry.tunnelServer)}</span></DisclosureSummary>
             <div className="lr-client-provider">
-              <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
-                options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
-              {publicEntry.provider === "tunnel" && siteField("client.launch.tunnel.server", "server", "https://tunnel.example",
+              {siteField("client.launch.tunnel.server", "server", "https://tunnel.example",
                 publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
             </div>
-          </details>
+          </details>}
         </>}
       </div>}
 
