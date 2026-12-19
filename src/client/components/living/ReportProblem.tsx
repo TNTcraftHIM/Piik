@@ -1,6 +1,6 @@
 // Reporting a problem in two steps: first the diagnostic report, whose export is the footer's primary action, with the
 // issue one quiet step away; once the report is saved, the issue's facts and its GitHub action lead.
-import { createContext, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { debugError } from "../../lib/debug";
 import { clientRuntimePort } from "../../lib/app-launch";
 import { exportDiagnostics, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
@@ -121,14 +121,14 @@ function IssueLink({ issue, primary }: { issue: FeedbackIssueInput; primary: boo
  * Once a report is saved: the exact non-private facts sent to GitHub right above the quiet copy fallback (left) and
  * the dialog's single primary GitHub action (bottom right).
  */
-function IssueSummaryAndActions({ issue }: { issue: FeedbackIssueInput }) {
+function IssueSummaryAndActions({ issue, summaryId }: { issue: FeedbackIssueInput; summaryId: string }) {
   const { t } = useCopy();
   const fields = resolveFeedbackFields(issue);
   const facts = [fields.version, fields.client, fields.environment, fields.symptom].filter((value): value is string => Boolean(value));
   const clipboard = useClipboardResult(`${formatFeedbackSummary(issue)}\n${buildBugReportIssueUrl(issue)}`);
   const copy = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "report.copy";
   return <>
-    <section className="lr-report-summary-section" aria-label={t("report.summaryLabel")}>
+    <section id={summaryId} tabIndex={-1} className="lr-report-summary-section" aria-label={t("report.summaryLabel")}>
       {facts.length > 0 && <div className="lr-report-preview">
         <div className="lr-report-preview-head">
           <span>{t("report.summaryLabel")}</span>
@@ -203,9 +203,16 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
   const hasCheck = !scope.launcher && (scope.channelConnection !== undefined || scope.iceServers !== undefined);
   // The report comes first; once it is saved or handed to the browser, the issue it goes with is the next step.
   const exported = debugExport === "saved" || debugExport === "dispatched";
+  const stepFocusId = useId();
+  useLayoutEffect(() => {
+    // The person may have moved to the connection check while the download was running.
+    if (open && owner && owner.activeElement === owner.body && (exported || debugExport === "idle")) {
+      owner.getElementById(stepFocusId)?.focus();
+    }
+  }, [open, owner, exported, debugExport, stepFocusId]);
   return <>
     {renderTrigger ? renderTrigger(openReport) : <Btn size={size} quiet={quiet} icon="bug" title="report.title" cap="report.title"
-      hint="hint-debug-export" hintText="report.description" onClick={openReport} />}
+      hasPopup="dialog" hint="hint-debug-export" hintText="report.description" onClick={openReport} />}
     {open && <ChannelSettingsDialog compact className="c3-report-shell" title={t("report.title")} onClose={() => {
       setOpen(false);
       returnFocus.current?.focus();
@@ -228,9 +235,9 @@ export function ReportProblemButton({ quiet, size, topic, renderTrigger }: Pick<
               : coverage.partial ? "debug.partial" : coverage.app === "not_connected" ? "debug.pageOnlyNormal" : "debug.pageAndApp")}
           </p>}
         </section>
-        {exported ? <IssueSummaryAndActions issue={issue} />
+        {exported ? <IssueSummaryAndActions issue={issue} summaryId={stepFocusId} />
           : <ChannelSettingsActions lead={<IssueLink issue={issue} primary={false} />}>
-            <Btn size="compact" tone="primary" icon="arrowDown" title="debug.exportAction" cap="debug.exportAction"
+            <Btn id={stepFocusId} size="compact" tone="primary" icon="arrowDown" title="debug.exportAction" cap="debug.exportAction"
               hint="hint-debug-export" hintText="debug.exportHint" busy={busy} disabled={busy} onClick={() => beginExport(false)} />
           </ChannelSettingsActions>}
       </div>

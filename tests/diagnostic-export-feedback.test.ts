@@ -13,7 +13,7 @@ import { mountReactDOM } from "./fixtures/react-dom";
 
 const controls = vi.hoisted(() => ({ button: vi.fn(), notice: vi.fn(), toggle: vi.fn(), collect: vi.fn(), dialog: vi.fn() }));
 vi.mock("../src/client/components/living/primitives", () => ({
-  Btn: (props: unknown) => { controls.button(props); return null; },
+  Btn: (props: ComponentProps<typeof Btn>) => { controls.button(props); return createElement("button", { id: props.id }); },
   Pill: (props: unknown) => { controls.notice(props); return null; },
   SwitchItem: (props: unknown) => { controls.toggle(props); return null; },
 }));
@@ -196,19 +196,22 @@ test.each(["request", "archive-body"] as const)("page fallback includes the reda
   expect(coverage).toHaveBeenCalledWith({ app: "unavailable", partial: true });
 });
 
-test("closing a linked App export before download cancels without a second page download", async () => {
+test.each(["during collection", "after handoff"])("closing a linked App %s cancels without a page download", async when => {
   const download = downloader(), coverage = vi.fn(), outcome = vi.fn();
   vi.useFakeTimers();
   const peer = { postMessage: vi.fn(), close: vi.fn(), closed: false };
   const receive = messagingWindow(peer, "https://approved.example/room");
+  if (when === "during collection") {
+    controls.collect.mockImplementationOnce(() => new Promise(resolve => setTimeout(() => resolve("{}"), 600)));
+  }
   const exporting = exportDiagnostics(39721, false, new AbortController().signal, outcome, coverage);
   receive("http://127.0.0.1:39721", peer, { type: "piik-diagnostic-ready" });
   await vi.advanceTimersByTimeAsync(0);
-  expect(peer.postMessage).toHaveBeenCalledOnce();
   peer.closed = true;
-  await vi.advanceTimersByTimeAsync(250);
+  await vi.advanceTimersByTimeAsync(1_000);
   await exporting;
   expect(outcome).toHaveBeenLastCalledWith("cancelled");
+  expect(peer.postMessage).toHaveBeenCalledTimes(when === "during collection" ? 0 : 1);
   expect(coverage).not.toHaveBeenCalled();
   expect(download).not.toHaveBeenCalled();
 });
@@ -255,6 +258,28 @@ test.each([true, false])("the report dialog hides addresses by default and honor
     await act(() => { control("debug.exportAction").onClick?.({} as never); });
     expect(controls.collect).toHaveBeenCalledWith({ includeNetworkAddresses: !redact });
     expect(download).toHaveBeenCalledOnce();
+  } finally { await act(() => root.unmount()); }
+});
+
+test("report steps move lost focus to the issue summary and back to export on dismissal", async () => {
+  const { root, container } = mountReactDOM();
+  downloader();
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  vi.mocked(document.createElement).mockImplementation(tag => {
+    const node = create(tag);
+    return Object.assign(node, { focus() { Object.assign(document, { activeElement: node }); } });
+  });
+  Object.assign(document, { body: container });
+  try {
+    await act(() => root.render(createElement(ReportProblemButton)));
+    expect(control("report.title").hasPopup).toBe("dialog");
+    await act(() => { control("report.title").onClick?.(); });
+    Object.assign(document, { activeElement: container });
+    await act(() => { control("debug.exportAction").onClick?.(); });
+    expect(document.activeElement?.getAttribute("aria-label")).toBe(say("report.summaryLabel"));
+    Object.assign(document, { activeElement: container });
+    await act(() => { controls.notice.mock.lastCall![0].onDismiss(); });
+    expect(document.activeElement).toBe(document.getElementById(control("debug.exportAction").id!));
   } finally { await act(() => root.unmount()); }
 });
 

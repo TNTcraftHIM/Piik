@@ -46,8 +46,8 @@
 /* Every finding keeps room for a mark, so one without a conclusion stays unmarked yet lines up with the others. */
 .lr-report-check-mark { display: inline-flex; flex: none; inline-size: 15px; }
 .lr-report-check-mark > .lr-glyph { inline-size: 100%; block-size: auto; }
-.lr-report-check-row[data-tone="live"] .lr-glyph { color: var(--live); }
-.lr-report-check-row[data-tone="warn"] .lr-glyph { color: var(--warn); }
+.lr-report-check-row[data-tone="live"] .lr-glyph { color: var(--live-ink); }
+.lr-report-check-row[data-tone="warn"] .lr-glyph { color: color-mix(in srgb, var(--warn) 70%, var(--ink)); }
 /* Environment summary sits directly above the footer actions that consume it (copy & GitHub). */
 .lr-report-summary-section {
   display: grid;
@@ -80,7 +80,7 @@
   color: var(--ink);
   overflow-wrap: anywhere;
 }
-.lr-report-facts-check { display: inline-flex; align-items: center; gap: 4px; color: var(--live); }
+.lr-report-facts-check { display: inline-flex; align-items: center; gap: 4px; color: var(--live-ink); }
 .c3-report-dialog .lr-report-public-note {
   margin: 0;
   font-size: var(--type-caption-size);

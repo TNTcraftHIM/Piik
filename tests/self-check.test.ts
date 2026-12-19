@@ -126,6 +126,14 @@ describe("readPassiveSelfCheck and classifyIceServers", () => {
 });
 
 describe("runSelfCheck", () => {
+  it("keeps the last App port for export without reporting a pending connection after exit", async () => {
+    const scope = { channelConnection: "connected" as const, appPort: 39001, appConnected: false,
+      appControlConnected: false, PeerConnection: null };
+    expect(readPassiveSelfCheck(scope).app.state).toBe("not_connected");
+    expect((await runSelfCheck(scope)).app).toEqual({ status: "not-connected", guideTopic: null });
+    expect((await runSelfCheck({ ...scope, appControlConnected: true })).app.status).toBe("reused-pending");
+  });
+
   it("does not start queued requests or an offer after the caller has already closed the check", async () => {
     const controller = new AbortController();
     const checkSite = vi.fn(async () => true);

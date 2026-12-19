@@ -54,7 +54,8 @@ export function openLinkedDiagnostic(port: number, signal: AbortSignal, update: 
   }
   window.addEventListener("message", receive);
   const closed = window.setInterval(() => {
-    if (!popup.closed) return;
+    // The caller enters app-pending just before send(). An earlier cancellation would be overwritten.
+    if (!report || !popup.closed) return;
     update(downloadPartial === undefined ? "cancelled" : "unconfirmed", downloadPartial ?? false);
     finish(true);
   }, 250);
