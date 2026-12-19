@@ -1,8 +1,9 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import type { RoomPanel, useRoomPane } from "../../channel/use-room-pane";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../../lib/room-preferences";
 import { useElementLayout } from "../../lib/use-element-size";
 import { workspaceLayout } from "../../lib/workspace-metrics";
+import { observeRoomSwipe, type RoomSwipe } from "./room-swipe";
 import { motionDuration } from "../../ui/animation";
 import { useLayer } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -40,6 +41,12 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const [workspaceElement, workspace] = useElementLayout(() => [ownerDocument?.documentElement.clientWidth ?? 640,
     ownerDocument?.documentElement.clientHeight ?? 720] as const, workspaceLayout);
   const { phone } = workspace;
+  const [shellElement, setShellElement] = useState<HTMLElement | null>(null);
+  const shellRef = useCallback((element: HTMLElement | null) => {
+    const measuring = workspaceElement(element);
+    setShellElement(element);
+    return () => { measuring?.(); setShellElement(null); };
+  }, [workspaceElement]);
   const { pane: mobilePane, navigate: setMobilePane, layerOpen } = pane;
   const minimal = layout === "minimal";
   const bar = phone || minimal;
@@ -54,8 +61,11 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
   // A phone's room list takes the place of an open panel; closing it in the same room brings the panel back.
   const [panelUnderList, setPanelUnderList] = useState<{ roomId: string; panel: RoomPanel } | null>(null);
-  // Changes no control was pressed for leave focus where it is, as a panel's return under a closing room list does.
+  // Changes no control was pressed for leave focus where it is: a panel's return under a closing room list, and every
+  // change after a swipe until the next press or key, since a touch has no place for focus to keep and moving it would
+  // only draw its ring.
   const returningPanel = useRef<RoomPanel | null>(null);
+  const swiped = useRef(false);
 
   const hasPictures = pictureCount > 0;
   const connectionsAvailable = !overview && readable;
@@ -210,10 +220,10 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     const previous = previousDrawer.current;
     if (previous === mobilePane) return;
     previousDrawer.current = mobilePane;
-    let quiet = false;
+    let quiet = swiped.current;
     if (mobilePane !== "room") {
       // The return is the next panel the panes come to.
-      quiet = returningPanel.current === mobilePane;
+      quiet ||= returningPanel.current === mobilePane;
       returningPanel.current = null;
     }
     if (quiet) drawerOpener.current = null;
@@ -259,11 +269,44 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     const last = lastPanels.get(roomId);
     openPanel(last && panelTabs.includes(last) ? last : panelTabs[0]!);
   };
+  // A phone's panes also follow a sideways swipe, as its drawers do in mature chat apps: the room list comes from the
+  // left, the panel from the right and its pages turn in between. Each swipe takes the path of the button it stands for.
+  const followSwipe = useEffectEvent(({ from, toward }: RoomSwipe) => {
+    swiped.current = true;
+    if (from === "rooms") {
+      if (toward === "left" && roomListOpen) toggleRoomList();
+      return;
+    }
+    if (roomListOpen) return;
+    if (from === "panel" && companionShown) {
+      const page = panelTabs[panelTabs.indexOf(visibleCompanion as RoomPanel) + (toward === "left" ? 1 : -1)];
+      if (page) return openPanel(page);
+      // Past its first page a panel over the room goes back the way it came; one below the picture is part of the room.
+      if (toward === "left") return;
+      if (panelCoversRoom) return closePanel();
+    }
+    if (toward === "right") toggleRoomList();
+    else if (!companionShown) togglePanel();
+  });
+  useEffect(() => {
+    if (!phone || !shellElement) return;
+    const listening = new AbortController();
+    const pressed = () => { swiped.current = false; };
+    for (const type of ["pointerdown", "keydown"]) {
+      shellElement.ownerDocument.addEventListener(type, pressed, { capture: true, passive: true, signal: listening.signal });
+    }
+    const stopSwipes = observeRoomSwipe(shellElement, followSwipe);
+    return () => {
+      listening.abort();
+      stopSwipes();
+      swiped.current = false;
+    };
+  }, [phone, shellElement]);
 
   return {
     /** The workspace's element, measured for its form, and the arrangement it states for the room's styles. */
     shell: {
-      ref: workspaceElement,
+      ref: shellRef,
       "data-pane": mobilePane,
       "data-sidebars": phone ? "phone" : roomListRail ? "rail" : "list",
       "data-layout-motion": layoutMotion,
