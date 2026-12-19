@@ -6,7 +6,7 @@
 .c3-people-search > .lr-input { display: flex; width: 100%; color: var(--muted); }
 .c3-people-search input { color: var(--ink); }
 .c3-people-empty { margin: 8px 0 0; color: var(--muted); }
-.c3-people-body { flex: 1; min-height: 0; contain: size; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
+.c3-people-body { flex: 1; min-height: 0; contain: size layout; overflow-y: auto; margin-inline: calc(-1 * var(--room-inset, 16px)); padding: 0 var(--room-inset, 16px) 14px; overscroll-behavior: contain; }
 .c3-people-body .c3-section-label { padding-inline: 0; }
 .c3-people-group + .c3-people-group { margin-top: 24px; }
 .c3-people-group h3 { margin-block: 4px 8px; }
