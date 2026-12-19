@@ -211,7 +211,13 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     currentOrigin={activeSite} recentOrigin={recent}
     onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />;
   const editor = (compact?: boolean) => <>
-    {!compact && loadError && <div><p role="alert">{t("client.bookmarks.loadFailed")}</p><Btn icon="refresh" title="common.retry" cap="common.retry" onClick={refreshBookmarks} /></div>}
+    {!compact && loadError && <div className="lr-site-empty is-slot is-failed">
+      <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="alert" size={16} /></span>
+      <div>
+        <p role="alert">{t("client.bookmarks.loadFailed")}</p>
+        <Btn icon="refresh" quiet size="dense" title="common.retry" cap="common.retry" onClick={refreshBookmarks} />
+      </div>
+    </div>}
     {bookmarks ? directory(compact) : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
   </>;
   const invitationForm = <>

@@ -45,6 +45,9 @@
 .lr-site-empty.is-slot p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 /* The action starts a line, so its glyph stands on the text's line and its fill reaches past it. */
 .lr-site-empty.is-slot .lr-btn { margin-block-start: 4px; margin-inline-start: calc(-1 * var(--button-edge)); }
+/* A list that could not be read keeps the empty list's place and says so in the failure colours. */
+.lr-site-empty.is-failed > .lr-site-row-symbol { color: var(--danger); }
+.lr-site-empty.is-failed p { color: var(--danger-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); }
 @media (max-width: 480px) {
   .lr-site-list-header { align-items: flex-start; gap: 12px; }
 }
