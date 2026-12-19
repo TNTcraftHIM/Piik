@@ -5667,6 +5667,37 @@ mod lifecycle_tests {
     }
 
     #[test]
+    fn launcher_and_owned_startup_agree_on_the_saved_address_provider() {
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let registry = Registry { approvals: BTreeMap::new(), hosts: BTreeMap::new(), local: None };
+        let port = 8787;
+        for (stored, expected) in [
+            (json!({"mode":"link"}), "tunnel"),
+            (json!({"mode":"link","tunnelServer":"https://previous.example"}), "link"),
+            (json!({"mode":"link","linkProvider":"cloudflare"}), "link"),
+            (json!({"mode":"tunnel","tunnelServer":"https://tunnel.example"}), "tunnel"),
+        ] {
+            let record = serde_json::from_value(stored.clone()).unwrap();
+            sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
+            sites.set_startup(&sites::StartupIntent::Owned).unwrap();
+            let state = launcher_state(&registry, &sites, port).unwrap();
+            let reopen = sites.publication().unwrap().unwrap().request(None);
+            reopen.validate().unwrap();
+            let launch = serde_json::to_value(reopen).unwrap();
+            assert_eq!(state["startupMode"], expected);
+            assert_eq!(state["publication"]["mode"], expected);
+            assert_eq!(launch["mode"], expected);
+            if expected == "tunnel" {
+                assert_eq!(state["publication"]["tunnelServer"], launch["tunnelServer"]);
+            } else {
+                assert!(launch["tunnelServer"].is_null());
+            }
+            assert_eq!(serde_json::to_value(sites.saved_publication().unwrap().unwrap()).unwrap(), stored);
+        }
+    }
+
+    #[test]
     fn launcher_origin_uses_live_mode_or_the_owned_publication() {
         let directory = tempfile::tempdir().unwrap();
         let sites = sites::Sites::open(directory.path()).unwrap();

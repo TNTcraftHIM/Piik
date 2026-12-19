@@ -300,7 +300,7 @@ impl Control {
     pub(super) async fn resume(&self, app: &Arc<App>) -> Result<()> {
         let mut runtime = self.runtime.lock().await;
         let (retiring, publication) = app
-            .sites_io(|sites| Ok((sites.pending_retirements()?, sites.publication()?)))
+            .sites_io(|sites| Ok((sites.pending_retirements()?, sites.saved_publication()?)))
             .await?;
         for (server, record) in retiring {
             if record.validate(&server).is_ok() {

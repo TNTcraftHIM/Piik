@@ -6,7 +6,7 @@ import { useCopy } from "../../ui/copy";
 import type { RoomLayout } from "../../lib/room-preferences";
 import "./channel-layout-choice.css";
 
-const LAYOUTS = ["full", "minimal"] as const satisfies readonly RoomLayout[];
+const LAYOUTS = ["minimal", "full"] as const satisfies readonly RoomLayout[];
 const FRIEND = "var(--pawn-5)";
 
 const who = (color: string) => ({ "--mini-who": color }) as CSSProperties;

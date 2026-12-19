@@ -153,7 +153,7 @@ You can switch layouts at any time. Open the channel menu at the top left and ch
 - **Full:** Keep rooms, chat and sharing visible together.
 - **Minimal:** Keep the picture central, with the room list and chat available when you need them.
 
-Changing the layout keeps your shares, viewing, voice and draft. Piik remembers your choice for this channel in this browser. If you haven't chosen yet, an invitation may open in Minimal for this visit.
+Changing the layout keeps your shares, viewing, voice and draft. Piik starts in **Minimal** until you choose a layout. Selecting either layout saves it immediately for this channel in this browser. Older invitation links still work and leave your saved choice intact.
 
 ## Leave a private room
 

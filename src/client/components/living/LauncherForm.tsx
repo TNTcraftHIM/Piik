@@ -11,6 +11,7 @@ import type { TunnelAddress, TunnelAddressAction, TemporaryAddress } from "../..
 import { useClipboardResult } from "../../ui/use-clipboard-result";
 import { LoadingStatus } from "./WaitingStatus";
 import { GuideLink } from "../GuideLink";
+import defaultTunnel from "../../../shared/default-tunnel.txt?raw";
 import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
@@ -332,7 +333,7 @@ export type AddressProvider = "tunnel" | "temporary";
 /** The start form keeps the address. A requested join key belongs to the retry form. */
 export type PublicEntryDraft = { source: PublicSource; provider: AddressProvider; origin: string; tunnelServer: string };
 /** The node Piik runs for anyone to publish through. The start form offers it until the channel has used another. */
-export const PIIK_TUNNEL_SERVER = "https://piik.cc";
+export const PIIK_TUNNEL_SERVER = defaultTunnel.trim();
 /** A brand, the same in every language. */
 const CLOUDFLARE = "Cloudflare";
 /** The node a tunnel address names, or the address as typed while it names none. */
@@ -471,10 +472,8 @@ export function SiteStartControls({
             <div className="lr-client-provider">
               <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
                 options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: t("client.launch.temporaryTunnel") }]} />
-              {publicEntry.provider === "tunnel" && <>
-                {siteField("client.launch.tunnel.server", "server", "https://tunnel.example", publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
-                <p>{t("client.launch.tunnel.hint")}</p>
-              </>}
+              {publicEntry.provider === "tunnel" && siteField("client.launch.tunnel.server", "server", "https://tunnel.example",
+                publicEntry.tunnelServer, tunnelServer => changeEntry({ tunnelServer }))}
             </div>
           </details>
         </>}

@@ -19,6 +19,7 @@ use tokio::{
 type Probe = Arc<dyn Fn(String, Option<Uuid>) -> futures_util::future::BoxFuture<'static, bool> + Send + Sync>;
 
 const DEFAULT_SITE_PORT: u16 = 8787;
+const DEFAULT_TUNNEL_SERVER: &str = include_str!("../../../src/shared/default-tunnel.txt");
 
 #[derive(Clone)]
 pub(super) struct Failure {
@@ -206,6 +207,13 @@ pub(super) struct Request {
     tunnel_join_key: Option<String>,
 }
 
+/// An explicit choice for Link. A fixed tunnel already carries its own server address.
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum LinkProvider {
+    Cloudflare,
+}
+
 /// How this device's own site is published, as it last started: the one record the launch form
 /// opens from and a start with the App reads. An address is kept through a start in another mode,
 /// so that choosing its mode again finds it. The port and the language of the console are other
@@ -215,6 +223,8 @@ pub(super) struct Request {
 pub(super) struct Publication {
     #[serde(deserialize_with = "publication_mode")]
     pub mode: Mode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    link_provider: Option<LinkProvider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lan_address: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +245,17 @@ fn publication_mode<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Mode, 
 }
 
 impl Publication {
+    /// Old automatic starts stored only Link, even before a provider could be chosen.
+    /// A remembered tunnel server on a Link record means someone switched back.
+    /// Resolve once on read for the launcher, reopen and startup. Only a start writes it back.
+    pub(super) fn resolved(mut self) -> Self {
+        if matches!(self.mode, Mode::Link) && self.link_provider.is_none() && self.tunnel_server.is_none() {
+            self.mode = Mode::Tunnel;
+            self.tunnel_server = Some(DEFAULT_TUNNEL_SERVER.trim().to_owned());
+        }
+        self
+    }
+
     /// The record after a start by `request`: what the request names replaces, what it leaves
     /// out stays as it was.
     pub fn started(previous: Option<Self>, request: &Request) -> Self {
@@ -243,6 +264,7 @@ impl Publication {
             .unwrap_or_default();
         Self {
             mode: request.mode.clone(),
+            link_provider: matches!(request.mode, Mode::Link).then_some(LinkProvider::Cloudflare),
             lan_address: request.lan_address.clone().or(lan_address),
             public_origin: request.public_origin.clone().or(public_origin),
             tunnel_server: request.tunnel_server.clone().or(tunnel_server),
@@ -969,7 +991,7 @@ async fn run(
         let request_for_save = request.clone();
         let configured = app
             .sites_io(move |sites| {
-                let previous = sites.publication()?;
+                let previous = sites.saved_publication()?;
                 sites.set_started(
                     bound_port,
                     &Publication::started(previous, &request_for_save),

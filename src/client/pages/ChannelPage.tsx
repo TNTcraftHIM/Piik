@@ -74,7 +74,7 @@ function lifetimeKeys({ state, self, sessionId }: ChannelController) {
 export function ChannelPage() {
   const [selected, setSelected] = useState(selectedRoom);
   // Capture incoming hashes before the session's admission listener can consume them.
-  const { targetURL, suggestedLayout, retireInvitation } = useClientNavigationTarget(selected);
+  const { targetURL, retireInvitation } = useClientNavigationTarget(selected);
   const [layout, setLayout] = useState(() => readRoomPreferences("roomLayout"));
   const changeLayout = useCallback((value: RoomLayout) => {
     setLayout(value); saveRoomPreferences({ roomLayout: value });
@@ -89,7 +89,7 @@ export function ChannelPage() {
   useEffect(() => {
     if (window.piikNativeWindow === "integrated") window.ipc?.postMessage(JSON.stringify({ kind: "sharing", active: sharing }));
   }, [sharing]);
-  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? suggestedLayout ?? DEFAULT_ROOM_LAYOUT} onLayoutChange={changeLayout}
+  return <ChannelRoomPage channel={channel} selected={selected} onSelect={setSelected} restoreRoom={setSelected} incomingURL={targetURL} layout={layout ?? DEFAULT_ROOM_LAYOUT} onLayoutChange={changeLayout}
     appControl={<AppConnectionButton key={lifetimeKeys(channel).session} discovery={channelAppDiscovery} available={channel.connection === 'connected'} connected={channel.appConnected} controlConnected={channel.appControlConnected} connectedPort={channel.appPort}
       targetURL={targetURL}
       onConnected={(health, signal) => channel.activateApp(health, signal)} />} />;

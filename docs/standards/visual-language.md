@@ -423,8 +423,9 @@ Name the destination before switching to another channel. Offer a shortcut besid
 when the room list contains rooms and is collapsed. Inside a room the header offers **Invite
 friends**. The launcher sidebar owns saved addresses and App permissions.
 App settings open in the main window.
-The recipient's saved choice takes precedence. Otherwise an invitation can
-suggest Minimal for this visit. Only an explicit choice saves a layout.
+Use Minimal until the recipient chooses a layout. Save an explicit choice
+immediately, including a selection of the current default. Keep older invitation
+links readable without overwriting the recipient's choice.
 The mascot, channel name and chevron open one menu at the top left. It
 contains the room overview, layout choices, and any available channel settings
 and return to the launcher. With the menu open, pressing the mascot again
@@ -432,7 +433,7 @@ opens the room overview. Pressing the chevron again dismisses the menu.
 Each site saves the choice on its own origin.
 Keep focus on the selected preview as the layout changes.
 
-Full is the default room layout. It keeps the room list and conversation in reach.
+Full keeps the room list and conversation in reach.
 Minimal puts sharing and playback first, retaining the shared navigation entry
 and revealing the room list and chat on demand.
 Both use the same room header, media stage, couch, room tool and joined voice controls.

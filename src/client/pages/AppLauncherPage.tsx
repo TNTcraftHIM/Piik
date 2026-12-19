@@ -311,8 +311,7 @@ export function AppLauncherPage() {
     const published = state.publication, kept = published?.lanAddress;
     setLanAddress(kept && state.lan?.addresses.some(entry => entry.address === kept) ? kept : state.lan?.selected);
     setMode(published?.mode === "local" ? "local" : "link");
-    // A kept address is offered again even after a start in another mode. A channel last published through Cloudflare
-    // keeps it; any other is offered a tunnel node.
+    // The App resolves saved provider choices for both this form and unattended startup.
     setPublicEntry({ source: published?.mode === "external" ? "existing" : "automatic", provider: published?.mode === "link" ? "temporary" : "tunnel",
       origin: published?.publicOrigin ?? "", tunnelServer: published?.tunnelServer ?? PIIK_TUNNEL_SERVER });
     setPublicEntryError(false);

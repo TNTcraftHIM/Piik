@@ -14,7 +14,7 @@ Once you open a channel, choose a room from the list on the left. You can also s
 
 To open another channel, enter its address in the same field and select **Open channel**. You can omit `https://` from links and addresses. Piik asks before switching channels.
 
-In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access. In **Minimal**, the TV offers **Open room** or **Start sharing**.
+If you haven’t chosen a layout, Piik opens in **Minimal**. The TV offers **Open room** or **Start sharing**. In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access.
 
 Select the TV in the top left to open the channel menu. Select it again to return to the room overview, where you can also select **Invite to channel** to copy or share the channel address itself (room invitations and six-digit room codes stay inside each room). In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
 
@@ -30,9 +30,11 @@ You can type in the message box before anyone shares. To talk, select **Join voi
    - **Linux.** Extract the entire download, then run `./piik-app` (native capture requires [additional system components](../../crates/native/README.md)).
    - **Android.** Install the APK, then open Piik App.
 2. In Piik App, select **Start**.
-3. Select **Create your first room**. Piik opens its invitation.
-4. When the link appears, select **Copy** beside it, send it to your friends, then close the invitation.
-5. In the room, select **Start sharing**, then choose a window or screen. If the picker offers a sound option, you can include its sound.
+3. In **Minimal**, select **Start sharing** on the TV. On your first visit, Piik creates a room and opens the source picker.
+4. Choose a window or screen. If the picker offers a sound option, you can include its sound.
+5. Select **Invite** beside the room title, then **Copy** beside the link and send it to your friends.
+
+To invite friends before sharing, switch to **Full** and select **Create your first room**. Piik opens the invitation right away.
 
 Friends can select **Watch** when they see your share in the room.
 
@@ -80,6 +82,10 @@ Access applies to each exact web address. Once approved, that channel can host r
 On the launcher, select **Change settings** before starting your channel. Choose **Public access** for friends on other networks: **Automatic** publishes through the selected **Address provider** (**Piik Tunnel**, prefilled with `https://piik.cc` for a fixed address across restarts or set to your own tunnel server, or **Temporary tunnel** (`Cloudflare`) for a temporary address). **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
 
 Piik App opens the **Launcher** by default. In **App settings → On startup**, choose **Local channel (last settings)** to start your channel using the public access or local network settings you used last time.
+
+**Upgrading to 3.2.1 with a temporary address?** If the App has no record of a tunnel server or an explicit provider choice, the next manual or automatic start uses **Piik Tunnel** at `https://piik.cc`. The App cannot distinguish the old default from choosing Cloudflare in 3.2.0 without ever using a tunnel server. A running channel stays on its current provider. The App keeps your LAN, own domain or configured tunnel server. It also keeps Cloudflare if you switched back to it after using a tunnel server.
+
+To keep Cloudflare, set **App settings → On startup → Launcher** before upgrading if your channel starts automatically. In the updated App, choose **Change settings → Public access → Automatic → Address provider → Temporary tunnel**, then start the channel to save your choice. If it’s already running, **Stop channel** first. This interrupts calls and shares. [What the tunnel operator can see](./privacy.md#piik-tunnel)
 
 Friends can open the invitation directly. If their browser shows a [local certificate warning](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the link in Piik App on Android or Windows.
 

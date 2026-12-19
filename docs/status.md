@@ -71,7 +71,7 @@ lists published versions and packages.
 
 The 3.0 shared UI brings conversations, files, screen sharing, selective
 watching, room voice and attended input into the same room. Full and Minimal
-share one room layout and activity lifecycle. Full is the default.
+share one room layout and activity lifecycle. Minimal is the default until the person chooses a layout.
 The [room guide](./guide/room-tools.md) covers sidebar tabs, layout changes
 and leaving private rooms. The [sharing guide](./guide/sharing.md) covers
 pausing, encoding options and OBS WHIP.

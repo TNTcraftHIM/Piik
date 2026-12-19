@@ -48,9 +48,10 @@ in UUID order, encoded as unpadded Base64url. The browser and App preserve
 the whole pair. Existing `room` and `invite` links remain readable and carry
 opaque values; when either long key is present, do not mix in short keys.
 The URL representation does not change room IDs, invitation authority or
-stored data. The optional fragment field `l=m` suggests the Minimal view for
-this room when the recipient has no saved choice. Ignoring the hint preserves
-admission. Keep this entry point readable across compatible upgrades.
+stored data. Older clients may use the optional fragment field `l=m` to
+suggest Minimal when the recipient has no saved choice. From 3.2.1, Minimal
+is the default and the recipient's choice takes precedence. Ignoring the
+hint preserves admission. Keep this entry point readable across compatible upgrades.
 
 The client sends `enter_room_code` only when the Domain advertises
 `channel.roomInviteCodes`. Reading the code with `issue_room_code` also requires

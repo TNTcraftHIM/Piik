@@ -116,7 +116,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
               </section>}
               <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
                 <SegmentedChoice label={t("personal.layout")} value={layout} onChange={onLayout}
-                  options={[{ value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }, { value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }]} />
+                  options={[{ value: "minimal", label: t("channel.interfaceControl.minimal"), icon: "tv" }, { value: "full", label: t("channel.interfaceControl.full"), icon: "sidebar" }]} />
               </section>
             </div>}
           </div>
