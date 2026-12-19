@@ -303,12 +303,10 @@ it("keeps Cloudflare for a channel last published through it, and offers Piik's 
   try {
     await page.render();
     await act(() => page.dispatch("click", page.button("client.launch.change")));
-    expect(page.container.textContent).toContain(copy("client.launch.automaticAddressHint"));
     expect(labelledText("Cloudflare").checked).toBe(true);
     expect(Array.from(page.container.getElementsByTagName("label")).some(label => label.firstChild?.textContent === copy("client.launch.tunnel.server"))).toBe(false);
     await act(() => page.dispatch("click", Object.assign(labelled("client.launch.tunnel"), { type: "radio", checked: true })));
     expect(labelled("client.launch.tunnel.server").value).toBe(PIIK_TUNNEL_SERVER);
-    expect(page.container.textContent).toContain(copy("client.launch.tunnel.addressHint"));
   } finally { await page.close(); }
 });
 

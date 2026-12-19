@@ -469,11 +469,10 @@ export function SiteStartControls({
           <GuideLink topic="existingAddress" />
           <GuideLink topic="frp" />
         </> : <>
-          {/* Who gives the address is chosen right under its source, and what the address will be like follows. The
-              tunnel's node is a setting of that provider, kept with the port's. */}
+          {/* Who gives the address is chosen right under its source. The tunnel's node is a setting of that provider,
+              kept with the port's. */}
           <SegmentedChoice label={t("client.launch.provider")} value={publicEntry.provider} onChange={provider => changeEntry({ provider })}
             options={[{ value: "tunnel", label: t("client.launch.tunnel") }, { value: "temporary", label: CLOUDFLARE }]} />
-          <p>{t(publicEntry.provider === "tunnel" ? "client.launch.tunnel.addressHint" : "client.launch.automaticAddressHint")}</p>
           {publicEntry.provider === "tunnel" && <details ref={providerOptions} className="lr-client-access-options lr-client-provider-options">
             <DisclosureSummary><span>{t("client.launch.tunnel.server")}</span>
               <span className="c3-settings-value" dir="ltr">{tunnelHost(publicEntry.tunnelServer)}</span></DisclosureSummary>
