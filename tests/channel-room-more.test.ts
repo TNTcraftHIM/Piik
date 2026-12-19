@@ -39,7 +39,7 @@ test("More moves focus through its commands and troubleshooting link in both dir
   } finally { await act(() => root.unmount()); }
 });
 
-test("More leads with the tunnel operator's pages, named by the tunnel they come from", async () => {
+test("More ends with the tunnel operator's pages, named by the tunnel they come from", async () => {
   Object.assign(tunnel, { domain: "piik.cc", links: [
     { url: new URL("https://piik.cc/notice"), title: "服务公告" },
     { url: new URL("https://piik.tv/"), title: "Piik" },
@@ -49,8 +49,9 @@ test("More leads with the tunnel operator's pages, named by the tunnel they come
   try {
     await act(() => root.render(createElement(HeaderControls, {})));
     const menu = menuOf(container);
-    const [group, separator, guide] = Array.from(menu.childNodes) as Element[];
-    expect([group.getAttribute("role"), separator.getAttribute("role"), guide.getAttribute("role")]).toEqual(["group", "separator", "menuitem"]);
+    const [guide, report, separator, group] = Array.from(menu.childNodes) as Element[];
+    expect([guide, report, separator, group].map(node => node.getAttribute("role"))).toEqual(["menuitem", "menuitem", "separator", "group"]);
+    expect(report.textContent).toBe(say("report.title") + say("report.description"));
     // The group is named by its tunnel; the website the footer links already is not repeated in it.
     const label = Array.from(group.getElementsByTagName("span")).find(node => node.getAttribute("id") === group.getAttribute("aria-labelledby"));
     expect(label?.textContent).toBe(say("help.tunnelFrom", { domain: "piik.cc" }));
