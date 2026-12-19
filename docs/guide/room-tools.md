@@ -140,7 +140,7 @@ Beside your name, select **Edit profile** to change your nickname or picture. Se
 
 Open **Room sidebar** at the top right, select **People**, then select an avatar to view a profile card. Channel owners can hide offline members from the list.
 
-While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, these tabs appear below the picture. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
+While watching, you can also switch to **Chat** or **Connections** in the sidebar. On a phone, the sidebar opens below the picture when space allows. Otherwise it covers the room. Swipe left in the room to open the sidebar or right to open the room list. Start away from the screen edges, video and controls. When chat is already visible in the room or in a separate window, the sidebar shows only the other tabs. Select the sidebar button again to close it.
 
 - **In the current room:** Look at the couch. It includes people reading chat, and each person's headset shows their voice state.
 - **In another room:** Look beside its name in the room list. Expand its arrow to see the people's names and activities.

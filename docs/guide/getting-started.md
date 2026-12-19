@@ -18,7 +18,7 @@ If you haven’t chosen a layout, Piik opens in **Minimal**. The TV offers **Ope
 
 Select the TV at the top left and choose **Rooms** to return to the overview. In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
 
-If you use **Temporary tunnel** (`Cloudflare`), each new address is treated as a separate site by browsers. [Which records carry over?](../../cmd/piik-app/README.md#public-access)
+If you use a temporary address from **Cloudflare Tunnel**, each new address is treated as a separate site by browsers. [Which records carry over?](../../cmd/piik-app/README.md#public-access)
 
 You can type in the message box before anyone shares. To talk, select **Join voice**. Allow microphone access when your browser asks.
 
@@ -81,13 +81,13 @@ Access applies to each exact web address. Once approved, that channel can host r
 
 ### Choose an App mode
 
-On the launcher, select **Change settings** before starting your channel. Choose **Public access** for friends on other networks: **Automatic** publishes through the selected **Address provider** (**Piik Tunnel**, prefilled with `https://piik.cc` for a fixed address across restarts or set to your own tunnel server, or **Temporary tunnel** (`Cloudflare`) for a temporary address). **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
+On the launcher, select **Change settings** before starting your channel. Under **Public access → Automatic**, choose **Piik Tunnel** for a fixed address across restarts or **Cloudflare Tunnel** for a temporary address. To use your own tunnel server, select **Piik Tunnel**, expand **Piik Tunnel server address** and replace the default `https://piik.cc`. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
 
 Piik App opens the **Launcher** by default. In **App settings → On startup**, choose **Local channel (last settings)** to start your channel using the public access or local network settings you used last time.
 
-**Upgrading to 3.2.1 with a temporary address?** If the App has no record of a tunnel server or an explicit provider choice, the next manual or automatic start uses **Piik Tunnel** at `https://piik.cc`. The App cannot distinguish the old default from choosing Cloudflare in 3.2.0 without ever using a tunnel server. A running channel stays on its current provider. The App keeps your LAN, own domain or configured tunnel server. It also keeps Cloudflare if you switched back to it after using a tunnel server.
+**Upgrading to 3.2.1 with a temporary address?** If the App has no record of a tunnel server or an explicit provider choice, the next manual or automatic start uses **Piik Tunnel** at `https://piik.cc`. The App cannot distinguish the old default from choosing Cloudflare in 3.2.0 without ever using a tunnel server. A running channel stays on its current provider. The App keeps your LAN, own domain or configured tunnel server. It also keeps Cloudflare Tunnel if you switched back to it after using a tunnel server.
 
-To keep Cloudflare, set **App settings → On startup → Launcher** before upgrading if your channel starts automatically. In the updated App, choose **Change settings → Public access → Automatic → Address provider → Temporary tunnel**, then start the channel to save your choice. If it’s already running, **Stop channel** first. This interrupts calls and shares. [What the tunnel operator can see](./privacy.md#piik-tunnel)
+To keep using Cloudflare Tunnel, set **App settings → On startup → Launcher** before upgrading if your channel starts automatically. In the updated App, choose **Change settings → Public access → Automatic → Cloudflare Tunnel**, then start the channel to save your choice. If it’s already running, **Stop channel** first. This interrupts calls and shares. [What the tunnel operator can see](./privacy.md#piik-tunnel)
 
 Friends can open the invitation directly. If their browser shows a [local certificate warning](./troubleshooting.md#if-the-page-shows-a-local-https-certificate-warning), they can open the link in Piik App on Android or Windows.
 
@@ -95,7 +95,7 @@ Friends can open the invitation directly. If their browser shows a [local certif
 
 If you already have your own domain and reverse proxy (or [frp](./frp.md)), choose **Public access → Your own** and enter your HTTPS address. Keep Piik App and the proxy running while friends use the room. See [Use an existing public address](./network.md#use-an-existing-public-address).
 
-For a fixed address across restarts without setting up your own reverse proxy, choose **Public access → Automatic → Address provider → Piik Tunnel** (see [Public access](../../cmd/piik-app/README.md#public-access)).
+For a fixed address across restarts without setting up your own reverse proxy, choose **Public access → Automatic → Piik Tunnel** (see [Public access](../../cmd/piik-app/README.md#public-access)).
 
 ## Version compatibility and upgrades
 

@@ -258,6 +258,11 @@ room, initially Chat when available. Switching tabs preserves drafts and
 playback. On phones, place the tabs below the picture when the picture
 controls, panel and voice bar all fit. Otherwise open the panel over the
 room content and keep the voice bar in reach. Back closes the panel in one step.
+Keep the tabs compact and put search in the People heading. On phones,
+a horizontal swipe can change tabs or open a room list. Keep the buttons
+available. Leave screen edges, text input, horizontal lists, the picture and
+remote control to their own gestures. Cancelled or multi-touch gestures do
+not navigate.
 
 When two or more pictures are open, each picture offers Focus. The
 focused picture offers Grid view in the same place. In theater mode,
@@ -593,7 +598,8 @@ Storage offers hosted media cleanup only for targets this session can manage.
 Room and channel settings each group related controls under headings on one page.
 Room settings open only from the room's row. The current room keeps its
 settings button in view; other rows reveal theirs on hover or focus. More
-options lists troubleshooting, Report a problem and (on a phone) People.
+options lists Troubleshooting and Report a problem first. Group the tunnel
+operator's links after Piik's help and name the group by its tunnel domain.
 Keep diagnostic export visible in the feedback action's description. Website, GitHub
 and version information form a quieter footer reached by Tab.
 The same dialog handles report options and export in both workspaces.

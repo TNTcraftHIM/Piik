@@ -49,7 +49,7 @@ Choose **Automatic** to publish through an **Address provider**, or choose
 **Your own** if you already forward an HTTPS domain from your own reverse
 proxy (such as [frp](../../docs/guide/frp.md)).
 
-Expand **Address provider** under **Automatic** to switch between:
+Under **Automatic**, choose a provider.
 
 - **Piik Tunnel** (prefilled with `https://piik.cc`, or enter your own or a
   friend's self-hosted [tunnel server](../../crates/server/README.md#piik-tunnel)):
@@ -71,7 +71,7 @@ Expand **Address provider** under **Automatic** to switch between:
     is not confirmed, App keeps the old address without a copy button so you
     can select **Retry**. Once revoked or no longer valid, the invalid address is
     hidden and you can select **Get a new address** while running in Piik Tunnel mode.
-- **Temporary tunnel** (`Cloudflare`): provides a temporary HTTPS address. Keep
+- **Cloudflare Tunnel** provides a temporary HTTPS address. Keep
   App running while friends use the room; a later run may get a different
   temporary address, while the saved channel and rooms remain the same.
 

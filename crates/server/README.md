@@ -435,7 +435,7 @@ Configure `piik-server tunnel` with environment variables (and optional CLI flag
     at the bottom of the built-in offline `404` page and, in `--web-dir` mode,
     are injected as `<script type="application/json"
     id="piik-tunnel">{"tunnelDomain":"...","links":[{"title":"...","url":"..."}]}</script>`
-    into online HTML documents (grouped at the top of **More options** under
+    into online HTML documents (grouped after Piik's help in **More options** under
     **From the `<domain>` tunnel**, skipping duplicates of Piik’s official help
     or home links and passing no channel, room or invitation parameters). For
     public tunnel servers, include what the service does and how visitors can
@@ -615,10 +615,10 @@ IPv6 address, including a virtual-LAN adapter. See
 for LAN invitations. To join a friend’s channel, paste the full link into
 **Open a channel or invitation**.
 
-Under **Public access → Automatic**, **Address provider** selects between
+Under **Public access → Automatic**, choose between
 **Piik Tunnel** (prefilled with `https://piik.cc` until another tunnel server
 is used, or set to a self-hosted `piik-server tunnel` with an optional join key)
-and **Temporary tunnel** (`Cloudflare` Quick Tunnel). **Public access → Your own**
+and **Cloudflare Tunnel** (a temporary Quick Tunnel). **Public access → Your own**
 accepts an HTTPS web origin for an already configured reverse proxy, such as
 frp. Forward that proxy's HTTP and WebSocket traffic to the displayed
 **Local forwarding target**, not the separate App management port. The address
