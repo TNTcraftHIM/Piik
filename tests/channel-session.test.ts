@@ -10642,14 +10642,20 @@ test("stopping a watch during signaling recovery closes its input before retirin
     pc.connected();
     const carrier = pc.channels.find(channel => channel.label === "piik-input")!;
     carrier.open();
-    socket.receive({ type: "reply", requestId: socket.sent.findLast(command => command.type === "input_register")!.requestId, result: { type: "done" } });
     const endpoint = session.getSnapshot().inputChannels.get(publicationId)!;
     control = new RemoteInputSession(endpoint, () => {});
     await vi.waitFor(() => expect(carrier.send).toHaveBeenCalled());
     const frames = () => carrier.send.mock.calls.map(([frame]) => JSON.parse(frame));
+    // Drop the first query before registration completes. The next one must bind the same route.
+    const queries = () => frames().filter(frame => frame.data);
+    expect(queries()).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: socket.sent.findLast(command => command.type === "input_register")!.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(queries().length).toBeGreaterThan(1), { timeout: 3500 });
+    expect(session.getSnapshot().inputChannels.get(publicationId)).toBe(endpoint);
+    expect(socket.sent.filter(command => command.type === "input_register")).toHaveLength(1);
     const sourceState = { ...state, subscriptions: [], pairs: [{ ...state.pairs[0], peerId: viewer, incoming: [], outgoing: [flow] }] };
     sourceRoutes = core.InputRouting.from_snapshot(source, JSON.stringify(sourceState))!;
-    const binding = JSON.parse(sourceRoutes.route(JSON.stringify(frames().find(frame => frame.data)), viewer)).route.binding;
+    const binding = JSON.parse(sourceRoutes.route(JSON.stringify(queries()[1]), viewer)).route.binding;
     const sent = carrier.send.mock.calls.length;
 
     socket.close();

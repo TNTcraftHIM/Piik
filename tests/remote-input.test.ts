@@ -50,6 +50,53 @@ class Channel extends EventTarget {
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
 
+it.each(["outbound", "reply"])("recovers the initial control state after a missing %s without a new viewer", missing => {
+  vi.useFakeTimers();
+  const channel = new Channel();
+  let bound = false;
+  let ready = false;
+  let mode = "off";
+  const send = channel.send.bind(channel);
+  channel.send = value => {
+    send(value);
+    if (!ready && missing === "outbound") return;
+    bound = true;
+    if (ready) channel.receive({ platform: "windows", mode, state: mode === "off" ? "unavailable" : "ready" });
+  };
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  try {
+    expect(channel.sent).toEqual([{ type: "sync" }]);
+    channel.receive({ unrelated: true });
+    vi.advanceTimersByTime(2_500);
+    expect(session.state).toBeNull();
+    if (!bound) mode = "ask"; // The host enabled control while there was no return route.
+    ready = true;
+    vi.advanceTimersByTime(1_000);
+    expect(session.state?.mode).toBe(mode);
+    const synced = channel.sent.length;
+    expect(synced).toBeGreaterThan(1);
+    // An explicit off state also finishes the handshake. Later changes are pushed.
+    vi.advanceTimersByTime(60_000);
+    expect(channel.sent).toEqual(Array.from({ length: synced }, () => ({ type: "sync" })));
+    channel.receive({ platform: "windows", mode: "ask", state: "ready" });
+    expect(session.state?.mode).toBe("ask");
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["close", "dispose", "silent"])("bounds initial control state retries on %s", end => {
+  vi.useFakeTimers();
+  const channel = new Channel();
+  const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+  try {
+    if (end === "close") channel.close();
+    if (end === "dispose") session.dispose();
+    vi.advanceTimersByTime(60_000);
+    expect(channel.sent).toEqual(Array.from({ length: end === "silent" ? 5 : 1 }, () => ({ type: "sync" })));
+    expect(vi.getTimerCount()).toBe(0);
+    expect(session.state).toBeNull();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
 it("keeps a button held until the physical mouse and touch drag have both released it", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
