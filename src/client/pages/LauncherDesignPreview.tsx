@@ -90,9 +90,8 @@ export function LauncherDesignPreview() {
   }
   const add = () => { setManagedOrigin(undefined); setDialog("add"); };
   const addressPanel = (sampleAddress || sampleTunnel) && <>
-    {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}}
-      onUseTunnel={async () => {}} />}
-    {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {}, onUseTemporary: async () => {} } : {}}
+    {sampleAddress && <LauncherTemporaryAddress address={sampleAddress} onRetry={async () => {}} onReplace={async () => {}} onCancel={async () => {}} />}
+    {sampleTunnel && <LauncherTunnelAddress tunnel={sampleTunnel} {...ready ? { onRetry: async () => {}, onRenew: async () => {} } : {}}
       onRetire={async () => {}} />}
   </>;
   const directory = (compact?: boolean) => <SiteManagement bookmarks={sites} sites={approved} initialOrigin={compact === undefined ? managedOrigin : undefined} adding={compact === undefined && dialog === "add"}
@@ -126,24 +125,25 @@ export function LauncherDesignPreview() {
         {invalid && <p id="ld-invite-hint" role="alert">{t(invalidSiteAddressMessage(address))}</p>}
       </>}
       published={siteState === "configured" ? t("client.launcher.publishedExternal", { address: "piik.example" }) : undefined}
-      localSiteAction={!ready ? <span className="lr-launcher-host-actions">
+      localSiteAction={<div className="lr-launcher-host-actions">
         <Btn icon="sliders" quiet title="client.launch.change" cap="client.launch.change" onClick={() => setDialog("host")} />
-        <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
-      </span> : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
-    >{addressPanel}
+        {!ready ? <Btn icon="arrowRight" tone="primary" title="client.launch.startAgain" cap="client.launch.startAgain" onClick={() => setSiteState("ready")} />
+          : <Btn icon="arrowRight" tone="primary" title="client.connect.continue" cap="client.connect.continue" onClick={() => openSite({ id: "local", name: t("client.launcher.preview.myLivingRoom"), origin: "https://my-place.example" })} />}
+      </div>}
+      >{addressPanel}
     </LauncherWorkspace>{notice && <output aria-live="polite">{notice}</output>}</main>
     <details className="ld-preview-tools"><summary>{t("client.launcher.preview.sampleStates")}</summary><div>{(["empty", "loaded", "ready"] as const).map(state => <Btn key={state} icon={state === "ready" ? "check" : state === "empty" ? "plus" : "star"} quiet size="dense" title={{ text: t(`client.launcher.preview.${state}`) }} cap={{ text: t(`client.launcher.preview.${state}`) }} onClick={() => { setSites(state === "empty" ? [] : samples); setApproved(state === "empty" ? [] : ["https://weekend.example"]); setSiteState(state === "loaded" ? "configured" : state); setNotice(""); }} />)}</div></details>
     {(dialog === "bookmarks" || dialog === "add") && directory()}
     {dialog === "settings" && <AppQuitSettings available={false} onClose={() => setDialog(undefined)}
       startup={{ value: startupSite, canStartOwned: ready, sites: approved, busy: false, onChange: setStartupSite }} />}
-    {dialog === "host" && <ChannelSettingsDialog compact title={t("client.launch.room")} onClose={() => setDialog(undefined)}>
+    {dialog === "host" && <ChannelSettingsDialog title={t(ready ? "client.launch.change" : "client.launch.room")} onClose={() => setDialog(undefined)}>
       <form id="ld-host-form" className="c3-settings-panels lr-client-launch-panel" onSubmit={event => {
         event.preventDefault();
         const named = mode === "link" ? namedPublicAddress(publicEntry) : undefined;
         if (named !== undefined && !publicSiteOrigin(named)) { setPublicError(t("client.launch.invalidPublicAddress")); return; }
         setSiteState("ready"); setDialog(undefined); setNotice(t("client.launcher.preview.siteReady"));
       }}>
-        <SiteStartControls form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
+        <SiteStartControls restart={ready} form="ld-host-form" mode={mode} onModeChange={setMode} port={{ value: port, saved: savedPort, failed: portFailed, onChange: setPort }}
           roomError={portFailed ? <><Pill icon="alert" tone="bad" label={t("client.launch.error")} alert comic="signal-failed" />
             <p className="lr-client-launch-status">{t("client.launch.failure.local-port")}</p></> : undefined}
           publicEntry={{ ...publicEntry, localAddress: `http://127.0.0.1:${port}`, error: publicError, onChange: next => { setPublicEntry(next); setPublicError(undefined); } }}

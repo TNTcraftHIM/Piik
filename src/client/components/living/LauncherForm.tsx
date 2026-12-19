@@ -120,20 +120,14 @@ export function readUnavailableAddress(address: { reason: string }) {
 }
 
 /** Replacing a working address requires confirmation because its current links will stop working. */
-export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel, onUseTunnel }: {
+export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel }: {
   address: TemporaryAddress;
   onReplace?(): Promise<void>;
   onRetry?(): Promise<void>;
   onCancel?(): Promise<void>;
-  /** Where the channel's start can be changed: it stops the channel for a start through Piik's tunnel node. */
-  onUseTunnel?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const { busy, run, notice: requestNotice } = useAddressRequest<"replace" | "retry" | "cancel" | "tunnel">();
-  // A temporary address that fails can be given up for a tunnel node's, which a restart keeps. Stopping the channel
-  // interrupts everyone in it, so it is confirmed.
-  const useTunnel = onUseTunnel && <ChannelInlineConfirm icon="server" size="dense" quiet label={t("client.launch.address.useTunnel")}
-    question={t("client.launch.address.useTunnelNote")} busy={busy === "tunnel"} disabled={!!busy} onConfirm={() => run("tunnel", onUseTunnel)} />;
+  const { busy, run, notice: requestNotice } = useAddressRequest<"replace" | "retry" | "cancel">();
   const block = useAddressBlock();
   const origin = address.state === "published" ? address.origin : "";
   const [acquiringSince, setAcquiringSince] = useState<number | undefined>(() =>
@@ -164,7 +158,6 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       {address.lastFailure && <p>{explain(address.lastFailure)}{" "}
         {address.retryAt !== undefined && <span role="timer">{retry.text}</span>}
       </p>}
-      {address.lastFailure && useTunnel && <div className="lr-launcher-address-actions">{useTunnel}</div>}
       {(address.lastFailure || slowAcquiring) && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
@@ -176,7 +169,6 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
         onReplace && <Btn icon="refresh" size="dense" title="client.launch.address.acquire" cap="client.launch.address.acquire"
           busy={busy === "replace"} disabled={!!busy} onClick={() => run("replace", onReplace)} />)}
       {!stopped && <p>{explain(address)}</p>}
-      {useTunnel && <div className="lr-launcher-address-actions">{useTunnel}</div>}
       {!stopped && <GuideLink topic="publicAddress" />}
       {requestNotice}
     </div>;
@@ -188,7 +180,6 @@ export function LauncherTemporaryAddress({ address, onReplace, onRetry, onCancel
       <CopyAction value={address.origin} />
       {onReplace && <ChannelInlineConfirm key={origin} icon="link" size="dense" quiet label={t("client.launch.address.replace")}
         question={t("client.launch.address.replaceNote")} busy={busy === "replace"} disabled={!!busy} onConfirm={() => run("replace", onReplace)} />}
-      {address.reachable === false && useTunnel}
     </div>
     {address.reachable === false && <GuideLink topic="publicAddress" />}
     {requestNotice}
@@ -234,9 +225,8 @@ export function readTunnelAddress(tunnel: TunnelAddress) {
  *  forgotten by the node, is followed by a new one only on request.
  *  The node is asked again only while the channel runs through it, as `onRetry` and `onRenew` are then given: an
  *  address it gave to no running channel would lapse. */
-export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire, onUseTemporary }: {
+export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire }: {
   tunnel: TunnelAddress;
-  onUseTemporary?(): Promise<void>;
   onRetry?(joinKey?: string): Promise<void>;
   /** A new address under a new key. */
   onRenew?(): Promise<void>;
@@ -244,7 +234,7 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire, onUs
   onRetire?(): Promise<void>;
 }) {
   const { t } = useCopy();
-  const { busy, run, notice } = useAddressRequest<TunnelAddressAction | "temporary">();
+  const { busy, run, notice } = useAddressRequest<TunnelAddressAction>();
   const block = useAddressBlock();
   // The draft lives only in this node's current join form.
   const joinKey = useRef<HTMLInputElement>(null);
@@ -300,11 +290,6 @@ export function LauncherTunnelAddress({ tunnel, onRetry, onRenew, onRetire, onUs
       <ChannelInlineConfirm key={tunnel.url} icon="linkOff" size="dense" quiet label={t("client.launch.tunnel.retire")}
         question={t("client.launch.tunnel.retireNote")} busy={busy === "retire"} disabled={!!busy} onConfirm={() => run("retire", onRetire)} />
     </div>}
-    {onUseTemporary && kept && stuck && !elsewhere && !gone && !askKey && <div className="lr-launcher-address-actions">
-      <ChannelInlineConfirm icon="server" size="dense" quiet label={t("client.launch.address.useTemporary")}
-        question={t("client.launch.address.useTemporaryNote")} busy={busy === "temporary"} disabled={!!busy}
-        onConfirm={() => run("temporary", onUseTemporary)} />
-    </div>}
     {/* A node that did not take the request leads to the same guide as a temporary address that failed; an App the node
         no longer serves, to its update. */}
     {check || stuck && kept && !outdated ? <GuideLink topic="publicAddress" /> : outdated && <GuideLink topic="appVersion" />}
@@ -358,6 +343,7 @@ const PUBLIC_SOURCES: Array<{ source: PublicSource; icon: GlyphName; label: Copy
 ];
 
 export interface SiteStartControlsProps {
+  restart?: boolean;
   mode: AppMode;
   onModeChange: (mode: AppMode) => void;
   /** The local page's port as edited, the one the App last used, and whether the last start could not open it. */
@@ -383,10 +369,11 @@ export interface SiteStartControlsProps {
 
 // The caller owns submission; controls work in the launcher and its startup dialog.
 export function SiteStartControls({
-  mode, onModeChange, port, publicEntry, target, localOrigin, onOpen,
+  mode, onModeChange, port, publicEntry, target, localOrigin, onOpen, restart,
   entryURL = target => target, lan, roomError, form,
 }: SiteStartControlsProps) {
   const { t } = useCopy();
+  const submit = restart ? "client.launch.restart" : roomError ? "common.retry" : "client.launch.go";
   const chooseLAN = mode === "local" && lan && (lan.addresses.length !== 1 || !lan.selected);
   const accessHintId = useId();
   const AddressLabel = chooseLAN ? "label" : "div";
@@ -518,9 +505,7 @@ export function SiteStartControls({
       </details>}
       </div>
       <ChannelSettingsActions><Btn
-        icon={roomError ? "refresh" : "arrowRight"}
-        title={roomError ? "common.retry" : "client.launch.go"}
-        cap={roomError ? "common.retry" : "client.launch.go"}
+        icon={restart || roomError ? "refresh" : "arrowRight"} title={submit} cap={submit}
         tone="primary"
         type="submit"
         form={form}

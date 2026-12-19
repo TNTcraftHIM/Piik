@@ -68,50 +68,9 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(show({ state: "unavailable", reason: "tunnel-of-tomorrow" })).toContain(t("en", "client.launch.address.reason.other"));
 });
 
-test("a temporary address that fails offers Piik's tunnel node where the channel's start can change", () => {
-  setCopy({ lang: "en" });
-  const useTunnel = t("en", "client.launch.address.useTunnel");
-  const render = (address: TemporaryAddress, onUseTunnel?: () => Promise<void>) => renderToStaticMarkup(createElement(LauncherTemporaryAddress, {
-    address, onReplace: async () => {}, onCancel: async () => {}, onUseTunnel,
-  }));
-  const failed: TemporaryAddress[] = [
-    { state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
-      lastFailure: { reason: "tunnel-exited", provider: { stage: "allocation-http-status", httpStatus: 429 } } },
-    { state: "unavailable", reason: "tunnel-exited", status: 3 },
-    { state: "unavailable", reason: "tunnel-stopped" },
-    { state: "published", origin, reachable: false },
-  ];
-  for (const address of failed) {
-    expect(render(address, async () => {}), address.state).toContain(useTunnel);
-    // The room's invitation shows the same failure, without a way to change how the channel starts.
-    expect(render(address), address.state).not.toContain(useTunnel);
-  }
-  const working: TemporaryAddress[] = [{ state: "acquiring", attempt: 1 }, { state: "published", origin, reachable: true },
-    { state: "published", origin, reachable: null }];
-  for (const address of working) expect(render(address, async () => {}), address.state).not.toContain(useTunnel);
-});
-
 const server = "https://tunnel.example";
 const tunnelURL = "https://k7qmvxrw3nfpld5s.tunnel.example";
 const node = { node: "tunnel.example" };
-
-test("the alternate provider is only offered for a running channel with an unavailable tunnel", () => {
-  setCopy({ lang: "en" });
-  const action = t("en", "client.launch.address.useTemporary");
-  const show = (tunnel: TunnelAddress, running = true) => renderToStaticMarkup(createElement(LauncherTunnelAddress, {
-    tunnel, onRetry: running ? async () => {} : undefined, onUseTemporary: running ? async () => {} : undefined,
-  }));
-  const down = { state: "unavailable" as const, server, url: tunnelURL, reason: "transport" };
-  expect(show(down)).toContain(action);
-  expect(show(down, false)).not.toContain(action);
-  expect(show({ ...down, retiring: true })).not.toContain(action);
-  for (const state of ["active", "offline", "connecting", "retiring"] as const) {
-    expect(show({ server, state, url: tunnelURL })).not.toContain(action);
-  }
-  for (const reason of ["superseded", "retired", "join_key", "credential"]) {
-    expect(show({ ...down, reason })).not.toContain(action);
-  }
-});
 
 test("a tunnel node's address is said in each of its states, and the node is asked again only while the channel runs through it", () => {
   setCopy({ lang: "en" });
