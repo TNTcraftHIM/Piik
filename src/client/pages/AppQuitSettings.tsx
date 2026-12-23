@@ -6,7 +6,7 @@ import { AppearanceSettings } from "../components/living/AppearanceSettings";
 import { siteAddress } from "../components/living/SiteRow";
 import { Btn, SwitchItem } from "../components/living/primitives";
 import { launcherPost } from "../lib/launcher-request";
-import { REDIRECTS_ENABLED } from "../lib/site-address";
+import { refreshRedirects, watchLauncherFocus, type RedirectChange, type RedirectSettings } from "../lib/launcher-redirects";
 import { useCopy } from "../ui/copy";
 import controls from "../ui/window-controls.json";
 import { readBookmarks } from "./AppSiteBookmarks";
@@ -14,13 +14,6 @@ import { readBookmarks } from "./AppSiteBookmarks";
 export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
 export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
 const stateSchema = z.object({ quitPreference: quitPreferenceSchema, quitBackgroundSupported: z.boolean() });
-const redirectSchema = z.object({ enabled: z.boolean(), hosts: z.record(z.string(), z.string()) });
-type RedirectChange = { enabled: boolean } | { entry: string; host: string };
-
-async function redirectSettings(response: Response) {
-  if (!response.ok) throw new Error();
-  return redirectSchema.parse(await response.json());
-}
 
 export function AppQuitSettings({ onClose, available, startup }: {
   onClose(): void; available: boolean;
@@ -34,23 +27,20 @@ export function AppQuitSettings({ onClose, available, startup }: {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
-  const [redirects, setRedirects] = useState<z.infer<typeof redirectSchema>>();
+  const [redirects, setRedirects] = useState<RedirectSettings>();
   const [redirectError, setRedirectError] = useState(false);
   const redirectRead = useRef<AbortController | null>(null);
   const redirectSection = useRef<HTMLElement>(null);
   const focusRule = useRef<number | null>(null);
-  async function refreshRedirects(change?: RedirectChange) {
+  async function updateRedirects(change?: RedirectChange) {
     redirectRead.current?.abort();
     const read = redirectRead.current = new AbortController();
     if (change) setSaving(true);
     setRedirectError(false);
     try {
-      const load = () => fetch("/api/app-launcher/redirects", { cache: "no-store", signal: read.signal }).then(redirectSettings);
-      // A lost reply does not tell us whether the App saved the change. Read once, never replay it.
-      const next = await (change ? launcherPost("redirects", change).then(redirectSettings).catch(load) : load());
+      const next = await refreshRedirects(read.signal, change);
       if (read.signal.aborted) return;
       setRedirects(next);
-      if (next.enabled) window.dispatchEvent(new Event(REDIRECTS_ENABLED));
       if (change) setRedirectError("enabled" in change ? next.enabled !== change.enabled : next.hosts[change.entry] === change.host);
     } catch {
       if (read.signal.aborted) return;
@@ -60,17 +50,12 @@ export function AppQuitSettings({ onClose, available, startup }: {
       if (change) setSaving(false);
     }
   }
-  const onFocus = useEffectEvent(() => { if (!saving) void refreshRedirects(); });
+  const onFocus = useEffectEvent(() => { if (!saving) void updateRedirects(); });
   useEffect(() => {
-    // Alt+Tab can activate the Windows frame before WebView2 receives focus.
-    const activate = () => { if (window.piikNativeActive) onFocus(); };
-    const focus = () => { if (window.piikNativeActive === undefined) onFocus(); };
     onFocus();
-    window.addEventListener("piik-window-activity", activate);
-    window.addEventListener("focus", focus);
+    const unwatch = watchLauncherFocus(() => onFocus());
     return () => {
-      window.removeEventListener("piik-window-activity", activate);
-      window.removeEventListener("focus", focus);
+      unwatch();
       redirectRead.current?.abort();
     };
   }, []);
@@ -126,7 +111,7 @@ export function AppQuitSettings({ onClose, available, startup }: {
         <section ref={redirectSection} className="c3-setting-row c3-setting-wide lr-redirect-settings" aria-label={t("client.redirect.allow")}>
           {redirects ? <SwitchItem label={t("client.redirect.allow")} description={t("client.redirect.hint")}
             checked={redirects.enabled} disabled={busy}
-            onChange={enabled => void refreshRedirects({ enabled })} /> : <h3>{t("client.redirect.allow")}</h3>}
+            onChange={enabled => void updateRedirects({ enabled })} /> : <h3>{t("client.redirect.allow")}</h3>}
           {rules.length > 0 && <div>
             <h3>{t("client.redirect.rules")}</h3>
             <ul className="lr-redirect-rules">
@@ -136,14 +121,14 @@ export function AppQuitSettings({ onClose, available, startup }: {
                   title={{ text: t("client.redirect.forget", { entry: siteAddress(entry) }) }}
                   onClick={event => {
                     if (event?.detail === 0) focusRule.current = index;
-                    void refreshRedirects({ entry, host });
+                    void updateRedirects({ entry, host });
                   }} />
               </li>)}
             </ul>
           </div>}
           {redirectError && <div className="c3-settings-error">
             <p role="alert">{t("client.redirect.settingsError")}</p>
-            {!redirects && <Btn icon="refresh" size="compact" title="common.retry" cap="common.retry" onClick={() => void refreshRedirects()} />}
+            {!redirects && <Btn icon="refresh" size="compact" title="common.retry" cap="common.retry" onClick={() => void updateRedirects()} />}
           </div>}
         </section>
         {startup && <label className="c3-setting-row"><span className="c3-setting-name">{t("client.startup.open")}</span>

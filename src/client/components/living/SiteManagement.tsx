@@ -1,10 +1,11 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, BackButton, Btn, Pill } from "./primitives";
 import { Glyph } from "../../ui/icons";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
 import { isStartupSite, type AppMode } from "../../lib/app-launch";
+import { useSiteEntryError } from "../../lib/launcher-redirects";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow, siteAddress } from "./SiteRow";
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
@@ -76,7 +77,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
   const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft; fromAddress?: boolean } | undefined>(() =>
     initialOrigin ? { origin: initialOrigin, draft: savedDraft(initialOrigin) } : adding ? { draft: savedDraft() } : undefined);
   const [pending, setPending] = useState<"save" | "remove">();
-  const [bookmarkError, setBookmarkError] = useState<CopyKey>();
+  const [bookmarkError, setBookmarkError] = useSiteEntryError();
   const busy = ownerBusy || pending !== undefined;
   const saved = detail && savedDraft(detail.origin);
   const draftChanged = Boolean(detail && saved && (detail.draft.name !== saved.name || detail.draft.origin !== saved.origin));

@@ -887,12 +887,13 @@ it("retries unreadable redirect settings and refreshes the rules on focus", asyn
   } finally { await page.close(); }
 });
 
-it("clears a disabled redirect warning after a lost settings reply without reopening the link", async () => {
-  let enabled = false, writes = 0, opens = 0;
+it("clears open and bookmark warnings after a lost settings reply without repeating either action", async () => {
+  let enabled = false, writes = 0, opens = 0, saves = 0;
   const page = mount(async (url, init) => {
-    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "Home", origin: "https://entry.example" }] });
-    if (url === "/api/app-launcher/open") {
-      opens++;
+    if (url === "/api/app-launcher/bookmarks" && init?.method !== "POST") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/open" || url === "/api/app-launcher/bookmarks") {
+      if (url.endsWith("/open")) opens++;
+      else saves++;
       return Response.json({ detail: "redirect_disabled" }, { status: 503 });
     }
     if (url !== "/api/app-launcher/redirects") return Response.json(saved);
@@ -902,19 +903,51 @@ it("clears a disabled redirect warning after a lost settings reply without reope
       throw new Error("lost reply");
     }
     return Response.json({ enabled, hosts: {} });
-  });
+  }, "#recent=https%3A%2F%2Fentry.example");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
   Object.assign(document, { body: page.container });
   try {
     await page.render();
-    const open = Array.from(page.container.getElementsByTagName("button")).find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    const buttons = Array.from(page.container.getElementsByTagName("button"));
+    const open = buttons.find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    const star = buttons.find(button => button.getAttribute("aria-label") === `${copy("client.bookmarks.add")} entry.example`)!;
     await act(async () => page.dispatch("click", open));
-    expect(page.container.textContent).toContain(copy("client.redirect.disabled"));
+    await act(async () => page.dispatch("click", star));
+    const warnings = Array.from(page.container.getElementsByTagName("p")).filter(p => p.textContent === copy("client.redirect.disabled"));
+    expect(warnings).toHaveLength(2);
     await act(async () => page.dispatch("click", page.button("client.appSettings")));
     await act(async () => page.dispatch("click", page.button("client.redirect.allow")));
     expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
     expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
     expect(page.container.textContent).not.toContain(copy("client.redirect.settingsError"));
-    expect([writes, opens]).toEqual([1, 1]);
+    expect([writes, opens, saves]).toEqual([1, 1, 1]);
+  } finally { await page.close(); }
+});
+
+it("rechecks a disabled redirect warning when another window has enabled redirects", async () => {
+  let enabled = false, reads = 0, opens = 0;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "Home", origin: "https://entry.example" }] });
+    if (url === "/api/app-launcher/open") {
+      opens++;
+      return Response.json({ detail: "redirect_disabled" }, { status: 503 });
+    }
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    reads++;
+    return Response.json({ enabled, hosts: {} });
+  });
+  try {
+    await page.render();
+    const open = Array.from(page.container.getElementsByTagName("button")).find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    await act(async () => page.dispatch("click", open));
+    await page.focus();
+    expect(page.container.textContent).toContain(copy("client.redirect.disabled"));
+    enabled = true;
+    window.piikNativeActive = true;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect([reads, opens]).toEqual([2, 1]);
   } finally { await page.close(); }
 });
 
