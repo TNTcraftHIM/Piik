@@ -25,7 +25,7 @@ function mount(fetcher: typeof fetch, search = "") {
   const dom = mountReactDOM();
   const events = new EventTarget();
   const location = Object.assign(new URL("http://127.0.0.1:39731/app" + search), { replace: vi.fn(), reload: vi.fn() });
-  Object.assign(window, { location, clearInterval,
+  Object.assign(window, { location, clearInterval, dispatchEvent: events.dispatchEvent.bind(events),
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
@@ -852,6 +852,69 @@ it("removes only the selected redirect rule and keeps the profile switch indepen
     expect(toggle.getAttribute("aria-checked")).toBe("false");
     expect(page.container.textContent).not.toContain(copy("client.redirect.rules"));
     expect(page.container.textContent).not.toContain("other.example");
+  } finally { await page.close(); }
+});
+
+it("retries unreadable redirect settings and refreshes the rules on focus", async () => {
+  let reads = 0;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (++reads === 1) return new Response(null, { status: 503 });
+    return Response.json({ enabled: true, hosts: reads === 2 ? { "https://entry.example": "home.example" } : {} });
+  }, "?settings=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    expect(page.button("client.redirect.allow")).toBeUndefined();
+    expect(page.container.textContent).toContain(copy("client.redirect.settingsError"));
+    await act(async () => page.dispatch("click", page.button("common.retry")));
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain(copy("client.redirect.settingsError"));
+    expect(page.container.textContent).toContain("entry.example");
+    await page.focus();
+    expect(page.container.textContent).not.toContain("entry.example");
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    window.piikNativeActive = false;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(reads).toBe(3);
+    window.piikNativeActive = true;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(reads).toBe(4);
+    await page.focus();
+    expect(reads).toBe(4);
+  } finally { await page.close(); }
+});
+
+it("clears a disabled redirect warning after a lost settings reply without reopening the link", async () => {
+  let enabled = false, writes = 0, opens = 0;
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "Home", origin: "https://entry.example" }] });
+    if (url === "/api/app-launcher/open") {
+      opens++;
+      return Response.json({ detail: "redirect_disabled" }, { status: 503 });
+    }
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (init?.method === "POST") {
+      writes++;
+      enabled = JSON.parse(String(init.body)).enabled;
+      throw new Error("lost reply");
+    }
+    return Response.json({ enabled, hosts: {} });
+  });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    const open = Array.from(page.container.getElementsByTagName("button")).find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    await act(async () => page.dispatch("click", open));
+    expect(page.container.textContent).toContain(copy("client.redirect.disabled"));
+    await act(async () => page.dispatch("click", page.button("client.appSettings")));
+    await act(async () => page.dispatch("click", page.button("client.redirect.allow")));
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    expect(page.container.textContent).not.toContain(copy("client.redirect.settingsError"));
+    expect([writes, opens]).toEqual([1, 1]);
   } finally { await page.close(); }
 });
 

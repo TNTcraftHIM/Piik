@@ -7,7 +7,7 @@ import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/compon
 import { Glyph } from "../ui/icons";
 import { recentEntry } from "../lib/app-launch";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { completeSiteAddress, invalidSiteAddressMessage, openLauncherSite, requestLauncherSite, siteEntryError, siteEntryURL, type RedirectChoice } from "../lib/site-address";
+import { completeSiteAddress, invalidSiteAddressMessage, openLauncherSite, REDIRECTS_ENABLED, requestLauncherSite, siteEntryError, siteEntryURL, type RedirectChoice } from "../lib/site-address";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
 
@@ -99,6 +99,12 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [externalOpen, setExternalOpen] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [pending, setPending] = useState<URL | "launcher">();
   const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? invalidSiteAddressMessage(entry.open) : undefined);
+  useEffect(() => {
+    if (openError !== "client.redirect.disabled") return;
+    const clear = () => setOpenError(undefined);
+    window.addEventListener(REDIRECTS_ENABLED, clear);
+    return () => window.removeEventListener(REDIRECTS_ENABLED, clear);
+  }, [openError]);
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
   const [redirect, setRedirect] = useState<RedirectPrompt>();

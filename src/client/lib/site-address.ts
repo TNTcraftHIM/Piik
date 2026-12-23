@@ -4,6 +4,7 @@ import { absoluteURL } from "./absolute-url";
 import { rememberAndroidVisit } from "./app-launch";
 import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
+export const REDIRECTS_ENABLED = "piik:launcher:redirects-enabled";
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
 export function siteEntryURL(value: string): URL | null {
