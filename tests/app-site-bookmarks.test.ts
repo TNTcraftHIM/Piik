@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { expect, test, vi } from "vitest";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { AppSiteBookmarks } from "../src/client/pages/AppSiteBookmarks";
+import { openLauncherSite } from "../src/client/lib/site-address";
 import { setCopy } from "../src/client/ui/copy";
 // React detects text-input events when the DOM client loads.
 vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
@@ -214,7 +215,7 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(container.textContent).toContain("Checking the channel address");
     expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
-    expect(JSON.parse(String(fetchLauncher.mock.calls[1][1].body))).toEqual({ url: "https://friday.example/" });
+    expect(JSON.parse(String(fetchLauncher.mock.calls[1][1].body))).toEqual({ url: "https://friday.example/", via: [] });
     await act(() => finishOpen(Response.json({ opened: true })));
 
     const form = container.getElementsByTagName("form")[0]!;
@@ -236,11 +237,11 @@ test("idle launcher opens bookmarks and invitations in one click without a switc
     expect(container.getElementsByTagName("dialog")).toHaveLength(0);
     expect(fetchLauncher.mock.calls[2][0]).toBe("/api/app-launcher/open");
     expect(input.value).toBe("https://invite.example/room#invite=sample" + encodeURIComponent("１２３４５６"));
-    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: input.value });
+    expect(JSON.parse(String(fetchLauncher.mock.calls[2][1].body))).toEqual({ url: input.value, via: [] });
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
-test.each(["other channel", "launcher", "owned channel", "local channel"])("My channels confirms leaving the current page (%s)", async destination => {
+function mountBookmarkDialogs() {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   const events = new EventTarget();
@@ -267,6 +268,123 @@ test.each(["other channel", "launcher", "owned channel", "local channel"])("My c
     return node;
   });
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  return { root, container, dispatch, events, closeWindow };
+}
+
+test("the launcher remembers a destination host only on request and resolves the original entry every time", async () => {
+  const { root, container, dispatch } = mountBookmarkDialogs();
+  const entry = "https://entry.example";
+  const first = "https://home.example:34567";
+  const second = "https://home.example:45678";
+  const invitation = entry + "/room?invite=private#secret";
+  const redirect = (target: string, trusted = false) => Response.json({ detail: "site_redirect", target, trusted }, { status: 422 });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ bookmarks: [{ id: "1", origin: entry, name: "Home" }] }))
+    .mockResolvedValueOnce(Response.json({ detail: "redirect_disabled" }, { status: 503 }))
+    .mockResolvedValueOnce(redirect(first))
+    .mockResolvedValueOnce(redirect(first))
+    .mockResolvedValueOnce(Response.json({ opened: false }))
+    .mockResolvedValueOnce(redirect(second, true))
+    .mockResolvedValueOnce(Response.json({ opened: false }))
+    .mockResolvedValueOnce(redirect("https://new.example"))
+    .mockResolvedValueOnce(Response.json({ detail: "not_piik_site" }, { status: 422 }));
+  const assign = vi.fn();
+  vi.stubGlobal("location", Object.assign(new URL("http://127.0.0.1:39721/app"), { assign }));
+  const button = (label: string) => Array.from((container.getElementsByTagName("dialog")[0] ?? container).getElementsByTagName("button"))
+    .find(node => node.getAttribute("aria-label")?.includes(label))!;
+  const click = (label: string) => act(async () => dispatch("click", button(label)));
+  const body = (index: number) => JSON.parse(fetcher.mock.calls[index][1].body);
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: false, entryURL: url => url + "#launch", sites: [], startupSite: "", ownedSites: [],
+      busy: false, onApprove: vi.fn(), onRevoke: vi.fn(),
+    })));
+    await click("Home");
+    expect(body(1)).toEqual({ url: entry + "/#launch", via: [] });
+    expect(container.textContent).toContain("Enable HTTPS redirects");
+
+    await click("Home");
+    expect(container.textContent).toContain(first);
+    await click("Cancel");
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    expect(assign).not.toHaveBeenCalled();
+    const input = container.getElementsByTagName("input")[0];
+    await act(() => dispatch("change", Object.assign(input, { type: "text", value: invitation })));
+    await act(async () => dispatch("submit", container.getElementsByTagName("form")[0]));
+    const dialog = container.getElementsByTagName("dialog")[0];
+    expect(dialog.textContent).toContain(entry);
+    expect(dialog.textContent).toContain(first);
+    expect(dialog.textContent).not.toMatch(/private|secret/);
+    expect(dialog.textContent).toContain("Follow automatically next time");
+    expect(dialog.textContent).toContain("when this link takes you to home.example.");
+    const checkbox = dialog.getElementsByTagName("input")[0];
+    expect(checkbox.checked).toBeFalsy();
+    await act(() => dispatch("click", Object.assign(checkbox, { type: "checkbox", checked: true })));
+    await click("Open channel");
+    expect(body(4)).toEqual({ url: first + "#launch", via: [entry], rememberRedirect: true });
+    expect(assign).toHaveBeenCalledExactlyOnceWith(first + "#launch");
+    await click("Home");
+    expect(body(5)).toEqual({ url: entry + "/#launch", via: [] });
+    expect(container.getElementsByTagName("dialog")).toHaveLength(0);
+    expect(body(6)).toEqual({ url: second + "#launch", via: [entry] });
+    expect(assign).toHaveBeenLastCalledWith(second + "#launch");
+    await click("Home");
+    expect(container.textContent).toContain("https://new.example");
+    await click("Open channel");
+    expect(body(8)).toEqual({ url: "https://new.example#launch", via: [entry] });
+    expect(assign).toHaveBeenCalledTimes(2);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("a second redirect still names the original bookmark and confirms only the current hop", async () => {
+  const { root, container, dispatch } = mountBookmarkDialogs();
+  const entry = "https://entry.example", middle = "https://middle.example", last = "https://home.example:9443";
+  const redirect = (target: string) => Response.json({ detail: "site_redirect", target }, { status: 422 });
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ bookmarks: [] }))
+    .mockResolvedValueOnce(redirect(middle)).mockResolvedValueOnce(redirect(last))
+    .mockResolvedValueOnce(Response.json({ bookmarks: [{ id: "1", origin: entry, name: "" }] }));
+  vi.stubGlobal("fetch", fetcher);
+  vi.stubGlobal("location", new URL("http://127.0.0.1:39721/app"));
+  const dialog = () => container.getElementsByTagName("dialog")[0];
+  const click = (label: string) => act(async () => dispatch("click", Array.from((dialog() ?? container)
+    .getElementsByTagName("button")).find(node => node.getAttribute("aria-label") === label)!));
+  try {
+    await act(async () => root.render(createElement(AppSiteBookmarks, {
+      windowNavigation: true, entryURL: url => url, sites: [], startupSite: "", ownedSites: [],
+      busy: false, onApprove: vi.fn(), onRevoke: vi.fn(),
+    })));
+    await click("Save a channel");
+    const form = Array.from(container.getElementsByTagName("form")).find(node => node.getAttribute("class") === "lr-site-form")!;
+    await act(() => dispatch("change", Object.assign(form.getElementsByTagName("input")[1], { type: "text", value: entry })));
+    await act(async () => dispatch("submit", form));
+    await click("Save original address");
+    expect(Array.from(dialog().getElementsByTagName("dd"), node => node.textContent)).toEqual([entry, middle, last]);
+    expect(dialog().getElementsByTagName("input")).toHaveLength(0);
+    await click("Save original address");
+    expect(JSON.parse(fetcher.mock.calls[3][1].body)).toMatchObject({ origin: last, via: [entry, middle] });
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
+test("redirects stay off for unattended navigation and an aborted confirmation cannot resume", async () => {
+  const url = "https://entry.example";
+  const fetcher = vi.fn(async () => Response.json({ detail: "site_redirect", target: "https://home.example" }, { status: 422 }));
+  vi.stubGlobal("fetch", fetcher);
+  try {
+    await expect(openLauncherSite(url)).rejects.toThrow("site_redirect");
+    expect(fetcher).toHaveBeenCalledWith("/api/app-launcher/open", expect.objectContaining({ body: JSON.stringify({ url }) }));
+    const controller = new AbortController();
+    await expect(openLauncherSite(url, controller.signal, async () => {
+      controller.abort();
+      return true;
+    })).rejects.toMatchObject({ name: "AbortError" });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+test.each(["other channel", "launcher", "owned channel", "local channel"])("My channels confirms leaving the current page (%s)", async destination => {
+  const { root, container, dispatch, events, closeWindow } = mountBookmarkDialogs();
   const returning = destination !== "other channel";
   const localSite = "http://127.0.0.1:8787";
   const activeSite = destination === "local channel" ? localSite : "https://active.example";
@@ -308,7 +426,8 @@ test.each(["other channel", "launcher", "owned channel", "local channel"])("My c
     await act(async () => dispatch("click", confirm));
     expect(fetchLauncher).toHaveBeenCalledTimes(2);
     expect(fetchLauncher.mock.calls[1][0]).toBe("/api/app-launcher/open");
-    expect(JSON.parse(fetchLauncher.mock.calls[1][1].body)).toEqual({ url: returning ? "http://127.0.0.1:39721/app" : "https://other.example/#launch" });
+    expect(JSON.parse(fetchLauncher.mock.calls[1][1].body)).toEqual(returning
+      ? { url: "http://127.0.0.1:39721/app" } : { url: "https://other.example/#launch", via: [] });
     expect(closeWindow).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
@@ -348,7 +467,7 @@ test("external Browser /app#open handoff renders inline consent and never auto-a
     await act(async () => dispatch("click", confirm));
     const opens = fetchLauncher.mock.calls.filter(([url]) => url === "/api/app-launcher/open");
     expect(opens).toHaveLength(1);
-    expect(JSON.parse(String(opens[0]![1].body))).toEqual({ url: target });
+    expect(JSON.parse(String(opens[0]![1].body))).toEqual({ url: target, via: [] });
     expect(closeWindow).toHaveBeenCalledOnce();
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });

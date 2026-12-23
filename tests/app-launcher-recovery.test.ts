@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { PIIK_TUNNEL_SERVER, SiteStartControls, type AddressProvider, type PublicSource } from "../src/client/components/living/LauncherForm";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
 import { launcherReturn } from "../src/client/native/activation";
-import { clientLaunchURL } from "../src/client/lib/app-launch";
+import { clientLaunchURL, recentEntry, rememberAndroidVisit } from "../src/client/lib/app-launch";
 import { completeSiteAddress, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
 
@@ -580,7 +580,8 @@ expect(publicRow).not.toContain(say("client.sites.allowed"));
 });
 
 function mountStartup(fetcher: typeof fetch) {
-  const page = mount(fetcher, "?settings=1");
+  const page = mount((url, init) => url === "/api/app-launcher/redirects"
+    ? Promise.resolve(Response.json({ enabled: false, hosts: {} })) : fetcher(url, init), "?settings=1");
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
   Object.assign(document, { body: page.container });
   const select = () => Array.from(page.container.getElementsByTagName("select"))
@@ -601,7 +602,7 @@ it.each([
     : { canStartOwned: true, publication: { mode: "external", publicOrigin: "https://host.example" } }) };
   const writes: unknown[] = [];
   const page = mountStartup(async (url, request) => {
-    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "weekend", origin, name: "Weekend" }] });
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "weekend", origin, name: legacy ? "" : "Weekend" }] });
     if (url !== "/api/app-launcher/startup-site") return Response.json(initial);
     writes.push(JSON.parse(String(request?.body)));
     return Response.json({ ...initial, startupMode: writes.length === 1 ? "external" : null, startupSite: writes.length === 2 ? origin : "" });
@@ -609,7 +610,7 @@ it.each([
   try {
     await page.render();
     expect(page.option("")?.selected).toBe(true);
-    expect(page.option(origin)?.textContent).toBe("Weekend");
+    expect(page.option(origin)?.textContent).toBe(legacy ? origin : "Weekend");
     for (const value of ["owned", origin, ""]) {
       expect(page.option(value)).toBeDefined();
       await page.choose(value);
@@ -815,6 +816,67 @@ it("opens App settings once over the launcher and preserves other URL state on r
   } finally { await page.close(); }
 });
 
+it("shows and updates the App profile's redirect setting without browser storage", async () => {
+  const entry = "https://entry.example";
+  const changes: unknown[] = [];
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (init?.method === "POST") changes.push(JSON.parse(String(init.body)));
+    return Response.json({ enabled: !changes.length, hosts: { [entry]: "home.example" } });
+  }, "?settings=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    const toggle = page.button("client.redirect.allow");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).toContain(entry);
+    await act(async () => page.dispatch("click", toggle));
+    expect(changes).toEqual([{ enabled: false }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(page.container.textContent).not.toContain(entry);
+  } finally { await page.close(); }
+});
+
+it("offers a manual open when an automatic startup encounters a redirect", async () => {
+  const origin = "https://entry.example";
+  const posts: unknown[] = [];
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/open") {
+      posts.push(JSON.parse(String(init?.body)));
+      return posts.length === 1 ? Response.json({ detail: "redirect_manual" }, { status: 503 }) : Response.json({ opened: true });
+    }
+    return Response.json({ ...saved, windowNavigation: true, sites: [origin], startupSite: origin });
+  }, "?start=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  try {
+    await page.render();
+    expect(page.container.textContent).toContain(copy("client.redirect.manual"));
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    const form = Array.from(page.container.getElementsByTagName("form")).find(node => node.getAttribute("class") === "lr-site-bookmark-open")!;
+    await act(async () => page.dispatch("submit", form));
+    expect(posts).toEqual([{ url: expect.stringContaining(origin) }, { url: expect.stringContaining(origin), via: [] }]);
+  } finally { await page.close(); }
+});
+
+it("Android returns to the entry for this redirected visit only", () => {
+  const session = new Map<string, string>();
+  vi.stubGlobal("window", { piikAndroidLauncher: {}, sessionStorage: {
+    getItem: session.get.bind(session), setItem: session.set.bind(session),
+  } });
+  try {
+    const site = "https://home.example:9443";
+    rememberAndroidVisit("https://entry.example/#private", site);
+    expect(recentEntry(site)).toBe("https://entry.example");
+    expect(recentEntry("https://other.example")).toBe("https://other.example");
+    expect([...session.values()].join("")).not.toContain("private");
+    rememberAndroidVisit(site, site);
+    expect(recentEntry(site)).toBe(site);
+  } finally { vi.unstubAllGlobals(); }
+});
+
 it("saves the just visited origin once from the launcher without granting App access", async () => {
   const origin = "https://weekend.example:9443";
   const posts: unknown[] = [];
@@ -840,7 +902,7 @@ it("saves the just visited origin once from the launcher without granting App ac
     const star = Array.from(page.container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-label") === `${copy("client.bookmarks.add")} weekend.example:9443`)!;
     await act(() => page.dispatch("click", star));
-    expect(posts).toEqual([{ origin, name: "" }]);
+    expect(posts).toEqual([{ origin, name: "", via: [] }]);
     expect(row()).toHaveLength(1);
     expect(row()[0].textContent).toContain(copy("client.sites.saved"));
     expect(row()[0].textContent).not.toContain(copy("client.sites.allowed"));

@@ -3,7 +3,7 @@ import { z } from "zod";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import "../channel/components/channel-personal-settings.css";
 import { AppearanceSettings } from "../components/living/AppearanceSettings";
-import { Btn } from "../components/living/primitives";
+import { Btn, SwitchItem } from "../components/living/primitives";
 import { launcherPost } from "../lib/launcher-request";
 import { useCopy } from "../ui/copy";
 import controls from "../ui/window-controls.json";
@@ -12,6 +12,7 @@ import { readBookmarks } from "./AppSiteBookmarks";
 export const quitChoiceSchema = z.enum(["ask", "background", "quit"]);
 export const quitPreferenceSchema = z.string().min(1).transform(choice => quitChoiceSchema.safeParse(choice).data);
 const stateSchema = z.object({ quitPreference: quitPreferenceSchema, quitBackgroundSupported: z.boolean() });
+const redirectSchema = z.object({ enabled: z.boolean(), hosts: z.record(z.string(), z.string()) });
 
 export function AppQuitSettings({ onClose, available, startup }: {
   onClose(): void; available: boolean;
@@ -25,6 +26,27 @@ export function AppQuitSettings({ onClose, available, startup }: {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [redirects, setRedirects] = useState<z.infer<typeof redirectSchema>>();
+  const [redirectError, setRedirectError] = useState(false);
+  useEffect(() => {
+    const read = new AbortController();
+    void fetch("/api/app-launcher/redirects", { cache: "no-store", signal: read.signal }).then(async response => {
+      if (!response.ok) throw new Error();
+      const settings = redirectSchema.parse(await response.json());
+      if (!read.signal.aborted) setRedirects(settings);
+    }).catch(() => { if (!read.signal.aborted) setRedirectError(true); });
+    return () => read.abort();
+  }, []);
+  async function changeRedirects(change: { enabled: boolean } | { entry: string; host: string }) {
+    setSaving(true);
+    setRedirectError(false);
+    try {
+      const response = await launcherPost("redirects", change);
+      if (!response.ok) throw new Error();
+      setRedirects(redirectSchema.parse(await response.json()));
+    } catch { setRedirectError(true); }
+    finally { setSaving(false); }
+  }
   useEffect(() => {
     if (!available) return;
     const read = new AbortController();
@@ -65,6 +87,15 @@ export function AppQuitSettings({ onClose, available, startup }: {
     <div className="c3-settings-panels">
       <div className="c3-personal-setting-list">
         <AppearanceSettings />
+        <SwitchItem label={t("client.redirect.allow")} description={t("client.redirect.hint")}
+          checked={redirects?.enabled ?? false} disabled={busy || !redirects}
+          onChange={enabled => void changeRedirects({ enabled })} />
+        {redirects?.enabled && Object.entries(redirects.hosts).map(([entry, host]) => <div key={entry} className="c3-setting-row">
+          <span dir="ltr" className="c3-setting-name lr-site-bookmark-target">{entry} → {host}</span>
+          <Btn icon="x" quiet size="compact" disabled={busy} title="client.redirect.forget" cap="client.redirect.forget"
+            onClick={() => void changeRedirects({ entry, host })} />
+        </div>)}
+        {redirectError && <p role="alert" className="c3-settings-error">{t("client.redirect.settingsError")}</p>}
         {startup && <label className="c3-setting-row"><span className="c3-setting-name">{t("client.startup.open")}</span>
           <select className="lr-select" aria-label={t("client.startup.open")} value={startup.value} disabled={busy}
             onChange={event => startup.onChange(event.target.value)}>
@@ -72,7 +103,7 @@ export function AppQuitSettings({ onClose, available, startup }: {
             <option value="owned" disabled={!startup.canStartOwned}>{t("client.startup.local")}</option>
             {startup.sites.map(origin => {
               const name = siteNames?.get(origin);
-              return <option key={origin} value={origin} dir={name ? undefined : "ltr"}>{name ?? origin}</option>;
+              return <option key={origin} value={origin} dir={name ? undefined : "ltr"}>{name || origin}</option>;
             })}
           </select>
           {startup.error && <p role="alert" className="c3-settings-error">{startup.error}</p>}

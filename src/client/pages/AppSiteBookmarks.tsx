@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { z } from "zod";
 import { BrandMark } from "../components/living/BrandMark";
-import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
+import { SiteManagement, type BookmarkDraft, type SiteManagementProps } from "../components/living/SiteManagement";
 import { Btn } from "../components/living/primitives";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
+import { recentEntry } from "../lib/app-launch";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { completeSiteAddress, invalidSiteAddressMessage, openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
-import { launcherPost } from "../lib/launcher-request";
+import { completeSiteAddress, invalidSiteAddressMessage, openLauncherSite, requestLauncherSite, siteEntryError, siteEntryURL, type RedirectChoice } from "../lib/site-address";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
 
@@ -24,6 +24,53 @@ function watchEntry(changed: () => void) {
   window.addEventListener("hashchange", changed);
   return () => window.removeEventListener("hashchange", changed);
 }
+
+type RedirectPrompt = {
+  from: string; to: string; entry: string; finish(choice: RedirectChoice): void;
+};
+
+function RedirectDialog({ from, to, entry, finish, saving }: RedirectPrompt & { saving: boolean }) {
+  const { t } = useCopy();
+  const description = useId();
+  const choice = useId();
+  const hint = useId();
+  const [remember, setRemember] = useState(false);
+  const first = entry === from;
+  const action = saving ? "client.redirect.saveOriginal" : "client.connect.openSite";
+  return <ChannelSettingsDialog compact alert title={t(saving ? "client.redirect.saveTitle" : "client.redirect.title")}
+    describedBy={description} onClose={() => finish(false)}>
+    <div className="c3-settings-panels lr-redirect">
+      <div id={description}>
+        <dl className="lr-redirect-route">
+          {saving && !first && <div>
+            <dt><Glyph name="star" size={18} />{t("client.redirect.from")}</dt>
+            <dd><bdi dir="ltr">{entry}</bdi></dd>
+          </div>}
+          <div>
+            <dt><Glyph name="link" size={18} />{t(first ? "client.redirect.from" : "client.redirect.current")}</dt>
+            <dd><bdi dir="ltr">{from}</bdi></dd>
+          </div>
+          <div>
+            <dt><Glyph name="globe" size={20} />{t("client.redirect.to")}</dt>
+            <dd><bdi dir="ltr">{to}</bdi></dd>
+          </div>
+        </dl>
+        <p>{t(saving ? "client.redirect.save" : "client.redirect.open")}</p>
+      </div>
+      {first && <label className="lr-redirect-choice">
+        <input type="checkbox" checked={remember} aria-labelledby={choice} aria-describedby={hint}
+          onChange={event => setRemember(event.target.checked)} />
+        <span id={choice}>{t("client.redirect.remember")}</span>
+        <span id={hint}>{t("client.redirect.rememberHint", { host: new URL(to).hostname })}</span>
+      </label>}
+    </div>
+    <ChannelSettingsActions>
+      <Btn icon="x" quiet size="compact" title="common.cancel" cap="common.cancel" onClick={() => finish(false)} />
+      <Btn icon={saving ? "star" : "arrowRight"} tone="primary" size="compact" title={action} cap={action}
+        onClick={() => finish(remember ? "remember" : true)} />
+    </ChannelSettingsActions>
+  </ChannelSettingsDialog>;
+}
 const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("address");
 
 type BookmarkView = {
@@ -39,7 +86,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const addressOrigin = useSyncExternalStore(watchEntry, readAddressEntry, () => null);
   const [entry] = useState(() => {
     const hash = new URLSearchParams(location.hash.slice(1));
-    const recent = render ? hash.get("recent") : null;
+    const recent = render ? recentEntry(hash.get("recent")) : null;
     const startup = render && !hash.has("site") && recent === null && !access.ownedStartup && new URLSearchParams(location.search).get("start") === "1"
       ? access.startupSite : undefined;
     const external = !render ? hash.get("open") : null;
@@ -54,6 +101,18 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? invalidSiteAddressMessage(entry.open) : undefined);
   const [opening, setOpening] = useState(false);
   const openRequest = useRef<AbortController | null>(null);
+  const [redirect, setRedirect] = useState<RedirectPrompt>();
+  const restoreFocus = useRef<Element | null>(null);
+  // The address check disables the trigger before the native dialog opens.
+  function confirmRedirectFrom(trigger: Element | null) {
+    return (from: string, to: string, entry: string) => new Promise<RedirectChoice>(resolve => {
+      setRedirect({ from, to, entry, finish(choice) {
+        if (!choice) restoreFocus.current = trigger;
+        setRedirect(undefined);
+        resolve(choice);
+      } });
+    });
+  }
   const launcherReturn = useRef<HTMLDivElement>(null);
   const promptId = useId();
   const originId = useId();
@@ -63,6 +122,12 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     return render && origin && siteEntryURL(origin)?.origin === origin ? { origin } : undefined;
   });
   const [bookmarkBusy, setBookmarkBusy] = useState(false);
+  useLayoutEffect(() => {
+    if (opening || bookmarkBusy || redirect) return;
+    const trigger = restoreFocus.current;
+    restoreFocus.current = null;
+    if (trigger?.isConnected && trigger instanceof HTMLElement) trigger.focus({ preventScroll: true });
+  }, [opening, bookmarkBusy, redirect]);
   const busy = bookmarkBusy || access.busy;
   const activeSite = !render && entry.activeSite ? siteEntryURL(entry.activeSite)?.origin : undefined;
   const confirmSwitch = windowNavigation && !!activeSite;
@@ -94,7 +159,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (entry.startup && url.searchParams.get("start") === "1") {
       url.searchParams.delete("start");
       history.replaceState(history.state, "", url);
-      void open(entry.startup);
+      void open(entry.startup, true);
     } else if (render && (entry.site !== null || entry.recent !== null)) {
       url.hash = "";
       url.searchParams.delete("start");
@@ -125,16 +190,14 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       bookmarkRead.current?.abort();
     };
   }, [refreshBookmarks]);
-  async function change(method: "POST" | "DELETE", body?: { id?: string; origin: string; name: string }, id?: string): Promise<void> {
+  async function change(edit: BookmarkDraft | string): Promise<void> {
     if (busy || openRequest.current) throw new Error("save_pending");
     setBookmarkBusy(true);
     try {
-      const response = method === "POST"
-        ? await launcherPost("bookmarks", body)
-        : await fetch(`/api/app-launcher/bookmarks${id ? `/${encodeURIComponent(id)}` : ""}`, {
-          method, headers: { "Content-Type": "application/json" }, body: body ? JSON.stringify(body) : undefined,
-        });
-      if (method === "POST" && response.status === 409) throw new Error("bookmark_exists");
+      const response = typeof edit === "string"
+        ? await fetch(`/api/app-launcher/bookmarks/${encodeURIComponent(edit)}`, { method: "DELETE", headers: { "Content-Type": "application/json" } })
+        : (await requestLauncherSite("bookmarks", edit.origin, origin => ({ ...edit, origin }), confirmRedirectFrom(document.activeElement))).response;
+      if (typeof edit !== "string" && response.status === 409) throw new Error("bookmark_exists");
       if (!response.ok) throw new Error((await response.json()).detail);
       const result = bookmarksSchema.parse(await response.json());
       bookmarkRead.current?.abort();
@@ -172,19 +235,20 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     setExternalOpen(undefined);
     if (closeOnOpen) window.close();
   }
-  async function open(target = returning ? new URL("/app", location.origin).href : pending?.href ?? externalURL?.href): Promise<void> {
+  async function open(target = returning ? new URL("/app", location.origin).href : pending?.href ?? externalURL?.href, automatic = false): Promise<void> {
     if (!target || busy || openRequest.current) return;
     const controller = openRequest.current = new AbortController();
     const { signal } = controller;
     setOpening(true); setOpenError(undefined);
     try {
-      await openLauncherSite(returning ? target : entryURL(target), signal);
+      if (returning) await openLauncherSite(target, signal);
+      else await openLauncherSite(target, signal, automatic ? undefined : confirmRedirectFrom(document.activeElement), entryURL);
       if (signal.aborted) return;
       setPending(undefined);
       setExternalOpen(undefined);
       if (closeOnOpen && windowNavigation) window.close();
     } catch (error) {
-      if (signal.aborted) return;
+      if (signal.aborted || error instanceof DOMException && error.name === "AbortError") return;
       const reason = error instanceof Error && error.message;
       if (returning) setOpenError("client.bookmarks.returnFailed");
       else setOpenError(siteEntryError(reason, siteEntryURL(target)) ?? "client.bookmarks.openFailed");
@@ -209,7 +273,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
       returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
     currentOrigin={activeSite} recentOrigin={recent}
-    onSave={draft => change("POST", draft)} onRemove={id => change("DELETE", undefined, id)} onOpen={origin => choose(origin, true)} />;
+    onSave={change} onRemove={change} onOpen={origin => choose(origin, true)} />;
   const editor = (compact?: boolean) => <>
     {!compact && loadError && <div className="lr-site-empty is-slot is-failed">
       <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="alert" size={16} /></span>
@@ -275,6 +339,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       <ChannelSettingsDialog sheet dismissOnBackdrop title={t("client.sites.manage")} onClose={() => setManagement(undefined)}>
         <div className="c3-settings-panels">{editor()}</div>
       </ChannelSettingsDialog>)}
+    {redirect && <RedirectDialog key={redirect.to} {...redirect} saving={bookmarkBusy} />}
     {pending && <ChannelSettingsDialog compact alert describedBy={!opening ? `${originId} ${promptId}` : originId}
       title={t(returning ? "client.bookmarks.returnLauncher" : "client.bookmarks.switchTitle")} onClose={cancelNavigation}>
       <div className="c3-settings-panels lr-site-bookmark-form"><strong id={originId} className="lr-site-bookmark-target" dir="ltr">{returning ? activeSite : pending.origin}</strong>

@@ -11,7 +11,7 @@ import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConf
 import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import "./site-management.css";
 
-type BookmarkDraft = { id?: string; name: string; origin: string };
+export type BookmarkDraft = { id?: string; name: string; origin: string };
 
 function WebsitePermissions({ busy, reset }: { busy: boolean; reset(): Promise<void> }) {
   const { t } = useCopy();
@@ -142,6 +142,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
       if (onDone) onDone();
       else setDetail(undefined);
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       const detail = error instanceof Error ? error.message : undefined;
       setBookmarkError(detail === "bookmark_exists" ? "client.bookmarks.duplicate" : detail === "App bookmarks could not be read"
         ? "client.bookmarks.loadFailed" : siteEntryError(detail) ?? "client.connect.saveFailed");

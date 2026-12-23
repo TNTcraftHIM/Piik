@@ -1,6 +1,7 @@
 import { debugEvent, debugOperation } from "./debug";
 import { launcherPost } from "./launcher-request";
 import { absoluteURL } from "./absolute-url";
+import { rememberAndroidVisit } from "./app-launch";
 import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
 
@@ -34,6 +35,10 @@ export function isQuickTunnelAddress(url: URL | null): boolean {
 }
 
 export function siteEntryError(reason: unknown, target?: URL | null) {
+  if (reason === "redirect_blocked") return "client.redirect.blocked" as const;
+  if (reason === "redirect_changed") return "client.redirect.changed" as const;
+  if (reason === "redirect_disabled") return "client.redirect.disabled" as const;
+  if (reason === "redirect_manual") return "client.redirect.manual" as const;
   if (reason === "temporary_bookmark") return "client.bookmarks.temporaryAddress" as const;
   if (reason === "site_unavailable" || reason === "site_timeout" || reason === "site_service_unavailable") {
     if (isQuickTunnelAddress(target ?? null)) return "client.bookmarks.temporaryUnavailable" as const;
@@ -45,11 +50,49 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   return undefined;
 }
 
-export async function openLauncherSite(url: string, signal?: AbortSignal): Promise<void> {
+export type RedirectChoice = boolean | "remember";
+type ConfirmRedirect = (from: string, to: string, entry: string) => Promise<RedirectChoice>;
+
+// Only the first hop can match the fixed entry's saved host. Always rebuild
+// requests from the destination origin, never a redirected invitation.
+export async function requestLauncherSite<T extends object>(
+  path: "open" | "bookmarks", address: string, payload: (address: string) => T,
+  confirm?: ConfirmRedirect, signal?: AbortSignal,
+) {
+  const via: string[] | undefined = confirm ? [] : undefined;
+  let rememberRedirect = false;
+  let target = address;
+  for (;;) {
+    const body = payload(target);
+    const response = await launcherPost(path, via ? { ...body, via, rememberRedirect: rememberRedirect || undefined } : body, signal);
+    signal?.throwIfAborted();
+    if (response.status !== 422 || !via || !confirm) return { response, body };
+    const result = await response.clone().json();
+    signal?.throwIfAborted();
+    if (result.detail !== "site_redirect") return { response, body };
+    const from = new URL(target);
+    const to = typeof result.target === "string" && publicSiteOrigin(result.target);
+    if (from.protocol !== "https:" || !to || to !== result.target || to === from.origin || via.includes(to)) {
+      throw new Error("redirect_blocked");
+    }
+    const first = via.length === 0;
+    if (!first || result.trusted !== true) {
+      const choice = await confirm(from.origin, to, via[0] ?? from.origin);
+      if (!choice) throw new DOMException("Cancelled", "AbortError");
+      if (first) rememberRedirect = choice === "remember";
+    }
+    signal?.throwIfAborted();
+    via.push(from.origin);
+    target = to;
+  }
+}
+
+export async function openLauncherSite(url: string, signal?: AbortSignal, confirm?: ConfirmRedirect,
+  entryURL: (address: string) => string = address => address): Promise<void> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
   try {
-    const response = await launcherPost("open", { url }, signal);
+    const { response, body } = await requestLauncherSite("open", url, address => ({ url: entryURL(address) }), confirm, signal);
     signal?.throwIfAborted();
     status = response.status;
     debugEvent("launcher", "open-headers-received", { status });
@@ -60,10 +103,13 @@ export async function openLauncherSite(url: string, signal?: AbortSignal): Promi
       if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
     }
     if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
-    if (!result.opened) location.assign(url);
+    if (!result.opened) {
+      rememberAndroidVisit(url, body.url);
+      location.assign(body.url);
+    }
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
   } catch (error) {
-    if (signal?.aborted) complete("cancelled", { status });
+    if (signal?.aborted || error instanceof DOMException && error.name === "AbortError") complete("cancelled", { status });
     else complete("failed", { status }, error);
     throw error;
   }

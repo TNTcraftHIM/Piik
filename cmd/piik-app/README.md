@@ -131,6 +131,20 @@ You can also use **Open a channel or invitation** in the launcher to enter and a
 Approval applies to that exact web address. Another address or browser may need
 its own connection step. Room admission and remote-control consent remain separate.
 
+If a fixed HTTPS address redirects to a channel on a changing port, turn on
+**App settings → Allow HTTPS redirects** (off by default). Open or save the
+fixed address. Check the destination and select **Follow automatically next time**
+to skip the prompt for this link even if the port changes. A different host
+or an additional redirect still requires confirmation.
+The App profile stores the switch and rules together. Choose **Ask again**
+in App settings to remove a rule.
+
+Bookmarks and the launcher's most recent visit keep the original address
+across all hops. Redirects open the verified channel
+home page without forwarding invitation details or granting App access.
+Choose **Connect App** in the channel to review access separately.
+Automatic startup does not follow redirects.
+
 Open **Channels** in the launcher sidebar. A new App profile starts with one ordinary bookmark for `Piik Demo` (`https://demo.piik.tv`) without automatic approval or startup; you can rename or remove it at any time, and removing it does not restore it. Select a channel to visit it, or open the controls on its row to manage its settings:
 
 - **Save for later** saves a stable channel address and optional name for later visits (temporary Cloudflare Quick Tunnel addresses cannot be saved directly, while a fixed address from Piik Tunnel or your own domain can be saved).
