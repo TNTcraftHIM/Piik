@@ -61,3 +61,10 @@ html[data-piik-native-window="system"] .lr-site-bookmark-body > .c3-settings-pan
 .lr-redirect-choice input { margin: 2px 0 0; width: 20px; height: 20px; accent-color: var(--action); cursor: pointer; }
 .lr-redirect-choice span:first-of-type { font-weight: var(--type-weight-strong); line-height: var(--type-body-line); }
 .lr-redirect-choice span:last-child { grid-column: 2; }
+
+.c3-setting-row.lr-redirect-settings { grid-template-columns: minmax(0, 1fr); }
+.lr-redirect-rules { list-style: none; padding: 0; margin: 4px 0 0; }
+.lr-redirect-rules > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  font-size: var(--type-label-size); line-height: var(--type-label-line);
+}

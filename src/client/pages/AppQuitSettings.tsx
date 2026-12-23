@@ -3,6 +3,7 @@ import { z } from "zod";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import "../channel/components/channel-personal-settings.css";
 import { AppearanceSettings } from "../components/living/AppearanceSettings";
+import { siteAddress } from "../components/living/SiteRow";
 import { Btn, SwitchItem } from "../components/living/primitives";
 import { launcherPost } from "../lib/launcher-request";
 import { useCopy } from "../ui/copy";
@@ -83,19 +84,28 @@ export function AppQuitSettings({ onClose, available, startup }: {
   }
 
   const busy = saving || startup?.busy === true;
+  const rules = redirects?.enabled ? Object.entries(redirects.hosts) : [];
   return <ChannelSettingsDialog sheet dismissOnBackdrop={!busy} title={t("client.appSettings")} closeDisabled={busy} onClose={onClose}>
     <div className="c3-settings-panels">
       <div className="c3-personal-setting-list">
         <AppearanceSettings />
-        <SwitchItem label={t("client.redirect.allow")} description={t("client.redirect.hint")}
-          checked={redirects?.enabled ?? false} disabled={busy || !redirects}
-          onChange={enabled => void changeRedirects({ enabled })} />
-        {redirects?.enabled && Object.entries(redirects.hosts).map(([entry, host]) => <div key={entry} className="c3-setting-row">
-          <span dir="ltr" className="c3-setting-name lr-site-bookmark-target">{entry} → {host}</span>
-          <Btn icon="x" quiet size="compact" disabled={busy} title="client.redirect.forget" cap="client.redirect.forget"
-            onClick={() => void changeRedirects({ entry, host })} />
-        </div>)}
-        {redirectError && <p role="alert" className="c3-settings-error">{t("client.redirect.settingsError")}</p>}
+        <section className="c3-setting-row c3-setting-wide lr-redirect-settings" aria-label={t("client.redirect.allow")}>
+          <SwitchItem label={t("client.redirect.allow")} description={t("client.redirect.hint")}
+            checked={redirects?.enabled ?? false} disabled={busy || !redirects}
+            onChange={enabled => void changeRedirects({ enabled })} />
+          {rules.length > 0 && <div>
+            <h3>{t("client.redirect.rules")}</h3>
+            <ul className="lr-redirect-rules">
+              {rules.map(([entry, host]) => <li key={entry}>
+                <span dir="ltr" className="lr-site-bookmark-target">{siteAddress(entry)} → {host}</span>
+                <Btn icon="trash" quiet size="compact" textTooltip disabled={busy}
+                  title={{ text: t("client.redirect.forget", { entry: siteAddress(entry) }) }}
+                  onClick={() => void changeRedirects({ entry, host })} />
+              </li>)}
+            </ul>
+          </div>}
+          {redirectError && <p role="alert" className="c3-settings-error">{t("client.redirect.settingsError")}</p>}
+        </section>
         {startup && <label className="c3-setting-row"><span className="c3-setting-name">{t("client.startup.open")}</span>
           <select className="lr-select" aria-label={t("client.startup.open")} value={startup.value} disabled={busy}
             onChange={event => startup.onChange(event.target.value)}>

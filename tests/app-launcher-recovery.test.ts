@@ -816,14 +816,21 @@ it("opens App settings once over the launcher and preserves other URL state on r
   } finally { await page.close(); }
 });
 
-it("shows and updates the App profile's redirect setting without browser storage", async () => {
-  const entry = "https://entry.example";
+it("removes only the selected redirect rule and keeps the profile switch independent", async () => {
+  const entry = "https://entry.example:9443";
+  const hosts: Record<string, string> = { "https://other.example": "home.example", [entry]: "home.example" };
+  let enabled = true;
   const changes: unknown[] = [];
   const page = mount(async (url, init) => {
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
     if (url !== "/api/app-launcher/redirects") return Response.json(saved);
-    if (init?.method === "POST") changes.push(JSON.parse(String(init.body)));
-    return Response.json({ enabled: !changes.length, hosts: { [entry]: "home.example" } });
+    if (init?.method === "POST") {
+      const change = JSON.parse(String(init.body));
+      changes.push(change);
+      if ("enabled" in change) enabled = change.enabled;
+      else delete hosts[change.entry];
+    }
+    return Response.json({ enabled, hosts });
   }, "?settings=1");
   vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
   Object.assign(document, { body: page.container });
@@ -831,11 +838,20 @@ it("shows and updates the App profile's redirect setting without browser storage
     await page.render();
     const toggle = page.button("client.redirect.allow");
     expect(toggle.getAttribute("aria-checked")).toBe("true");
-    expect(page.container.textContent).toContain(entry);
+    expect(page.container.textContent).toContain(copy("client.redirect.rules"));
+    const remove = Array.from(page.container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === t("en", "client.redirect.forget", { entry: "entry.example:9443" }));
+    expect(remove).toBeDefined();
+    await act(async () => page.dispatch("click", remove!));
+    expect(changes).toEqual([{ entry, host: "home.example" }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain("entry.example:9443");
+    expect(page.container.textContent).toContain("other.example");
     await act(async () => page.dispatch("click", toggle));
-    expect(changes).toEqual([{ enabled: false }]);
+    expect(changes).toEqual([{ entry, host: "home.example" }, { enabled: false }]);
     expect(toggle.getAttribute("aria-checked")).toBe("false");
-    expect(page.container.textContent).not.toContain(entry);
+    expect(page.container.textContent).not.toContain(copy("client.redirect.rules"));
+    expect(page.container.textContent).not.toContain("other.example");
   } finally { await page.close(); }
 });
 

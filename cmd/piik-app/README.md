@@ -132,12 +132,12 @@ Approval applies to that exact web address. Another address or browser may need
 its own connection step. Room admission and remote-control consent remain separate.
 
 If a fixed HTTPS address redirects to a channel on a changing port, turn on
-**App settings → Allow HTTPS redirects** (off by default). Open or save the
+**App settings → HTTPS redirects** (off by default). Open or save the
 fixed address. Check the destination and select **Follow automatically next time**
 to skip the prompt for this link even if the port changes. A different host
 or an additional redirect still requires confirmation.
-The App profile stores the switch and rules together. Choose **Ask again**
-in App settings to remove a rule.
+The App profile stores the switch and rules together. Under **Automatic redirects**,
+select the trash icon next to a rule to remove it. Your bookmark stays in place.
 
 Bookmarks and the launcher's most recent visit keep the original address
 across all hops. Redirects open the verified channel

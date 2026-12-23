@@ -591,7 +591,7 @@ opening a channel address. A saved bookmark can be renamed offline. An unavailab
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
 For a fixed entry that redirects to a changing HTTPS port, configure the redirect
-on `GET /healthz`. With **Allow HTTPS redirects** enabled, manual opens and saves
+on `GET /healthz`. With **HTTPS redirects** enabled, manual opens and saves
 accept up to five 301, 302, 307 or 308 hops between distinct HTTPS origins.
 Each destination must use `/` or `/healthz` without credentials, query or fragment.
 The launcher asks before probing a new origin. Users can remember the first
