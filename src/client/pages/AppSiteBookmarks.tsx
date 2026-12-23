@@ -75,7 +75,7 @@ function RedirectDialog({ from, to, entry, finish, saving }: RedirectPrompt & { 
 const readAddressEntry = () => new URLSearchParams(location.hash.slice(1)).get("address");
 
 type BookmarkView = {
-  directory(compact: boolean): ReactNode; addDisabled: boolean; add(): void; invitationForm: ReactNode;
+  directory(compact: boolean, beforeOpen?: () => void): ReactNode; addDisabled: boolean; add(): void; invitationForm: ReactNode;
 };
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
@@ -268,14 +268,14 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const manage = (origin: string) => setManagement({ origin });
   const add = () => setManagement({ adding: true });
   // With the launcher around it, one channel's management is its own dialog; the directory stays in the sidebar.
-  const directory = (compact?: boolean) => bookmarks && <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks}
+  const directory = (compact?: boolean, beforeOpen?: () => void) => bookmarks && <SiteManagement {...access} busy={busy || opening} bookmarks={bookmarks}
     initialOrigin={compact === undefined ? management?.origin : undefined} adding={compact === undefined && management?.adding}
     sidebar={compact === undefined ? undefined : { compact, manage, managing: management?.origin }} onDone={render && compact === undefined ? () => setManagement(undefined) : undefined}
     addressEntry={!render && addressOrigin ? { origin: addressOrigin, back: () => { location.hash = ""; },
       returnFocus: () => launcherReturn.current?.querySelector("button") ?? null } : undefined}
     currentOrigin={activeSite} recentOrigin={recent}
-    onSave={change} onRemove={change} onOpen={origin => choose(origin, true)} />;
-  const editor = (compact?: boolean) => <>
+    onSave={change} onRemove={change} onOpen={origin => { beforeOpen?.(); choose(origin, true); }} />;
+  const editor = (compact?: boolean, beforeOpen?: () => void) => <>
     {!compact && loadError && <div className="lr-site-empty is-slot is-failed">
       <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="alert" size={16} /></span>
       <div>
@@ -283,7 +283,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         <Btn icon="refresh" quiet size="dense" title="common.retry" cap="common.retry" onClick={refreshBookmarks} />
       </div>
     </div>}
-    {bookmarks ? directory(compact) : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
+    {bookmarks ? directory(compact, beforeOpen) : !compact && !loadError && <p role="status">{t("common.loading")}</p>}
   </>;
   const invitationForm = <>
     <form className="lr-site-bookmark-open" onSubmit={event => { event.preventDefault(); choose(address); }}>

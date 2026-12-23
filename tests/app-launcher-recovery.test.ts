@@ -1047,6 +1047,33 @@ it("opens the bookmark editor directly from the empty launcher sidebar", async (
   } finally { await page.close(); }
 });
 
+it("shows the channel check and redirect error when opening a bookmark from the phone drawer", async () => {
+  const origin = "https://entry.example";
+  let finish!: (response: Response) => void;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "", origin }] });
+    if (url === "/api/app-launcher/open") return new Promise<Response>(resolve => { finish = resolve; });
+    return Response.json(saved);
+  });
+  Object.assign(window, { innerWidth: 390, innerHeight: 844 });
+  try {
+    await page.render();
+    const toggle = page.button("client.sites.title");
+    await act(() => page.dispatch("click", toggle));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const open = Array.from(page.container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === `${copy("client.bookmarks.open")} ${origin}`)!;
+    await act(() => page.dispatch("click", open));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const main = Array.from(page.container.getElementsByTagName("div")).find(el => el.getAttribute("class") === "lr-launcher-main")!;
+    expect(main.hasAttribute("inert")).toBe(false);
+    expect(main.textContent).toContain(copy("channel.siteEntry.checkingSite"));
+    await act(() => finish(Response.json({ detail: "redirect_disabled" }, { status: 503 })));
+    expect(main.textContent).toContain(copy("client.redirect.disabled"));
+    expect(page.button("common.retry")).toBeDefined();
+  } finally { await page.close(); }
+});
+
 it("returns from the saved-sites drawer to the start of the launcher and focuses its heading", async () => {
   const page = mount(async url => Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [] } : saved));
   Object.assign(window, { innerWidth: 390 });
