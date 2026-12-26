@@ -186,16 +186,20 @@ export function listScene(film, L) {
     // the chips: built, measured and laid out in their zones
     const [pcx, pcy] = [(pl + pr) / 2, (pt + pb) / 2];
     const [pillars, nRight, nBottom] = LIST.zones, nLeft = feats.length - pillars - nRight - nBottom;
-    const sizeOf = i => (i < pillars ? CHIP.pillar : CHIP.size);
-    const wOf = i => { const z = sizeOf(i); return textW(feats[i], `400 ${z}px ${F.say}`) + z * (CHIP.glyph + 0.3 + 2 * CHIP.padX); };
+    const wAt = (i, z) => textW(feats[i], `400 ${z}px ${F.say}`) + z * (CHIP.glyph + 0.3 + 2 * CHIP.padX);
     // (the line lands big over the wall, then settles into its corner: the pillars stand clear of it at its biggest)
     const saidRight = sayRight(Math.max(...L.say.allInOne.split('\n').map(r => textW(r, `400 ${SAY.size}px ${F.say}`))), BIG.k);
+    const x0 = Math.max(pl, saidRight + LIST.clear), x1 = FW - LIST.margin;
+    // (longer words than the row holds set the pillars smaller)
+    const pillarW = Array.from({ length: pillars }, (_, i) => wAt(i, CHIP.pillar)).reduce((a, b) => a + b, 0);
+    const pillar = CHIP.pillar * Math.min(1, (x1 - x0 - CHIP.gap * (pillars - 1)) / pillarW);
+    const sizeOf = i => (i < pillars ? pillar : CHIP.size), wOf = i => wAt(i, sizeOf(i));
     const spots = [];
     // (the pillars: a row over the page, from clear of the line's corner to the frame's margin, spread evenly)
     {
-      const x0 = Math.max(pl, saidRight + LIST.clear), x1 = FW - LIST.margin, ws = [0, 1, 2].map(wOf), sum = ws.reduce((a, b) => a + b, 0);
+      const ws = Array.from({ length: pillars }, (_, i) => wOf(i)), sum = ws.reduce((a, b) => a + b, 0);
       const gap = Math.max(CHIP.gap, (x1 - x0 - sum) / (pillars + 1));
-      let x = x0 + Math.max(0, (x1 - x0 - sum - gap * (pillars - 1)) / 2);
+      let x = x0 + (x1 - x0 - sum - gap * (pillars - 1)) / 2;
       ws.forEach(w => { spots.push([x + w / 2, corner[1] - LIST.top]); x += w + gap; });
     }
     // (the column right of the page: from under the tag's place down to the page's foot)
