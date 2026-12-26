@@ -1,10 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import "../channel/components/channel-personal-settings.css";
 import { AppearanceSettings } from "../components/living/AppearanceSettings";
-import { Btn } from "../components/living/primitives";
+import { siteAddress } from "../components/living/SiteRow";
+import { Btn, SwitchItem } from "../components/living/primitives";
 import { launcherPost } from "../lib/launcher-request";
+import { refreshRedirects, watchLauncherFocus, type RedirectChange, type RedirectSettings } from "../lib/launcher-redirects";
 import { useCopy } from "../ui/copy";
 import controls from "../ui/window-controls.json";
 import { readBookmarks } from "./AppSiteBookmarks";
@@ -25,6 +27,46 @@ export function AppQuitSettings({ onClose, available, startup }: {
   const [saving, setSaving] = useState(false);
   const [failed, setFailed] = useState(false);
   const [retry, setRetry] = useState(0);
+  const [redirects, setRedirects] = useState<RedirectSettings>();
+  const [redirectError, setRedirectError] = useState(false);
+  const redirectRead = useRef<AbortController | null>(null);
+  const redirectSection = useRef<HTMLElement>(null);
+  const focusRule = useRef<number | null>(null);
+  async function updateRedirects(change?: RedirectChange) {
+    redirectRead.current?.abort();
+    const read = redirectRead.current = new AbortController();
+    if (change) setSaving(true);
+    setRedirectError(false);
+    try {
+      const next = await refreshRedirects(read.signal, change);
+      if (read.signal.aborted) return;
+      setRedirects(next);
+      if (change) setRedirectError("enabled" in change ? next.enabled !== change.enabled : next.hosts[change.entry] === change.host);
+    } catch {
+      if (read.signal.aborted) return;
+      setRedirects(undefined);
+      setRedirectError(true);
+    } finally {
+      if (change) setSaving(false);
+    }
+  }
+  const onFocus = useEffectEvent(() => { if (!saving) void updateRedirects(); });
+  useEffect(() => {
+    onFocus();
+    const unwatch = watchLauncherFocus(() => onFocus());
+    return () => {
+      unwatch();
+      redirectRead.current?.abort();
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const section = redirectSection.current;
+    const index = focusRule.current;
+    if (!section || saving || index === null) return;
+    focusRule.current = null;
+    const buttons = section.querySelectorAll<HTMLButtonElement>(".lr-redirect-rules button");
+    (buttons[index] ?? buttons[index - 1] ?? section.querySelector("button"))?.focus();
+  }, [saving, redirects]);
   useEffect(() => {
     if (!available) return;
     const read = new AbortController();
@@ -61,10 +103,34 @@ export function AppQuitSettings({ onClose, available, startup }: {
   }
 
   const busy = saving || startup?.busy === true;
+  const rules = redirects?.enabled ? Object.entries(redirects.hosts) : [];
   return <ChannelSettingsDialog sheet dismissOnBackdrop={!busy} title={t("client.appSettings")} closeDisabled={busy} onClose={onClose}>
     <div className="c3-settings-panels">
       <div className="c3-personal-setting-list">
         <AppearanceSettings />
+        <section ref={redirectSection} className="c3-setting-row c3-setting-wide lr-redirect-settings" aria-label={t("client.redirect.allow")}>
+          {redirects ? <SwitchItem label={t("client.redirect.allow")} description={t("client.redirect.hint")}
+            checked={redirects.enabled} disabled={busy}
+            onChange={enabled => void updateRedirects({ enabled })} /> : <h3>{t("client.redirect.allow")}</h3>}
+          {rules.length > 0 && <div>
+            <h3>{t("client.redirect.rules")}</h3>
+            <ul className="lr-redirect-rules">
+              {rules.map(([entry, host], index) => <li key={entry}>
+                <span dir="ltr" className="lr-site-bookmark-target">{siteAddress(entry)} → {host}</span>
+                <Btn icon="trash" quiet size="compact" textTooltip disabled={busy}
+                  title={{ text: t("client.redirect.forget", { entry: siteAddress(entry) }) }}
+                  onClick={event => {
+                    if (event?.detail === 0) focusRule.current = index;
+                    void updateRedirects({ entry, host });
+                  }} />
+              </li>)}
+            </ul>
+          </div>}
+          {redirectError && <div className="c3-settings-error">
+            <p role="alert">{t("client.redirect.settingsError")}</p>
+            {!redirects && <Btn icon="refresh" size="compact" title="common.retry" cap="common.retry" onClick={() => void updateRedirects()} />}
+          </div>}
+        </section>
         {startup && <label className="c3-setting-row"><span className="c3-setting-name">{t("client.startup.open")}</span>
           <select className="lr-select" aria-label={t("client.startup.open")} value={startup.value} disabled={busy}
             onChange={event => startup.onChange(event.target.value)}>
@@ -72,7 +138,7 @@ export function AppQuitSettings({ onClose, available, startup }: {
             <option value="owned" disabled={!startup.canStartOwned}>{t("client.startup.local")}</option>
             {startup.sites.map(origin => {
               const name = siteNames?.get(origin);
-              return <option key={origin} value={origin} dir={name ? undefined : "ltr"}>{name ?? origin}</option>;
+              return <option key={origin} value={origin} dir={name ? undefined : "ltr"}>{name || origin}</option>;
             })}
           </select>
           {startup.error && <p role="alert" className="c3-settings-error">{startup.error}</p>}

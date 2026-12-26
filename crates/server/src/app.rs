@@ -100,15 +100,21 @@ pub type WebsitePermissionReset =
 
 pub type NavigationReply = oneshot::Sender<std::result::Result<(), ()>>;
 
+#[derive(Clone, Default)]
+pub struct WindowVisit {
+    pub(crate) local: bool,
+    pub(crate) entry: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct WindowNavigation {
     // None retires the embedded destination, including any pending site checks.
     latest: Arc<std::sync::Mutex<Option<u64>>>,
-    dispatch: Arc<dyn Fn(String, bool, NavigationReply) -> bool + Send + Sync>,
+    dispatch: Arc<dyn Fn(String, WindowVisit, NavigationReply) -> bool + Send + Sync>,
 }
 
 impl WindowNavigation {
-    pub fn new(dispatch: impl Fn(String, bool, NavigationReply) -> bool + Send + Sync + 'static) -> Self {
+    pub fn new(dispatch: impl Fn(String, WindowVisit, NavigationReply) -> bool + Send + Sync + 'static) -> Self {
         Self { latest: Arc::new(std::sync::Mutex::new(Some(0))), dispatch: Arc::new(dispatch) }
     }
 
@@ -1052,6 +1058,7 @@ async fn serve_owned_with_hooks(
         .route("/rooms/{domain}/{user}/media/clear", post(backup::clear_media))
         .route("/rooms/{domain}/{user}/hosting", get(backup::describe))
         .route("/api/app-launcher", get(launcher))
+        .route("/api/app-launcher/redirects", get(redirect_settings).post(change_redirects))
         .route("/api/app-launcher/tunnel", post(tunnel::change))
         .route(
             "/api/app-launcher/bookmarks",
@@ -1781,11 +1788,57 @@ async fn save_launcher_profile(
 async fn launcher(State(app): State<Arc<App>>) -> ApiResult {
     launcher_view(&app).await.map(Json).map_err(operation_failure(READ_LAUNCHER))
 }
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SiteRoute {
+    via: Option<Vec<String>>,
+    #[serde(default)]
+    remember_redirect: bool,
+}
+
+impl SiteRoute {
+    fn entry(&self) -> Option<&String> {
+        self.via.as_ref()?.first()
+    }
+    // Consent covers the fixed entry's first hop only. A later redirect
+    // can never silently inherit it, even when the hostnames match.
+    fn remembered_host(&self, destination: &str) -> Option<String> {
+        if !self.remember_redirect { return None; }
+        let via = self.via.as_ref()?;
+        via.first()?;
+        let first = via.get(1).map_or(destination, String::as_str);
+        Some(url::Url::parse(first).ok()?.host_str()?.to_owned())
+    }
+}
+
+async fn redirect_settings(State(app): State<Arc<App>>) -> ApiResult {
+    let settings = app.sites_io(|sites| Ok(json!({
+        "enabled": sites.redirects_enabled()?, "hosts": sites.redirect_hosts()?,
+    }))).await.map_err(operation_failure(READ_LAUNCHER))?;
+    Ok(Json(settings))
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RedirectChange {
+    Enabled { enabled: bool },
+    Forget { entry: String, host: String },
+}
+async fn change_redirects(State(app): State<Arc<App>>, Json(change): Json<RedirectChange>) -> ApiResult {
+    app.sites_io(move |sites| match change {
+        RedirectChange::Enabled { enabled } => sites.set_redirects_enabled(enabled),
+        RedirectChange::Forget { entry, host } => sites.forget_redirect(&entry, &host),
+    }).await.map_err(operation_failure(SAVE_SETTINGS))?;
+    redirect_settings(State(app)).await
+}
+
 #[derive(Deserialize)]
 struct SaveBookmark {
     id: Option<Uuid>,
     origin: String,
     name: String,
+    #[serde(flatten)]
+    route: SiteRoute,
 }
 fn invalid_request(detail: &str) -> (StatusCode, Json<Value>) {
     (StatusCode::BAD_REQUEST, Json(json!({"detail":detail})))
@@ -1802,9 +1855,11 @@ async fn save_bookmark(
     State(app): State<Arc<App>>,
     Json(request): Json<SaveBookmark>,
 ) -> ApiResult {
-    let origin = web::origin(&request.origin).map_err(|_| invalid_request("Invalid web address"))?;
+    let target = web::origin(&request.origin).map_err(|_| invalid_request("Invalid web address"))?;
+    // A bookmark belongs to the stable entry, never to a temporary destination.
+    let origin = request.route.entry().unwrap_or(&target).clone();
     let name = request.name.trim().to_owned();
-    if origin.len() > 4096 || name.encode_utf16().count() > 40 {
+    if origin.len() > 4096 || target.len() > 4096 || name.encode_utf16().count() > 40 {
         return Err(invalid_request("Invalid bookmark"));
     }
     let find_previous = |sites: &sites::Sites, id: Option<Uuid>| -> std::result::Result<Option<sites::Bookmark>, (StatusCode, Json<Value>)> {
@@ -1824,12 +1879,13 @@ async fn save_bookmark(
         .await
         .map_err(operation_failure(READ_BOOKMARKS))??;
     let origin_changed = previous.as_ref().is_none_or(|entry| entry.origin != origin);
-    if origin_changed {
+    let remembered = if origin_changed {
         if web::quick_tunnel_origin(&origin).is_some() {
             return Err(invalid_request("temporary_bookmark"));
         }
-        verify_launcher_site(&app, &origin, SiteCheck::Bookmark).await?;
-    }
+        verify_launcher_site(&app, &target, SiteCheck::Bookmark, request.route.via.as_deref()).await?;
+        request.route.remembered_host(&target)
+    } else { None };
     let bookmark = sites::Bookmark {
         id: target_id.unwrap_or_else(Uuid::new_v4),
         origin,
@@ -1849,7 +1905,7 @@ async fn save_bookmark(
                     )));
                 }
             }
-            match sites.save_bookmark(&bookmark) {
+            match sites.save_entry(&bookmark, remembered.as_deref()) {
                 Ok(true) => {}
                 Ok(false) => {
                     return Ok(Err((
@@ -1877,17 +1933,104 @@ async fn delete_bookmark(State(app): State<Arc<App>>, Path(id): Path<Uuid>) -> A
         .map_err(operation_failure(SAVE_SETTINGS))??;
     Ok(Json(json!({"bookmarks": bookmarks})))
 }
+#[derive(Clone, Copy)]
 enum SiteCheck<'a> {
     Bookmark,
     Open(&'a LauncherOpenObservation),
 }
 
-// Check the public marker without sending invitation parameters or App credentials.
+const MAX_SITE_REDIRECTS: usize = 5;
+
+// Only a change of HTTPS origin can move a channel. Never use a Location as
+// a navigation URL or forward its parameters to the next marker request.
+fn redirect_origin(response: &reqwest::Response) -> Option<String> {
+    if !matches!(response.status().as_u16(), 301 | 302 | 307 | 308) {
+        return None;
+    }
+    let location = response.headers().get(header::LOCATION)?.to_str().ok()?;
+    let url = response.url().join(location).ok()?;
+    (response.url().scheme() == "https" && url.scheme() == "https"
+        && url.username().is_empty() && url.password().is_none()
+        && matches!(url.path(), "/" | "/healthz") && url.query().is_none() && url.fragment().is_none())
+        .then(|| url.origin().ascii_serialization())
+}
+
+// None is unattended. An empty list means a user can confirm a redirect.
+// Each retry supplies only origins the user has agreed to leave.
+// Recheck the chain so neither a changed mapping nor a stale confirmation can
+// send a probe, a permission or a navigation to an unconfirmed destination.
 async fn verify_launcher_site(
     app: &App,
     origin: &str,
     check: SiteCheck<'_>,
+    via: Option<&[String]>,
 ) -> std::result::Result<(), SiteCheckError> {
+    let route = via.unwrap_or_default();
+    let blocked = || invalid_request("redirect_blocked");
+    if route.len() > MAX_SITE_REDIRECTS || (!route.is_empty() && !origin.starts_with("https://")) {
+        return Err(blocked());
+    }
+    let verify = async {
+        let disabled = || (StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"redirect_disabled"})));
+        if !route.is_empty() && !app.sites_io(|sites| sites.redirects_enabled())
+            .await.map_err(operation_failure(READ_LAUNCHER))? {
+            return Err(disabled());
+        }
+        for (i, from) in route.iter().enumerate() {
+            if !from.starts_with("https://") || from.len() > 4096 || web::origin(from).is_err() {
+                return Err(blocked());
+            }
+            let next = route.get(i + 1).map_or(origin, String::as_str);
+            let (response, _) = launcher_probe(app, from, check).await?;
+            if redirect_origin(&response).as_deref() != Some(next)
+                || route[..=i].iter().any(|previous| previous == next)
+            {
+                return Err(invalid_request("redirect_changed"));
+            }
+        }
+        let (response, certificate) = launcher_probe(app, origin, check).await?;
+        if let Some(next) = redirect_origin(&response) {
+            if via.is_none() {
+                return Err((StatusCode::SERVICE_UNAVAILABLE, Json(json!({"detail":"redirect_manual"}))));
+            }
+            if route.len() == MAX_SITE_REDIRECTS || next.len() > 4096 || next == origin || route.contains(&next) {
+                return Err(blocked());
+            }
+            let mut challenge = json!({"detail":"site_redirect","target":next});
+            if route.is_empty() {
+                let entry = origin.to_owned();
+                let (enabled, saved) = app.sites_io(move |sites| Ok((sites.redirects_enabled()?, sites.redirect_host(&entry)?)))
+                    .await.map_err(operation_failure(READ_LAUNCHER))?;
+                if !enabled { return Err(disabled()); }
+                if let Some(host) = saved {
+                    if url::Url::parse(&next).ok().is_some_and(|url| url.host_str() == Some(&host)) {
+                        challenge["trusted"] = json!(true);
+                    }
+                }
+            }
+            return Err((StatusCode::UNPROCESSABLE_ENTITY, Json(challenge)));
+        }
+        if via.is_some() && response.status().is_redirection() {
+            return Err(blocked());
+        }
+        verify_marker(response).await?;
+        // Only the verified destination of an explicit open gets TLS trust.
+        if let (SiteCheck::Open(_), Some(cert)) = (check, certificate) {
+            app.trust.remember(origin, cert);
+        }
+        Ok(())
+    };
+    if route.is_empty() { return verify.await; }
+    let budget = match check { SiteCheck::Open(_) => EXTERNAL_OPEN_TIMEOUT, SiteCheck::Bookmark => IO_TIMEOUT };
+    timeout(budget, verify).await.map_err(|_| probe_unavailable("timeout"))?
+}
+
+// Check the public marker without sending invitation parameters or App credentials.
+async fn launcher_probe(
+    app: &App,
+    origin: &str,
+    check: SiteCheck<'_>,
+) -> std::result::Result<(reqwest::Response, Option<rustls::pki_types::CertificateDer<'static>>), SiteCheckError> {
     // An active LAN listener and the loopback listener serve the same App-owned domain.
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let (local, external_open) = {
@@ -1958,13 +2101,7 @@ async fn verify_launcher_site(
             return Err(site_unavailable());
         }
     }
-    verify_marker(response).await?;
-    // The probe can establish trust only for this exact listener. A bookmark
-    // never grants a WebView or a Native session access by itself.
-    if let (SiteCheck::Open(_), Some(cert)) = (check, certificate) {
-        app.trust.remember(origin, cert);
-    }
-    Ok(())
+    Ok((response, certificate))
 }
 
 type SiteCheckError = (StatusCode, Json<Value>);
@@ -2160,6 +2297,26 @@ fn is_local_origin(registry: &Registry, origin: &str) -> bool {
 #[derive(Deserialize)]
 struct OpenWindow {
     url: String,
+    #[serde(flatten)]
+    route: SiteRoute,
+}
+
+// A redirected visit never creates, replaces or revokes App permissions.
+// Only an explicit direct open retains the original App approval behavior.
+async fn finish_site_open(
+    app: &Arc<App>, origin: &str, route: &SiteRoute,
+    current: impl FnOnce() -> bool + Send + 'static,
+) -> Result<bool> {
+    let Some(entry) = route.entry() else {
+        return app.grant_site_if(origin, current).await;
+    };
+    let Some(host) = route.remembered_host(origin) else { return Ok(current()); };
+    let entry = entry.clone();
+    app.sites_io(move |sites| {
+        if !current() { return Ok(false); }
+        sites.remember_redirect(&entry, &host)?;
+        Ok(true)
+    }).await
 }
 async fn open_window(
     State(app): State<Arc<App>>,
@@ -2184,9 +2341,9 @@ async fn open_window(
         Some((navigation, *latest))
     });
     let Some((navigation, intent)) = navigation else {
-        verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
+        verify_launcher_site(&app, &origin, SiteCheck::Open(&observation), request.route.via.as_deref()).await?;
         observation.mark(|milestones| &mut milestones.verified_ms);
-        app.grant_site(&origin).await.map_err(operation_failure(SAVE_SETTINGS))?;
+        finish_site_open(&app, &origin, &request.route, || true).await.map_err(operation_failure(SAVE_SETTINGS))?;
         return Ok(Json(json!({"opened":false})));
     };
     let unavailable = || {
@@ -2202,26 +2359,26 @@ async fn open_window(
         // Return only to this App's plain launcher. It has no site grant or startup intent.
         let launcher = app.launcher_url();
         let returning = request.url == launcher;
-        if returning || is_local_origin(&registry, &origin) && registry.permission(&origin).is_some() {
+        if request.route.entry().is_none()
+            && (returning || is_local_origin(&registry, &origin) && registry.permission(&origin).is_some()) {
             let latest = navigation.latest.lock().unwrap();
             if *latest != Some(intent) {
                 return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
             }
             let target = if returning { launcher } else { request.url.clone() };
-            if !(navigation.dispatch)(target, !returning, pending_reply.take().unwrap()) {
+            let visit = WindowVisit { local: !returning, entry: None };
+            if !(navigation.dispatch)(target, visit, pending_reply.take().unwrap()) {
                 return Err(unavailable());
             }
             observation.mark(|milestones| &mut milestones.dispatched_ms);
         }
     }
     if let Some(reply) = pending_reply {
-        verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
+        verify_launcher_site(&app, &origin, SiteCheck::Open(&observation), request.route.via.as_deref()).await?;
         observation.mark(|milestones| &mut milestones.verified_ms);
-        // Opening a verified site in the App is the user's approval of that exact origin.
-        // Re-check `navigation.latest` under `sites` before spawning so a superseded open
-        // queued behind `sites` never commits a stale grant.
-        if !app
-            .grant_site_if(&origin, || *navigation.latest.lock().unwrap() == Some(intent))
+        // A superseded open queued behind sites must not commit a grant or redirect rule.
+        let latest = navigation.latest.clone();
+        if !finish_site_open(&app, &origin, &request.route, move || *latest.lock().unwrap() == Some(intent))
             .await
             .map_err(operation_failure(SAVE_SETTINGS))?
         {
@@ -2235,7 +2392,8 @@ async fn open_window(
         if *latest != Some(intent) {
             return Err((StatusCode::CONFLICT, Json(json!({"detail":"Selected channel changed"}))));
         }
-        if !(navigation.dispatch)(request.url, local, reply) {
+        let visit = WindowVisit { local, entry: request.route.entry().cloned() };
+        if !(navigation.dispatch)(request.url, visit, reply) {
             return Err(unavailable());
         }
         observation.mark(|milestones| &mut milestones.dispatched_ms);
@@ -4836,7 +4994,7 @@ mod lifecycle_tests {
             let guard = app.sites.lock().await;
             assert!(guard.save_bookmark(&sites::Bookmark { id, origin: origin.clone(), name: "Old".into() }).unwrap());
             let rename = save_bookmark(State(app.clone()), Json(SaveBookmark {
-                id: Some(id), origin, name: "Stale".into(),
+                id: Some(id), origin, name: "Stale".into(), route: SiteRoute::default(),
             }));
             // Queue the rename's read first, then the other edit before the rename can commit.
             let concurrent = async {
@@ -4862,6 +5020,134 @@ mod lifecycle_tests {
                 assert_eq!(saved.name, "New");
             }
         }
+    }
+
+    #[test]
+    fn launcher_redirects_accept_only_https_channel_locations() {
+        use reqwest::ResponseBuilderExt;
+        let target = |from: &str, status: u16, location: &str| {
+            let response = axum::http::Response::builder().url(health_target(from).unwrap())
+                .status(status).header(header::LOCATION, location).body("").unwrap();
+            redirect_origin(&response.into())
+        };
+        let entry = "https://entry.example";
+        let channel = "https://home.example:34567";
+        for status in [301, 302, 307, 308] {
+            assert_eq!(target(entry, status, channel).as_deref(), Some(channel));
+            assert_eq!(target(entry, status, &format!("{channel}/healthz")).as_deref(), Some(channel));
+        }
+        assert_eq!(target("http://entry.example", 302, channel), None);
+        assert_eq!(target(entry, 303, channel), None);
+        for location in ["http://home.example", "https://user:pass@home.example", "/login",
+            "/healthz?token=private", "/#invite", "https://[invalid"] {
+            assert_eq!(target(entry, 302, location), None);
+        }
+    }
+
+    // Reuse the real HTTPS channel and wrong-marker listener from the bookmark lifecycle test.
+    async fn check_launcher_redirects(app: &Arc<App>, channel: &str, leaf: &[u8], other: &str) {
+        use std::sync::{atomic::{AtomicUsize, Ordering}, Mutex as StdMutex};
+        let open = |url: &str, via| open_window(
+            State(app.clone()), Extension(Arc::new(LauncherOpenObservation::new())),
+            Json(OpenWindow { url: url.to_owned(), route: SiteRoute { via, remember_redirect: false } }),
+        );
+        let entry = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
+        let middle = web::LanHttps::bind("127.0.0.1".parse().unwrap(), 0).await.unwrap();
+        let (fixed, hop) = (entry.origin().to_owned(), middle.origin().to_owned());
+        let entry_leaf = entry.certificate.clone();
+        let mapping = Arc::new(StdMutex::new(hop.clone()));
+        let probes = Arc::new(AtomicUsize::new(0));
+        let redirect = |listener, target: Arc<StdMutex<String>>, count: Arc<AtomicUsize>| {
+            let routes = Router::new().route("/healthz", get(move |headers: HeaderMap, uri: axum::http::Uri| async move {
+                assert_eq!(uri.query(), None);
+                assert!(!headers.contains_key(header::AUTHORIZATION) && !headers.contains_key(header::COOKIE));
+                count.fetch_add(1, Ordering::Relaxed);
+                (StatusCode::FOUND, [(header::LOCATION, format!("{}/healthz", target.lock().unwrap()))])
+            }));
+            tokio::spawn(web::serve_https(listener, routes, web::HttpEntry::Channel, std::future::pending()))
+        };
+        let first = redirect(entry, mapping.clone(), Arc::default());
+        let next = Arc::new(StdMutex::new(channel.to_owned()));
+        let second = redirect(middle, next.clone(), probes.clone());
+
+        let invitation = format!("{fixed}/invite?room=private#key");
+        assert_eq!(open(&invitation, Some(vec![])).await.unwrap_err().1.0["detail"], "redirect_disabled");
+        app.sites.lock().await.set_redirects_enabled(true).unwrap();
+        assert_eq!(open(&invitation, None).await.unwrap_err().1.0["detail"], "redirect_manual");
+        let (code, Json(body)) = open(&invitation, Some(vec![])).await.unwrap_err();
+        assert_eq!(code, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body, json!({"detail":"site_redirect","target":hop}));
+        assert_eq!(probes.load(Ordering::Relaxed), 0);
+        assert_eq!(open(&hop, Some(vec![fixed.clone()])).await.unwrap_err().1.0["target"], channel);
+        let via = Some(vec![fixed.clone(), hop.clone()]);
+        let saved = save_bookmark(State(app.clone()), Json(SaveBookmark {
+            id: None, origin: channel.to_owned(), name: "Fixed".into(), route: SiteRoute { via: via.clone(), remember_redirect: true },
+        })).await.unwrap();
+        let bookmark = saved.0["bookmarks"].as_array().unwrap().iter().find(|row| row["origin"] == fixed).unwrap();
+        let bookmark_id = Uuid::parse_str(bookmark["id"].as_str().unwrap()).unwrap();
+        assert_eq!(open(&fixed, Some(vec![])).await.unwrap_err().1.0["trusted"], true);
+        assert!(open(&hop, Some(vec![])).await.unwrap_err().1.0.get("trusted").is_none());
+        assert!(open(&hop, Some(vec![fixed.clone()])).await.unwrap_err().1.0.get("trusted").is_none());
+        assert!(!app.trust.matches(channel, leaf));
+        assert!(app.registry.lock().await.permission(channel).is_none());
+        assert_eq!(open(channel, via.clone()).await.unwrap().0, json!({"opened":false}));
+        assert!(app.registry.lock().await.permission(channel).is_none());
+        assert!(app.trust.matches(channel, leaf));
+        assert!(!app.trust.matches(&fixed, entry_leaf.as_ref()));
+        assert!(app.registry.lock().await.permission(&fixed).is_none());
+        assert!(app.registry.lock().await.permission(&hop).is_none());
+
+        *next.lock().unwrap() = fixed.clone();
+        assert_eq!(open(&hop, Some(vec![fixed.clone()])).await.unwrap_err().1.0["detail"], "redirect_blocked");
+        let too_many = vec![fixed.clone(); MAX_SITE_REDIRECTS + 1];
+        assert_eq!(open(channel, Some(too_many)).await.unwrap_err().1.0["detail"], "redirect_blocked");
+        // A remapped entry invalidates the confirmation before contacting the old destination.
+        let before = probes.load(Ordering::Relaxed);
+        *mapping.lock().unwrap() = other.to_owned();
+        assert_eq!(open(channel, via).await.unwrap_err().1.0["detail"], "redirect_changed");
+        assert_eq!(probes.load(Ordering::Relaxed), before);
+        let remapped = open(&fixed, Some(vec![])).await.unwrap_err().1.0;
+        assert_eq!(remapped, json!({"detail":"site_redirect", "target":other, "trusted":true}));
+        assert_eq!(open(other, Some(vec![fixed.clone()])).await.unwrap_err().1.0["detail"], "not_piik_site");
+        assert!(app.registry.lock().await.permission(other).is_none());
+        *mapping.lock().unwrap() = channel.replace("127.0.0.1", "localhost");
+        assert!(open(&fixed, Some(vec![])).await.unwrap_err().1.0.get("trusted").is_none());
+        app.sites.lock().await.delete_bookmark(bookmark_id).unwrap();
+        assert!(app.sites.lock().await.redirect_hosts().unwrap().is_empty());
+
+        // A native window must navigate without creating an App site, including
+        // when the user chooses to remember the host from an unsaved entry.
+        let dir = tempfile::tempdir().unwrap();
+        let mut native = fixture_app(dir.path(), 39721, sites::Sites::open(dir.path()).unwrap());
+        let (tx, mut navigations) = mpsc::unbounded_channel();
+        native.sites.lock().await.set_redirects_enabled(true).unwrap();
+        assert!(sites::Sites::open(dir.path()).unwrap().redirects_enabled().unwrap());
+        native.config.window_navigation = Some(WindowNavigation::new(move |url, visit, reply| {
+            tx.send((url, visit.entry)).unwrap();
+            reply.send(Ok(())).unwrap();
+            true
+        }));
+        let native = Arc::new(native);
+        let visit = |target: &str| open_window(
+            State(native.clone()), Extension(Arc::new(LauncherOpenObservation::new())),
+            Json(serde_json::from_value(json!({"url":target,"via":[fixed],"rememberRedirect":true})).unwrap()),
+        );
+        *mapping.lock().unwrap() = other.to_owned();
+        assert_eq!(visit(other).await.unwrap_err().1.0["detail"], "not_piik_site");
+        assert!(native.sites.lock().await.redirect_hosts().unwrap().is_empty());
+        *mapping.lock().unwrap() = channel.to_owned();
+        assert_eq!(visit(channel).await.unwrap().0, json!({"opened":true}));
+        assert_eq!(navigations.try_recv().unwrap(), (channel.to_owned(), Some(fixed.clone())));
+        assert!(native.registry.lock().await.permission(channel).is_none());
+        assert!(native.sites.lock().await.approved().unwrap().is_empty());
+        assert_eq!(native.sites.lock().await.redirect_host(&fixed).unwrap().as_deref(), Some("127.0.0.1"));
+        let disabled = change_redirects(State(native.clone()), Json(RedirectChange::Enabled { enabled: false })).await.unwrap();
+        assert_eq!(disabled.0, json!({"enabled":false, "hosts":{(fixed.clone()):"127.0.0.1"}}));
+        assert_eq!(visit(channel).await.unwrap_err().1.0["detail"], "redirect_disabled");
+        let forgotten = change_redirects(State(native.clone()), Json(RedirectChange::Forget { entry: fixed, host: "127.0.0.1".into() })).await.unwrap();
+        assert_eq!(forgotten.0, json!({"enabled":false, "hosts":{}}));
+        first.abort();
+        second.abort();
     }
 
     #[tokio::test]
@@ -5313,6 +5599,10 @@ mod lifecycle_tests {
         assert_eq!(rejected.status(), StatusCode::UNPROCESSABLE_ENTITY);
         assert!(!app.trust.matches(&other_origin, other_cert.as_ref()));
         assert!(app.registry.lock().await.permission(&other_origin).is_none());
+
+        let browser_directory = tempfile::tempdir().unwrap();
+        let browser = Arc::new(fixture_app(browser_directory.path(), address.port(), sites::Sites::open(browser_directory.path()).unwrap()));
+        check_launcher_redirects(&browser, &lan_origin, new_leaf.as_ref(), &other_origin).await;
         other_site.abort();
         let _ = other_site.await;
 
@@ -5327,11 +5617,9 @@ mod lifecycle_tests {
         assert_eq!(health_check(remote).await.unwrap().status(), StatusCode::FORBIDDEN,
             "ordinary discovery does not restore revoked permission");
         assert!(app.sites.lock().await.approved().unwrap().get(remote).is_none());
-        let browser_directory = tempfile::tempdir().unwrap();
-        let browser = Arc::new(fixture_app(browser_directory.path(), address.port(), sites::Sites::open(browser_directory.path()).unwrap()));
         let observation = Arc::new(LauncherOpenObservation::new());
         assert_eq!(open_window(State(browser.clone()), Extension(observation.clone()), Json(OpenWindow {
-            url: invitation.clone(),
+            url: invitation.clone(), route: SiteRoute::default(),
         })).await.unwrap().0, json!({"opened":false}));
         {
             let milestones = observation.milestones.lock().unwrap();
@@ -6356,7 +6644,7 @@ mod lifecycle_tests {
             axum::serve(listener, routes).await.unwrap();
         });
         let bookmark = tokio::spawn(save_bookmark(State(app.clone()), Json(SaveBookmark {
-            id: None, origin: origin.clone(), name: "Slow".into(),
+            id: None, origin: origin.clone(), name: "Slow".into(), route: SiteRoute::default(),
         })));
         let (_release, _finish) = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
         tokio::time::pause();
@@ -6370,7 +6658,7 @@ mod lifecycle_tests {
         let open = |observation| tokio::spawn(open_window(
             State(app.clone()),
             Extension(observation),
-            Json(OpenWindow { url: origin.clone() }),
+            Json(OpenWindow { url: origin.clone(), route: SiteRoute::default() }),
         ));
         for (status, reason) in [
             (Some(StatusCode::TOO_MANY_REQUESTS), "service_unavailable"),
@@ -6451,8 +6739,9 @@ mod lifecycle_tests {
         let mut app = fixture_app(directory.path(), 39799, sites);
         app.config.window_navigation = Some(WindowNavigation::new({
             let navigations = navigations.clone();
-            move |url, local, reply| {
-                assert!(!local);
+            move |url, visit, reply| {
+                assert!(!visit.local);
+                assert!(visit.entry.is_none());
                 navigations.lock().unwrap().push(url);
                 let _ = reply.send(Ok(()));
                 true
@@ -6464,7 +6753,7 @@ mod lifecycle_tests {
             open_window(
                 State(app.clone()),
                 Extension(observation),
-                Json(OpenWindow { url }),
+                Json(OpenWindow { url, route: SiteRoute::default() }),
             )
         };
         let first = Arc::new(LauncherOpenObservation::new());

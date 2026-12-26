@@ -46,8 +46,12 @@ function useFitToWindow(main: RefObject<HTMLDivElement | null>) {
   useLayoutEffect(() => {
     const view = main.current?.ownerDocument.defaultView;
     if (!view) return;
-    const changed = () => fit(false), resized = () => fit(true);
-    const observer = new view.ResizeObserver(changed);
+    const resized = () => fit(true);
+    const observer = new view.ResizeObserver(entries => {
+      fit(false);
+      // The focused join section can grow when the address check reports an error.
+      for (const { target } of entries) if (target.matches(":focus")) target.scrollIntoView({ block: "center" });
+    });
     for (const part of main.current!.querySelectorAll(".lr-launcher-host, .lr-launcher-join")) observer.observe(part);
     view.addEventListener("resize", resized);
     return () => { observer.disconnect(); view.removeEventListener("resize", resized); };
@@ -84,7 +88,7 @@ export function LauncherProfileBar({ profile, compact = false, onSettings }: {
 export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
   profile, ready, starting = false, onSettings, invitationForm, localSiteAction, published, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnostics" | "appControl">;
-  directory(compact: boolean): ReactNode;
+  directory(compact: boolean, beforeOpen?: () => void): ReactNode;
   addDisabled?: boolean;
   onAddBookmark(): void;
   profile?: LauncherProfile;
@@ -100,6 +104,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
 }) {
   const { t } = useCopy();
   const main = useRef<HTMLDivElement>(null);
+  const join = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const drawerHeading = useRef<HTMLHeadingElement>(null);
   const sidebarId = useId();
@@ -123,6 +128,10 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
     main.current?.scrollIntoView({ block: "start" });
     heading.current?.focus({ preventScroll: true });
   }
+  function showJoin() {
+    flushSync(() => setDrawerOpen(false));
+    join.current?.focus();
+  }
   const toggle = <SidebarToggle id={toggleId} size={narrow ? "compact" : "dense"} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
           onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
@@ -140,7 +149,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
           onClick={onAddBookmark} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
-        {directory(!sidebarOpen)}
+        {directory(!sidebarOpen, drawerOpen ? showJoin : undefined)}
       </nav>
       <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={onSettings} />
     </WorkspaceSidebar>
@@ -161,7 +170,7 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
         {localSiteAction}
         {children && <div className="lr-launcher-results">{children}</div>}
       </section>
-      <section className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>
+      <section ref={join} tabIndex={-1} className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>
         {invitationForm}
       </section>
       {footer && <footer className="lr-launcher-footer">{footer}</footer>}

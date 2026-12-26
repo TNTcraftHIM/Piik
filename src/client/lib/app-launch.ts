@@ -3,8 +3,24 @@ import { withBrowserDebug } from "./debug";
 
 const CLIENT_LAUNCH_STORAGE_KEY = "piik:app-launch:v1";
 const CLIENT_RUNTIME_STORAGE_KEY = "piik:app-runtime-port";
+const ANDROID_VISIT_KEY = "piik:launcher:android-visit";
 const CLIENT_ACTIVATION_EVENT = "piik-app-activation";
 export type AppMode = "local" | "link";
+
+// Android returns the loaded origin in #recent. Keep only the current visit
+// in the launcher's own WebView session, without any invitation parameters.
+export function rememberAndroidVisit(address: string, destination: string) {
+  if (!window.piikAndroidLauncher) return;
+  const entry = new URL(address).origin;
+  const site = new URL(destination).origin;
+  writeSessionValue(ANDROID_VISIT_KEY, entry === site ? "" : new URLSearchParams({ entry, site }).toString());
+}
+
+export function recentEntry(site: string | null) {
+  if (!site || !window.piikAndroidLauncher) return site;
+  const visit = new URLSearchParams(readSessionValue(ANDROID_VISIT_KEY) ?? "");
+  return visit.get("site") === site ? visit.get("entry") : site;
+}
 
 export function isStartupSite(origin: string, startupSite: string, mode: AppMode | undefined, ownedSites: readonly string[]): boolean {
   return origin === startupSite || Boolean(mode && ownedSites.includes(origin));

@@ -31,3 +31,40 @@ html[data-piik-native-window="system"] .lr-site-bookmark-body > .c3-settings-pan
 .lr-site-bookmark-form-actions, .lr-site-bookmark-form-actions > div { display: flex; align-items: center; gap: 8px; }
 .lr-site-bookmark-form-actions { justify-content: space-between; flex-wrap: wrap; }
 .lr-site-bookmark-form-actions > div { margin-left: auto; max-width: 100%; flex-wrap: wrap; justify-content: flex-end; }
+
+.lr-redirect { display: grid; gap: 16px; overflow-wrap: anywhere; }
+.lr-redirect-route {
+  display: grid; gap: 20px; margin: 0 0 12px; padding: 16px;
+  border-radius: var(--c3-inset-radius); background: var(--wall);
+}
+.lr-redirect-route > div { position: relative; padding-inline-start: 48px; }
+.lr-redirect-route dt { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-redirect-route svg {
+  position: absolute; inset: 2px auto auto 0; box-sizing: content-box; padding: 9px;
+  border-radius: 50%; background: var(--paper);
+}
+.lr-redirect-route > div:not(:last-child)::after {
+  content: ""; position: absolute; inset: 42px auto -18px 17px; border-inline-start: 2px dotted var(--control-edge);
+}
+.lr-redirect-route dd { margin: 4px 0 0; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.lr-redirect-route > div:last-child dt { color: var(--action-text); }
+.lr-redirect-route > div:last-child svg { color: var(--primary-ink); background: var(--primary); padding: 8px; }
+.lr-redirect-route > div:last-child dd { font-weight: var(--type-weight-strong); }
+.lr-redirect p, .lr-redirect-choice span:last-child {
+  color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line);
+  text-wrap: balance;
+}
+.lr-redirect-choice {
+  display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 4px 12px;
+  padding-block: 4px 8px; cursor: pointer;
+}
+.lr-redirect-choice input { margin: 2px 0 0; width: 20px; height: 20px; accent-color: var(--action); cursor: pointer; }
+.lr-redirect-choice span:first-of-type { font-weight: var(--type-weight-strong); line-height: var(--type-body-line); }
+.lr-redirect-choice span:last-child { grid-column: 2; }
+
+.c3-setting-row.lr-redirect-settings { grid-template-columns: minmax(0, 1fr); }
+.lr-redirect-rules { list-style: none; padding: 0; margin: 4px 0 0; }
+.lr-redirect-rules > li {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px;
+  font-size: var(--type-label-size); line-height: var(--type-label-line);
+}

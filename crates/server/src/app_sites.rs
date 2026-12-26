@@ -272,6 +272,60 @@ impl Sites {
         })
         .collect()
     }
+    pub fn redirects_enabled(&self) -> Result<bool> {
+        self.0.query_row(
+            "SELECT EXISTS(SELECT 1 FROM app_setting WHERE key='https_redirects' AND value='1')",
+            [], |row| row.get(0),
+        ).map_err(Into::into)
+    }
+    pub fn set_redirects_enabled(&self, enabled: bool) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES('https_redirects',?1)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [enabled],
+        )?;
+        Ok(())
+    }
+    // Redirect rules belong to the launcher, never to the App access list.
+    // Keep one exact destination hostname per entry, without its temporary port.
+    pub fn redirect_host(&self, entry: &str) -> Result<Option<String>> {
+        Ok(self.0.query_row(
+            "SELECT value FROM app_setting WHERE key=?1", [format!("redirect:{entry}")],
+            |row| row.get(0),
+        ).optional()?)
+    }
+    pub fn remember_redirect(&self, entry: &str, host: &str) -> Result<()> {
+        self.0.execute(
+            "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            params![format!("redirect:{entry}"), host],
+        )?;
+        Ok(())
+    }
+    pub fn redirect_hosts(&self) -> Result<BTreeMap<String, String>> {
+        let mut query = self.0.prepare(
+            "SELECT substr(key, length('redirect:') + 1), value FROM app_setting WHERE key GLOB 'redirect:*'",
+        )?;
+        let rows = query.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+    pub fn forget_redirect(&self, entry: &str, host: &str) -> Result<()> {
+        self.0.execute("DELETE FROM app_setting WHERE key=?1 AND value=?2", params![format!("redirect:{entry}"), host])?;
+        Ok(())
+    }
+    pub fn save_entry(&self, bookmark: &Bookmark, host: Option<&str>) -> Result<bool> {
+        let tx = self.0.unchecked_transaction()?;
+        self.0.execute(
+            "DELETE FROM app_setting WHERE key IN
+             (SELECT 'redirect:' || origin FROM app_bookmark WHERE id=?1 AND origin<>?2)",
+            params![bookmark.id.to_string(), bookmark.origin],
+        )?;
+        if !self.save_bookmark(bookmark)? { return Ok(false); }
+        if let Some(host) = host {
+            self.remember_redirect(&bookmark.origin, host)?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
     // False means another bookmark already owns this origin.
     pub fn save_bookmark(&self, bookmark: &Bookmark) -> Result<bool> {
         let duplicate: bool = self.0.query_row(
@@ -290,8 +344,14 @@ impl Sites {
         Ok(true)
     }
     pub fn delete_bookmark(&self, id: Uuid) -> Result<()> {
+        let tx = self.0.unchecked_transaction()?;
+        self.0.execute(
+            "DELETE FROM app_setting WHERE key IN (SELECT 'redirect:' || origin FROM app_bookmark WHERE id=?1)",
+            [id.to_string()],
+        )?;
         self.0
             .execute("DELETE FROM app_bookmark WHERE id=?1", [id.to_string()])?;
+        tx.commit()?;
         Ok(())
     }
     pub fn approved(&self) -> Result<BTreeMap<String, Uuid>> {

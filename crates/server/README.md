@@ -590,10 +590,24 @@ The launcher checks the public Piik marker at the web origin before adding, chan
 opening a channel address. A saved bookmark can be renamed offline. An unavailable channel can be retried. In the Windows workspace,
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
+For a fixed entry that redirects to a changing HTTPS port, configure the redirect
+on `GET /healthz`. With **HTTPS redirects** enabled, manual opens and saves
+accept up to five 301, 302, 307 or 308 hops between distinct HTTPS origins.
+Each destination must use `/` or `/healthz` without credentials, query or fragment.
+The launcher asks before probing a new origin. Users can remember the first
+destination hostname for an exact entry origin. Only the destination port can
+vary without a new prompt. Additional hops always require confirmation.
+The launcher rechecks the mapping and requires HTTP 200 with exactly
+`piik-channel` from the final `GET /healthz` on every visit. Bookmarks keep
+the entry address. The HTTPS redirect preference and rules live in
+`app_setting` separately from App approval. Forgetting a rule or removing
+its bookmark leaves approvals intact.
+
 From a Browser page, **App → Open in App** finds a running native-window App
 and opens its local confirmation page. Passing the invitation does not transfer
 the Browser's identity or approve its origin. Confirming **Open** verifies the
-channel and grants that exact origin before navigation. Opening a different
+channel and grants that exact origin on a direct open. A redirected open
+requires separate consent for App access. Opening a different
 channel ends the old page's personal activities and Browser-hosted rooms;
 App-hosted rooms continue. Room links within the same channel retain ordinary room navigation.
 The star remains available when a channel fails to load. Platforms using the Browser
@@ -723,9 +737,10 @@ adaptation; [TODO](../../docs/todo.md) tracks its remaining integration.
 Browser capture retains its existing behavior.
 
 Approval covers room hosting and local window/screen capture and belongs to an
-exact web origin. Opening a verified Piik invitation or channel through the App
+exact web origin. Opening a verified Piik invitation or channel directly through the App
 grants that origin before navigation; its first page load can connect without
-another approval. Ordinary Browser visits still require approval for the web address.
+another approval. Redirected visits and ordinary Browser visits still require
+approval for the web address. Redirects never copy the entry's App access.
 Discovery exposes only the local
 approval address; the authorized health response supplies the process token.
 The token never appears in launch or room invitation URLs. Native verifies the
