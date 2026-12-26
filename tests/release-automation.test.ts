@@ -248,6 +248,8 @@ describe("release automation", () => {
         "scripts/network-lab.ts", "scripts/media-gate-geometry.ts",
         "scripts/network-lab/network.ts", "scripts/network-lab/udp.ts", "scripts/network-lab/packets.ts",
         "tests/room.test.ts", ".agents/skills/ponytail/SKILL.md", ".github/workflows/website.yml",
+        ".github/workflows/signpath-test.yml", ".github/workflows/signpath-resources.patch",
+        "docs/operations/signpath-test.xml",
         ".github/workflows/app-assets.yml", ".github/actions/cloudflare-pages/action.yml",
         "deploy/cloudflare/app-assets/_headers", "scripts/stage-app-assets.mjs",
         ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
@@ -303,6 +305,8 @@ describe("release automation", () => {
       git("commit", "-m", "feat: launch");
       git("tag", "v1.0.0");
       const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "crates/server/src/domain.rs",
+        "crates/server/build.rs", "scripts/package-files.mjs", "scripts/package-app-candidate.mjs",
+        "scripts/check-app-package.mjs", "scripts/package-server-release.mjs",
         "cmd/piik-app/piik.ico", "scripts/windows-capture-deps.mjs", "public/guide.md",
         "licenses/NOTICE.md", "LICENSE", "package-lock.json", ".go-version",
         "scripts/check-rust.mjs", "scripts/app-package-targets.mjs",

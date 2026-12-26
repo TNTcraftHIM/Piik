@@ -24,6 +24,7 @@ const nonProductPaths = [
   "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
   ".github/workflows/website.yml", ".github/workflows/atomgit-mirror.yml",
+  ".github/workflows/signpath-test.yml", ".github/workflows/signpath-resources.patch",
   ".github/workflows/app-assets.yml", ".github/actions/cloudflare-pages/action.yml",
   "deploy/cloudflare/app-assets/**", "scripts/stage-app-assets.mjs",
   ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <parameters>
+    <parameter name="version" required="true" />
+  </parameters>
+  <zip-file>
+    <pe-file path="piik-app.exe" original-filename="piik-app.exe"
+             company-name="TNTcraft and Piik contributors" product-name="Piik"
+             product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+    <pe-file path="piik-server.exe" original-filename="piik-server.exe"
+             company-name="TNTcraft and Piik contributors" product-name="Piik"
+             product-version="${version}" file-version="${version}">
+      <authenticode-sign />
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

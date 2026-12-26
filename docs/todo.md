@@ -841,9 +841,9 @@ recovery and shutdown.
 - **Additional languages.** Review complete community translations with
   rendered UI through the
   [translation guide](./guide/translating.md).
-- **Windows code signing.** Revisit when a trusted signing service is available;
-  sign executables before archive checksums. Signing does not guarantee the end
-  of antivirus cloud scanning.
+- **Windows code signing.** Complete the [SignPath test run](./operations/github.md#windows-test-signing)
+  and provider review. Confirm the public signing policy, production certificate
+  and signed package verification before enabling release signing.
 - **macOS distribution signing.** Developer ID signing and Apple notarization
   need an Apple Developer identity. [#489](https://github.com/TNTcraftHIM/Piik/issues/489)
   reports first-launch blocking; the troubleshooting guide provides a scoped
