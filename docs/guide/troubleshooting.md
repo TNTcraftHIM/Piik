@@ -74,6 +74,7 @@ If you’re watching:
 - Give the picture a few seconds to recover.
 - Pause other downloads or video streams using the same network.
 - For brief network jitter, open **Playback settings → Playback & connection settings** and turn on **Increase playback buffering** (this adds some latency).
+- If sound and picture drift apart on a LAN with **Increase playback buffering** already off (and the video buffer climbs past 500 ms even when the displayed A/V offset stays small), save redacted [diagnostic reports](#reporting-a-problem) from both ends before refreshing.
 - Try another network if it can reach the room.
 - Open **Room sidebar → Connections** (or **Playback settings → Connection details**) and expand **Detailed metrics** to check bitrate, packet loss, jitter and, in Piik App, **Local display hop**.
 
@@ -298,6 +299,7 @@ iPadOS 14 lacks WebAssembly features required for Piik 3 rooms. If you can’t u
 
 If the Android notification says Piik is ready but the launcher asks you to
 update your browser, update **Android System WebView** and reopen Piik.
+Android 3.x renders the launcher and channel UI inside **Android System WebView** rather than your default browser (such as Edge or Chrome), so updating an external browser alone does not fix this screen.
 You can also select **Open in browser** and leave the App running. When
 sharing, select **Confirm in App** if the system capture prompt does not open.
 
@@ -496,6 +498,8 @@ If a container keeps restarting after an update, follow the
    occupied, disconnect an unused controller or end that watcher's remote control.
 
 Watchers only need their browser. Driver checks and installation belong on the sharer.
+
+If a gamepad stops responding mid-session and only works again after refreshing, note whether keyboard and mouse remote control also stopped and whether a reconnect prompt appeared. Save redacted [diagnostic reports](#reporting-a-problem) from both ends before refreshing.
 
 ## Local networks, your own domain, and existing channels
 

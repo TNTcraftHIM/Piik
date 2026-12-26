@@ -14,7 +14,7 @@ body:
     attributes:
       label: Piik version / Piik 版本
       description: Include the short build SHA if shown. / 请填写版本号。如有显示，也请附上构建短 SHA。
-      placeholder: v3.2.0
+      placeholder: v3.2.1
     validations:
       required: true
 
@@ -77,6 +77,6 @@ body:
     id: diagnostic
     attributes:
       label: Local diagnostic report or screenshots (optional) / 本地诊断报告或截图（可选）
-      description: Attachments are uploaded immediately and publicly accessible. Keep network addresses hidden and review the report or screenshot before attaching it. / 添加附件会立即上传，任何人都可以访问。导出时请保留网络地址脱敏，在添加前检查报告或截图。
+      description: Attachments are uploaded immediately and publicly accessible. Keep Redact enabled and review the report or screenshot before attaching it. / 添加附件会立即上传，任何人都可以访问。导出时请保持开启「脱敏」，在添加前检查报告或截图。
     validations:
       required: false

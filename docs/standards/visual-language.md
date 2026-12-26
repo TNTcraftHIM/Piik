@@ -252,7 +252,7 @@ name on hover or focus.
 
 The right sidebar has one tab list for Chat, People and Connections. Show
 only available tabs. Omit Chat when it already occupies the main area or
-the room window. Put the member count on People. Mark unread chat on its
+the room window. Mark unread chat on its
 tab and the sidebar toggle. Reopen the last available tab chosen for the
 room, initially Chat when available. Switching tabs preserves drafts and
 playback. On phones, place the tabs below the picture when the picture

@@ -22,6 +22,7 @@ the [reader index](../guide/README.md) serves usage and support.
 | Status projection | [Media status](./media-status.md) | Which facts each display surface may express |
 | What people and devices send or store when using Piik | [Privacy](../guide/privacy.md) and [隐私说明](../guide/privacy.zh-CN.md) | Reader summary. Diagnostic export rules remain in [Diagnostics](./diagnostics.md). |
 | Diagnostic coverage and export | [Diagnostics](./diagnostics.md) | Technical evidence, module ownership, collection outcomes and optional network detail |
+| Security vulnerability reporting | [SECURITY.md](../../SECURITY.md) | Supported versions, private disclosure channel and scope |
 | 3.0 media | [Media quality](./media-quality.md) | Browser and App capture, encoders, adaptation and audio |
 | 3.0 remote input | [Remote control](./remote-control.md) | Grants, targets and release; usage stays in the reader guide |
 | Release identity and compatibility | [Versioning](./versioning.md) | Version roles, protected interfaces, publication, release notes and public-readiness boundary |
