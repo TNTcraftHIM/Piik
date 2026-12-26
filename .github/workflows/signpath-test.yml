@@ -1,0 +1,142 @@
+name: Windows test signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.repository == 'TNTcraftHIM/Piik' && github.ref == 'refs/heads/main'
+    runs-on: windows-2025
+    timeout-minutes: 90
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      version: ${{ steps.identity.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+      - id: identity
+        run: |
+          $line = Get-Content -Raw crates/core/development-version.json | ConvertFrom-Json
+          $version = "v$($line.major).$($line.minor).0-signpath.$env:GITHUB_RUN_ID"
+          "version=$version" >> $env:GITHUB_OUTPUT
+          "PIIK_BUILD_VERSION=$version" >> $env:GITHUB_ENV
+          "PIIK_BUILD_REVISION=$env:GITHUB_SHA" >> $env:GITHUB_ENV
+          "CARGO_TARGET_DIR=$env:RUNNER_TEMP/rust-check" >> $env:GITHUB_ENV
+      - run: rustup toolchain install 1.91.0 --profile minimal
+      - name: Prepare the Windows capture dependencies
+        run: |
+          $json = node scripts/windows-capture-deps.mjs "$env:RUNNER_TEMP/native-deps"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          ($json | ConvertFrom-Json).PSObject.Properties |
+            ForEach-Object { "$($_.Name)=$($_.Value)" } |
+            Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
+      - name: Build and check the two test executables
+        run: |
+          # Until both binaries ship these VERSIONINFO fields, only this
+          # runner builds with the reviewed resource change. Fail on drift.
+          $root = (Get-Location).Path
+          if ((git -C $root rev-parse --show-toplevel) -cne ($root -replace '\\','/') -or
+              (git -C $root rev-parse HEAD) -cne $env:GITHUB_SHA) { throw "Unexpected source" }
+          git -C $root apply --include=crates/server/build.rs .github/workflows/signpath-resources.patch
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((git -C $root hash-object crates/server/build.rs) -cne '4dc5842066c5fd2736bc23c66c63617361acc2ec') {
+            throw "Check the version resource against this revision"
+          }
+          $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/unsigned"
+          foreach ($kind in 'app', 'server') {
+            $name = "piik-$kind"
+            $features = if ($kind -eq 'app') { '--features=capture' } else { '--no-default-features' }
+            $env:PIIK_BUILD_TARGET = if ($kind -eq 'app') { 'windows-amd64' } else { $null }
+            $messages = cargo +1.91.0 build --locked --release --target x86_64-pc-windows-msvc `
+              --manifest-path crates/server/Cargo.toml --bin $name $features --message-format=json-render-diagnostics
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $built = @($messages | ForEach-Object { $_ | ConvertFrom-Json } | Where-Object {
+              $_.reason -eq 'compiler-artifact' -and $_.target.name -ceq $name -and $_.executable -and !$_.profile.test
+            })
+            if ($built.Count -ne 1) { throw "Expected one build output for $name" }
+            $exe = Get-Item -LiteralPath $built[0].executable
+            $info = $exe.VersionInfo
+            if ($exe.Name -cne "$name.exe" -or $info.OriginalFilename -cne $exe.Name -or
+                $info.ProductName -cne 'Piik' -or $info.CompanyName -cne 'TNTcraft and Piik contributors' -or
+                $info.FileVersion -cne $env:PIIK_BUILD_VERSION -or $info.ProductVersion -cne $env:PIIK_BUILD_VERSION -or
+                !$info.IsPreRelease -or $info.Comments -cne "Source revision: $env:GITHUB_SHA" -or
+                (Get-AuthenticodeSignature -LiteralPath $exe.FullName).Status -ne 'NotSigned') {
+              throw "Unexpected test executable for $name"
+            }
+            Copy-Item -LiteralPath $exe.FullName -Destination $out.FullName
+          }
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-piik-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/unsigned/
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    environment: signpath-test
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Prepare the independent test certificate
+        shell: bash
+        env:
+          TEST_CERTIFICATE: ${{ vars.SIGNPATH_TEST_CERTIFICATE }}
+          CONFIGURATION: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          POLICY: ${{ vars.SIGNPATH_TEST_POLICY_SLUG }}
+        run: |
+          test "$POLICY" = test-signing
+          : "${CONFIGURATION:?Set the test artifact configuration slug}"
+          openssl x509 -out "$RUNNER_TEMP/test.pem" <<< "$TEST_CERTIFICATE"
+          openssl x509 -in "$RUNNER_TEMP/test.pem" -noout -checkend 0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends osslsigncode
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          path: ${{ runner.temp }}/unsigned
+          merge-multiple: true
+      - id: sign
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_TEST_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ needs.build.outputs.artifact }}
+          parameters: |
+            version: ${{ toJSON(needs.build.outputs.version) }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: ${{ runner.temp }}/signed
+      - name: Verify signer and compare Authenticode content with the same build
+        shell: bash
+        env:
+          REQUEST_ID: ${{ steps.sign.outputs.signing-request-id }}
+        run: |
+          cd "$RUNNER_TEMP"
+          test -n "$REQUEST_ID"
+          leaf=$(openssl x509 -in test.pem -outform DER | sha256sum | cut -d' ' -f1)
+          for file in piik-app.exe piik-server.exe; do
+            osslsigncode verify -CAfile test.pem -require-leaf-hash "sha256:$leaf" \
+              -TSA-CAfile /etc/ssl/certs/ca-certificates.crt -in "signed/$file"
+            for dir in unsigned signed; do
+              osslsigncode extract-data -h sha256 -in "$dir/$file" -out "$dir/$file.der"
+            done
+            cmp "unsigned/$file.der" "signed/$file.der"
+          done
+          echo "Verified test request $REQUEST_ID for $GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum signed/piik-app.exe signed/piik-server.exe >> "$GITHUB_STEP_SUMMARY"

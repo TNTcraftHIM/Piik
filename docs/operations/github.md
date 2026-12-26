@@ -71,6 +71,47 @@ integration merge. The existing release planner and notes collector include
 all eligible changes since the last stable tag; no separate contribution
 release or version-record commit is needed.
 
+## Windows test signing
+
+[Windows test signing](../../.github/workflows/signpath-test.yml) is a manual
+rehearsal on `main`. GitHub-hosted runners build only `piik-app.exe` and
+`piik-server.exe` from the selected revision. They use the
+[test resource patch](../../.github/workflows/signpath-resources.patch)
+to supply both executables' Windows version fields. The workflow verifies
+the resulting build script and the two unsigned executables before upload.
+Remove this patch and its workflow step once both binaries ship those fields.
+The job discards signed copies after verification. It publishes nothing.
+The test version uses the development major and minor with a `-signpath.<run-id>`
+suffix. This identifies a rehearsal independently of the next release number.
+
+1. Confirm the CI account email. Link the SignPath project to this repository
+   through the [GitHub.com trusted build system](https://docs.signpath.io/trusted-build-systems/github).
+   Restrict the origin to this repository and `refs/heads/main`. Grant the
+   SignPath GitHub App repository access if audit log evaluation is enabled.
+2. Import [the ZIP configuration](./signpath-test.xml) into that project.
+   Select the self-signed test certificate for the `test-signing` policy.
+   Grant the CI user submission rights only on that policy. Keep approvals
+   separate from the CI user.
+3. Limit the GitHub environment `signpath-test` to the `main` branch.
+   For a separate approval in GitHub, add a required reviewer. Set the environment secret
+   `SIGNPATH_API_TOKEN` to the test submitter's token. Set environment variables
+   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_TEST_POLICY_SLUG`
+   and `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` from the project. Copy the public
+   test certificate in PEM form from SignPath to `SIGNPATH_TEST_CERTIFICATE`.
+   Keep the certificate out of the machine trust store.
+4. Review the workflow, resource patch and target commit on `main`.
+   A maintainer starts **Actions → Windows test signing → Run workflow**.
+   Check the same revision, test policy and two filenames at each configured
+   approval step. The job waits up to 30 minutes for the signing result.
+
+Success requires the pinned test signer and the original Authenticode content
+for each executable. Give the workflow run and signing request ID to SignPath
+for review. For production, follow the [Foundation terms](https://signpath.org/terms).
+Enable multifactor authentication, confirm the signing roles and require manual
+approval for each signing request. Link the **Code signing policy** from the
+home and download pages, including the attribution, team roles and privacy
+disclosures. Sign before creating final manifests, archives and checksums.
+
 ## Container Registry
 
 The Server image uses `ghcr.io/tntcrafthim/piik`. The publishing job authenticates
