@@ -24,13 +24,13 @@ button { font-family: inherit; cursor: pointer; touch-action: manipulation; }
 .pk-track { flex: 1; width: 100%; min-width: 24px; height: var(--control-compact-size); padding: 0; margin: 0 4px; accent-color: var(--action); cursor: pointer; }
 .pk-time { flex: none; margin-inline: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
 .pk-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--piik-dark-ink); font: 600 13px system-ui, sans-serif; opacity: .8; }
-:host(:not([data-playing]):not([data-ended])) .pk-bar { opacity: 1; pointer-events: auto; transform: none; }
+:host(:not([data-playing]):not([data-ended]):not([data-poster])) .pk-bar { opacity: 1; pointer-events: auto; transform: none; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .pk-status { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; padding: 10px 14px; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; border-radius: 12px; }
 @container (max-width: 420px) {
   .pk-time { display: none; }
   .pk-bar { gap: 2px; }
-  .pk-cover { padding-bottom: calc(var(--control-compact-size) + 22px); }
+  :host(:not([data-poster])) .pk-cover { padding-bottom: calc(var(--control-compact-size) + 22px); }
 }
 @media (hover: hover) { .pk-bar:hover { opacity: 1; pointer-events: auto; transform: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
@@ -182,6 +182,8 @@ export class PiikPromo extends HTMLElement {
     const label = (en, cn) => zh ? cn : en;
     const play = this.playing ? label('Pause', '暂停') : this.t >= this.duration && this.duration ? label('Replay', '重播') : label('Play', '播放');
     this.toggleAttribute('data-playing', this.playing);
+    // The still before the first play keeps the picture clear; the pointer or focus brings the controls.
+    this.toggleAttribute('data-poster', this._poster);
     this.setAttribute('role', 'group');
     this.setAttribute('aria-label', this.meta?.title[this.lang2()] || label('Piik film', 'Piik 短片'));
     this.$('.pk-bar').setAttribute('aria-label', label('Playback controls', '播放控制'));
