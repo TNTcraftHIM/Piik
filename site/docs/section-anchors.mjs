@@ -17,6 +17,7 @@ export const sectionAnchors = {
     ["invite-friends", "邀请朋友"],
     ["use-app-with-an-existing-site", "通过已有站点使用-app", ["use-app-with-an-existing-channel", "通过已有频道使用-app"]],
     ["upgrading", "版本升级", ["version-compatibility-and-upgrades", "版本兼容与升级"]],
+    ["uninstall-piik-app-on-windows", "在-windows-上卸载-piik-app"],
     ["share-from-an-existing-site", "使用已有站点分享", ["share-from-an-existing-channel", "使用已有频道分享"]],
     ["other-setups", "其他设置"],
     ["next-steps", "接下来可以做什么", ["want-to-learn-more", "想要进一步了解"]]
@@ -133,6 +134,13 @@ export const sectionAnchors = {
     ["local-storage-and-backups", "本地存储与备份"],
     ["website", "项目网站"],
     ["contact", "联系方式"]
+  ],
+  "code-signing-policy.md": [
+    ["code-signing-policy", "代码签名政策"],
+    ["what-piik-signs", "签名范围"],
+    ["who-reviews-and-approves-releases", "审阅与审批"],
+    ["how-to-check-a-signature", "如何验证签名"],
+    ["privacy-and-removal", "隐私与卸载"]
   ],
   "network.md": [
     ["use-an-existing-public-address", "使用已有公网地址"],

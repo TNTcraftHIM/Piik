@@ -14,13 +14,13 @@ The channel keeps basic metadata. Room content stays with the room host and file
 
 ## Network connections
 
-STUN services see the public address and port you use to connect. When `PIIK_ICE_SERVERS` is unset, Piik uses these services by default.
+STUN services see your connection address and port. In local network mode, App uses its own STUN service. In public access mode and on standalone Server, these services are the defaults when `PIIK_ICE_SERVERS` is unset.
 
 - `stun:stun.cloudflare.com:3478`
 - `stun:stun.l.google.com:19302`
 - `stun:stun.nextcloud.com:443`
 
-Setting `PIIK_ICE_SERVERS` replaces the default list with the operator’s list, including any TURN servers they add. See the [network guide](./network.md).
+In public access mode and on standalone Server, setting `PIIK_ICE_SERVERS` replaces the default list with the operator’s list, including any TURN servers they add. The [network guide](./network.md) explains these settings. For privacy details, see the policies of [Cloudflare](https://www.cloudflare.com/privacypolicy/), [Google](https://policies.google.com/privacy) and [Nextcloud](https://nextcloud.com/privacy/). For a self-hosted channel, ask its operator which services it uses and where they process data.
 
 ### Static files
 
@@ -41,7 +41,7 @@ Released versions of App and Server—and the release badge and version history 
 - GitHub — `https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest`
 - AtomGit — `https://api.atomgit.com/api/v5/repos/TNTcraftHIM/Piik/releases`
 
-Each host you contact sees the address the request comes from. The check does not install an update.
+Each host you contact sees the address the request comes from. The check does not install an update. See the privacy policies of [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) and [AtomGit](https://docs.atomgit.com/en/docs/help/home/protocol/privacy-policy/) for details about update requests.
 
 ## Diagnostic reports
 
