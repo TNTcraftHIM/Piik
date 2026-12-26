@@ -159,6 +159,8 @@ Rust Server 提供[一次性运维检查命令](../crates/server/README.md#run)�
 
 该脚本要求宿主机上已运行打包好的 Rust 发布版本，并符合上文目录与服务布局。全新部署请使用对应的 systemd 或容器示例；基础设施变更遵循[发布边界](#发布边界)。
 
+在将频道调度或在线状态改动发布到高负载共享频道之前，先在隔离沙箱中演练候选版本：从 [Server 检查](../crates/server/README.md#checks)开始，按目标托管模式重复重叠建房、空资料读取与另一客户端独立加入频道，并覆盖隐藏房间、重连以及备用链路失败场景。使用合成身份和独立数据目录，记录获得 Welcome 的客户端数量、完成的操作数及尾延迟，并确认无关客户端看不到隐藏房间。切换线上服务前先查清任何卡顿。
+
 使用已上传的发布描述文件执行仓库内的服务更新入口：
 
 ```sh
@@ -178,7 +180,7 @@ sudo env PIIK_WEB_ORIGIN=https://share.example.com \
 3. 解包到新的发布目录，逐一核对每个文件的哈希与大小；
 4. 校验可执行文件、内置前端与所需运行时动态库；
 5. 验证旧发布目录与新发布目录之间不存在共享的普通文件 inode；
-6. 原子切换 `/opt/piik3/current` 符号链接，启动服务，并在限定时间内轮询本机与公网健康检查；
+6. 原子切换 `/opt/piik3/current` 符号链接，启动服务，在限定时间内轮询本机健康检查，并分别检查一次[频道写入线程进展](#发布后验收)与公网健康检查；
 7. 在尚未尝试启动新 Server 之前若发生切换失败，自动恢复原服务。
 
 切勿对发布文件创建硬链接，或在完成 inode 校验前递归修改权限：元数据变更会同时污染新旧两个发布版本。检查服务状态时应将其作为数据读取（`systemctl show`），不要在严格 shell 错误捕获下直接当作裸命令判断。
@@ -190,6 +192,10 @@ sudo env PIIK_WEB_ORIGIN=https://share.example.com \
 可选的自建 Piik 隧道服务（`piik-server tunnel`）须使用独立的 `PIIK_DATA_DIR`（内含 `WAL + synchronous=FULL` 模式的 `relay.sqlite` 与 `relay.lock`，为保持存储兼容沿用该文件名）和监听端口，在控制域提供 `/healthz`（`piik-tunnel`），默认分配 6 位随机字符起步、冲突时自动延长的子域名（既有 16 位历史记录继续保留），按源 IP 实施 `10/min` 注册限流，支持在本机通过 `piik-server tunnel revoke <channel-id-or-origin>` 作废频道，并将已作废的频道 ID 与密钥摘要（`key_digest`）永久写入 `retired_channel` 墓碑表以确保永不重分。公开运营的隧道服务也可通过 `--web-dir` / `PIIK_TUNNEL_WEB_DIR` 优先向访客直接提供自身配置的静态网页并只经隧道转发数据接口（默认使用 `PIIK_ASSET_BASE=self`，除非运营者显式指定外部镜像），以及通过可重复的 `--tunnel-url` / `PIIK_TUNNEL_URLS` 配置最多 5 条运营方菜单入口与可选的自定义 `404` 离线页（支持远程 HTTPS 网页或本地 `.html`/`.htm` 静态文件）。切勿将 `relay.sqlite` 回退到旧副本以免令已作废地址或密钥复活（如恢复备份须保留墓碑并集）；若与频道服务共用 Caddy 或 Nginx 反向代理，重载配置前须配置 `stream_close_delay` 或安排在低峰并留意 WebSocket 断连影响。详见[Piik 隧道参考](../crates/server/README.md#piik-tunnel)。
 
 ## 发布后验收
+
+客户端卡在等待 Welcome 时，HTTP 服务仍可能正常响应 `/healthz`。更新脚本还会直接向本机回环监听器发送一次不带凭据的 `GET /channel/identity`。频道写入线程会校验该请求，并在不创建用户或会话的情况下返回 HTTP 403 与 `{"error":"forbidden"}`。超过 5 秒超时或返回其他响应均判为验收失败；请保留当前数据并按[恢复与回滚](#恢复与回滚)处置。
+
+流量恢复后再次复核：在 `slow_channel_tick` 日志中对比 `turnWaitMs`（队列与调度延迟）和 `expireMs`（过期处理与派发耗时）。`create_room` 日志以 `reply_written` 结束表明服务端已写回响应。同时在客户端实际验证一次进房准入。
 
 仅验证与本次发布相关的边界：
 

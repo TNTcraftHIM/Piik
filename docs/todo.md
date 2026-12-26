@@ -782,6 +782,10 @@ recovery and shutdown.
 - [ ] **Shared interface refinement.** Verify platform text selection and Copy,
   and screen-reader feedback, through the touch message and share controls on
   physical phones.
+- [ ] **Voice shortcut preferences.** Evaluate remembering the Windows App
+  **Use shortcuts outside Piik** toggle across voice sessions, and allowing
+  single-key microphone mute bindings alongside modifier combinations (avoiding
+  conflicts with typing and existing shortcuts).
 
 ## Held By Owner
 

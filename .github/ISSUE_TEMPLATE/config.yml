@@ -6,3 +6,6 @@ contact_links:
   - name: Troubleshooting guide / 疑难解答
     url: https://piik.tv/docs/troubleshooting.html
     about: Check common connection, screen share, audio and App fixes / 查看常见连接、画面、声音与 App 排障指引
+  - name: Security vulnerability / 安全漏洞私密反馈
+    url: https://github.com/TNTcraftHIM/Piik/blob/main/SECURITY.md
+    about: Report suspected security vulnerabilities privately, not in public issues / 请通过私密渠道反馈安全漏洞，勿在公开 Issue 披露
