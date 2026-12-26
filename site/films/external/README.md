@@ -1,6 +1,6 @@
 # Selected public film: 快看！
 
-`films/F-main/` is **快看！ / Look!**, Piik 3.0's main film: 83 seconds,
+`films/F-main/` is **快看！ / Look!**, Piik's main film: 41 seconds,
 1920 × 1080, words in Chinese and English. It is authored in code for this project. Its
 modules draw every frame from the film's clock (`story.js`), its words live in
 `strings.js`, and the drawing kit it shares with earlier style samples lives in
