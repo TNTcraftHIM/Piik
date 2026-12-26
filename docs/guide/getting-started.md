@@ -108,6 +108,17 @@ On the channel page, open **More options** or **Help** to find the **Piik Web** 
 - **Joining a friend's channel?** Wait for the channel to switch major versions before upgrading your App. Older versions are available on [GitHub](https://github.com/TNTcraftHIM/Piik/releases) and the [China mirror (AtomGit)](https://atomgit.com/TNTcraftHIM/Piik/releases).
 - **Hosting a channel?** End active shares and calls, [export any needed backups](../../cmd/piik-app/README.md#data-and-backups) while the channel is still running, then stop the App or Server. Within a major version, newer releases can open the existing data directory, and the first launch may upgrade its format: on desktop or Server, copy the stopped data directory before upgrading (on Android, keep data by updating with the APK from the same source), because an older Piik App or Server may no longer open an upgraded directory. For a major upgrade, keep the old program and backup, follow the release notes, and check the channel before inviting friends.
 
+## Uninstall Piik App on Windows
+
+1. If you host rooms, [export any backups you need](../../cmd/piik-app/README.md#data-and-backups) while your channel is running. Save them outside the Piik folder.
+2. End calls and shares. Right-click Piik in the notification area and choose **Quit Piik**. If you started Piik in a terminal, press **Ctrl+C** there and wait for it to exit.
+3. Before removing any files, check the data directory below. If it is inside the program folder, back up the entire data directory to a safe place after Piik exits.
+4. Remove the files you extracted from the Windows ZIP. If you used a dedicated folder, you can remove that folder and any shortcuts you created.
+
+**Keep your data if you plan to return.** Piik stores your channel identity, bookmarks and hosted rooms in `%LOCALAPPDATA%\Piik\channel-app` by default. If you set `PIIK_APP_DATA_DIR`, check that location instead. Deleting this directory can permanently erase rooms and their history. Browser data for individual sites stays in your browser.
+
+**To remove standalone Piik Server on Windows**, press **Ctrl+C** in the terminal running `piik-server.exe` and wait for it to exit. Back up the entire `data` folder beside the executable, or the folder set by `PIIK_DATA_DIR`, to a safe location outside the program folder. Then remove the extracted Server files.
+
 ## Want to learn more?
 
 - [Share a window and include its sound](./sharing.md)

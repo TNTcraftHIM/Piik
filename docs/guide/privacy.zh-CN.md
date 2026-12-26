@@ -14,13 +14,13 @@
 
 ## 网络连接
 
-STUN 服务可以看到你连接时使用的公网地址和端口。未设置 `PIIK_ICE_SERVERS` 时，Piik 默认使用以下服务。
+STUN 服务可以看到你的连接地址和端口。局域网模式下，App 使用本机的 STUN 服务。公网访问模式和独立 Server 在未设置 `PIIK_ICE_SERVERS` 时默认使用以下服务。
 
 - `stun:stun.cloudflare.com:3478`
 - `stun:stun.l.google.com:19302`
 - `stun:stun.nextcloud.com:443`
 
-设置 `PIIK_ICE_SERVERS` 后，运营者指定的列表会替换默认列表，其中也包括运营者添加的 TURN 服务器。详见[网络连接指南](./network.zh-CN.md)。
+在公网访问模式和独立 Server 上，设置 `PIIK_ICE_SERVERS` 后，运营者指定的列表会替换默认列表，其中也包括运营者添加的 TURN 服务器。详见[网络连接指南](./network.zh-CN.md)。默认 STUN 服务商的隐私政策见 [Cloudflare](https://www.cloudflare.com/privacypolicy/)、[Google](https://policies.google.com/privacy) 和 [Nextcloud](https://nextcloud.com/privacy/)。如使用自建频道，请向运营者确认所选服务及数据处理地区。
 
 ### 网页资源
 
@@ -41,7 +41,7 @@ STUN 服务可以看到你连接时使用的公网地址和端口。未设置 `P
 - GitHub — `https://api.github.com/repos/TNTcraftHIM/Piik/releases/latest`
 - AtomGit — `https://api.atomgit.com/api/v5/repos/TNTcraftHIM/Piik/releases`
 
-收到请求的服务可以看到请求的来源地址。检查更新不会安装更新。
+收到请求的服务可以看到请求的来源地址。检查更新不会安装更新。有关更新请求的数据处理方式，请参阅 [GitHub](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) 和 [AtomGit](https://docs.atomgit.com/docs/help/home/protocol/privacy-policy/) 的隐私政策。
 
 ## 诊断报告
 

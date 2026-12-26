@@ -108,6 +108,17 @@ Piik App 默认打开**启动页**。在 **App 设置 → 启动时打开** 中�
 - **加入朋友的频道**时，等频道升级后再换用新大版本的 App。需要旧版时，可从 [GitHub](https://github.com/TNTcraftHIM/Piik/releases) 或 [AtomGit 国内镜像](https://atomgit.com/TNTcraftHIM/Piik/releases) 下载。
 - **自己托管频道**时，先结束分享和语音，在仍在运行时[导出所需备份](../../cmd/piik-app/README.zh-CN.md#数据与备份)，再正常退出 App 或停止 Server。同一大版本内可直接沿用原数据目录，但新版首次启动时可能会升级数据格式：桌面端或 Server 请在停机后另存一份数据目录副本再升级（Android 直接用同渠道 APK 覆盖更新以保留数据，无需手动复制私有目录），升级后旧版 App 或 Server 可能无法再打开原目录。跨大版本升级时，请保留旧程序与备份，按发布说明迁移，确认频道正常后再邀请朋友。
 
+## 在 Windows 上卸载 Piik App
+
+1. 如果你托管了房间，请在频道运行时[导出需要的备份](../../cmd/piik-app/README.zh-CN.md#数据与备份)，存到 Piik 文件夹以外。
+2. 结束通话和分享。右键点击任务栏通知区域的 Piik 图标，选择**退出 Piik**。如果你在终端里启动了 Piik，请在该终端按 **Ctrl+C**，等待程序退出。
+3. 删除文件前先检查下方的数据目录。如果数据放在程序目录里，请在 Piik 退出后，把完整的数据目录另存到安全的位置。
+4. 删除从 Windows 压缩包解压出来的文件。如果是单独为 Piik 建的文件夹，可以连同文件夹和自己创建的快捷方式一起删除。
+
+**以后还要用，请保留数据。** 频道身份、收藏和托管的房间默认保存在 `%LOCALAPPDATA%\Piik\channel-app`。如果设置过 `PIIK_APP_DATA_DIR`，请查看指定的目录。删除这些数据可能永久丢失房间和聊天记录。浏览器中的各站点数据仍保留在浏览器里。
+
+**卸载 Windows 独立版 Piik Server** 时，请在运行 `piik-server.exe` 的终端中按 **Ctrl+C**，等待程序退出。把与程序同级的整个 `data` 文件夹或 `PIIK_DATA_DIR` 指定的目录备份到程序目录以外的安全位置，再删除解压出的 Server 文件。
+
 ## 想要进一步了解？
 
 - [分享窗口及其声音](./sharing.zh-CN.md)
