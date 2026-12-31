@@ -1757,6 +1757,17 @@ fn browser_handoff_opens_only_the_plain_local_launcher() {
         assert!(browser_handoff_target(&origins, page).is_none());
         assert!(open_browser_handoff_target(&origins, page, true, false).is_none());
     }
+
+    let channel = "https://site.example/#r=room&i=invite";
+    let channel_origins = WorkspaceOrigins {
+        launcher: Some(url::Url::parse(launcher).unwrap().origin()),
+        site: Some(url::Url::parse(channel).unwrap().origin()),
+        ..Default::default()
+    };
+    assert_eq!(
+        browser_handoff_target(&channel_origins, channel),
+        Some(app::BrowserTarget::Current(channel.to_owned())),
+    );
 }
 
 // Block cross-document history before routing a URL, including the initial
