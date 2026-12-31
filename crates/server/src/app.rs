@@ -8211,6 +8211,7 @@ async fn browser_handoff_pending_quit_without_terminal_requires_an_explicit_answ
                 let expected = match target {
                     BrowserTarget::Launcher => expected_launcher,
                     BrowserTarget::InitialEntry => expected_entry,
+                    BrowserTarget::Current(url) => url,
                 };
                 assert_eq!(*opened_urls.lock().unwrap(), vec![expected]);
                 let client = reqwest::Client::builder().no_proxy().build().unwrap();
