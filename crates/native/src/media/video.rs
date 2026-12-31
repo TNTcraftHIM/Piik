@@ -849,6 +849,12 @@ impl Input {
     pub(super) fn is_optional_trial(&self) -> bool {
         matches!(self.state.lock().unwrap().trial, Some(PictureTrial::Pending(_)))
     }
+    pub(super) fn queued_ordinary_keyframe(&self) -> bool {
+        let state = self.state.lock().unwrap();
+        self.subscription != Subscription::Carrier && state.trial.is_none()
+            && state.queue.front().is_some_and(|frame| frame.keyframe)
+    }
+
     pub(crate) fn permits_write(&self, feed: &Video) -> Option<bool> {
         let state = self.state.lock().unwrap();
         if !state.active || state.is_closed() || !state.current.as_ref().is_some_and(|v| v.same(feed)) {

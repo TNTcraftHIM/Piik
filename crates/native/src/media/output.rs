@@ -168,6 +168,11 @@ async fn write(
                 (_, Some(au)) => pending = au,
             }
             changed.await;
+            // The unread chain can replace a blocked delta. Keep an IDR until
+            // admitted: the packetizer may reject its oversized successor.
+            if let (Some((_, false)), Reader::Video(input, _)) = (&feed, &reader.2) {
+                if input.queued_ordinary_keyframe() { break; }
+            }
         }
         Ok(())
     };
