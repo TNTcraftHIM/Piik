@@ -40,8 +40,9 @@ async function setup() {
   players = [];
   const head = new Element();
   head.isConnected = true;
-  vi.stubGlobal("window", { YT: { Player } });
-  vi.stubGlobal("location", { origin: "https://piik.test" });
+  const location = new URL("https://piik.test/");
+  vi.stubGlobal("window", { location, YT: { Player } });
+  vi.stubGlobal("location", location);
   vi.stubGlobal("document", { head, documentElement: { moveBefore() {} }, createElement: () => new Element() });
   const { YouTubeMedia } = await import("../src/client/channel/watch-youtube-media");
   const media = new YouTubeMedia("M7lc1UVf-VE");

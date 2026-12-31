@@ -1,6 +1,187 @@
+import { intervalMeanQp } from "../webrtc/video-qp";
+import { sampleRtcStats } from "../webrtc/connection-operation";
 import { currentCandidateGeneration, linearCandidateTuple } from "../webrtc/linear-ice-candidate";
 import { candidateSignalOrigin, type NatTraversalPath } from "../../shared/nat-candidate";
-import { debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
+import { boundedDiagnosticSample, debugError, debugEvent, debugSample, registerDebugCollector } from "./debug";
+
+// Keep only scalar observations from the existing screen-copy reads, including
+// after retirement. Report clocks and counter resets stay visible; gaps are not zero.
+const SCREEN_SAMPLE_LIMIT = 120;
+const recentScreenSamples: Record<string, number | boolean | string | null>[] = [];
+const screenLimitations = new Set(["none", "cpu", "bandwidth", "other"]);
+// Implementation names stay in this comparison state, outside exported samples.
+interface ScreenReading {
+  implementation?: string;
+  readAt: number | null;
+  frame: ReturnType<typeof screenFrame> & { series: number };
+}
+const screenSeries = new WeakMap<RTCRtpSender, { slot: number; rows: Map<string, ScreenReading>; latest?: number }>();
+let nextSeries = 0;
+
+// The encoder watch and panel can see a sender in either order. Its slot
+// survives interruptions, but its counters only compare within one run.
+function screenHistory(sender: RTCRtpSender) {
+  let history = screenSeries.get(sender);
+  if (!history) {
+    history = { slot: ++nextSeries, rows: new Map() };
+    screenSeries.set(sender, history);
+  }
+  return history;
+}
+
+export function interruptScreenProgress(sender: RTCRtpSender) {
+  const history = screenSeries.get(sender);
+  if (!history) return;
+  history.rows.clear();
+  history.latest = undefined;
+}
+
+const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
+const nonNegative = (value: unknown) => typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+
+function pixels(value?: number): number | null {
+  return value !== undefined && Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+// A panel can stay open across stream changes. Keep only its current row
+// identities, separate from those of the first-frame proof.
+export function videoProgressProbe(...[event, sender]:
+  ["decode-progress" | "viewer-progress"] | ["sender-progress", RTCRtpSender]) {
+  let series = new Map<string, number>();
+  return (report: RTCStatsReport, samples: ReadonlyArray<{ id: string }>) => {
+    const current = event === "decode-progress" ? series : new Map<string, number>();
+    for (const { id } of samples) debugSample("webrtc", event, () => {
+      const row = report.get(id);
+      const key = JSON.stringify([id, row.ssrc, row.codecId, row.trackIdentifier, row.rid, row.mediaSourceId]);
+      const sequence = series.get(key) ?? ++nextSeries;
+      current.set(key, sequence);
+      if (event === "sender-progress") return { slot: screenHistory(sender).slot, series: sequence, timestamp: row.timestamp,
+        framesSent: count(row.framesSent), packetsSent: count(row.packetsSent), bytesSent: count(row.bytesSent),
+        totalPacketSendDelay: nonNegative(row.totalPacketSendDelay) };
+      const { timestamp, framesReceived, framesDropped, framesDecoded, keyFramesDecoded,
+        decoderImplementation, packetsLost, jitterBufferEmittedCount, lastPacketReceivedTimestamp } = row;
+      return { series: sequence, timestamp, codec: report.get(row.codecId)?.mimeType,
+        ...(event === "viewer-progress" && {
+          totalAssemblyTime: nonNegative(row.totalAssemblyTime), framesAssembledFromMultiplePackets: count(row.framesAssembledFromMultiplePackets),
+          jitterBufferDelay: nonNegative(row.jitterBufferDelay), totalDecodeTime: nonNegative(row.totalDecodeTime),
+        }),
+        framesReceived: count(framesReceived), framesDropped: count(framesDropped), framesDecoded: count(framesDecoded),
+        keyFramesDecoded: count(keyFramesDecoded), decoderImplementation,
+        packetsReceived: count(row.packetsReceived), bytesReceived: count(row.bytesReceived),
+        retransmittedPacketsReceived: count(row.retransmittedPacketsReceived),
+        nackCount: count(row.nackCount), pliCount: count(row.pliCount), firCount: count(row.firCount),
+        packetsLost, jitterBufferEmittedCount: count(jitterBufferEmittedCount), lastPacketReceivedTimestamp };
+    });
+    series = current;
+  };
+}
+
+// A screen without picture RTP can still return a metric for source audio.
+export function panelVideoRows(report: RTCStatsReport, readings: ReadonlyArray<{ rtpStatsId: string | null }>) {
+  return readings.flatMap(({ rtpStatsId: id }) => {
+    const row = id && report.get(id);
+    return id && row?.kind === "video" && row.active !== false ? [{ id }] : [];
+  });
+}
+
+function videoFrameStats(track: MediaStreamTrack) {
+  return track.kind === "video" ? (track as MediaStreamTrack & {
+    stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;
+  }).stats : null;
+}
+
+function screenFrame(row?: RTCOutboundRtpStreamStats) {
+  return {
+    timestamp: row && Number.isFinite(row.timestamp) ? row.timestamp : null,
+    framesEncoded: count(row?.framesEncoded), width: pixels(row?.frameWidth), height: pixels(row?.frameHeight),
+    targetBps: nonNegative(row?.targetBitrate),
+  };
+}
+
+// A deadline has no fresh measurement. Do not reuse an earlier sample.
+export function screenStartupSample(sender: RTCRtpSender, reason: "low-target" | "release" | "deadline",
+  row?: RTCOutboundRtpStreamStats, ceiling?: number) {
+  return { slot: screenHistory(sender).slot, observedMs: performance.now(), reason,
+    ...screenFrame(row), ceilingBps: nonNegative(ceiling) };
+}
+
+export function debugScreenProgress(sender: RTCRtpSender, capture: MediaStreamTrack, report: RTCStatsReport | null,
+  output?: { frames: number; timestamp: number; lastProducerId: string | null }): void {
+  try {
+    const history = screenHistory(sender);
+    const current = new Map<string, ScreenReading>();
+    let latest: number | undefined;
+    // The original track can stop delivering before a sender has an RTP row.
+    let captureDelivered: number | null = null, captureDiscarded: number | null = null;
+    try {
+      const stats = videoFrameStats(capture);
+      captureDelivered = count(stats?.deliveredFrames);
+      captureDiscarded = count(stats?.discardedFrames);
+    } catch { /* Optional track counters must not hide RTP progress. */ }
+    const sample = (row?: RTCOutboundRtpStreamStats & { encoderImplementation?: string }) => {
+      // The key only links matching rows in memory. Never export sender or source identifiers.
+      const key = JSON.stringify([capture.id, sender.track?.id, !!output, output?.lastProducerId, row?.id, row?.ssrc,
+        row?.rid, row?.codecId, row?.mediaSourceId]);
+      const prior = history.rows.get(key), previous = prior?.frame;
+      // The browser can switch encoders as it resizes the same RTP layer.
+      // Split the counter series, but keep the previous picture for comparison.
+      const implementation = row?.encoderImplementation;
+      const series = prior && prior.implementation === implementation ? prior.frame.series : ++nextSeries;
+      const frame = { series, ...screenFrame(row) };
+      // Reads can finish out of order, even across a change of active layers.
+      // A still picture advances the report clock but keeps its last encoded size.
+      if (frame.timestamp !== null) latest = Math.max(latest ?? frame.timestamp, frame.timestamp);
+      const late = prior && prior.readAt !== null && frame.timestamp !== null && frame.timestamp <= prior.readAt;
+      const sameFrame = previous?.width && previous.height && previous.series === series
+        && frame.framesEncoded !== null && frame.framesEncoded === previous.framesEncoded;
+      current.set(key, late ? prior : { implementation, readAt: frame.timestamp, frame: sameFrame ? previous : frame });
+      const input = row?.mediaSourceId && report?.get(row.mediaSourceId);
+      const source = input?.type === "media-source" && input.kind === "video" ? input : undefined;
+      const reason = row?.qualityLimitationReason;
+      const sample = {
+        ...frame, slot: history.slot, observedMs: performance.now(), pooled: !!output,
+        sourceWidth: pixels(source?.width), sourceHeight: pixels(source?.height),
+        limitation: reason && screenLimitations.has(reason) ? reason : null,
+      };
+      // Retain changes beyond the rolling samples, only within one advancing
+      // source, codec and RTP layer. A resize is not evidence of congestion.
+      if (!late && previous?.width && previous.height && frame.width && frame.height
+        && (frame.width !== previous.width || frame.height !== previous.height)
+        && previous.timestamp !== null && frame.timestamp !== null && frame.timestamp > previous.timestamp
+        && previous.framesEncoded !== null && frame.framesEncoded !== null && frame.framesEncoded > previous.framesEncoded) {
+        debugEvent("webrtc", "screen-size", { ...sample, previousSeries: previous.series,
+          previousWidth: previous.width, previousHeight: previous.height,
+          previousTimestamp: previous.timestamp, previousFramesEncoded: previous.framesEncoded });
+      }
+      recentScreenSamples.push({
+        ...sample, hidden: globalThis.document?.hidden ?? null,
+        focused: globalThis.document?.hasFocus?.() ?? null,
+        captureEnabled: capture.enabled, captureMuted: capture.muted, captureDelivered, captureDiscarded,
+        sourceFrames: count(source?.frames),
+        // A shared producer's loopback is not the viewer's outgoing transport.
+        framesSent: output ? null : count(row?.framesSent), bytesSent: output ? null : count(row?.bytesSent),
+        framesWritten: count(output?.frames), writerSampleMs: output?.timestamp ?? null,
+      });
+      if (recentScreenSamples.length > SCREEN_SAMPLE_LIMIT) recentScreenSamples.shift();
+    };
+    if (report) for (const row of report.values()) {
+      if (row.type === "outbound-rtp" && row.kind === "video" && row.active !== false) sample(row);
+    }
+    if (!current.size) sample();
+    // One layer may advance while another keeps the report's newest clock.
+    // A late report can update a known layer but cannot retire its siblings.
+    if (latest === undefined || history.latest === undefined || latest > history.latest) {
+      if (latest !== undefined) history.latest = latest;
+      history.rows = current;
+    } else {
+      for (const [key, reading] of current) if (history.rows.has(key)) history.rows.set(key, reading);
+    }
+  } catch { /* Diagnostics must not affect sender admission. */ }
+}
+
+registerDebugCollector("screen-progress", () => {
+  if (recentScreenSamples.length) debugSample("webrtc", "screen-progress", () => ({ samples: recentScreenSamples }));
+});
 
 const connections = new WeakMap<RTCPeerConnection, object>();
 // The path each connection last said it was on, so that the history records it when it changes.
@@ -38,7 +219,7 @@ export function debugRemoteTrickle(connection: RTCPeerConnection, candidate: RTC
   if (counts) counts[origin ?? candidateSignalOrigin(candidate?.candidate ?? null)][stage]++;
 }
 
-export function receiveRemoteDescription(connection: RTCPeerConnection, description: RTCSessionDescriptionInit): () => Promise<void> {
+export function receiveRemoteDescription(connection: RTCPeerConnection, description: RTCSessionDescriptionInit) {
   const candidateLines = description.sdp?.match(/^a=candidate:/gm)?.length ?? 0;
   const endMarkers = description.sdp?.match(/^a=end-of-candidates\r?$/gm)?.length ?? 0;
   const count = (stage: keyof ReturnType<typeof iceProgress>["remoteDescription"]) => {
@@ -49,9 +230,9 @@ export function receiveRemoteDescription(connection: RTCPeerConnection, descript
     counts.endMarkers += endMarkers;
   };
   count("received");
-  return async () => {
+  return async (submitted = description) => {
     count("submitted");
-    try { await connection.setRemoteDescription(description); }
+    try { await connection.setRemoteDescription(submitted); }
     catch (error) {
       count("rejected");
       throw error;
@@ -119,7 +300,7 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
     if (terminal) { await terminal; return; }
     if (lifetime.signal.aborted || !live()) return;
     debugSample("webrtc", "ice-progress", () => ({ ...identity, ...states(), lifecycle: "live", progress }));
-    const report = await connection.getStats();
+    const report = await readRtcSample(connection);
     if (current() && !lifetime.signal.aborted && live()) debugRtcStats(connection, report);
     else if (terminal) await terminal;
   });
@@ -170,12 +351,13 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       debugEvent("webrtc", "ice-progress", { ...context, progress });
       const known = linearCandidates.get(connection);
       const current = new Set(known?.filter(candidate => currentCandidateGeneration(connection, candidate)));
-      const sample = connection.getStats();
+      const previous = qpSamples.get(connection);
+      const sample = boundedDiagnosticSample(connection.getStats());
       onRetiring?.(sample);
       terminal = sample.then(report => {
         debugEvent("webrtc", "retired-stats", { ...context,
           ice: rtcConnectivity(report, remote => candidateTraversalPath(known, candidate => current.has(candidate), remote)),
-          stats: rtcRecords(report) });
+          stats: rtcRecords(report, previous) });
       }).catch(error => {
         debugError("webrtc", "collector-failed", error, { ...context, collector: "getStats", statsState: "unavailable" });
       }).finally(release);
@@ -183,13 +365,27 @@ export function observeDebugConnection(connection: RTCPeerConnection, identity: 
       debugError("webrtc", "collector-failed", error, { ...context, collector: "getStats", statsState: "unavailable" });
       release();
     }
+    qpSamples.delete(connection);
     linearCandidates.delete(connection); connections.delete(connection); paths.delete(connection);
+  };
+}
+
+function playbackCounters(video: HTMLVideoElement) {
+  let quality: VideoPlaybackQuality | undefined;
+  try { quality = video.getVideoPlaybackQuality?.(); } catch { /* Keep the picture size if frame counts are unavailable. */ }
+  const decoded = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount;
+  return {
+    width: pixels(video.videoWidth), height: pixels(video.videoHeight), readyState: video.readyState,
+    paused: video.paused, ended: video.ended, visibility: video.ownerDocument.visibilityState,
+    decodedVideoFrames: decoded ?? null,
+    totalVideoFrames: quality?.totalVideoFrames ?? null,
+    droppedVideoFrames: quality?.droppedVideoFrames ?? null,
   };
 }
 
 const PLAYBACK_FRAME_SAMPLE_WAIT_MS = 250;
 
-export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; flowId?: string; activityId?: string; selected: boolean; presentedFrame: boolean }): () => void {
+export function observeDebugPlayback(video: HTMLVideoElement, context: () => { source: "screen" | "watch"; role?: "remote-presentation" | "local-preview"; flowId?: string; activityId?: string; selected: boolean; presentedFrame: boolean }): () => void {
   const lifetime = new AbortController();
   const unregister = registerDebugCollector("playback", async current => {
     if (lifetime.signal.aborted) return;
@@ -214,18 +410,22 @@ export function observeDebugPlayback(video: HTMLVideoElement, context: () => { s
     }
     if (!current() || lifetime.signal.aborted || video.srcObject !== stream || video.currentSrc !== url) return;
     const box = video.getBoundingClientRect();
-    const quality = video.getVideoPlaybackQuality?.();
-    const decoded = (video as HTMLVideoElement & { webkitDecodedFrameCount?: number }).webkitDecodedFrameCount;
     debugSample("playback", "snapshot", () => ({ ...context(),
       displayWidth: box.width, displayHeight: box.height, presentedFrames,
-      width: video.videoWidth, height: video.videoHeight, readyState: video.readyState,
-      paused: video.paused, ended: video.ended, visibility: video.ownerDocument.visibilityState,
-      decodedVideoFrames: decoded ?? null,
-      totalVideoFrames: quality?.totalVideoFrames ?? null,
-      droppedVideoFrames: quality?.droppedVideoFrames ?? null,
+      ...playbackCounters(video),
     }));
   });
-  return () => { lifetime.abort(); unregister(); };
+  return () => {
+    if (lifetime.signal.aborted) return;
+    lifetime.abort();
+    unregister();
+    try {
+      const { source, role, selected, presentedFrame } = context();
+      if (source === "screen" && role === "remote-presentation" && selected) {
+        debugEvent("playback", "retired-screen", { presentedFrame, ...playbackCounters(video) });
+      }
+    } catch { /* Optional playback counters must never block detaching the stream. */ }
+  };
 }
 
 function rtcConnectivity(report: RTCStatsReport, traversal: (remote: Record<string, unknown> | undefined) => NatTraversalPath) {
@@ -263,10 +463,58 @@ function rtcConnectivity(report: RTCStatsReport, traversal: (remote: Record<stri
   return { pairs, selected };
 }
 
-function rtcRecords(report: RTCStatsReport): object[] {
+type QpSample = {
+  ssrc: number; codecId: string; mediaSourceId: string; rid?: string; encoderImplementation: string;
+  frameWidth?: number; frameHeight?: number; qualityLimitationResolutionChanges?: number;
+  timestamp: number; qpSum?: number; framesEncoded?: number;
+};
+const qpSamples = new WeakMap<RTCPeerConnection, Map<string, QpSample>>();
+
+// Keep one outbound counter sample per active encoding, never the full report.
+function videoQp(report: RTCStatsReport, previous?: Map<string, QpSample>) {
+  const next = new Map<string, QpSample>();
+  report.forEach(row => {
+    if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) return;
+    const { id, ssrc, codecId, mediaSourceId, rid, encoderImplementation, timestamp, qpSum, framesEncoded } = row;
+    if (timestamp < (previous?.get(id)?.timestamp ?? -Infinity)) return;
+    if (id && Number.isSafeInteger(ssrc) && codecId && mediaSourceId && encoderImplementation && Number.isFinite(timestamp)) {
+      const { frameWidth, frameHeight, qualityLimitationResolutionChanges } = row;
+      next.set(id, { ssrc, codecId, mediaSourceId, rid, encoderImplementation, timestamp,
+        frameWidth, frameHeight, qualityLimitationResolutionChanges, qpSum, framesEncoded });
+    }
+  });
+  return next;
+}
+
+// Export and live collection can overlap. A failed read breaks only the
+// interval it started in, never the newer sample from another collector.
+export async function readRtcSample(connection: RTCPeerConnection): Promise<RTCStatsReport> {
+  const baseline = qpSamples.get(connection);
+  try { return await sampleRtcStats(connection); }
+  catch (error) {
+    if (baseline && qpSamples.get(connection) === baseline) qpSamples.delete(connection);
+    throw error;
+  }
+}
+
+export function rememberVideoQp(connection: RTCPeerConnection, report: RTCStatsReport) {
+  if (connections.has(connection)) qpSamples.set(connection, videoQp(report, qpSamples.get(connection)));
+}
+
+function rtcRecords(report: RTCStatsReport, previous?: Map<string, QpSample>, current = videoQp(report, previous)): object[] {
   const stats: object[] = [];
   report.forEach(record => {
     if (!statsTypes.has(record.type)) return;
+    const row = current.get(record.id), before = previous?.get(record.id);
+    if (row && before && row.ssrc === before.ssrc && row.codecId === before.codecId && row.rid === before.rid &&
+        row.mediaSourceId === before.mediaSourceId && row.encoderImplementation === before.encoderImplementation &&
+        row.timestamp > before.timestamp) {
+      const mean = intervalMeanQp(before, row);
+      if (mean !== null) {
+        stats.push({ ...record, intervalMeanQp: mean, qpWindowMs: row.timestamp - before.timestamp });
+        return;
+      }
+    }
     stats.push(record.type === "local-candidate" || record.type === "remote-candidate"
       ? { ...record, addressFamily: addressFamily(record.address ?? record.ip) } : record);
   });
@@ -293,7 +541,9 @@ export function debugRtcStats(connection: RTCPeerConnection, report: RTCStatsRep
     paths.set(connection, path);
     debugEvent("webrtc", "path", { ...identity, ice });
   }
-  debugSample("webrtc", "stats", () => ({ ...identity, lifecycle: "live", ice, stats: rtcRecords(report) }));
+  const previous = qpSamples.get(connection), current = videoQp(report, previous);
+  qpSamples.set(connection, current);
+  debugSample("webrtc", "stats", () => ({ ...identity, lifecycle: "live", ice, stats: rtcRecords(report, previous, current) }));
 }
 
 export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): void {
@@ -302,9 +552,7 @@ export function debugRtcFailure(connection: RTCPeerConnection, error: unknown): 
 }
 
 function trackDetails(track: MediaStreamTrack, details: object): object {
-  const stats = track.kind === "video" ? (track as MediaStreamTrack & {
-    stats?: { deliveredFrames: number; discardedFrames: number; totalFrames: number } | null;
-  }).stats : null;
+  const stats = videoFrameStats(track);
   return { ...details, trackId: track.id, kind: track.kind,
     state: track.readyState, enabled: track.enabled, muted: track.muted, contentHint: track.contentHint,
     settings: track.getSettings(), constraints: track.getConstraints(),

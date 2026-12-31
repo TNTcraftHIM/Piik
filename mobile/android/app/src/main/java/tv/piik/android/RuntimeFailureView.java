@@ -19,6 +19,7 @@ import java.util.concurrent.CompletionException;
 
 final class RuntimeFailureView {
   static View create(Context context, AppRuntimeService.Failure failure, Runnable restart) {
+    var strings = NativeStrings.of(context);
     ScrollView scroll = new ScrollView(context);
     LinearLayout panel = new LinearLayout(context);
     panel.setOrientation(LinearLayout.VERTICAL);
@@ -28,18 +29,18 @@ final class RuntimeFailureView {
 
     TextView title = new TextView(context);
     title.setTextAppearance(android.R.style.TextAppearance_Material_Headline);
-    title.setText(failure.title());
+    title.setText(strings.getText(failure.title()));
     title.setAccessibilityHeading(true);
     panel.addView(title);
     Button restartButton = new Button(context);
-    restartButton.setText(R.string.restart_piik);
+    restartButton.setText(strings.getText(R.string.restart_piik));
     restartButton.setOnClickListener(view -> restart.run());
     panel.addView(restartButton);
 
     String details = details(context, failure.cause());
     TextView detailsHeading = new TextView(context);
     detailsHeading.setTextAppearance(android.R.style.TextAppearance_Material_Subhead);
-    detailsHeading.setText(R.string.runtime_technical_details);
+    detailsHeading.setText(strings.getText(R.string.runtime_technical_details));
     detailsHeading.setAccessibilityHeading(true);
     detailsHeading.setPadding(0, padding, 0, 0);
     panel.addView(detailsHeading);
@@ -49,12 +50,12 @@ final class RuntimeFailureView {
     panel.addView(report);
 
     Button copy = new Button(context);
-    copy.setText(R.string.runtime_copy_details);
+    copy.setText(strings.getText(R.string.runtime_copy_details));
     copy.setOnClickListener(view -> {
       context.getSystemService(ClipboardManager.class).setPrimaryClip(
-          ClipData.newPlainText(context.getText(R.string.runtime_technical_details), details));
+          ClipData.newPlainText(strings.getText(R.string.runtime_technical_details), details));
       if (Build.VERSION.SDK_INT < 33) {
-        Toast.makeText(context, R.string.runtime_details_copied, Toast.LENGTH_SHORT).show();
+        Toast.makeText(context, strings.getText(R.string.runtime_details_copied), Toast.LENGTH_SHORT).show();
       }
     });
     panel.addView(copy);

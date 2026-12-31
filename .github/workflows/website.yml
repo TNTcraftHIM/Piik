@@ -46,6 +46,9 @@ jobs:
             site/docs/package-lock.json
       - run: npm ci
       - run: npm ci --prefix site/docs
+      - name: Check guide links, release history and language selection
+        if: github.event_name == 'workflow_dispatch'
+        run: npm test -- tests/docs-publication.test.ts tests/release-history.test.ts tests/copy.test.ts
       - run: npm run build:website
         id: site
       - uses: actions/configure-pages@v5

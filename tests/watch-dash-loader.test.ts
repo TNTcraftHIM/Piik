@@ -1,11 +1,7 @@
-import "./fixtures/wasm-runtime";
 import { expect, test, vi } from "vitest";
-vi.mock("../src/shared/media-resource", () => ({
-  mediaFragmentBytes: () => 60000000,
-  mediaManifestBytes: () => 1048576,
-}));
 import { attachWatchDashReader } from "../src/client/channel/watch-dash-loader";
 import { requireClearStaticManifest, WatchDashMedia } from "../src/client/channel/watch-dash-media";
+import { HTMLVideoMedia } from "../src/client/channel/watch-media";
 
 test("a DASH update must supply a complete static MPD before Shaka applies it", () => {
   const root = { tagName: "MPD", attributes: {}, children: [], parent: null };
@@ -192,6 +188,16 @@ test("an open-ended DASH range takes its size and payload from the requested off
   } finally { life.abort(); }
 });
 
+test("a DASH resource of unknown size is reported as what it is", async () => {
+  const s = sdk(), life = new AbortController();
+  const bridge = attachWatchDashReader(s.library as never, s.player as never, async (_id, _offset, length) =>
+    ({ totalSize: null, mimeType: "video/mp4", bytes: new Uint8Array(length), eof: false }), life.signal);
+  try {
+    const url = bridge.url(resource);
+    await expect([...s.schemes.values()][0](url, request(url), 1, () => {}).promise).rejects.toThrow("watch_media_size_unavailable");
+  } finally { life.abort(); }
+});
+
 test("DASH rejects an oversized requested allocation before reading its body", async () => {
   const s = sdk(),
     life = new AbortController(),
@@ -263,6 +269,26 @@ test.each([
     await expect(media.open()).rejects.toMatchObject({ message });
     expect(failed).toHaveBeenCalledWith(expect.objectContaining({ message }));
   } finally { media.close(); vi.doUnmock("shaka-player"); }
+});
+
+test("a friend's DASH video loads from where the room stands instead of from the beginning", async () => {
+  const load = vi.fn(async () => {});
+  class Player extends EventTarget {
+    static isBrowserSupported() { return true; }
+    getNetworkingEngine = sdk().player.getNetworkingEngine;
+    configure() {}
+    async attach() {}
+    async destroy() {}
+    load = load;
+  }
+  vi.doMock("shaka-player", () => ({ default: { net: { NetworkingEngine: { AdvancedRequestType: {} } }, Player } }));
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback() {}, pause() {}, load() {}, removeAttribute() {}, remove() {} });
+  vi.stubGlobal("document", { createElement: () => video });
+  const media = new HTMLVideoMedia("https://example.invalid/movie.mpd", "dash", "media");
+  try {
+    media.setStartPosition(() => 61);
+    await vi.waitFor(() => expect(load).toHaveBeenCalledExactlyOnceWith("https://example.invalid/movie.mpd", 61, "application/dash+xml"));
+  } finally { media.close(); vi.unstubAllGlobals(); vi.doUnmock("shaka-player"); }
 });
 
 test.each([

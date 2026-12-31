@@ -15,6 +15,7 @@ use std::{
         Arc,
     },
     thread,
+    time::Instant,
 };
 
 #[derive(Clone)]
@@ -43,6 +44,7 @@ pub struct Capture {
 }
 impl Capture {
     pub fn start(target: Target, fps: u32, audio: bool, capture_id: uuid::Uuid) -> Result<Self> {
+        ensure!(fps > 0, "invalid capture FPS");
         ensure!(
             matches!(target.kind, TargetKind::Picker),
             "Android capture uses the system picker"
@@ -89,8 +91,7 @@ impl Capture {
         self.encode_with_execution(settings, codec, EncodingExecution::Auto)
     }
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
-        super::platform::surface_encoder(super::encoding::mime(codec), None, EncodingExecution::Auto)
-            .is_ok_and(|name| name.is_some())
+        super::platform::has_encoder(super::encoding::mime(codec), EncodingExecution::Auto).unwrap_or(false)
     }
     pub(crate) fn encode_with_execution(
         &self, settings: Settings, codec: VideoCodec, execution: EncodingExecution,
@@ -107,7 +108,17 @@ impl Capture {
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
         ensure!(!self.control().is_stopped(), "capture unavailable");
-        self.fps.store(fps, Ordering::Relaxed);
+        ensure!(fps > 0, "invalid capture FPS");
+        let old = self.fps.swap(fps, Ordering::Relaxed);
+        if old != fps {
+            if let Err(error) = self.platform.with(|env, object| {
+                env.call_method(object, jni_str!("rateChanged"), jni_sig!(() -> void), &[])?;
+                Ok(())
+            }) {
+                let _ = self.fps.compare_exchange(fps, old, Ordering::Relaxed, Ordering::Relaxed);
+                return Err(error);
+            }
+        }
         Ok(())
     }
     pub fn control(&self) -> Control {
@@ -141,8 +152,11 @@ fn dispose(platform: &Platform) -> Result<()> {
 }
 
 fn run(platform: &Platform, frames: &Frames, fps: &AtomicU32, capture_id: uuid::Uuid) -> Result<()> {
-    let mut first_image = true;
+    let mut stats = frames.source.capture();
     let mut cadence = Cadence::new(fps.load(Ordering::Relaxed));
+    let mut wake: Option<Instant> = None;
+    let mut pending = None;
+    let mut last = None;
     let graphics = Graphics::new(frames.display.clone(), None, true)?;
     let (texture, java_texture) = platform.with(|env, object| {
         let texture = env
@@ -167,29 +181,62 @@ fn run(platform: &Platform, frames: &Frames, fps: &AtomicU32, capture_id: uuid::
             Ok(())
         })?;
         loop {
-            let size = platform.with(|env, object| {
+            let event = platform.with(|env, object| {
+                let wait = wake.map_or(-1, |due| {
+                    due.saturating_duration_since(Instant::now()).as_nanos() as i64
+                });
                 Ok(env
-                    .call_method(object, jni_str!("nextFrame"), jni_sig!(() -> long), &[])?
+                    .call_method(object, jni_str!("nextFrame"), jni_sig!((long) -> long), &[wait.into()])?
                     .j()?)
             })?;
-            if size == 0 || frames.is_stopped() {
+            if event == 0 || frames.is_stopped() {
                 break;
             }
-            texture.update_tex_image()?;
-            let nanos: i64 = texture.timestamp().as_nanos().try_into()?;
-            cadence.set_fps(fps.load(Ordering::Relaxed));
-            if !cadence.accept(nanos / 100) {
+            let rate = fps.load(Ordering::Relaxed);
+            // A resize invalidates the latched dimensions, even on a round trip.
+            if event == -2 {
+                pending = None;
+                wake = None;
+                cadence = Cadence::new(rate);
                 continue;
             }
-            let image = graphics.snapshot(
-                external,
-                ((size >> 32) as u32, size as u32),
-                &texture.transform_matrix(),
-            )?;
-            if std::mem::take(&mut first_image) {
-                log::info!(target: "piik.capture", "Android capture first image capture={capture_id} width={} height={}", size >> 32, size as u32);
+            let image = if event > 0 {
+                // Only this worker latches the texture. It remains current until the next
+                // update; do not snapshot a rejected frame or latch again on timeout.
+                texture.update_tex_image()?;
+                let nanos: i64 = texture.timestamp().as_nanos().try_into()?;
+                let size = ((event >> 32) as u32, event as u32);
+                Some((nanos, size))
+            } else {
+                pending
+            };
+            let Some((nanos, size)) = image else { continue };
+            let counts = stats.frame(size, rate);
+            let distinct = pending != image;
+            if event > 0 {
+                counts.latched += 1;
+                if last == image {
+                    pending = None;
+                    wake = None;
+                    continue;
+                }
+                counts.distinct += u64::from(distinct);
             }
-            frames.publish(RawFrame { image, nanos });
+            cadence.set_fps(rate);
+            if !cadence.admit_latest(nanos / 100, Instant::now(), &mut wake) {
+                pending = image;
+                counts.cadence_deferred += u64::from(distinct);
+                continue;
+            }
+            pending = None;
+            let image = graphics.snapshot(external, size, &texture.transform_matrix())?;
+            if last.replace((nanos, size)).is_none() {
+                log::info!(target: "piik.capture", "Android capture first image capture={capture_id} width={} height={}", size.0, size.1);
+            }
+            if !frames.publish(RawFrame { image, nanos }) {
+                break;
+            }
+            counts.published += 1;
         }
         Ok(())
     })();

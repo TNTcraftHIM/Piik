@@ -35,10 +35,11 @@ stay in that record. Names of libraries or packaged classes do not prove
 active relay use.
 
 A controlled Native resume changed the STUN mapping on a retained shared UDP
-socket and emitted the new candidate while keeping its ICE generation and
-data channel. A silent first configured server still allowed the next server's
-observation. This establishes the resume path's candidate ownership, not
-public-network path replacement or recovery after a switch with signaling alive.
+socket. The test observed a local candidate event and exchanged data on the
+original channel in the same ICE generation. A silent first configured server
+still allowed the next server's observation. The test did not verify that the
+peer received the new address, that ICE selected it, or that media survived
+an interface change with signaling still connected.
 
 ## Rust Integration
 

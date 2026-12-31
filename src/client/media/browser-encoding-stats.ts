@@ -1,12 +1,12 @@
+import { fmtpParameters, h264ModeOne } from "../webrtc/video-codec";
 import { EMPTY_METRICS, type ConnectionMetrics } from "../types";
 import type { BrowserEncodingOutput } from "./browser-encoding-output";
 import type { VideoSenderProfile } from "./quality";
 
-export type Observation = { width: number; height: number; fps: number; bitrate: number; reason: string | null };
+export type Observation = { key?: boolean; width: number; height: number; fps: number; bitrate: number; reason: string | null };
 type Output = ReturnType<BrowserEncodingOutput["snapshot"]>;
 
-const normalizeFmtp = (value = "") => value.split(";").map((part) => part.trim().toLowerCase()).filter(Boolean).sort().join(";");
-export const codecIdentity = (codec: RTCRtpCodec) => `${codec.mimeType.toLowerCase()}/${codec.clockRate}/${normalizeFmtp(codec.sdpFmtpLine)}`;
+export const codecIdentity = (codec: RTCRtpCodec) => `${codec.mimeType.toLowerCase()}/${codec.clockRate}/${fmtpParameters(codec.sdpFmtpLine).sort().join(";")}`;
 
 export function videoOutbound(report: RTCStatsReport, activeOnly = true): RTCOutboundRtpStreamStats | undefined {
   const videos: RTCOutboundRtpStreamStats[] = [];
@@ -19,7 +19,7 @@ export function videoOutbound(report: RTCStatsReport, activeOnly = true): RTCOut
 export function supportsPoolCodec(codec: RTCRtpCodec | undefined): boolean {
   const mime = codec?.mimeType?.toLowerCase();
   return mime === "video/vp8" || mime === "video/av1"
-    || (mime === "video/h264" && normalizeFmtp(codec?.sdpFmtpLine).split(";").includes("packetization-mode=1"));
+    || (mime === "video/h264" && h264ModeOne(codec?.sdpFmtpLine));
 }
 
 export function negotiatedCodec(report: RTCStatsReport): RTCRtpCodec | undefined {
@@ -39,13 +39,35 @@ export function nativeVideoBudget(outbound: RTCOutboundRtpStreamStats | undefine
     ? Math.floor(Math.min(ceiling, target)) : undefined;
 }
 
+/** libwebrtc's fallback size check when the quality scaler starts. An encoder
+ * can override these thresholds, so this only informs the bounded startup hold. */
+export function lowStartupTarget(report: RTCStatsReport, ceiling: number, video = videoOutbound(report, false)): boolean {
+  if (!video?.codecId || video.active === false) return false;
+  const mime = report.get(video.codecId)?.mimeType?.toLowerCase();
+  if (mime !== "video/h264" && mime !== "video/vp8") return false;
+  const { frameWidth: width = 0, frameHeight: height = 0 } = video;
+  if (!(width > 0 && height > 0)) return false;
+  const pixels = width * height;
+  if (!Number.isSafeInteger(pixels)) return false;
+  const threshold = pixels > 640 * 480 ? 500_000 : pixels > 320 * 240 ? 300_000 : 0;
+  const target = nativeVideoBudget(video, ceiling);
+  return ceiling > threshold && target !== undefined && target > 0 && target < threshold;
+}
+
 export function observeVideo(video: RTCOutboundRtpStreamStats | undefined,
   previous: RTCOutboundRtpStreamStats | undefined): Observation | undefined {
-  if (!video || !previous || video.id !== previous.id || video.timestamp <= previous.timestamp) return;
+  if (!video || !previous || video.id !== previous.id || video.ssrc !== previous.ssrc) return;
+  // Missing counters cannot establish a zero baseline for a later lifetime total.
+  const counter = (value: number | undefined): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0;
+  if (!counter(video.framesEncoded) || !counter(previous.framesEncoded) || video.framesEncoded < previous.framesEncoded ||
+    !counter(video.bytesSent) || !counter(previous.bytesSent) || video.bytesSent < previous.bytesSent) return;
   const seconds = (video.timestamp - previous.timestamp) / 1_000;
+  if (!Number.isFinite(seconds) || seconds <= 0) return;
   return { width: video.frameWidth ?? 0, height: video.frameHeight ?? 0,
-    fps: Math.max(0, (video.framesEncoded ?? 0) - (previous.framesEncoded ?? 0)) / seconds,
-    bitrate: Math.max(0, (video.bytesSent ?? 0) - (previous.bytesSent ?? 0)) * 8 / seconds,
+    key: counter(video.keyFramesEncoded) && counter(previous.keyFramesEncoded) && video.keyFramesEncoded >= previous.keyFramesEncoded
+      ? video.keyFramesEncoded > previous.keyFramesEncoded : undefined,
+    fps: (video.framesEncoded - previous.framesEncoded) / seconds,
+    bitrate: (video.bytesSent - previous.bytesSent) * 8 / seconds,
     reason: video.qualityLimitationReason ?? null };
 }
 

@@ -1,5 +1,8 @@
 // Shared owned-canvas/audio fixture for normal and kernel-NAT Browser acceptance.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import { buildSync } from "esbuild";
 
 export function describeError(error, seen = new WeakSet()) {
   if (!(error instanceof Error)) return String(error);
@@ -28,8 +31,16 @@ async function until(label, sample, predicate, timeout = 20_000) {
   throw new Error(`${label}: ${JSON.stringify(value)}`);
 }
 
+// The init script runs before the page modules. Bundle the client's patch
+// implementation once so the wire trace sees each pair before signaling.
+let patchScript;
 function captureProbe(name) {
+  patchScript ??= buildSync({
+    entryPoints: [fileURLToPath(new URL("../../src/client/channel/state-patch.ts", import.meta.url))],
+    bundle: true, format: "iife", globalName: "statePatch", write: false,
+  }).outputFiles[0].text;
   return `(() => {
+    ${patchScript}
     localStorage.setItem('piik:ui-lang', 'en');
     const peers = [], sockets = [], captures = [], contexts = [], protocol = [], channels = [], warnings = [], flowStates = [], audioSources = [], qualitySamples = [], restoredVideo = [], trackEvents = [], flowFailures = [], playbackEvents = [];
     const objectIds = new WeakMap();
@@ -75,8 +86,7 @@ function captureProbe(name) {
     let retainedSource = null;
     let blockedOffers = 0;
     const voicePlayers = new Map();
-    const record = (direction, data) => {
-      const event = JSON.parse(data);
+    const record = (direction, event) => {
       const trace = window.__leaveTrace ??= [];
       if (direction === 'sent' && event.type === 'voice' && event.joined === false && event.requestId) {
         trace.push({now: performance.timeOrigin + performance.now(), type: 'leave-sent',
@@ -101,7 +111,9 @@ function captureProbe(name) {
       for (const pair of event.state?.pairs ?? []) {
         if (!pairPeers.has(pair.id) && unreachablePeers.has(pair.peerId)) {
           // Let the session apply this projection before reporting its transport failure.
-          setTimeout(() => window.__channelGate?.session.media.peers.get(pair.id)?.transport.fail(), 0);
+          setTimeout(() => {
+            if (unreachablePeers.has(pair.peerId)) window.__channelGate?.session.media.peers.get(pair.id)?.transport.fail();
+          }, 0);
         }
         pairPeers.set(pair.id, pair.peerId);
         for (const flow of [...pair.incoming, ...pair.outgoing]) flowBindings.set(flow.id, flow);
@@ -137,7 +149,7 @@ function captureProbe(name) {
         historyCount: recordType === 'history_page' ? conversationRecord.messages.length : undefined,
         historyReactionCount: recordType === 'history_page' ? conversationRecord.messages.filter(message => message.reactions).length : undefined,
         code:event.code ?? event.result?.code ?? event.output?.reply?.result?.code,
-        pairs: event.state?.pairs?.map(({ id, rooms, incoming, outgoing }) => ({ id, rooms,
+        pairs: event.state?.pairs?.map(({ id, rooms, incoming, outgoing }) => ({ id, rooms: [...rooms],
           incoming: incoming.map(flow => flow.publicationId), outgoing: outgoing.map(flow => flow.publicationId) })),
         negotiation: event.type === 'signal' && (event.payload.description || event.payload.resync) ? {
           description: event.payload.description?.type, exchangeId: event.payload.exchangeId, resync: event.payload.resync,
@@ -181,14 +193,27 @@ function captureProbe(name) {
       }
     };
     window.WebSocket = class extends NativeWS {
-      constructor(...args) { super(...args); sockets.push(this); this.addEventListener('message', message => {
-        const event = record('received', message.data);
-        if (event.type === 'signal' && blockedPeers.has(pairPeers.get(event.pairId))) {
-          if (event.payload?.description?.type === 'offer') blockedOffers++;
-          message.stopImmediatePropagation();
-        }
-      }); }
-      send(data) { const event = record('sent', data);
+      constructor(...args) {
+        super(...args);
+        sockets.push(this);
+        let base;
+        this.addEventListener('message', message => {
+          const event = JSON.parse(message.data);
+          if (event.type === 'welcome') base = event.state;
+          else if (event.type === 'state') base = undefined;
+          else if (event.type === 'state_patch') {
+            if (!base) throw new Error('Channel state patch without a base');
+            base = statePatch.applyStatePatch(base, event.patch);
+            event.state = base;
+          }
+          record('received', event);
+          if (event.type === 'signal' && blockedPeers.has(pairPeers.get(event.pairId))) {
+            if (event.payload?.description?.type === 'offer') blockedOffers++;
+            message.stopImmediatePropagation();
+          }
+        });
+      }
+      send(data) { const event = record('sent', JSON.parse(data));
         if (event.type === 'signal' && blockedPeers.has(pairPeers.get(event.pairId))) return;
         const fault = videoStall;
         const binding = fault && event.type === 'signal' && event.payload?.description && pairPeers.get(event.pairId) === fault.peerId
@@ -202,8 +227,17 @@ function captureProbe(name) {
               if (!output || event.payload.description.type !== 'offer') throw new Error('Video stall requires its initial sender offer');
               const parameters = output.sender.getParameters();
               if (!parameters.encodings?.length) throw new Error('Video sender has no controllable encoding');
-              parameters.encodings.forEach(encoding => { encoding.active = false; });
-              await output.sender.setParameters(parameters);
+              // The product reapplies the publication's pause state after every answer.
+              // Keep this one injected fault through those writes, without changing what
+              // the browser reports or pausing the publication's other outputs.
+              const sender = output.sender, set = sender.setParameters;
+              sender.setParameters = function(next, ...options) {
+                if (videoStall === fault) next = { ...next, encodings: next.encodings.map(e => ({ ...e, active: false })) };
+                return set.call(this, next, ...options);
+              };
+              fault.detach = () => { delete sender.setParameters; };
+              try { await sender.setParameters(parameters); }
+              catch (error) { fault.detach(); throw error; }
               Object.assign(fault, { output, pairId: event.pairId, flowId: binding.flowId, startedAt: Date.now() });
             })();
           }
@@ -271,8 +305,8 @@ function captureProbe(name) {
         }
         const players = [...document.querySelectorAll('audio')].filter(element => element.srcObject?.getAudioTracks()
           .some(track => tracks.includes(track)));
-        if (retain) voicePlayers.set(publicationId, players.filter(element => !element.hidden && !element.muted && !element.paused));
-        const sample = element => ({ connected: element.isConnected, paused: element.paused,
+        if (retain) voicePlayers.set(publicationId, players.filter(element => !element.muted && !element.paused && element.volume > 0));
+        const sample = element => ({ element: objectId(element), connected: element.isConnected, paused: element.paused,
           bound: !!element.srcObject, muted: element.muted, hidden: element.hidden, volume: element.volume, time: element.currentTime });
         return { current: players.map(sample), retained: (voicePlayers.get(publicationId) ?? []).map(sample) };
       },
@@ -335,7 +369,8 @@ function captureProbe(name) {
           sessionId: publication.sessionId, kind: publication.kind, paused: publication.paused },
           streamId: snapshot.streams.get(publicationId)?.id,
           inputs: (snapshot.screenInputs.get(publicationId) ?? []).map(input => {
-            const element = [...document.querySelectorAll('video')].find(video => video.dataset.flowId === input.flowId);
+            const element = [...document.querySelectorAll('video')].find(video =>
+              video.dataset.flowId === input.flowId && video.srcObject === input.stream);
             const rect = element?.getBoundingClientRect();
             const hit = rect && document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
             const buttons = element?.parentElement?.querySelectorAll('.c3-mini-controls button');
@@ -492,7 +527,7 @@ function captureProbe(name) {
       },
       blockPeer(sessionId) { blockedPeers.add(sessionId); },
       rejectPeer(sessionId) { unreachablePeers.add(sessionId); blockedPeers.add(sessionId); },
-      unblockPeer(sessionId) { blockedPeers.delete(sessionId); },
+      unblockPeer(sessionId) { unreachablePeers.delete(sessionId); blockedPeers.delete(sessionId); },
       async limitVideo(publicationId, peerId, maxFramerate, scaleResolutionDownBy) {
         const session = window.__channelGate.session;
         const pair = window.__channelGate.snapshot().state.pairs.find(pair => pair.peerId === peerId);
@@ -526,11 +561,17 @@ function captureProbe(name) {
         return { flowId: flow.id, pairId: pair.id, streamId, senderId: output.id,
           before, after: { settings: settings(), profile: structuredClone(owner.profile), others: others() } };
       },
-      stallVideo(publicationId, peerId, candidateOnly = false) { videoStall = { publicationId, peerId, candidateOnly }; },
+      stallVideo(publicationId, peerId, candidateOnly = false) {
+        videoStall?.detach?.();
+        videoStall = { publicationId, peerId, candidateOnly };
+      },
       async restoreVideo() {
         const fault = videoStall; videoStall = null;
+        fault?.detach?.();
         await fault?.pending?.catch(() => {});
         if (!fault?.output?.sender.track || fault.output.pc.connectionState === 'closed') return;
+        // The timed-out video transceiver can already be retired while voice keeps its PC alive.
+        if (!fault.output.pc.getTransceivers().some(t => t.sender === fault.output.sender && t.currentDirection !== 'stopped')) return;
         const parameters = fault.output.sender.getParameters();
         parameters.encodings.forEach(encoding => { encoding.active = true; });
         await fault.output.sender.setParameters(parameters);
@@ -574,7 +615,6 @@ function captureProbe(name) {
           videos: [...document.querySelectorAll('video')].map(video => ({ ...videoState(video), time: video.currentTime,
             frames: video.getVideoPlaybackQuality().totalVideoFrames, width: video.videoWidth, paused: video.paused })),
           captures: captures.flatMap(stream => stream.getTracks().map(track => ({ kind: track.kind, state: track.readyState }))),
-          overflow: document.documentElement.scrollWidth > innerWidth,
           text: document.body.innerText.slice(-1800) };
       }
     };
@@ -594,10 +634,17 @@ const view = index => evaluate(index, `(() => {
       subscriptions: value.state.subscriptions, pairs: value.state.pairs, voice: value.state.voice, files: value.state.files },
     streams: [...value.streams.keys()], error: value.error };
 })()`);
+const selectedPicture = publicationId => `(() => {
+  const snapshot = ${hook}.snapshot();
+  const id = ${JSON.stringify(publicationId)};
+  const stream = snapshot.screenInputs.get(id)?.find(input => input.selected)?.stream ?? snapshot.streams.get(id);
+  const video = stream && [...document.querySelectorAll('video')].find(element =>
+    element.srcObject === stream && element.dataset.selected === 'true');
+  return { snapshot, stream, video };
+})()`;
 const picture = async (index, publicationId, observe) => {
   const value = await evaluate(index, `(() => {
-  const stream = ${hook}.snapshot().streams.get(${JSON.stringify(publicationId)});
-  const video = [...document.querySelectorAll('video')].find(element => element.srcObject === stream);
+  const { stream, video } = ${selectedPicture(publicationId)};
   const track = stream?.getVideoTracks()[0];
   return { received: !!stream, elementId: window.__channelProbe.objectId(video),
     trackObjectId: window.__channelProbe.objectId(track),
@@ -623,38 +670,53 @@ async function progressing(index, publicationId, observe, minimumFrames = 1) {
       return sample.live && sample.frames >= before.frames + minimumFrames && sample.time > before.time;
     });
 }
-const publishScreen = (index, roomId) => action(index,
-  `publish('screen', ${JSON.stringify(roomId)}, await navigator.mediaDevices.getDisplayMedia({video:true}))`);
 async function capturedScreen(index, roomId) {
-  await action(index, `startScreen(${JSON.stringify(roomId)}, {kind:'add', id:crypto.randomUUID()})`);
-  const current = await until("captured screen is admitted", () => view(index), value => value.state.publications.some(publication =>
-    publication.sessionId === value.sessionId && publication.roomId === roomId && publication.kind === "screen"));
-  return current.state.publications.find(publication => publication.sessionId === current.sessionId && publication.roomId === roomId && publication.kind === "screen").id;
+  const id = randomUUID();
+  await action(index, `startScreen(${JSON.stringify(roomId)}, ${JSON.stringify({ kind: "add", id })})`);
+  await until("captured screen is admitted", () => view(index), value => value.state?.publications.some(publication =>
+    publication.id === id && publication.sessionId === value.sessionId && publication.roomId === roomId && publication.kind === "screen"));
+  return id;
 }
 const sample = index => evaluate(index, "window.__channelProbe.sample()");
-const audioProgressing = (index, publicationId) => audioAdvancing(index, publicationId, ["samples", "energy"], "decodes");
-const audioReceiving = (index, publicationId) => audioAdvancing(index, publicationId, ["bytes", "packets"], "receives");
-async function audioAdvancing(index, publicationId, fields, stage) {
+const voicePublication = (index, roomId, sessionId, previous = null) => until(`browser ${index} sees the speaker's current voice`, async () =>
+  (await view(index)).state?.publications.find(p =>
+    p.roomId === roomId && p.kind === "voice" && p.sessionId === sessionId && p.id !== previous)?.id, Boolean);
+const selectedAudio = publicationId => `(async () => {
+  const current = () => {
+    const stream = ${hook}.snapshot().streams.get(${JSON.stringify(publicationId)});
+    const tracks = stream?.getAudioTracks().filter(track => track.readyState === 'live');
+    return tracks?.length === 1 ? tracks[0] : null;
+  };
+  const track = current();
+  if (!track) return null;
+  const pc = window.__channelProbe.peers.find(pc => pc.connectionState === 'connected'
+    && pc.getReceivers().some(receiver => receiver.track === track));
+  const receiver = pc?.getReceivers().find(receiver => receiver.track === track);
+  if (!receiver) return null;
+  const stats = await receiver.getStats();
+  if (pc.connectionState !== 'connected' || current() !== track) return null;
+  return { trackId: window.__channelProbe.objectId(track), reports: [...stats.values()]
+    .filter(report => report.type === 'inbound-rtp' && report.kind === 'audio' && report.isRemote !== true)
+    .map(report => ({ id: report.id, bytes: report.bytesReceived, packets: report.packetsReceived,
+      samples: report.totalSamplesReceived, concealed: report.concealedSamples, energy: report.totalAudioEnergy })) };
+})()`;
+function audioAdvanced(previous, current, stage = "decodes") {
+  if (!previous || !current || previous.trackId !== current.trackId) return false;
+  return current.reports.some(report => {
+    const before = previous.reports.find(before => before.id === report.id);
+    if (!before || !(report.bytes > before.bytes && report.packets > before.packets)) return false;
+    if (stage === "receives") return true;
+    // Loss concealment alone can increase both totalSamplesReceived and totalAudioEnergy.
+    const concealed = report.concealed - before.concealed;
+    return concealed >= 0 && report.samples - before.samples > concealed && report.energy > before.energy;
+  });
+}
+const audioProgressing = (index, publicationId) => audioAdvancing(index, publicationId, "decodes");
+const audioReceiving = (index, publicationId) => audioAdvancing(index, publicationId, "receives");
+async function audioAdvancing(index, publicationId, stage) {
   let previous = null;
-  return until(`browser ${index} ${stage} advancing audio ${publicationId}`, () => evaluate(index, `(async () => {
-    const current = () => ${hook}.snapshot().streams.get(${JSON.stringify(publicationId)});
-    const track = current()?.getAudioTracks().find(track => track.readyState === 'live');
-    if (!track) return null;
-    const pc = window.__channelProbe.peers.find(pc => pc.connectionState === 'connected'
-      && pc.getReceivers().some(receiver => receiver.track === track));
-    const receiver = pc?.getReceivers().find(receiver => receiver.track === track);
-    if (!receiver) return null;
-    const stats = await receiver.getStats();
-    if (pc.connectionState !== 'connected' || !current()?.getAudioTracks().includes(track)) return null;
-    return { trackId: track.id, reports: [...stats.values()]
-      .filter(report => report.type === 'inbound-rtp' && report.kind === 'audio' && report.isRemote !== true)
-      .map(report => ({ id: report.id, bytes: report.bytesReceived, packets: report.packetsReceived,
-        samples: report.totalSamplesReceived, energy: report.totalAudioEnergy })) };
-  })()`), current => {
-    const advancing = current && previous?.trackId === current.trackId && current.reports.some(report => {
-      const before = previous.reports.find(before => before.id === report.id);
-      return before && fields.every(field => Number.isFinite(report[field]) && report[field] > before[field]);
-    });
+  return until(`browser ${index} ${stage} advancing audio ${publicationId}`, () => evaluate(index, selectedAudio(publicationId)), current => {
+    const advancing = audioAdvanced(previous, current, stage);
     previous = current;
     return advancing;
   });
@@ -666,5 +728,6 @@ async function assertNoError(index, flow) {
     error: current.error, protocol: (await sample(index)).protocol,
   })}`);
 }
-return { evaluate, until, captureProbe, hook, action, view, picture, playing, progressing, publishScreen, capturedScreen, sample, audioProgressing, audioReceiving, assertNoError };
+return { evaluate, until, captureProbe, hook, action, view, selectedPicture, picture, playing, progressing, capturedScreen, sample,
+  voicePublication, selectedAudio, audioAdvanced, audioProgressing, audioReceiving, assertNoError };
 }

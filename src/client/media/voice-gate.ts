@@ -5,13 +5,6 @@
 export const microphoneModes = ["open", "push", "activity"] as const;
 export type MicrophoneMode = typeof microphoneModes[number];
 
-/** The stored transmission choice. */
-export interface VoiceTransmission {
-  mode: MicrophoneMode;
-  /** Voice activation transmits at or above this level, in dBFS. */
-  activationThreshold: number;
-}
-
 /** A voice counts as speaking from this level, in dBFS; voice activation starts from it too. */
 export const SPEAKING_LEVEL_DBFS = -40;
 /** Voice activation's range, in dBFS: from a quiet room's noise floor to loud, close speech. */

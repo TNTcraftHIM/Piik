@@ -210,6 +210,489 @@ fn topology(
 }
 
 #[test]
+fn returning_writer_receives_more_than_one_budget_of_media_reports() {
+    use piik_core::{host::HostAction, wire::{FlowState, Request}};
+    use std::collections::{BTreeSet, VecDeque};
+
+    let mut net = RoomNetwork::new();
+    let [owner, source, viewer, resumed] = [(); 4].map(|_| Uuid::new_v4());
+    let (host, credential) = join(&mut net, owner, None);
+    let sender = join(&mut net, source, None).0;
+    let receiver = join(&mut net, viewer, None).0;
+    let room = net.create(owner, RoomAccess::Public, false);
+    for endpoint in [source, viewer] {
+        browse(&mut net, endpoint, &room, true);
+    }
+    // Three users suffice. Each screen on the same connection has its own assigned flow.
+    let screens: Vec<_> = (0..129).map(|i| {
+        let id = publish(&mut net, source, &room, "screen");
+        subscribe_screen(&mut net, viewer, id);
+        if i == 0 {
+            let edge = pair(&net, viewer, sender).id;
+            connect(&mut net, [source, viewer], edge);
+        }
+        id
+    }).collect();
+    let binding = topology(&mut net, owner, &room, Some(screens[0])).binding_id;
+    let installation = net.installation(&room);
+    let summary = serde_json::to_value(net.state(owner).channel.rooms.iter().find(|r| r.id == room).unwrap()).unwrap();
+    let lost = net.authority.disconnect(owner, 100);
+    net.deliver(lost);
+    let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+    let mut expected = BTreeSet::new();
+    for screen in screens {
+        let (link, flow) = screen_input(&net, viewer, sender, screen).expect("retained screen");
+        assert!(flow.selected);
+        for (socket, session, state) in [(viewer, receiver, FlowState::Decoded), (source, sender, FlowState::Clear)] {
+            assert!(expected.insert((session, flow.id)));
+            let report = json!({"type":"flow_state","pairId":link,"flowId":flow.id,"state":state});
+            let effects = net.authority.handle(socket, request(report), 100);
+            assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+        }
+    }
+    assert_eq!(expected.len(), 258);
+    net.command_at(resumed, json!({"type":"join","name":"Returning host","credential":credential,"sessionId":host}), 100);
+    net.host_connection(&room, resumed);
+    let registration = json!({"type":"host_register","room":summary,"installation":installation,"resumeBinding":binding});
+    let mut events = VecDeque::from(net.authority.handle(resumed, request(registration), 100).events);
+    let mut synced = false;
+    // Observe follow-up inputs as well as the first batch, using the real writer for every turn.
+    while let Some((connection, event)) = events.pop_front() {
+        if let Event::HostInput { room_id, input } = event {
+            assert_eq!((connection, &room_id, input.binding_id), (resumed, &room, binding));
+            match &input.action {
+                HostAction::Sync => synced = true,
+                HostAction::FlowState { context, flow_id, state, .. } => {
+                    assert!(synced && context.request_id.is_none());
+                    assert_eq!(*state, if context.session_id == receiver { FlowState::Decoded } else { FlowState::Clear });
+                    assert!(expected.remove(&(context.session_id, *flow_id)), "duplicate or stale report");
+                }
+                _ => {}
+            }
+            let output = net.host_turn(&room, input);
+            let reply = json!({"type":"host_output","roomId":room,"output":output});
+            events.extend(net.authority.handle(resumed, request(reply), 100).events);
+        } else {
+            assert!(!matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. }));
+        }
+    }
+    assert!(synced);
+    assert_eq!(expected.len(), 0, "reports lost after writer recovery");
+}
+
+#[test]
+fn only_the_surviving_lease_reports_to_a_returning_writer() {
+    use piik_core::{host::HostAction, wire::FlowState};
+    for case in ["decoded", "failed", "data", "new binding", "viewer left", "pair retired",
+        "viewer resumed", "source resumed", "stopped", "first during sync", "again during sync", "private"] {
+        let mut net = RoomNetwork::new();
+        let [owner, source, viewer, resumed] = [(); 4].map(|_| Uuid::new_v4());
+        let (host, credential) = join(&mut net, owner, None);
+        let (sender, source_key) = join(&mut net, source, None);
+        let (reader, viewer_key) = join(&mut net, viewer, None);
+        let room = net.create(owner, RoomAccess::Public, false);
+        for endpoint in [source, viewer] {
+            browse(&mut net, endpoint, &room, true);
+        }
+        let screen = publish(&mut net, source, &room, "screen");
+        subscribe_screen(&mut net, viewer, screen);
+        let edge = pair(&net, viewer, sender).id;
+        connect(&mut net, [source, viewer], edge);
+        let (link, flow) = screen_input(&net, viewer, sender, screen).expect("confirmed source supplies the viewer");
+        assert!(flow.selected && link == edge);
+        if case == "data" {
+            let (seq, file) = offer_file(&mut net, source, &room, "held.bin");
+            command(&mut net, viewer, json!({"type":"file_receive","roomId":room,
+                "messageSeq":seq,"attachmentId":file.id,"enabled":true}));
+            assert!(pair(&net, viewer, sender).rooms.contains(&room));
+        }
+        let binding = topology(&mut net, owner, &room, Some(screen)).binding_id;
+        let installation = net.installation(&room);
+        let summary = serde_json::to_value(net.state(owner).channel.rooms.iter().find(|r| r.id == room).unwrap()).unwrap();
+        let lost = net.authority.disconnect(owner, 100);
+        net.deliver(lost);
+        assert_eq!(screen_input(&net, viewer, sender, screen), Some((link, flow)));
+        let last = if case == "failed" { FlowState::Failed } else { FlowState::Decoded };
+        for state in [FlowState::Forwardable, last, last] {
+            if case == "first during sync" { break; }
+            let report = json!({"type":"flow_state","pairId":link,"flowId":flow.id,"state":state});
+            let effects = net.authority.handle(viewer, piik_core::wire::Request::parse(&report.to_string()).unwrap(), 100);
+            assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+            net.deliver(effects);
+        }
+        if case == "data" {
+            for ready in [true, false, false] {
+                net.command(viewer, json!({"type":"room_data_state","roomId":room,"pairId":link,"ready":ready}));
+            }
+        }
+        if matches!(case, "viewer resumed" | "source resumed") {
+            let (socket, session, key) = if case == "viewer resumed" {
+                (viewer, reader, viewer_key)
+            } else {
+                (source, sender, source_key)
+            };
+            let lost = net.authority.disconnect(socket, 100);
+            net.deliver(lost);
+            let fresh = Uuid::new_v4();
+            command(&mut net, fresh, json!({"type":"join","name":"Back","credential":key,"sessionId":session}));
+            let active = if socket == viewer { fresh } else { viewer };
+            assert_eq!(screen_input(&net, active, sender, screen), Some((link, flow)));
+        } else if case == "viewer left" {
+            command(&mut net, viewer, json!({"type":"leave"}));
+        } else if case == "pair retired" {
+            command(&mut net, viewer, json!({"type":"link_state","pairId":link,"state":"failed"}));
+        }
+        net.command_at(resumed, json!({"type":"join","name":"Returning host","credential":credential,"sessionId":host}), 100);
+        net.host_connection(&room, resumed);
+        let resume = (case != "new binding").then_some(binding);
+        let registration = json!({"type":"host_register","room":summary,"installation":installation,"resumeBinding":resume});
+        let mut effects = net.authority.handle(resumed, piik_core::wire::Request::parse(&registration.to_string()).unwrap(), 100);
+        let position = effects.events.iter().position(|(_, event)| matches!(event, Event::HostInput { .. })).unwrap();
+        let (connection, Event::HostInput { room_id, input }) = effects.events.remove(position) else { unreachable!() };
+        assert!(connection == resumed && room_id == room && matches!(input.action, HostAction::Sync));
+        assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+        net.deliver(effects);
+        if case == "stopped" {
+            command(&mut net, resumed, json!({"type":"host_stop","roomId":room,"bindingId":binding}));
+            assert!(screen_input(&net, viewer, sender, screen).is_none());
+            let next = net.authority.handle(resumed, piik_core::wire::Request::parse(&registration.to_string()).unwrap(), 100);
+            assert!(next.events.iter().any(|(_, e)| matches!(e, Event::HostInput { input, .. }
+                if input.binding_id != binding && matches!(input.action, HostAction::Sync))));
+            net.deliver(next);
+            continue;
+        }
+        let last = if matches!(case, "first during sync" | "again during sync") {
+            let report = json!({"type":"flow_state","pairId":link,"flowId":flow.id,"state":"failed"});
+            let pending = net.authority.handle(viewer, piik_core::wire::Request::parse(&report.to_string()).unwrap(), 100);
+            assert!(pending.events.is_empty(), "{case}: report bypassed the pending read policy");
+            FlowState::Failed
+        } else { last };
+        let reply = json!({"type":"host_output","roomId":room,"output":net.host_turn(&room, input)});
+        if case == "private" {
+            let change = json!({"type":"update_room","roomId":room,"access":"private","password":"secret","requestId":"private"});
+            let policy = net.authority.handle(resumed, piik_core::wire::Request::parse(&change.to_string()).unwrap(), 100);
+            let input = policy.events.into_iter().find_map(|(_, event)| match event {
+                Event::HostInput { input, .. } => Some(input),
+                _ => None,
+            }).unwrap();
+            let update = json!({"type":"host_output","roomId":room,"output":net.host_turn(&room, input)});
+            for turn in [reply, update] {
+                let result = net.authority.handle(resumed, piik_core::wire::Request::parse(&turn.to_string()).unwrap(), 100);
+                assert!(!result.events.iter().any(|(_, e)| matches!(e, Event::HostInput { input, .. }
+                    if matches!(input.action, HostAction::FlowState { .. }))));
+                net.deliver(result);
+            }
+            assert!(screen_input(&net, viewer, sender, screen).is_none());
+            continue;
+        }
+        let effects = net.authority.handle(resumed, piik_core::wire::Request::parse(&reply.to_string()).unwrap(), 100);
+        let actions = effects.events.iter().filter_map(|(_, event)| match event {
+            Event::HostInput { room_id, input } if room_id == &room => Some(&input.action),
+            _ => None,
+        });
+        let mut data = Vec::new();
+        let reports: Vec<_> = actions.filter_map(|action| match action {
+            HostAction::RoomDataState { peer, ready, .. } => { data.push((*peer, *ready)); None }
+            HostAction::FlowState { flow_id, state, .. } => Some((*flow_id, *state)),
+            _ => None,
+        }).collect();
+        assert_eq!(data, (case == "data").then_some((sender, false)).into_iter().collect::<Vec<_>>());
+        let retained = matches!(case, "decoded" | "failed" | "data" | "first during sync" | "again during sync");
+        let expected: Vec<_> = retained.then_some((flow.id, last)).into_iter().collect();
+        assert_eq!(reports, expected, "{case}");
+        net.deliver(effects);
+        if case == "decoded" {
+            let view = topology(&mut net, resumed, &room, Some(screen));
+            assert!(view.screen.unwrap().edges.iter().any(|edge| edge.selected && edge.proof == Some(last)));
+        }
+    }
+}
+
+#[test]
+fn refused_copy_waits_for_a_new_lease_when_the_writer_returns() {
+    check_refused_copy(&[3], false, false);
+}
+
+#[test]
+fn refused_copy_survives_a_lower_limit_without_becoming_a_failed_flow() {
+    check_refused_copy(&[2, 3], false, false);
+}
+
+#[test]
+fn refused_copy_cannot_take_a_playing_viewers_slot() {
+    check_refused_copy(&[2, 3], true, false);
+}
+
+#[test]
+fn refused_copy_limit_arrives_before_the_writer_replays_the_refusal() {
+    check_refused_copy(&[3], false, true);
+}
+
+#[test]
+fn refused_copy_stays_off_without_new_capacity() {
+    check_refused_copy(&[], false, false);
+}
+
+fn check_refused_copy(limits: &[u32], refused_first: bool, early_limit: bool) {
+    use piik_core::{host::HostAction, wire::{Command, FlowState, Request}};
+    let mut net = RoomNetwork::new();
+    let [owner, source, relay, a, b, last, resumed] = [(); 7].map(|_| Uuid::new_v4());
+    let (host, credential) = join(&mut net, owner, None);
+    let (origin, _) = join(&mut net, source, None);
+    let (sender, _) = join(&mut net, relay, None);
+    warm_pair(&mut net, source, relay, origin);
+    // Order actual sessions by the manual admission tie-breaker, never by socket ID.
+    let mut ends = [a, b, last].map(|socket| (join(&mut net, socket, None).0, socket));
+    ends.sort_unstable();
+    if refused_first { ends.reverse(); }
+    let [(_, a), (_, b), (receiver, last)] = ends;
+    for viewer in [a, b, last] {
+        warm_pair(&mut net, relay, viewer, sender);
+    }
+    let room = net.create(owner, RoomAccess::Public, false);
+    for endpoint in [source, relay, a, b, last] {
+        browse(&mut net, endpoint, &room, true);
+    }
+    let screen = publish(&mut net, source, &room, "screen");
+    subscribe_screen(&mut net, relay, screen);
+    let (up, input) = screen_input(&net, relay, origin, screen).unwrap();
+    command(&mut net, relay, json!({"type":"flow_state","pairId":up,"flowId":input.id,"state":"decoded"}));
+    let mut budget = piik_core::forwarding::ForwardingBudget::default();
+    for viewer in [a, b, last] {
+        subscribe_screen(&mut net, viewer, screen);
+        let (pair, flow) = screen_input(&net, viewer, sender, screen).expect("relay supplies this viewer");
+        assert!(flow.selected && flow.input_flow_id == Some(input.id));
+        assert!(budget.apply(None, &mut net.state(relay).clone()).is_empty());
+        if viewer != last {
+            command(&mut net, viewer, json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":"decoded"}));
+        }
+    }
+    let playing = [a, b].map(|v| (v, screen_input(&net, v, sender, screen).unwrap()));
+    let stable = |net: &RoomNetwork, plan: &piik_core::wire::Snapshot| {
+        for (v, (link, flow)) in playing {
+            assert_eq!(screen_input(net, v, sender, screen), Some((link, flow)));
+            assert!(plan.pairs.iter().any(|p| p.id == link && p.outgoing.contains(&flow)),
+                "manual admission displaced a playing viewer");
+        }
+    };
+    let (edge, copy) = screen_input(&net, last, sender, screen).unwrap();
+    let pending = budget.pending_screen_copy().unwrap();
+    assert_eq!((pending.pair_id, pending.flow_id), (edge, copy.id));
+    let binding = topology(&mut net, owner, &room, Some(screen)).binding_id;
+    let installation = net.installation(&room);
+    let summary = serde_json::to_value(net.state(owner).channel.rooms.iter().find(|r| r.id == room).unwrap()).unwrap();
+    let lost = net.authority.disconnect(owner, 100);
+    net.deliver(lost);
+
+    let offered = |s: &piik_core::wire::Snapshot| s.pairs.iter().any(|p| p.id == edge && p.outgoing.contains(&copy));
+    assert!(budget.resolve_screen_copy(pending, false));
+    let mut state = net.state(relay).clone();
+    assert!(offered(&state));
+    let reports = budget.apply(None, &mut state);
+    assert!(!offered(&state));
+    stable(&net, &state);
+    assert_eq!(reports.len(), 1);
+    let refusal = serde_json::to_value(&reports[0]).unwrap();
+    assert_eq!(refusal["state"], "capacity_unavailable");
+    net.command_at(relay, refusal, 100);
+    for &n in limits {
+        let mut state = net.state(relay).clone();
+        let updates = budget.capacity_updates(sender, Some(n), &state);
+        let reports = budget.apply_linked(sender, Some(n), None, &mut state);
+        assert!(!offered(&state), "old refusal revived at limit {n}");
+        assert!(!reports.iter().any(|r| matches!(r, Command::FlowState { state: FlowState::Failed, .. })),
+            "a limit change must not overwrite a pending capacity refusal");
+        stable(&net, &state);
+        for update in updates {
+            let effects = net.authority.handle(relay, update, 100);
+            net.deliver(effects);
+        }
+        for report in reports {
+            net.command_at(relay, serde_json::to_value(&report).unwrap(), 100);
+        }
+    }
+    assert_eq!(screen_input(&net, last, sender, screen), Some((edge, copy)));
+    net.command_at(resumed, json!({"type":"join","name":"Returning host","credential":credential,"sessionId":host}), 100);
+    net.host_connection(&room, resumed);
+    let registration = json!({"type":"host_register","room":summary,"installation":installation,"resumeBinding":binding});
+    let mut effects = net.authority.handle(resumed, Request::parse(&registration.to_string()).unwrap(), 100);
+    let mut queued = piik_core::Effects::default();
+    if early_limit {
+        // Hold only Sync. Give the relay its real registration snapshot before the writer replies.
+        let at = effects.events.iter().position(|(_, e)| matches!(e,
+            Event::HostInput { input, .. } if matches!(&input.action, HostAction::Sync))).unwrap();
+        queued.events.push(effects.events.remove(at));
+    }
+    net.deliver(effects);
+    let limit = limits.last().copied();
+    for update in budget.capacity_updates(sender, limit, net.state(relay)) {
+        let effects = net.authority.handle(relay, update, 100);
+        queued.events.extend(effects.events);
+    }
+    if limit.is_some() {
+        assert!(queued.events.iter().any(|(_, e)| matches!(e,
+            Event::HostInput { room_id, input } if room_id == &room && matches!(&input.action,
+                HostAction::Command { command: Command::RelayCapacity { capacity: Some(3), .. }, .. }))),
+            "relay did not submit the new room limit");
+    }
+    net.deliver(queued);
+    assert_eq!(topology(&mut net, resumed, &room, Some(screen)).binding_id, binding);
+    assert_eq!(screen_input(&net, relay, origin, screen), Some((up, input)));
+    let mut state = net.state(relay).clone();
+    assert_eq!(state.channel.rooms.iter().find(|r| r.id == room).unwrap().relay_override, limit);
+    let reports = budget.apply_linked(sender, limit, None, &mut state);
+    stable(&net, &state);
+    assert!(!offered(&state));
+    for report in reports {
+        net.command_at(relay, serde_json::to_value(&report).unwrap(), 100);
+    }
+    let next = screen_input(&net, last, sender, screen);
+    if limit.is_none() {
+        assert!(next.is_none());
+        return;
+    }
+    let (link, next) = next.expect("raising the limit must restore the waiting viewer");
+    assert_eq!(link, edge);
+    assert_ne!(next.id, copy.id);
+    assert!(next.selected && next.input_flow_id == Some(input.id));
+    let mut plan = net.state(relay).clone();
+    assert!(budget.apply_linked(sender, limit, None, &mut plan).is_empty());
+    assert!(plan.pairs.iter().any(|p| p.id == link && p.outgoing.contains(&next)));
+    command(&mut net, last, json!({"type":"flow_state","pairId":link,"flowId":next.id,"state":"decoded"}));
+    assert_eq!(screen_input(&net, last, sender, screen), Some((link, next)));
+    let view = topology(&mut net, resumed, &room, Some(screen));
+    assert!(view.screen.unwrap().edges.iter().any(|e| e.selected && e.receiver == receiver
+        && e.proof == Some(FlowState::Decoded)));
+    stable(&net, net.state(relay));
+}
+
+#[test]
+fn reports_from_both_ends_of_a_flow_keep_their_order_across_a_writer_absence() {
+    use piik_core::wire::FlowState;
+    let observe = |offline: bool, decoded_last: bool, clear: bool| {
+        let mut net = RoomNetwork::new();
+        let [owner, a, b, resumed] = [(); 4].map(|_| Uuid::new_v4());
+        let (host, credential) = join(&mut net, owner, None);
+        let mut ends = [(join(&mut net, a, None).0, a), (join(&mut net, b, None).0, b)];
+        ends.sort_unstable();
+        // The report from the lower session ID always arrives last, in the same millisecond.
+        let [(first, one), (second, two)] = ends;
+        let (sender, source, reader, viewer) = if decoded_last {
+            (second, two, first, one)
+        } else {
+            (first, one, second, two)
+        };
+        let room = net.create(owner, RoomAccess::Public, false);
+        for endpoint in [source, viewer] { browse(&mut net, endpoint, &room, true); }
+        let screen = publish(&mut net, source, &room, "screen");
+        subscribe_screen(&mut net, viewer, screen);
+        let edge = pair(&net, viewer, sender).id;
+        connect(&mut net, [source, viewer], edge);
+        let (link, flow) = screen_input(&net, viewer, sender, screen).unwrap();
+        assert!(flow.selected);
+        let binding = topology(&mut net, owner, &room, Some(screen)).binding_id;
+        let installation = net.installation(&room);
+        let summary = serde_json::to_value(net.state(owner).channel.rooms.iter().find(|r| r.id == room).unwrap()).unwrap();
+        if offline {
+            let effects = net.authority.disconnect(owner, 100);
+            net.deliver(effects);
+        }
+        let mut reports = [(viewer, FlowState::Decoded), (source, FlowState::VideoUnavailable)];
+        if decoded_last { reports.reverse(); }
+        // Clearing a bandwidth limit cannot clear a video refusal on this lease.
+        let reports = reports.into_iter().chain(clear.then_some((source, FlowState::Clear)));
+        for (connection, state) in reports {
+            net.command_at(connection, json!({"type":"flow_state","pairId":link,"flowId":flow.id,"state":state}), 100);
+        }
+        if offline {
+            net.command_at(resumed, json!({"type":"join","name":"Returning host","credential":credential,"sessionId":host}), 100);
+            net.host_connection(&room, resumed);
+            net.command_at(resumed, json!({"type":"host_register","room":summary,
+                "installation":installation,"resumeBinding":binding}), 100);
+        }
+        net.state(viewer).publications.iter().find(|p| p.id == screen).unwrap()
+            .audience.iter().find(|row| row.session_id == reader).unwrap().state.clone()
+    };
+    for decoded_last in [false, true] {
+        let live = observe(false, decoded_last, false);
+        assert_eq!(live, if decoded_last { AudienceState::Active } else { AudienceState::Failed });
+        assert_eq!(observe(true, decoded_last, false), live);
+        assert_eq!(observe(false, decoded_last, true), live);
+        assert_eq!(observe(true, decoded_last, true), live, "bandwidth and delivery are independent");
+    }
+}
+
+#[test]
+fn a_recovered_pair_only_wakes_the_waiting_room_and_updates_its_endpoints() {
+    let mut net = RoomNetwork::new();
+    let [source, viewer, other, watching] = std::array::from_fn(|_| Uuid::new_v4());
+    let [s, _, o, _] = [source, viewer, other, watching].map(|id| join(&mut net, id, None).0);
+    let target = net.create(source, RoomAccess::Public, false);
+    let healthy = net.create(other, RoomAccess::Public, false);
+    for id in [source, viewer] {
+        join_room_interests(&mut net, id, &target);
+    }
+    for id in [source, viewer, other, watching] {
+        join_room_interests(&mut net, id, &healthy);
+    }
+    let playing = publish(&mut net, other, &healthy, "screen");
+    subscribe_screen(&mut net, watching, playing);
+    let edge = pair(&net, watching, o).id;
+    connect(&mut net, [other, watching], edge);
+    let current = |net: &RoomNetwork| pair(net, watching, o).incoming.into_iter()
+        .find(|f| f.publication_id == playing && f.selected).unwrap().id;
+    let selected = current(&net);
+    command(&mut net, watching, json!({"type":"flow_state","pairId":edge,"flowId":selected,"state":"decoded"}));
+
+    let link = warm_pair(&mut net, source, viewer, s);
+    let screen = publish(&mut net, source, &target, "screen");
+    command(&mut net, viewer, json!({"type":"link_state","pairId":link,"state":"disconnected"}));
+    recover_idle_spare(&mut net, viewer, link, &[]);
+    command(&mut net, viewer, json!({"type":"link_state","pairId":link,"state":"disconnected"}));
+    subscribe_screen(&mut net, viewer, screen);
+    let recovery = recover_idle_spare(&mut net, viewer, link, &[&target]);
+    let recipients: std::collections::BTreeSet<_> = recovery.events.into_iter()
+        .filter_map(|(id, event)| matches!(event, Event::State { .. }).then_some(id)).collect();
+    assert_eq!(recipients, [source, viewer].into());
+    assert!(pair(&net, viewer, s).incoming.iter().any(|f| f.publication_id == screen && f.selected));
+    assert_eq!(current(&net), selected);
+}
+
+#[test]
+fn topology_masks_disconnected_proof_until_both_peers_recover() {
+    let mut net = RoomNetwork::new();
+    let [host, viewer] = [(); 2].map(|_| Uuid::new_v4());
+    let source = join(&mut net, host, None).0;
+    let receiver = join(&mut net, viewer, None).0;
+    let room = net.create(host, RoomAccess::Public, false);
+    let screen = publish(&mut net, host, &room, "screen");
+    subscribe_screen(&mut net, viewer, screen);
+    let link = pair(&net, viewer, source).id;
+    connect(&mut net, [host, viewer], link);
+    let flow = pair(&net, viewer, source).incoming.into_iter()
+        .find(|f| f.publication_id == screen && f.selected).unwrap().id;
+    command(&mut net, viewer, json!({"type":"flow_state","pairId":link,"flowId":flow,"state":"decoded"}));
+    let check = |net: &mut RoomNetwork, ready: bool| {
+        let view = topology(net, viewer, &room, Some(screen));
+        assert!(view.session_ids.contains(&source) && view.session_ids.contains(&receiver));
+        let edge = view.screen.unwrap().edges.into_iter()
+            .find(|e| e.sender == source && e.receiver == receiver && e.selected).unwrap();
+        assert_eq!(edge.proof, ready.then_some(piik_core::wire::FlowState::Decoded));
+        assert_eq!(view.pairs.iter().find(|p| (p.first, p.second) ==
+            (source.min(receiver), source.max(receiver))).unwrap().confirmed, ready);
+        assert!(pair(net, viewer, source).incoming.iter().any(|f| f.id == flow && f.selected));
+    };
+    check(&mut net, true);
+    for (peer, state, ready) in [
+        (viewer, "disconnected", false), (host, "disconnected", false),
+        (viewer, "connected", false), (host, "connected", true),
+    ] {
+        command(&mut net, peer, json!({"type":"link_state","pairId":link,"state":state}));
+        check(&mut net, ready);
+    }
+}
+
+#[test]
 fn picture_failure_is_projected_only_to_the_authorized_receiving_watch() {
     let mut network = RoomNetwork::new();
     let host = Uuid::new_v4();
@@ -299,7 +782,6 @@ fn assisted_viewing_projects_new_transit_and_keeps_the_local_transport_through_c
         json!({"type":"flow_state", "pairId":incumbent.id, "flowId":old, "state":"decoded"}),
     );
     command(&mut network, viewer, json!({"type":"set_helper","helperSessionId":helper}));
-    command(&mut network, viewer, json!({"type":"subscribe","publicationId":screen,"enabled":true}));
     assert!(network.state(native).subscriptions.is_empty());
     let mut confirmed = None;
     for _ in 0..2 {
@@ -831,7 +1313,7 @@ fn sharing_source_receives_registration_changes_and_recovers_missed_clears() {
     let registered = network.command(viewer, json!({"type":"input_register","publicationId":screen,
         "flowId":flow,"secret":vec![7u8;32]}));
     assert!(registered.events.iter().any(|(to, e)| *to == source &&
-        matches!(e, Event::InputState { registrations } if registrations.len() == 1)));
+        matches!(e, Event::InputState { registrations, .. } if registrations.len() == 1)));
     let noise = network.command(outsider, json!({"type":"join","name":"Other"}));
     assert!(!noise.events.iter().any(|(_, e)| matches!(e, Event::InputState { .. })));
 
@@ -844,7 +1326,7 @@ fn sharing_source_receives_registration_changes_and_recovers_missed_clears() {
         let mut received = result.events.iter().filter(|(to, _)| *to == socket);
         assert!(matches!(received.next(), Some((_, Event::Welcome { session_id, .. })) if *session_id == session));
         let sizes: Vec<_> = received.filter_map(|(_, event)| match event {
-            Event::InputState { registrations } => Some(registrations.len()),
+            Event::InputState { registrations, .. } => Some(registrations.len()),
             _ => None,
         }).collect();
         assert_eq!(sizes, [expected]);
@@ -861,7 +1343,8 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
     use piik_core::input::{self, InputFrame};
     use std::collections::BTreeMap;
 
-    for commit in [false, true] {
+    for outcome in ["trial failed", "re-register", "never approved", "unsubscribe", "pause", "rapid", "repeat", "rekey"] {
+        let commit = outcome != "trial failed";
         let mut network = RoomNetwork::new();
         // The room operator is not the publisher: it must never receive keys.
         let connections: Vec<_> = (0..4).map(|_| Uuid::new_v4()).collect();
@@ -920,7 +1403,7 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
             .events
             .iter()
             .filter_map(|(connection, event)| {
-                if let Event::InputState { registrations } = event {
+                if let Event::InputState { registrations, .. } = event {
                     Some((*connection, registrations))
                 } else {
                     None
@@ -1046,6 +1529,14 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
         let trial = incoming(&network, 3, false);
         let denied = network.command(connections[3], json!({"type":"input_register","publicationId":publication,"flowId":trial.1,"secret":vec![9u8;32]}));
         assert!(denied.events.iter().any(|(_, event)| matches!(event, Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } if code == "unassigned_input_route")), "a prepared trial cannot replace the committed input secret");
+        if outcome == "never approved" {
+            command(&mut network, connections[source], json!({
+                "type":"input_presence","publicationId":publication,"controllers":[]
+            }));
+        }
+        let proof = piik_core::input::InputReroute {
+            publication_id: publication, controller_session_id: sessions[3], flow_id: leaf,
+        };
         if commit {
             for index in [relay, 3] {
                 let (pair, flow) = incoming(&network, index, false);
@@ -1054,7 +1545,21 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
                     json!({"type":"flow_state","pairId":pair,"flowId":flow,"state":"switch_ready"}),
                 );
                 if index == 3 {
-                    assert!(effects.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.is_empty())));
+                    let mut updates = effects.events.iter().filter(|(_, event)| matches!(event, Event::InputState { .. }));
+                    let (to, event) = updates.next().expect("old route retired");
+                    assert!(updates.next().is_none());
+                    assert_eq!(*to, connections[source]);
+                    let Event::InputState { registrations, rerouting } = event else { unreachable!() };
+                    assert!(registrations.is_empty());
+                    if outcome == "never approved" {
+                        assert!(rerouting.is_empty());
+                        assert!(json!(event).get("rerouting").is_none());
+                    } else {
+                        assert_eq!(rerouting.as_slice(), &[proof]);
+                        assert_eq!(json!(event)["rerouting"], json!([{
+                            "publicationId":publication,"controllerSessionId":sessions[3],"flowId":leaf
+                        }]));
+                    }
                 }
             }
             assert!(
@@ -1067,9 +1572,57 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
                 .events
                 .iter()
                 .any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
+            if outcome == "never approved" { continue; }
+            if outcome == "pause" || outcome == "unsubscribe" {
+                let cleared = if outcome == "pause" {
+                    network.command(connections[source], json!({"type":"set_paused","publicationId":publication,"paused":true}))
+                } else {
+                    network.command(connections[3], json!({"type":"subscribe","publicationId":publication,"enabled":false}))
+                };
+                assert!(cleared.events.iter().any(|(to, event)| *to == connections[source] && matches!(event,
+                    Event::InputState { registrations, rerouting } if registrations.is_empty() && rerouting.is_empty())));
+                continue;
+            }
+            // The device reports the old grant released. This cannot resurrect presence
+            // or erase a route change before the new registration reaches the source.
+            command(&mut network, connections[source], json!({"type":"input_presence","publicationId":publication,"controllers":[]}));
             let fresh = incoming(&network, 3, true).1;
+            assert_ne!(fresh, leaf);
             let registered = network.command(connections[3], json!({"type":"input_register","publicationId":publication,"flowId":fresh,"secret":vec![9u8;32]}));
-            assert!(registered.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.len() == 1 && registrations[0].secret == [9;32] && registrations[0].flow_id == fresh)));
+            assert!(registered.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations, rerouting } if rerouting.is_empty() && registrations.len() == 1 && registrations[0].secret == [9;32] && registrations[0].flow_id == fresh)));
+            assert!(!control_visible(&network, connections[0]), "registration cannot restore consent");
+            if matches!(outcome, "rapid" | "repeat" | "rekey") {
+                // A -> B is registered, but the source has not granted B yet.
+                if outcome != "rapid" {
+                    let byte = if outcome == "repeat" { 9u8 } else { 10u8 };
+                    command(&mut network, connections[3], json!({
+                        "type":"input_register","publicationId":publication,"flowId":fresh,"secret":vec![byte;32]
+                    }));
+                }
+                let (old_pair, _) = incoming(&network, 3, true);
+                command(&mut network, connections[3], json!({
+                    "type":"flow_state","pairId":old_pair,"flowId":fresh,"state":"decoded"
+                }));
+                let direct = warm_pair(&mut network, connections[source], connections[3], sessions[source]);
+                let (pair, next) = incoming(&network, 3, false);
+                assert_eq!(pair, direct);
+                assert_ne!(next, fresh);
+                let switched = network.command(connections[3], json!({
+                    "type":"flow_state","pairId":pair,"flowId":next,"state":"switch_ready"
+                }));
+                assert_eq!(incoming(&network, 3, true), (direct, next));
+                let (to, update) = switched.events.iter().find(|(_, e)| matches!(e, Event::InputState { .. })).unwrap();
+                assert_eq!(*to, connections[source]);
+                let Event::InputState { registrations, rerouting } = update else { unreachable!() };
+                assert!(registrations.is_empty());
+                if outcome == "rapid" {
+                    assert_eq!(rerouting.as_slice(), &[input::InputReroute { flow_id: fresh, ..proof }]);
+                } else {
+                    assert!(rerouting.is_empty());
+                }
+                assert!(!control_visible(&network, connections[0]));
+                continue;
+            }
             command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication, "controllers":controllers}));
             assert!(!control_visible(&network, connections[0]), "late old-flow approval cannot color a new route");
             command(&mut network, connections[source], json!({"type":"input_presence", "publicationId":publication,
@@ -1088,7 +1641,7 @@ fn input_registration_is_private_and_follows_only_the_committed_picture() {
             connections[3],
             json!({"type":"subscribe","publicationId":publication,"enabled":false}),
         );
-        assert!(stopped.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations } if registrations.is_empty())));
+        assert!(stopped.events.iter().any(|(connection, event)| *connection == connections[source] && matches!(event, Event::InputState { registrations, rerouting } if registrations.is_empty() && rerouting.is_empty())));
         assert!(!control_visible(&network, connections[0]), "stop watching retires the corresponding emblem");
     }
 }
@@ -1418,6 +1971,85 @@ fn current_host_session_and_stopping_reading_preserve_activity() {
             .any(|entry| entry.rooms.contains(&room)),
         "ending room activities releases their data grants"
     );
+}
+
+// Inspect the authority turn before RoomNetwork consumes its writer inputs.
+fn recover_idle_spare(net: &mut RoomNetwork, reporter: Uuid, backup: Uuid, rooms: &[&str]) -> piik_core::Effects {
+    let report = json!({"type":"link_state","pairId":backup,"state":"connected"});
+    let restored = net.authority.handle(reporter, piik_core::wire::Request::parse(&report.to_string()).unwrap(), 100);
+    let notified: Vec<_> = restored.events.iter().filter_map(|(_, event)| match event {
+        Event::HostInput { room_id, .. } => Some(room_id.as_str()),
+        _ => None,
+    }).collect();
+    assert_eq!(notified.as_slice(), rooms);
+    let delivered = net.deliver(restored);
+    assert!(!delivered.events.iter().any(|(_, event)| matches!(event,
+        Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
+    delivered
+}
+
+#[test]
+fn recovered_idle_spare_serves_voice_independently_of_screen_policy() {
+    use piik_core::host::{TransitMode, TransitPolicy};
+    let mut net = RoomNetwork::new();
+    let [source, listener, spare] = std::array::from_fn(|_| Uuid::new_v4());
+    let [s, _, c] = [source, listener, spare].map(|id| join(&mut net, id, None).0);
+    let room = net.create(source, RoomAccess::Public, false);
+    for id in [source, listener, spare] {
+        join_room_interests(&mut net, id, &room);
+    }
+    let old = warm_pair(&mut net, source, listener, s);
+    let upstream = warm_pair(&mut net, source, spare, s);
+    let backup = warm_pair(&mut net, spare, listener, c);
+    net.authority.set_transit_policy(TransitPolicy { screen: TransitMode::Required,
+        voice: TransitMode::Off, files: TransitMode::Off });
+    let voice = publish(&mut net, source, &room, "voice");
+    for (who, edge) in [(listener, old), (spare, upstream)] {
+        let flow = pair(&net, who, s).incoming.into_iter().find(|f| f.publication_id == voice && f.selected).unwrap();
+        command(&mut net, who, json!({"type":"flow_state","pairId":edge,"flowId":flow.id,"state":"forwardable"}));
+    }
+    // A sender-only loss cannot authorize a listener repair.
+    command(&mut net, source, json!({"type":"link_state","pairId":old,"state":"disconnected"}));
+    command(&mut net, listener, json!({"type":"link_state","pairId":backup,"state":"disconnected"}));
+    recover_idle_spare(&mut net, listener, backup, &[]);
+    assert!(!pair(&net, listener, c).incoming.iter().any(|f| f.publication_id == voice));
+    command(&mut net, source, json!({"type":"link_state","pairId":old,"state":"connected"}));
+    for (edge, state) in [(backup, "disconnected"), (old, "disconnected"), (backup, "connected")] {
+        command(&mut net, listener, json!({"type":"link_state","pairId":edge,"state":state}));
+    }
+    assert!(pair(&net, listener, s).incoming.iter().any(|f| f.publication_id == voice && f.selected));
+    assert!(pair(&net, listener, c).incoming.iter().any(|f| f.publication_id == voice && !f.selected));
+}
+
+#[test]
+fn a_recovered_idle_spare_can_reach_a_viewer_below_the_cut() {
+    let mut net = RoomNetwork::new();
+    let [source, relay, viewer, spare] = std::array::from_fn(|_| Uuid::new_v4());
+    let [s, r, _, c] = [source, relay, viewer, spare].map(|id| join(&mut net, id, None).0);
+    let room = net.create(source, RoomAccess::Public, false);
+    for id in [source, relay, viewer, spare] {
+        join_room_interests(&mut net, id, &room);
+    }
+    let cut = warm_pair(&mut net, source, relay, s);
+    warm_pair(&mut net, relay, viewer, r);
+    warm_pair(&mut net, source, spare, s);
+    let screen = publish(&mut net, source, &room, "screen");
+    for (who, parent) in [(relay, s), (spare, s), (viewer, r)] {
+        subscribe_screen(&mut net, who, screen);
+        let incoming = pair(&net, who, parent);
+        let flow = incoming.incoming.iter().find(|f| f.publication_id == screen && f.selected).unwrap();
+        command(&mut net, who, json!({"type":"flow_state","pairId":incoming.id,"flowId":flow.id,"state":"decoded"}));
+    }
+    let backup = warm_pair(&mut net, spare, viewer, c);
+    let old = pair(&net, viewer, r).incoming.into_iter().find(|f| f.publication_id == screen && f.selected).unwrap();
+    let trial = |net: &RoomNetwork| pair(net, viewer, c).incoming.iter().any(|f| f.publication_id == screen && !f.selected);
+    command(&mut net, viewer, json!({"type":"link_state","pairId":backup,"state":"disconnected"}));
+    command(&mut net, relay, json!({"type":"link_state","pairId":cut,"state":"disconnected"}));
+    assert!(!trial(&net));
+    // warm_pair left both endpoints in another room, with no screen demand there.
+    recover_idle_spare(&mut net, viewer, backup, &[room.as_str()]);
+    assert!(pair(&net, viewer, r).incoming.iter().any(|f| f.id == old.id && f.selected));
+    assert!(trial(&net));
 }
 
 #[test]
@@ -3805,6 +4437,143 @@ fn failed_link_input_keeps_confirmed_links_between_room_readers() {
 }
 
 #[test]
+fn pending_file_uses_a_recovered_reader_hop_when_direct_never_connected() {
+    use piik_core::host::{TransitMode, TransitPolicy};
+    for first_hop in [true, false] {
+        let mut net = RoomNetwork::new();
+        net.authority.set_transit_policy(TransitPolicy::uniform(TransitMode::Auto));
+        let [source, relay, viewer] = [(); 3].map(|_| Uuid::new_v4());
+        let (sender, _) = join(&mut net, source, None);
+        let (reader, _) = join(&mut net, relay, None);
+        let (receiver, _) = join(&mut net, viewer, None);
+        let up = warm_pair(&mut net, source, relay, sender);
+        let down = warm_pair(&mut net, relay, viewer, reader);
+        let room = net.create(source, RoomAccess::Public, false);
+        for socket in [source, relay, viewer] {
+            browse(&mut net, socket, &room, true);
+        }
+        let (seq, file) = offer_file(&mut net, source, &room, "waiting.bin");
+        let hop = if first_hop { up } else { down };
+        let report = |state: &str| json!({"type":"link_state","pairId":hop,"state":state});
+        command(&mut net, relay, report("disconnected"));
+        command(&mut net, viewer, json!({"type":"file_receive","roomId":room,
+            "messageSeq":seq,"attachmentId":file.id,"enabled":true}));
+        let waiting = &net.state(viewer).files[0];
+        assert!(waiting.receiving && waiting.upstream.is_none());
+        assert_eq!(pair(&net, relay, sender).id, up);
+        assert_eq!(pair(&net, relay, receiver).id, down);
+        assert!(net.state(relay).files.iter().all(|p| p.downstream.is_empty()));
+
+        // Neither a fresh pair nor a second file request should be needed.
+        command(&mut net, relay, report("connected"));
+        assert_eq!(net.state(viewer).files[0].upstream, Some(reader), "first_hop={first_hop}");
+        assert!(net.state(relay).files.iter().any(|p| p.upstream == Some(sender)
+            && p.downstream == [receiver] && !p.receiving));
+    }
+}
+
+#[test]
+fn recovered_direct_pair_serves_new_bytes_without_moving_a_healthy_watch() {
+    let mut net = RoomNetwork::new();
+    let [source, relay, viewer] = [(); 3].map(|_| Uuid::new_v4());
+    let [sender, reader, receiver] = [source, relay, viewer].map(|socket| join(&mut net, socket, None).0);
+    warm_pair(&mut net, source, relay, sender);
+    warm_pair(&mut net, relay, viewer, reader);
+    let direct = warm_pair(&mut net, source, viewer, sender);
+    let room = net.create(source, RoomAccess::Public, false);
+    for socket in [source, relay, viewer] {
+        browse(&mut net, socket, &room, true);
+    }
+    let report = |state: &str| json!({"type":"link_state","pairId":direct,"state":state});
+    command(&mut net, viewer, report("disconnected"));
+    let watch = Uuid::new_v4();
+    command(&mut net, source, json!({"type":"start_watch","roomId":room,"id":watch,
+        "source":{"kind":"website"},
+        "playback":{"timeline":"media","position":0,"paused":false,"rate":1,"anchorTime":0},
+        "byteSource":{"sessionId":sender,"resourceId":Uuid::new_v4(),"format":"file"}}));
+    command(&mut net, viewer, json!({"type":"join_watch","roomId":room,"id":watch,"mode":"peer"}));
+    let assert_relay = |net: &RoomNetwork| {
+        assert!(net.state(viewer).watch_bytes.iter().any(|p| p.activity_id == watch && p.upstream == Some(reader)));
+        assert!(net.state(relay).watch_bytes.iter().any(|p| p.activity_id == watch
+            && p.upstream == Some(sender) && p.downstream == [receiver] && !p.receiving));
+    };
+    assert_relay(&net);
+    command(&mut net, viewer, report("connected"));
+    assert_relay(&net);
+
+    // A fresh demand makes the writer plan again and proves that the shortcut is usable.
+    let (seq, file) = offer_file(&mut net, source, &room, "fresh.bin");
+    command(&mut net, viewer, json!({"type":"file_receive","roomId":room,
+        "messageSeq":seq,"attachmentId":file.id,"enabled":true}));
+    assert_eq!(pair(&net, viewer, sender).id, direct);
+    assert!(net.state(viewer).files.iter().any(|p| p.attachment.id == file.id && p.upstream == Some(sender)));
+    assert_relay(&net);
+}
+
+#[test]
+fn recovering_file_pair_wakes_only_the_waiting_authorized_room() {
+    let mut net = RoomNetwork::new();
+    let [source, viewer, other] = [(); 3].map(|_| Uuid::new_v4());
+    let (sender, _) = join(&mut net, source, None);
+    join(&mut net, viewer, None);
+    join(&mut net, other, None);
+    let edge = warm_pair(&mut net, source, viewer, sender);
+    let active = net.create(source, RoomAccess::Public, false);
+    let cancelled = net.create(source, RoomAccess::Public, false);
+    let hidden = net.create(source, RoomAccess::Private, true);
+    let key = net.command(source, json!({"type":"room_invite","roomId":hidden,"requestId":"invite"}))
+        .events.into_iter().find_map(|(_, e)| match e {
+            Event::Reply { result: ReplyResult::Invite { key }, .. } => Some(key),
+            _ => None,
+        }).unwrap();
+    command(&mut net, other, json!({"type":"enter_room","roomId":hidden,"inviteKey":key}));
+
+    let down = json!({"type":"link_state","pairId":edge,"state":"disconnected"});
+    command(&mut net, viewer, down.clone());
+    for (room, socket) in [(&active, viewer), (&cancelled, viewer), (&hidden, other)] {
+        browse(&mut net, socket, room, true);
+        let (seq, file) = offer_file(&mut net, source, room, "held.bin");
+        let receive = |enabled: bool| json!({"type":"file_receive","roomId":room,
+            "messageSeq":seq,"attachmentId":file.id,"enabled":enabled});
+        command(&mut net, socket, receive(true));
+        assert!(net.state(socket).files.iter().any(|p| p.room_id == *room && p.receiving && p.upstream.is_none()));
+        if room == &cancelled {
+            command(&mut net, socket, receive(false));
+        }
+    }
+    assert_eq!(pair(&net, viewer, sender).id, edge);
+    assert!(!net.state(viewer).channel.rooms.iter().any(|r| r.id == hidden));
+    // The file will wake this writer. Leaving a peer watch in the same room must withdraw only its bytes.
+    let watch = Uuid::new_v4();
+    command(&mut net, source, json!({"type":"start_watch","roomId":active,"id":watch,
+        "source":{"kind":"website"},
+        "playback":{"timeline":"media","position":0,"paused":false,"rate":1,"anchorTime":0},
+        "byteSource":{"sessionId":sender,"resourceId":Uuid::new_v4(),"format":"file"}}));
+    command(&mut net, viewer, json!({"type":"join_watch","roomId":active,"id":watch,"mode":"peer"}));
+    assert!(net.state(viewer).watch_bytes.iter().any(|p| p.activity_id == watch && p.receiving && p.upstream.is_none()));
+    command(&mut net, viewer, json!({"type":"join_watch","roomId":active,"id":watch,"mode":null}));
+    let left = |net: &RoomNetwork| {
+        assert!(!net.state(viewer).watch_subscriptions.iter().any(|entry| entry.id == watch));
+        assert!(!net.state(viewer).watch_bytes.iter().any(|p| p.activity_id == watch));
+        assert!(!net.state(source).watch_bytes.iter().any(|p| p.activity_id == watch && !p.downstream.is_empty()));
+    };
+    left(&net);
+    recover_idle_spare(&mut net, viewer, edge, &[active.as_str()]);
+    left(&net);
+    assert!(net.state(viewer).files.iter().any(|p| p.room_id == active && p.upstream == Some(sender)));
+    assert!(!net.state(viewer).files.iter().any(|p| p.room_id == cancelled && p.receiving));
+    assert!(net.state(other).files.iter().any(|p| p.room_id == hidden && p.receiving && p.upstream.is_none()));
+
+    // An assigned file does not need a writer turn when the same link returns.
+    let served = |net: &RoomNetwork| serde_json::to_value(&net.state(viewer).files).unwrap();
+    let before = served(&net);
+    command(&mut net, viewer, down);
+    recover_idle_spare(&mut net, viewer, edge, &[]);
+    left(&net);
+    assert_eq!(served(&net), before);
+}
+
+#[test]
 fn hosted_file_repair_reuses_three_confirmed_pairs() {
     check_file_repair(true);
 }
@@ -4745,6 +5514,12 @@ fn coordinated_udp_preparation_regrants_the_same_pair_for_either_returning_endpo
         let old_grant = original.udp_preparation.unwrap().0;
         connect(&mut network, [host, viewer], original.id);
         assert_eq!(pair(&network, host, viewer_session).udp_preparation, original.udp_preparation);
+        let (pair_id, delivered) = screen_input(&network, viewer, host_session, screen).unwrap();
+        assert_eq!(pair_id, original.id);
+        assert!(delivered.selected);
+        command(&mut network, viewer, json!({
+            "type":"flow_state","pairId":pair_id,"flowId":delivered.id,"state":"decoded"
+        }));
         let (previous, session, token, counterpart, counterpart_session) = if host_returns {
             (host, host_session, host_token, viewer, viewer_session)
         } else {
@@ -4779,6 +5554,111 @@ fn coordinated_udp_preparation_regrants_the_same_pair_for_either_returning_endpo
             }), 104);
             assert!(!stale.events.iter().any(|(_, event)| matches!(event, Event::Signal { .. })));
         }
+
+        // The same viewer or publisher returns through a client without UDP preparation.
+        // The previous grant is now invalid even though media and ordinary signaling survive.
+        let mut previous = resumed;
+        for (now, capable) in [(105, false), (110, true)] {
+            let next = Uuid::new_v4();
+            let joined = network.command_at(next, json!({
+                "type":"join","name":"Returning client","credential":token,"sessionId":session,"canPrepareUdp":capable,
+            }), now);
+            assert!(joined.events.iter().any(|(to, event)| *to == next && matches!(event,
+                Event::Welcome { session_id, .. } if *session_id == session)));
+            assert_eq!(joined.close, vec![previous]);
+            previous = next;
+            let plan = pair(&network, next, counterpart_session);
+            assert_eq!(plan.id, original.id);
+            assert_eq!(plan.udp_preparation, pair(&network, counterpart, session).udp_preparation);
+            assert_eq!(plan.udp_preparation.is_some(), capable);
+            let rejected = network.command_at(counterpart, json!({
+                "type":"signal","pairId":plan.id,"payload":{"udp":{"type":"begin"},"exchangeId":grant}
+            }), now + 1);
+            assert!(rejected.events.iter().any(|(to, event)| *to == counterpart && matches!(event,
+                Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. }
+                    if code == "invalid_signal")));
+            assert!(!rejected.events.iter().any(|(_, event)| matches!(event, Event::Signal { .. })));
+            let ordinary = network.command_at(counterpart, json!({
+                "type":"signal","pairId":plan.id,"payload":{"resync":true}
+            }), now + 2);
+            assert!(ordinary.events.iter().any(|(to, event)| *to == next && matches!(event,
+                Event::Signal { pair_id, payload } if *pair_id == plan.id && payload.resync == Some(true))));
+            let watching = if host_returns { counterpart } else { next };
+            let (current_pair, current) = screen_input(&network, watching, host_session, screen).unwrap();
+            assert_eq!((current_pair, current.id, current.selected), (pair_id, delivered.id, true));
+            if let Some(fresh) = plan.udp_preparation {
+                assert!(fresh.0 != grant && fresh.0 != old_grant);
+                let accepted = network.command_at(counterpart, json!({
+                    "type":"signal","pairId":plan.id,"payload":{"udp":{"type":"begin"},"exchangeId":fresh.0}
+                }), now + 3);
+                assert!(accepted.events.iter().any(|(to, event)| *to == next && matches!(event,
+                    Event::Signal { pair_id, payload } if *pair_id == plan.id && payload.exchange_id == Some(fresh.0))));
+            }
+        }
+    }
+}
+
+#[test]
+fn retained_shared_pair_regrants_twice_while_one_room_stops() {
+    let mut network = preparation_network(preparation_ice());
+    let (source, viewer) = (Uuid::new_v4(), Uuid::new_v4());
+    let (a, _) = prepare_capable_join(&mut network, source);
+    let (b, credential) = prepare_capable_join(&mut network, viewer);
+    let first = network.create(source, RoomAccess::Public, false);
+    let second = network.create(source, RoomAccess::Public, false);
+    let leaving = publish(&mut network, source, &first, "screen");
+    let staying = publish(&mut network, source, &second, "screen");
+    for screen in [leaving, staying] {
+        subscribe_screen(&mut network, viewer, screen);
+    }
+    let original = pair(&network, viewer, a);
+    connect(&mut network, [source, viewer], original.id);
+    let (shared, delivered) = screen_input(&network, viewer, a, staying).unwrap();
+    assert_eq!(shared, original.id);
+    assert_eq!(screen_input(&network, viewer, a, leaving).unwrap().0, shared);
+    command(&mut network, viewer, json!({
+        "type":"flow_state","pairId":shared,"flowId":delivered.id,"state":"decoded"
+    }));
+
+    // Two signaling sockets succeed each other before either reports a new RTC link.
+    let mut socket = viewer;
+    let mut grant = original.udp_preparation.unwrap().0;
+    let mut retired = Vec::new();
+    for now in [101, 110] {
+        let next = Uuid::new_v4();
+        let joined = network.command_at(next, json!({
+            "type":"join","name":"Returning Native","sessionId":b,"credential":credential,
+            "canPrepareUdp":true,"canReceiveVideoLayers":true
+        }), now);
+        assert_eq!(joined.close, vec![socket]);
+        let late = network.authority.disconnect(socket, now + 1);
+        network.deliver(late);
+        socket = next;
+        retired.push(grant);
+        let current = pair(&network, socket, a);
+        assert_eq!(current.id, shared);
+        assert_eq!(current.udp_preparation, pair(&network, source, b).udp_preparation);
+        grant = current.udp_preparation.unwrap().0;
+        assert!(!retired.contains(&grant));
+        if retired.len() == 1 {
+            network.command_at(source, json!({"type":"unpublish","publicationId":leaving}), now + 2);
+        }
+        assert!(screen_input(&network, socket, a, leaving).is_none());
+        let (id, live) = screen_input(&network, socket, a, staying).unwrap();
+        assert_eq!((id, live.id, live.selected), (shared, delivered.id, true));
+        assert_eq!(pair(&network, source, b).udp_preparation, current.udp_preparation);
+
+        for &old in &retired {
+            let stale = network.command_at(source, json!({
+                "type":"signal","pairId":shared,"payload":{"udp":{"type":"unavailable"},"exchangeId":old}
+            }), now + 3);
+            assert!(!stale.events.iter().any(|(_, e)| matches!(e, Event::Signal { .. })));
+        }
+        let fresh = network.command_at(source, json!({
+            "type":"signal","pairId":shared,"payload":{"udp":{"type":"begin"},"exchangeId":grant}
+        }), now + 4);
+        assert!(fresh.events.iter().any(|(to, e)| *to == socket && matches!(e,
+            Event::Signal { pair_id, payload } if *pair_id == shared && payload.exchange_id == Some(grant))));
     }
 }
 
@@ -5845,6 +6725,28 @@ fn reader_relay_reserves_capacity_across_publications_before_proof() {
 }
 
 #[test]
+fn strict_forwarding_join_reaches_the_room_writer_without_requiring_layers() {
+    let mut network = RoomNetwork::new();
+    let [writer, first, second] = [(); 3].map(|_| Uuid::new_v4());
+    join(&mut network, writer, None);
+    let room = network.create(writer, RoomAccess::Public, false);
+    for (peer, strict) in [(first, false), (second, true)] {
+        let mut join = json!({"type":"join", "name":"Reader", "canReceiveVideoLayers": !strict});
+        if strict { join["canForwardStrictVideo"] = json!(true); }
+        let session = network.command(peer, join).events.into_iter().find_map(|(_, e)| match e {
+            Event::Welcome { session_id, .. } => Some(session_id),
+            _ => None,
+        }).unwrap();
+        let browse = json!({"type":"browse","roomId":room,"active":true});
+        let request = piik_core::wire::Request::parse(&browse.to_string()).unwrap();
+        let effects = network.authority.handle(peer, request, 101);
+        assert!(effects.events.iter().any(|(to, e)| *to == writer && matches!(e,
+            Event::HostInput { input, .. } if input.endpoints[&session].can_forward_strict_video == strict)));
+        network.deliver(effects);
+    }
+}
+
+#[test]
 fn screen_reaches_its_only_viewer_through_two_room_readers() {
     use std::collections::BTreeSet;
 
@@ -5927,6 +6829,46 @@ fn screen_reaches_its_only_viewer_through_two_room_readers() {
                 json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":proof}),
             );
         }
+        // The intermediate copy affects this viewer without refusing the transport.
+        let report = |state: &str| json!({"type":"flow_state","pairId":proved[1].0,
+            "flowId":proved[1].1.id,"state":state});
+        let reason = |network: &RoomNetwork| {
+            let row = network.state(viewer).publications.iter().find(|p| p.id == screen).unwrap()
+                .audience.iter().find(|a| a.session_id == sessions[3]).unwrap();
+            (row.state.clone(), row.waiting_reason.clone())
+        };
+        // An older room writer declines the new command. Only requested replies are errors.
+        for tracked in [false, true] {
+            let mut authority = network.authority.clone();
+            let mut command = report("codec_unsupported_vp8");
+            if tracked { command["requestId"] = json!("explicit"); }
+            let parse = |wire: Value| piik_core::wire::Request::parse(&wire.to_string()).unwrap();
+            let input = authority.handle(first, parse(command), 101).events.into_iter()
+                .find_map(|(_, event)| match event {
+                    Event::HostInput { input, .. } => Some(input),
+                    _ => None,
+                }).unwrap();
+            let reply = authority.handle(publisher, parse(json!({
+                "type":"host_unsupported", "roomId":room, "bindingId":input.binding_id, "revision":input.revision
+            })), 102);
+            assert!(!reply.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
+            assert_eq!(reply.events.iter().any(|(target, event)| *target == first && matches!(event,
+                Event::Reply { request_id, result:ReplyResult::Error { code }, .. }
+                    if request_id == "explicit" && code == "unsupported")), tracked);
+        }
+        command(&mut network, publisher, report("codec_unsupported_vp8"));
+        assert_eq!(reason(&network), (AudienceState::Active, None));
+        for endpoint in [first, second] {
+            command(&mut network, endpoint, report("codec_unsupported_vp8"));
+            assert_eq!(reason(&network), (AudienceState::Failed,
+                Some(piik_core::wire::WaitingReason::Other("video_unavailable".into()))));
+            assert_eq!(chain(&network), proved);
+            command(&mut network, second, report("forwardable"));
+            command(&mut network, viewer, json!({"type":"flow_state","pairId":proved[2].0,
+                "flowId":proved[2].1.id,"state":"decoded"}));
+            assert_eq!(reason(&network), (AudienceState::Active, None));
+        }
+
         let stable = pair_ids(&network);
         for now in [5_100, 20_100, 40_100] {
             let effects = network.authority.expire(now);
@@ -6697,7 +7639,7 @@ fn prepared_branch_survives_host_turns_and_ancestor_retirement() {
 }
 #[test]
 fn selected_input_disconnection_prepares_alternate_branch() {
-    for ordering in 0..7 {
+    for ordering in 0..12 {
         let mut network = RoomNetwork::new();
         let connections: Vec<_> = (0..5).map(|_| Uuid::new_v4()).collect();
         let admitted: Vec<_> = connections
@@ -6807,11 +7749,44 @@ fn selected_input_disconnection_prepares_alternate_branch() {
                 .find(|(pair, _, selected)| *pair == spare && !selected)
                 .expect("nearer parent compared")
                 .1;
+            if matches!(ordering, 7 | 8 | 10 | 11) {
+                let upstream = selected.iter().find(|(c, _, _)| *c == connections[4]).unwrap().1;
+                let (reporter, first) = if matches!(ordering, 7 | 10) {
+                    (connections[source], connections[4])
+                } else {
+                    (connections[4], connections[source])
+                };
+                if ordering >= 10 {
+                    command(&mut network, first, json!({"type":"link_state","pairId":upstream,"state":"disconnected"}));
+                }
+                command(&mut network, reporter, json!({"type":"link_state","pairId":upstream,"state":"disconnected"}));
+                command(&mut network, who, json!({"type":"flow_state","pairId":spare,"flowId":trial,"state":"switch_ready"}));
+                assert!(incoming(&network).contains(&(old_pair, old_id, true)));
+                assert!(incoming(&network).contains(&(spare, trial, false)));
+                if ordering >= 10 {
+                    command(&mut network, first, json!({"type":"link_state","pairId":upstream,"state":"connected"}));
+                    assert!(incoming(&network).contains(&(old_pair, old_id, true)));
+                    assert!(incoming(&network).contains(&(spare, trial, false)));
+                }
+                command(&mut network, reporter, json!({"type":"link_state","pairId":upstream,"state":"connected"}));
+                assert_eq!(incoming(&network), [(spare, trial, true)]);
+                continue;
+            }
             command(
                 &mut network,
                 who,
                 json!({"type":"flow_state","pairId":spare,"flowId":trial,"state":"failed"}),
             );
+        }
+        if ordering == 9 {
+            let spare_state = |n: &mut RoomNetwork, state: &str| {
+                command(n, who, json!({"type":"link_state","pairId":spare,"state":state}));
+            };
+            spare_state(&mut network, "disconnected");
+            link(&mut network, "disconnected");
+            assert_eq!(incoming(&network), [(old_pair, old_id, true)]);
+            spare_state(&mut network, "connected");
+            assert!(incoming(&network).contains(&(old_pair, old_id, true)));
         }
         if ordering == 4 {
             command(
@@ -6820,7 +7795,7 @@ fn selected_input_disconnection_prepares_alternate_branch() {
                 json!({"type":"relay_capacity","roomId":room,"capacity":0}),
             );
         }
-        if ordering != 2 {
+        if ordering != 2 && ordering != 9 {
             assert_eq!(incoming(&network), [(old_pair, old_id, true)]);
             link(&mut network, "disconnected");
         }
@@ -7254,6 +8229,71 @@ fn standalone_forwarding_counts_and_retries_linked_recipients_across_rooms() {
 }
 
 #[test]
+fn binding_a_page_to_its_source_app_retries_a_refused_external_copy() {
+    for refuse in [false, true] {
+        let mut net = RoomNetwork::new();
+        let [app, page, left, right] = [(); 4].map(|_| Uuid::new_v4());
+        let (_, credential) = join(&mut net, page, None);
+        let source = net.command(app, json!({
+            "type":"join","name":"App","credential":credential,"appForwardingLimit":null
+        })).events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, .. } => Some(session_id),
+            _ => None,
+        }).unwrap();
+        join(&mut net, left, None);
+        join(&mut net, right, None);
+        for viewer in [left, right, page] {
+            warm_pair(&mut net, app, viewer, source);
+        }
+        let room = net.create(app, RoomAccess::Public, false);
+        for socket in [app, left, right, page] {
+            browse(&mut net, socket, &room, true);
+        }
+        let screen = publish(&mut net, app, &room, "screen");
+        let mut budget = piik_core::forwarding::ForwardingBudget::default();
+        let mut playing = Vec::new();
+        for viewer in [left, right, page] {
+            subscribe_screen(&mut net, viewer, screen);
+            let (edge, flow) = screen_input(&net, viewer, source, screen).unwrap();
+            assert!(flow.selected && flow.input_flow_id.is_none());
+            assert!(budget.apply(None, &mut net.state(app).clone()).is_empty());
+            if viewer != page {
+                command(&mut net, viewer, json!({"type":"flow_state","pairId":edge,"flowId":flow.id,"state":"decoded"}));
+                playing.push((viewer, edge, flow.id));
+            }
+        }
+        let (edge, old) = screen_input(&net, page, source, screen).unwrap();
+        let pending = budget.pending_screen_copy().unwrap();
+        assert_eq!((pending.pair_id, pending.flow_id), (edge, old.id));
+        assert!(budget.resolve_screen_copy(pending, !refuse));
+        let reports = budget.apply(None, &mut net.state(app).clone());
+        if refuse {
+            assert_eq!(reports.len(), 1);
+            let report = serde_json::to_value(&reports[0]).unwrap();
+            assert_eq!(report["state"], "capacity_unavailable");
+            command(&mut net, app, report);
+            assert!(screen_input(&net, page, source, screen).is_none());
+            assert_eq!(physical_pair(&net, page, source), Some(edge));
+        } else {
+            assert!(reports.is_empty());
+        }
+
+        command(&mut net, page, json!({"type":"set_helper","helperSessionId":source}));
+        let group = net.state(page).linked_forwarding.as_ref().unwrap();
+        assert_eq!(group.app_session_id, source);
+        assert_eq!(group.limit, None);
+        let (link, local) = screen_input(&net, page, source, screen)
+            .expect("the same subscription now needs no external copy");
+        assert_eq!(link, edge);
+        assert!(local.selected && net.state(app).linked_outputs.local_media.contains(&local.id));
+        for (viewer, link, id) in playing {
+            let (current, flow) = screen_input(&net, viewer, source, screen).unwrap();
+            assert_eq!((current, flow.id, flow.selected), (link, id, true));
+        }
+    }
+}
+
+#[test]
 fn activity_scope_does_not_rebuild_unused_app_bridges_while_a_link_is_pending() {
     for screen_first in [false, true] {
         let mut net = RoomNetwork::new();
@@ -7287,5 +8327,105 @@ fn activity_scope_does_not_rebuild_unused_app_bridges_while_a_link_is_pending() 
         }
         // Confirming this speculative link used to discard it and request it again.
         assert!(physical_pair(&net, host, helper).is_none());
+    }
+}
+
+#[test]
+fn a_relay_that_starts_watching_must_keep_a_path_to_its_viewer() {
+    helper_transition(None, false, false);
+    for proof in ["forwardable", "decoded"] {
+        for live in [false, true] {
+            helper_transition(Some(proof), live, false);
+        }
+    }
+}
+
+#[test]
+fn an_existing_external_input_stays_live_when_the_relay_starts_watching() {
+    helper_transition(Some("decoded"), true, true);
+}
+
+fn helper_transition(proof: Option<&str>, live: bool, external: bool) {
+    let mut net = RoomNetwork::new();
+    let [host, page, app, viewer, left, right] = [(); 6].map(|_| Uuid::new_v4());
+    let (origin, _) = join(&mut net, host, None);
+    let (display, credential) = join(&mut net, page, None);
+    let (helper, _) = join(&mut net, app, Some(&credential));
+    let (destination, _) = join(&mut net, viewer, None);
+    let (a, _) = join(&mut net, left, None);
+    let (b, _) = join(&mut net, right, None);
+    // A short route through the linked App can only present to its own page.
+    // The longer path into that page has already proved connectivity.
+    for (from, to, sender) in [
+        (host, app, origin), (app, page, helper), (page, viewer, display),
+        (host, left, origin), (left, right, a), (right, page, b),
+    ] {
+        if external && from == app { continue; }
+        warm_pair(&mut net, from, to, sender);
+    }
+    let room = net.create(host, RoomAccess::Public, false);
+    command(&mut net, page, json!({"type":"set_helper","helperSessionId":helper}));
+    for reader in [page, left, right, viewer] {
+        browse(&mut net, reader, &room, true);
+    }
+    let screen = publish(&mut net, host, &room, "screen");
+    subscribe_screen(&mut net, viewer, screen);
+    let graph = |net: &mut RoomNetwork| topology(net, host, &room, Some(screen));
+    let before = graph(&mut net);
+    assert!(before.screen.unwrap().edges.iter().any(|e| e.selected && e.receiver == destination),
+        "downstream never assigned");
+    let mut old = None;
+    if let Some(proof) = proof {
+        let via_app = [(app, origin, "forwardable"), (page, helper, proof)];
+        let via_readers = [(left, origin, "decoded"), (right, a, "decoded"), (page, b, proof)];
+        let upstream = if external { &via_readers[..] } else { &via_app[..] };
+        for (socket, sender, state) in upstream.iter().copied().chain(live.then_some((viewer, display, "decoded"))) {
+            let (pair, flow) = screen_input(&net, socket, sender, screen).unwrap();
+            if external && socket == viewer { old = Some(flow.id); }
+            command(&mut net, socket, json!({"type":"flow_state","pairId":pair,"flowId":flow.id,"state":state}));
+        }
+    }
+    subscribe_screen(&mut net, page, screen);
+    let after = graph(&mut net);
+    for (u, v) in [(origin, a), (a, b), (b, display), (display, destination)] {
+        assert!(after.pairs.iter().any(|p| p.confirmed &&
+            ((p.first, p.second) == (u, v) || (p.first, p.second) == (v, u))), "missing alternate hop");
+    }
+    let edges = after.screen.unwrap().edges;
+    assert!(edges.iter().any(|e| e.receiver == display && e.selected));
+    assert!(net.state(viewer).subscriptions.contains(&screen));
+    assert!(edges.iter().any(|e| e.receiver == destination && e.selected),
+        "the downstream subscription lost its route despite a confirmed non-presentation path");
+    if let Some(old) = old {
+        assert_eq!(screen_input(&net, viewer, display, screen).unwrap().1.id, old);
+    }
+    assert!(!edges.iter().any(|e| e.receiver == display && e.presentation && e.selected));
+}
+
+#[test]
+fn a_subscription_requested_during_an_interruption_starts_after_both_ends_recover() {
+    for (kind, first) in [("screen", "viewer"), ("screen", "source"), ("voice", "viewer"), ("voice", "source")] {
+        let mut net = RoomNetwork::new();
+        let [source, viewer] = std::array::from_fn(|_| Uuid::new_v4());
+        let [s, _] = [source, viewer].map(|id| join(&mut net, id, None).0);
+        let room = net.create(source, RoomAccess::Public, false);
+        for id in [source, viewer] {
+            join_room_interests(&mut net, id, &room);
+        }
+        if kind == "voice" { voice(&mut net, viewer, &room, false); }
+        let link = warm_pair(&mut net, source, viewer, s);
+        let publication = publish(&mut net, source, &room, kind);
+        for who in [viewer, source] {
+            command(&mut net, who, json!({"type":"link_state","pairId":link,"state":"disconnected"}));
+        }
+        if kind == "voice" { voice(&mut net, viewer, &room, true); } else { subscribe_screen(&mut net, viewer, publication); }
+        let ends = if first == "viewer" { [viewer, source] } else { [source, viewer] };
+        let received = |net: &RoomNetwork| pair(net, viewer, s).incoming.iter()
+            .any(|f| f.publication_id == publication && f.selected);
+        assert!(!received(&net));
+        command(&mut net, ends[0], json!({"type":"link_state","pairId":link,"state":"connected"}));
+        assert!(!received(&net), "{kind}, only {first} restored");
+        command(&mut net, ends[1], json!({"type":"link_state","pairId":link,"state":"connected"}));
+        assert!(received(&net), "{kind}, {first} reports first");
     }
 }

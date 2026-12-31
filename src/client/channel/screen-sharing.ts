@@ -5,13 +5,14 @@ import type { HostAudio } from "../media/host-audio";
 import { screenVideoSettings, type BrowserCaptureSource, type QualityProfile } from "../media/quality";
 import type { NativeCaptureSelection } from "../native/capture-selection";
 import { captureCodec, type EncodingExecution, type NativeCaptureTarget } from "../native/wire";
-import { floorVideoCodecs, isBetterVideoCodec, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
-import type { ChannelApp, NativeCaptureRebound, NativeCaptureSources, NativeExternalInputState } from "./app-link";
-import { can, type ChannelCommand, type ChannelSnapshot, type ScreenSource } from "./protocol";
+import { floorVideoCodecs, sendableBetterVideoCodecs, supportsH264Receive, type BrowserVideoCodecMode, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
+import { appliedCaptureCodec, type AppCapture, type ChannelApp, type ChannelRemoteControlState, type NativeCaptureRebound, type NativeCaptureSources, type NativeExternalInputState } from "./app-link";
+import { readableRoom, type ChannelCommand, type ChannelRequest, type ChannelSnapshot, type ScreenSource } from "./protocol";
 import type { RoomStages } from "./room-stages";
 import type { SourceViewing } from "./source-viewing";
-import { captureSource, type BrowserPublication, type ScreenShare, type SourceSelection } from "./stage";
+import type { BrowserPublication, ScreenShare, SourceSelection } from "./stage";
 import { sourceActionKey, type ChannelView, type SourceMicrophoneSettings, type SourceTarget } from "./types";
+import { newShareId } from "./share-id";
 
 /** What screen sharing uses from the session, which keeps the connection, the App link, the stages, the watches and the view. */
 export interface ScreenSharingPort {
@@ -21,17 +22,19 @@ export interface ScreenSharingPort {
   app(): ChannelApp | undefined;
   closed(): boolean;
   connectApp(signal: AbortSignal | undefined): Promise<ChannelApp>;
-  stages(): Pick<RoomStages, "stage" | "get" | "values" | "screenStage" | "watchStage" | "screenDefaults" | "finishSelection"
+  stages(): Pick<RoomStages, "stage" | "get" | "values" | "screenStage" | "screenToStop" | "watchStage" | "screenDefaults"
     | "forgetInactiveScreen" | "sourceSelectionCommitting">;
   viewing(): Pick<SourceViewing, "isWatching" | "retire" | "left">;
   /** Shows a screen's picture on this page. */
   watch(id: string, roomId: string, signal: AbortSignal): Promise<void>;
   /** Ends the player of the watch a screen replaced, without telling the room. */
   retirePlayer(id: string, reason: "screen-replacement"): void;
-  action<T>(key: string, work: () => Promise<T>, reportError?: boolean): Promise<T>;
+  action<T>(key: string, work: () => Promise<T>): Promise<T>;
+  /** Hands the page a failure nobody waits for. The next start of the same work takes the notice away. */
+  background(key: string, work: Promise<unknown>, stillWanted?: () => boolean): void;
   /** Whether the action with this key is still running. */
   pending(key: string): boolean;
-  request(command: ChannelCommand, roomId?: string, signal?: AbortSignal): Promise<void>;
+  request: ChannelRequest;
   send(command: ChannelCommand): void;
   subscribe(listener: () => void): () => void;
   /** Aborts when the session releases its media. */
@@ -49,21 +52,48 @@ export interface ScreenSharingPort {
 
 /**
  * Starts, replaces and stops the screens this page shares, as Browser captures, App captures or external inputs.
- * It owns the permits its pickers hold for external inputs and the App captures it keeps as native shares; the
- * stages own each screen's row. The session's release ends the permits and stops the App captures other than
- * native shares, and closing the App link forgets both.
+ * It owns the permits its pickers hold for external inputs and what it knows of the App captures it started, the native
+ * shares; the App link owns the captures and the stages own each screen's row. The session's release ends the permits
+ * and stops the App captures other than native shares, and closing the App link ends both.
  */
 export class ScreenSharing {
-  private nativeShares = new Map<string, {
+  /** Kept with the App's own entry, so it ends, moves and is replaced with the capture. */
+  private readonly started = new WeakMap<AppCapture, {
     roomId: string;
     roomName: string;
     title: string;
-    captureId: string;
     share: ScreenShare;
     sessionId: string;
+    /** The App put it back under its present id after the room was away. */
+    returned?: true;
   }>();
 
   constructor(private readonly session: ScreenSharingPort) {}
+
+  private nativeShare(id: string) {
+    const capture = this.session.app()?.appCaptures.get(id);
+    return capture && this.started.get(capture);
+  }
+
+  private nativeShares() {
+    return [...this.session.app()?.appCaptures ?? []].flatMap(([id, capture]) => {
+      const share = this.started.get(capture);
+      return share ? [[id, share] as const] : [];
+    });
+  }
+
+  inputState(app: ChannelApp, id: string, state: ChannelRemoteControlState): void {
+    if (this.session.app() !== app) return;
+    // After a transfer the old capture can still report until its stop is acknowledged.
+    if (this.nativeShare(id)?.share.browser) return;
+    this.rememberControlOff(app, id, state.mode === "off");
+    this.session.patch({ remoteControls: new Map(this.session.view().remoteControls).set(id, state) });
+  }
+
+  rememberControlOff(app: ChannelApp, id: string, off: boolean): void {
+    const native = app === this.session.app() ? this.nativeShare(id) : undefined;
+    if (native && !native.share.browser) native.share.controlOff = off;
+  }
 
   previewFailure = (id: string): string | undefined => this.session.stages().screenStage(id)?.screens.get(id)?.previewFailure;
   clearPreviewFailure = (id: string): void => {
@@ -77,64 +107,52 @@ export class ScreenSharing {
   restorePreviews(): void {
     const app = this.session.app();
     if (this.session.view().connection !== "connected" || !app?.connected) return;
-    for (const [id, capture] of this.nativeShares) {
-      const publication = this.session.snapshot()?.publications.find(value => value.kind === "screen" && value.id === id && value.roomId === capture.roomId);
-      if (!publication || capture.sessionId !== publication.sessionId) continue;
-      const stage = this.session.stages().stage(capture.roomId);
-      if (!stage.screens.has(id)) stage.restoreScreen(capture.share);
-      this.session.localEndpoint(app, capture.sessionId);
+    for (const [id, native] of this.nativeShares()) {
+      const publication = this.session.snapshot()?.publications.find(value => value.kind === "screen" && value.id === id && value.roomId === native.roomId);
+      if (!publication || native.sessionId !== publication.sessionId) continue;
+      const stage = this.session.stages().stage(native.roomId);
+      if (!stage.screens.has(id)) stage.restoreScreen(native.share);
+      this.session.localEndpoint(app, native.sessionId);
       if (this.session.viewing().isWatching(id) || this.session.pending(`watch:${id}`) || this.session.viewing().left(id)) continue;
-      void this.session.watch(id, capture.roomId, this.session.lifetime()).catch(() => {});
+      void this.session.watch(id, native.roomId, this.session.lifetime()).catch(() => {});
     }
   }
 
   /** A room this page can no longer read or reach ends the permits its pickers hold. */
   update(state: ChannelSnapshot): void {
     for (const [key, { roomId }] of this.externalPreviews) {
-      if (!state.channel.rooms.some(room => room.id === roomId && can(room, "read") && room.available))
+      if (!readableRoom(state.channel.rooms, roomId)?.available)
         void this.releaseExternalPreview(key).catch(() => {});
     }
   }
 
-  /**
-   * The native shares the view lists. Some paths end or replace an App capture without deleting its entry here,
-   * so only the captures the App still runs stay.
-   */
   viewSlice(): Pick<ChannelView, "nativeShares"> {
-    for (const [id, capture] of this.nativeShares) {
-      if (this.session.app()?.captureId(id) !== capture.captureId) this.nativeShares.delete(id);
-    }
-    return {
-      nativeShares: [...this.nativeShares].map(([id, { roomId, roomName, title }]) => ({ id, roomId, roomName, title })),
-    };
+    return { nativeShares: this.nativeShares().map(([id, { roomId, roomName, title, returned }]) => ({ id, roomId, roomName, title, returned })) };
   }
 
-  /** The App link closed: the pickers' permits and the native shares go with it. */
+  /** The App link closed: the pickers' permits go with it. */
   appClosed(): void {
     this.clearExternalPreviews();
-    this.nativeShares.clear();
   }
 
   /** The App reported that a capture ended or failed. */
   captureState(app: ChannelApp, id: string, error?: "capture_audio_failed" | "capture_failed"): void {
     if (this.session.app() !== app) return;
-    if (!app.captureId(id)) this.nativeShares.delete(id);
     this.session.stages().forgetInactiveScreen(id);
     this.session.patch(error ? { error } : {});
   }
 
   /** The App moved a native share to a new publication. */
-  captureRebound(app: ChannelApp, { previousPublicationId, publicationId, captureId, sessionId, roomId }: NativeCaptureRebound): void {
-    const capture = this.nativeShares.get(previousPublicationId);
-    if (this.session.app() !== app || capture?.captureId !== captureId || capture.roomId !== roomId) return;
-    this.nativeShares.delete(previousPublicationId);
+  captureRebound(app: ChannelApp, { previousPublicationId, publicationId, sessionId, roomId }: NativeCaptureRebound): void {
+    const native = this.session.app() === app ? this.nativeShare(publicationId) : undefined;
+    if (native?.roomId !== roomId) return;
     this.session.stages().get(roomId)?.forgetInactiveScreen(previousPublicationId);
     this.session.viewing().retire(previousPublicationId);
     // The Browser stream can still be live at the old publication ID.
-    const { browser: _browser, ...settings } = capture.share;
-    capture.share = { ...settings, id: publicationId, qualityEdit: undefined, audioChange: undefined, microphoneChange: undefined, requestedAudioBitrate: undefined };
-    capture.sessionId = sessionId;
-    this.nativeShares.set(publicationId, capture);
+    const { browser: _browser, ...settings } = native.share;
+    native.share = { ...settings, id: publicationId, qualityEdit: undefined, audioChange: undefined, microphoneChange: undefined, requestedAudioBitrate: undefined };
+    native.sessionId = sessionId;
+    native.returned = true;
     this.restorePreviews();
     this.session.changed();
   }
@@ -157,11 +175,11 @@ export class ScreenSharing {
    * lose a pending preparation.
    */
   release(): void {
-    this.session.app()?.stopCaptures(this.nativeShares);
+    this.session.app()?.stopCaptures(new Map(this.nativeShares()));
   }
 
   async publish(roomId: string, stream: MediaStream, { audio, profile, codec, camera, source, publicationId, signal }: { signal?: AbortSignal; audio?: HostAudio; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; camera?: boolean; source?: ScreenSource; publicationId?: string } = {}): Promise<string> {
-    const id = publicationId ?? crypto.randomUUID();
+    const id = publicationId ?? newShareId();
     return this.session.stages().stage(roomId).admitBrowser(id, this.session.stages().screenDefaults(profile), stream, { audio, camera, codec, source, signal })
       .catch(error => this.session.withdrawLost(error, roomId, id));
   }
@@ -170,7 +188,7 @@ export class ScreenSharing {
     if (source === "camera" ? !navigator.mediaDevices?.getUserMedia : !navigator.mediaDevices?.getDisplayMedia) throw new Error("capture_unavailable");
     const stage = this.session.stages().stage(roomId);
     const selected = stage.selectScreen(target, this.session.stages().screenDefaults(), source);
-    const { share, selection, current } = selected;
+    const { share, selection, settings, current } = selected;
     try {
       const candidate = await stage.acquireBrowser(selected, source, deviceId);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
@@ -182,15 +200,13 @@ export class ScreenSharing {
       if (previous || app?.hasCapture(share.id)) {
         const sessionId = this.session.view().sessionId;
         if (!sessionId) throw new Error("disconnected");
-        const reportSource = (source = metadata) => this.session.request({ type: "publish", publication: {
-          id: share.id, roomId, kind: "screen", videoSettings: screenVideoSettings(share.profile), source,
-        } }, roomId, selection.controller.signal);
-        if (previous) await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: sessionId }, roomId, selection.controller.signal);
+        const change = { source: metadata, videoSettings: screenVideoSettings(settings.profile, codec) };
+        if (previous) await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: sessionId }, { roomId, signal: selection.controller.signal });
         else {
           try { await app!.transferSource(share.id, sessionId); }
           catch (error) {
             // Core may have transferred ownership before the App reply was lost.
-            await this.session.request({ type: "unpublish", publicationId: share.id }, roomId).catch(() => {});
+            await this.session.request({ type: "unpublish", publicationId: share.id }, { roomId }).catch(() => {});
             throw error;
           }
         }
@@ -206,37 +222,35 @@ export class ScreenSharing {
           }
           throw new Error("capture_unavailable");
         }
+        const install = () => stage.installBrowserReplacement(selected, source, candidate, previous,
+          this.session.view().state?.publications.find(publication => publication.id === share.id)?.paused ?? false);
         if (previous) {
           // The same endpoint keeps its proven paths and old input until the room accepts the new source.
-          await reportSource();
-          if (!current()) {
-            this.session.send({ type: "unpublish", publicationId: share.id });
-            throw new DOMException("Capture cancelled", "AbortError");
-          }
-          if (!available()) {
-            await reportSource(captureSource(previous.stream.getVideoTracks()[0], previous.camera));
+          await stage.editBrowser(share, change, async publish => {
+            await publish(selection.controller.signal);
             if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-            throw new Error("capture_unavailable");
-          }
-        }
-        stage.installBrowserReplacement(share, source, candidate, previous,
-          this.session.view().state?.publications.find(publication => publication.id === share.id)?.paused ?? false);
-        const reporting = !previous ? reportSource() : undefined;
-        const stopping = !previous ? app!.stopCapture(share.id) : undefined;
-        if (!previous) {
+            if (!available()) throw new Error("capture_unavailable");
+            install();
+          });
+        } else {
+          install();
+          const reporting = stage.editBrowser(share, change, publish => publish(selection.controller.signal));
+          const stopping = app!.stopCapture(share.id);
           const remoteControls = new Map(this.session.view().remoteControls);
           remoteControls.delete(share.id);
           this.session.patch({ remoteControls });
           this.session.viewing().retire(share.id);
           this.session.refreshActivity();
+          const effects = await Promise.allSettled([reporting, stopping]);
+          for (const effect of effects) if (effect.status === "rejected") throw effect.reason;
         }
-        const effects = await Promise.allSettled([reporting, stopping]);
-        for (const effect of effects) if (effect.status === "rejected") throw effect.reason;
       } else {
         candidate.take();
-        await this.publish(roomId, candidate.stream, { audio: candidate.audio, profile: share.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
+        await this.publish(roomId, candidate.stream, { audio: candidate.audio, profile: settings.profile, codec, camera: source === "camera", source: metadata, publicationId: share.id, signal: selection.controller.signal });
+        share.profile = settings.profile;
+        share.codecMode = settings.codecMode;
         share.codec = codec;
-        share.codecMode = candidate.codecMode;
+        share.encodingExecution = "auto";
       }
       stage.applyScreenSelection(share, selection);
       await this.finishScreenSelection(roomId, share.id, selection);
@@ -253,7 +267,7 @@ export class ScreenSharing {
       stage.finishSelection(selection);
       if (!stage.screens.has(share.id)) this.session.refreshActivity();
     }
-  }, false);
+  });
 
   async cancelReplacement(target: SourceTarget): Promise<void> {
     const stage = (target.kind === "watch" ? this.session.stages().watchStage(target.id) : this.session.stages().screenStage(target.id))
@@ -290,7 +304,7 @@ export class ScreenSharing {
       const local = this.session.stages().get(roomId)?.screens.get(screenId)?.browser;
       const captureId = this.session.app()?.captureId(screenId);
       try {
-        await this.session.request({ type: "stop_watch", roomId, id: watchId, successorScreenId: screenId }, roomId, selection.controller.signal);
+        await this.session.request({ type: "stop_watch", roomId, id: watchId, successorScreenId: screenId }, { signal: selection.controller.signal });
       } catch (error) {
         if (this.session.stages().get(roomId)?.current(selection) && (local ? this.session.stages().get(roomId)?.screens.get(screenId)?.browser === local
           : captureId && this.session.app()?.captureId(screenId) === captureId)) await this.retireOwned(screenId);
@@ -350,7 +364,7 @@ export class ScreenSharing {
       return Promise.reject(new Error("operation_pending"));
     if (target.kind === "screen" && !share) return Promise.reject(new Error("capture_unavailable"));
     if (target.kind === "watch" && !stage?.watch(target.id)?.owner) return Promise.reject(new Error("watch_unavailable"));
-    const id = share?.id ?? (target.kind === "watch" ? crypto.randomUUID() : target.id);
+    const id = share?.id ?? (target.kind === "watch" ? newShareId() : target.id);
     const controller = new AbortController();
     const ready = this.session.connectApp(controller.signal).then(async app => {
       await app.prepareExternalInput(id, roomId, controller.signal);
@@ -406,9 +420,10 @@ export class ScreenSharing {
     const preview = this.externalPreviews.get(key);
     // Claim synchronously, before closing the picker runs its cleanup.
     this.externalPreviews.delete(key);
+    const stage = this.session.stages().stage(roomId);
     let selection: SourceSelection | undefined;
     try {
-      const selected = this.session.stages().stage(roomId).selectScreen(target, this.session.stages().screenDefaults(), "obs", preview?.id);
+      const selected = stage.selectScreen(target, this.session.stages().screenDefaults(), "obs", preview?.id);
       const { share, current } = selected;
       selection = selected.selection;
       const signal = selection.controller.signal;
@@ -422,16 +437,18 @@ export class ScreenSharing {
       if (!current()) throw new DOMException("Input cancelled", "AbortError");
       const prepared = app.startExternalInput(share.id);
       share.armedTarget = target;
+      stage.completeSelection(selection, "armed");
       this.session.changed();
       // Commit waits for this source action to finish, just like a later WHIP event.
       if (prepared) void this.commitExternalScreen(app, prepared).catch(() => {});
     } catch (error) {
+      if (selection) stage.failSelection(selection, error);
       preview?.controller.abort();
       const id = preview?.id ?? selection?.screenId;
       if (id && this.session.app()?.externalInput(id)?.started === false) await this.session.app()!.releaseExternalInput(id).catch(() => {});
       throw error;
-    } finally { if (selection) this.session.stages().finishSelection(roomId, selection); }
-  }, false);
+    } finally { if (selection) stage.finishSelection(selection); }
+  });
   private async commitExternalScreen(app: ChannelApp, event: Extract<NativeExternalInputState, { state: "prepared" | "live" }>): Promise<void> {
     const stage = this.session.stages().screenStage(event.publicationId);
     const share = stage?.screens.get(event.publicationId);
@@ -442,7 +459,7 @@ export class ScreenSharing {
     const input = app.externalInput(share.id);
     // A prepared input is announced once. A disconnected writer still owns its binding,
     // but cannot accept a publication until it resumes.
-    const room = () => this.session.snapshot()?.channel.rooms.find(value => value.id === roomId && can(value, "read"));
+    const room = () => readableRoom(this.session.snapshot()?.channel.rooms, roomId);
     const binding = room()?.delivery?.bindingId;
     if (!binding) return;
     const prepared = () => this.session.app() === app && stage.screens.get(share.id) === share
@@ -463,7 +480,7 @@ export class ScreenSharing {
       if (!retained) return;
     }
     if (!prepared()) return;
-    return this.session.action(sourceActionKey(roomId, target), async () => {
+    const committing = this.session.action(sourceActionKey(roomId, target), async () => {
       const selection = stage.selectSource(target, undefined, "obs");
       stage.beginScreenCommit(selection, share.id);
       const current = () => this.session.app() === app && stage.screens.get(share.id) === share
@@ -475,7 +492,7 @@ export class ScreenSharing {
           codec = captureCodec(event.codec);
           const browser = share.browser;
           if (browser) {
-            await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: event.sessionId }, roomId);
+            await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: event.sessionId }, { roomId });
             // The room has handed this publication to the App, even if OBS
             // restarted while the reply was in flight. Never transfer it twice.
             stage.detachBrowser(share.id, browser);
@@ -496,8 +513,11 @@ export class ScreenSharing {
       } catch (error) {
         stage.failSelection(selection, error);
         throw error;
-      } finally { this.session.stages().finishSelection(roomId, selection); }
+      } finally { stage.finishSelection(selection); }
     });
+    // OBS starts this from outside the page, so no surface here waits for it.
+    this.session.background(sourceActionKey(roomId, target), committing);
+    return committing;
   }
   nativePreview = (target: NativeCaptureTarget, signal?: AbortSignal): Promise<string | null> =>
     this.session.app()?.preview(target, signal) ?? Promise.resolve(null);
@@ -520,7 +540,7 @@ export class ScreenSharing {
   encodingExecution = (publicationId: string) => this.session.stages().screenStage(publicationId)?.screens.get(publicationId)?.encodingExecution;
   encodingExecutionEditable = (id: string): boolean => this.session.stages().screenStage(id)?.screenEncodingExecutionEditable(id) ?? false;
   setEncodingExecution = (id: string, execution: EncodingExecution): Promise<void> => this.session.action(`codec:${id}`, () =>
-    this.session.stages().screenStage(id)?.setScreenEncodingExecution(id, execution, this.session.lifetime()) ?? Promise.reject(new Error("capture_unavailable")), false);
+    this.session.stages().screenStage(id)?.setScreenEncodingExecution(id, execution, this.session.lifetime()) ?? Promise.reject(new Error("capture_unavailable")));
 
   codec = (publicationId: string) => {
     const share = this.session.stages().screenStage(publicationId)?.screens.get(publicationId);
@@ -534,9 +554,10 @@ export class ScreenSharing {
 
   quality = (publicationId: string) => this.session.stages().screenStage(publicationId)?.screenQuality(publicationId);
   setCodec = (id: string, mode: BrowserVideoCodecMode): Promise<void> => this.session.action(`codec:${id}`, () =>
-    this.session.stages().screenStage(id)?.setScreenCodec(id, mode, this.session.lifetime()) ?? Promise.reject(new Error("capture_unavailable")), false);
+    this.session.stages().screenStage(id)?.setScreenCodec(id, mode, this.session.lifetime()) ?? Promise.reject(new Error("capture_unavailable")));
 
   setQuality = (publicationId: string, profile: QualityProfile): Promise<void> =>
+    this.session.pending(`codec:${publicationId}`) ? Promise.reject(new Error("operation_pending")) :
     this.session.stages().screenStage(publicationId)?.setScreenQuality(publicationId, profile) ?? Promise.reject(new Error("capture_unavailable"));
 
   sourceAudio = (publicationId: string) => this.session.stages().screenStage(publicationId)?.sourceAudio(publicationId);
@@ -544,7 +565,8 @@ export class ScreenSharing {
     this.session.stages().screenStage(publicationId)?.setSourceAudio(publicationId, settings) ?? Promise.reject(new Error("capture_unavailable"));
   startNative = (roomId: string, sourceTarget: SourceTarget, { target, audio, excludeAudio, showCaptureBorder, showCursor, renderEndpointId }: NativeCaptureSelection): Promise<void> => this.session.action(sourceActionKey(roomId, sourceTarget), async () => {
     const stage = this.session.stages().stage(roomId);
-    const { share, selection, current } = stage.selectScreen(sourceTarget, this.session.stages().screenDefaults(), "native");
+    const selected = stage.selectScreen(sourceTarget, this.session.stages().screenDefaults(), "native");
+    const { share, selection, settings, current } = selected;
     const signal = selection.controller.signal;
     const native = { target, audio, renderEndpointId, excludeAudio: target.kind === "display" ? excludeAudio : undefined, showCaptureBorder, showCursor };
     let app: ChannelApp | undefined;
@@ -553,39 +575,45 @@ export class ScreenSharing {
       stage.reserveNativeSound(selection, native);
       app = await this.session.connectApp(signal);
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      // A better format the App cannot encode is not offered for its capture, which starts on Auto.
-      const mode = isBetterVideoCodec(share.codecMode) && !app.supportsCaptureCodec(share.codecMode) ? "auto" : share.codecMode;
-      const codecMode = !share.codec && mode === "auto"
-        && app.supportsCaptureCodec("vp8") && !supportsH264Receive() ? "vp8" : mode;
+      const mode = settings.codecMode;
+      app.requireCaptureCodec(mode, settings.encodingExecution);
+      const codecMode = !app.supportsStrictEncoding && !settings.codec && mode === "auto"
+        && app.captureFormats?.includes("vp8") && !supportsH264Receive() ? "vp8" : mode;
       const preparing = app.prepareCapture(share.id, roomId, {
         ...native, excludeAudio: audio ? native.excludeAudio : undefined, renderEndpointId: audio ? renderEndpointId : undefined,
-        profile: share.profile, codecMode, encodingExecution: share.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,
+        profile: settings.profile, codecMode, encodingExecution: settings.encodingExecution, gain: share.volume.muted ? 0 : share.volume.level,
       }, signal);
       this.session.changed();
       const prepared = await preparing;
       ownsPreparation = true;
       if (!current() || this.session.app() !== app) throw new DOMException("Capture cancelled", "AbortError");
-      const codec = captureCodec(prepared.codec);
+      const codec = appliedCaptureCodec(prepared.codec, mode);
       stage.beginScreenCommit(selection);
-      if (share.browser) await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: prepared.sessionId }, roomId);
+      if (share.browser) await this.session.request({ type: "transfer_source", publicationId: share.id, toSessionId: prepared.sessionId }, { roomId });
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
       const replacesCapture = app.captureId(share.id) !== undefined;
-      await app.commitCapture(share.id, prepared.captureId);
+      // A direct Native replacement already has its previous source's applied policy.
+      const direct = !share.browser && this.nativeShare(share.id)?.share === share;
+      const capture = await app.commitCapture(share.id, prepared.captureId, !direct && share.controlOff);
       ownsPreparation = false;
       if (!current()) throw new DOMException("Capture cancelled", "AbortError");
-      this.nativeShares.set(share.id, { roomId, roomName: this.session.view().state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
-        title: target.title, captureId: prepared.captureId, sessionId: prepared.sessionId, share });
-      stage.commitNativeScreen(share, selection, native, codec, mode);
+      this.started.set(capture, { roomId, roomName: this.session.view().state?.channel.rooms.find(room => room.id === roomId)?.name ?? roomId,
+        title: target.title, sessionId: prepared.sessionId, share });
+      stage.commitNativeScreen(selected, native, codec);
       const remoteControls = new Map(this.session.view().remoteControls);
       if (replacesCapture) remoteControls.delete(share.id);
+      else {
+        const initial = remoteControls.get(share.id);
+        if (initial) share.controlOff = initial.mode === "off";
+      }
       this.session.patch({ remoteControls });
       await this.previewCommittedCapture(roomId, share.id, () => current() && this.session.app() === app, selection);
     } catch (error) {
       stage.failSelection(selection, error);
       if (ownsPreparation) await app?.cancelCapture(share.id).catch(() => {});
       throw error;
-    } finally { this.session.stages().finishSelection(roomId, selection); }
-  }, false);
+    } finally { stage.finishSelection(selection); }
+  });
   setDirectLimit = (publicationId: string, limit: number | null): Promise<void> => this.screenOwnerCommand(publicationId, "direct-limit:" + publicationId, () => {
     if (limit !== null && (!Number.isInteger(limit) || limit < 0 || limit > U32_MAX)) throw new Error("invalid_relay_capacity");
     return { type: "set_screen_direct_limit", publicationId, limit };
@@ -603,9 +631,9 @@ export class ScreenSharing {
     if (this.session.view().connection !== "connected") throw new Error("disconnected");
     const built = command();
     if (this.session.stages().get(publication.roomId)?.screens.get(publicationId)?.browser && publication.sessionId === this.session.view().sessionId) {
-      await this.session.action(key, () => this.session.request(built, publication.roomId), false);
+      await this.session.action(key, () => this.session.request(built, { roomId: publication.roomId }));
     } else if (this.session.app()?.screens.has(publicationId)) {
-      await this.session.action(key, () => native(this.session.app()!, built), false);
+      await this.session.action(key, () => native(this.session.app()!, built));
     } else throw new Error("not_publication_owner");
   }
   setPaused = async (publicationId: string, paused: boolean): Promise<void> => {
@@ -619,26 +647,30 @@ export class ScreenSharing {
       const command = { type: "set_paused" as const, publicationId, paused };
       if (this.session.pending(`pause:${publicationId}`)) { this.session.send(command); return; }
       await this.session.action(`pause:${publicationId}`, async () => {
-        try { await this.session.request(command, publication.roomId); }
+        try { await this.session.request(command, { roomId: publication.roomId }); }
         catch (error) { if (!(error instanceof Error) || error.message !== "disconnected") throw error; }
-      }, false);
+      });
     } else if (this.session.app()?.screens.has(publicationId)) {
       if (this.session.view().connection !== "connected") throw new Error("disconnected");
-      await this.session.action(`pause:${publicationId}`, () => this.session.app()!.setCapturePaused(publicationId, paused), false);
+      await this.session.action(`pause:${publicationId}`, () => this.session.app()!.setCapturePaused(publicationId, paused));
     } else throw new Error("not_publication_owner");
   };
-  stop = (publicationId: string): Promise<void> => this.session.action(`stop:${publicationId}`, async () => {
-    await Promise.all([this.cancelReplacement({ kind: "screen", id: publicationId }), this.retireOwned(publicationId)]);
-  }, false);
+  stop = (publicationId: string): Promise<void> => {
+    const id = this.session.stages().screenToStop(publicationId);
+    return this.session.action(`stop:${id}`, async () => {
+      await Promise.all([this.cancelReplacement({ kind: "screen", id }), this.retireOwned(id)]);
+    });
+  };
 
   async retireOwned(publicationId: string, successorWatchId?: string): Promise<void> {
     const stage = this.session.stages().screenStage(publicationId), local = stage?.screens.get(publicationId)?.browser;
     const app = this.session.app();
-    const native = this.nativeShares.get(publicationId);
+    const native = this.nativeShare(publicationId);
     if (successorWatchId) {
       if (stage && local) {
-        await this.session.request({ type: "unpublish", publicationId, successorWatchId }, stage.roomId);
-        if (!stage.detachBrowser(publicationId, local)) throw new DOMException("Capture replaced", "AbortError");
+        await this.session.request({ type: "unpublish", publicationId, successorWatchId }, { roomId: stage.roomId });
+        // The room's snapshot without this screen can come before the reply and has then detached it already.
+        stage.detachBrowser(publicationId, local);
         // The room already gave this publication to its successor, which a cancel lost with the App link must not undo.
         await this.session.app()?.cancelExternalInput(publicationId).catch(() => {});
       } else if (app && !app.hasCapture(publicationId) && app.externalInput(publicationId)) {
@@ -650,7 +682,6 @@ export class ScreenSharing {
       }
     }
     if (successorWatchId) {
-      this.nativeShares.delete(publicationId);
       stage?.screenRemoved(publicationId);
       this.session.viewing().retire(publicationId);
       this.session.refreshActivity();
@@ -668,7 +699,6 @@ export class ScreenSharing {
     const [stopped] = await Promise.all([stopping, withdrawing]);
     if (!stopped || this.session.app() !== app || app?.captureId(stopped) || this.session.stages().screenStage(stopped)?.screens.get(stopped)?.browser) return;
 
-    this.nativeShares.delete(stopped);
     this.session.stages().screenStage(stopped)?.screenRemoved(stopped);
     this.session.viewing().retire(stopped);
     this.session.refreshActivity();
@@ -682,6 +712,6 @@ export class ScreenSharing {
     stage.forgetInactiveScreen(publicationId);
     this.session.refreshActivity();
     if (submitted && this.session.view().connection === "connected")
-      await this.session.request({ type: "unpublish", publicationId }, roomId);
+      await this.session.request({ type: "unpublish", publicationId }, { roomId });
   }
 }

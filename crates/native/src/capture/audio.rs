@@ -73,6 +73,15 @@ impl AudioCapture {
         ready_now: bool,
         completion_result: impl FnOnce() -> Result<()> + Send + 'static,
     ) -> Result<(Self, mpsc::Sender<AudioFrame>, oneshot::Receiver<()>)> {
+        Self::fixture_with_start_gate(ready_now, || {}, completion_result)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fixture_with_start_gate(
+        ready_now: bool,
+        before_cancel_ready: impl FnOnce() + Send + 'static,
+        completion_result: impl FnOnce() -> Result<()> + Send + 'static,
+    ) -> Result<(Self, mpsc::Sender<AudioFrame>, oneshot::Receiver<()>)> {
         let event = unsafe { CreateEventW(None, true, false, None)? };
         let control = AudioControl(Arc::new(unsafe { OwnedHandle::from_raw_handle(event.0) }));
         let worker = control.clone();
@@ -89,6 +98,7 @@ impl AudioCapture {
                 WaitForSingleObject(worker.handle(), INFINITE);
             }
             if let Some(ready) = ready {
+                before_cancel_ready();
                 let _ = ready.send(Err(anyhow!("candidate cancelled")));
             }
             let _ = complete.send(completion_result());
@@ -347,6 +357,7 @@ struct CaptureCounts {
     silent_packets: u64,
     discontinuity_packets: u64,
     timestamp_error_packets: u64,
+    timestamp_outlier_packets: u64,
     timestamp_reanchored_packets: u64,
     max_timestamp_lag_ms: u64,
     max_timestamp_lead_ms: u64,
@@ -365,16 +376,15 @@ impl CaptureCounts {
         self.discontinuity_packets += u64::from(flags.data_discontinuity);
         self.timestamp_error_packets += u64::from(flags.timestamp_error);
     }
-    fn timing(&mut self, packet_time: Instant, now: Instant, reanchored: bool) {
-        self.timestamp_reanchored_packets += u64::from(reanchored);
-        if packet_time <= now {
-            self.max_timestamp_lag_ms = self
-                .max_timestamp_lag_ms
-                .max(now.duration_since(packet_time).as_millis() as u64);
+    fn timing(&mut self, timing: PacketTiming) {
+        self.timestamp_reanchored_packets += u64::from(timing.reanchored);
+        let Some(offset) = timing.raw_offset else { return };
+        self.timestamp_outlier_packets += u64::from(!valid_offset(offset));
+        let ms = (offset.unsigned_abs() / TICKS_PER_MS as u128) as u64;
+        if offset < 0 {
+            self.max_timestamp_lag_ms = self.max_timestamp_lag_ms.max(ms);
         } else {
-            self.max_timestamp_lead_ms = self
-                .max_timestamp_lead_ms
-                .max(packet_time.duration_since(now).as_millis() as u64);
+            self.max_timestamp_lead_ms = self.max_timestamp_lead_ms.max(ms);
         }
     }
     fn delivery(
@@ -389,10 +399,10 @@ impl CaptureCounts {
         }
     }
     fn finish(self, mode: &str, ok: bool) {
-        log::warn!(target: "piik.capture", "WASAPI capture summary: mode={mode} stream_started={} result={} packets={} input_frames={} silent_packets={} discontinuity_packets={} timestamp_error_packets={} timestamp_reanchored_packets={} max_timestamp_lag_ms={} max_timestamp_lead_ms={} assembled_frames={} queued_frames={} dropped_frames={} closed_queue_frames={}",
+        log::warn!(target: "piik.capture", "WASAPI capture summary: mode={mode} stream_started={} result={} packets={} input_frames={} silent_packets={} discontinuity_packets={} timestamp_error_packets={} timestamp_outlier_packets={} timestamp_reanchored_packets={} max_timestamp_lag_ms={} max_timestamp_lead_ms={} assembled_frames={} queued_frames={} dropped_frames={} closed_queue_frames={}",
             self.stream_started, if ok { "ok" } else { "error" }, self.packets, self.input_frames,
             self.silent_packets, self.discontinuity_packets, self.timestamp_error_packets,
-            self.timestamp_reanchored_packets, self.max_timestamp_lag_ms, self.max_timestamp_lead_ms,
+            self.timestamp_outlier_packets, self.timestamp_reanchored_packets, self.max_timestamp_lag_ms, self.max_timestamp_lead_ms,
             self.assembled_frames, self.queued_frames, self.dropped_frames, self.closed_queue_frames);
     }
 }
@@ -431,6 +441,18 @@ fn sample_duration(frames: usize) -> Duration {
 }
 
 const TIMESTAMP_ERROR_MAX_DRIFT: Duration = Duration::from_millis(100);
+const TICKS_PER_MS: i128 = 10_000; // WASAPI GetBuffer returns 100 ns units.
+
+struct PacketTiming {
+    raw_offset: Option<i128>,
+    reanchored: bool,
+}
+
+// Use the same two-second window as OBS (MAX_TS_VAR) for trusting a device
+// clock. The tighter sample-clock drift limit only applies during fallback.
+fn valid_offset(offset: i128) -> bool {
+    offset.abs() < 2_000 * TICKS_PER_MS
+}
 
 impl PacketAssembly {
     fn packet(
@@ -438,9 +460,9 @@ impl PacketAssembly {
         clock: &CaptureClock,
         data: &[u8],
         info: &BufferInfo,
+        now: Instant,
         mut deliver: impl FnMut(AudioFrame) -> bool,
-    ) -> (bool, Instant, bool) {
-        let now = Instant::now();
+    ) -> (bool, PacketTiming) {
         if info.flags.data_discontinuity {
             self.samples.clear();
             self.first = None;
@@ -449,8 +471,14 @@ impl PacketAssembly {
         }
         let duration = sample_duration(data.len() / BYTES_PER_FRAME);
         let estimated = now.checked_sub(duration).unwrap_or(now);
-        let mut reanchored = false;
-        let packet_time = if !info.flags.timestamp_error {
+        // Some loopback endpoints report a time years ahead without setting the
+        // error flag. Check the raw counter before converting it to an Instant.
+        let mut timing = PacketTiming {
+            raw_offset: (!info.flags.timestamp_error)
+                .then(|| i128::from(info.timestamp) - i128::from(clock.presentation_qpc(now))),
+            reanchored: false,
+        };
+        let packet_time = if timing.raw_offset.is_some_and(valid_offset) {
             clock.instant(info.timestamp as i64)
         } else {
             // Continue the sample clock across brief jitter, but re-anchor if an
@@ -464,7 +492,7 @@ impl PacketAssembly {
                         projected.duration_since(estimated)
                     };
                     if drift > TIMESTAMP_ERROR_MAX_DRIFT {
-                        reanchored = true;
+                        timing.reanchored = true;
                         self.samples.clear();
                         self.first = None;
                         self.position.discontinuity();
@@ -492,11 +520,11 @@ impl PacketAssembly {
                     self.first.take().unwrap(),
                 );
                 if deliver(frame) {
-                    return (true, packet_time, reanchored);
+                    return (true, timing);
                 }
             }
         }
-        (false, packet_time, reanchored)
+        (false, timing)
     }
 }
 
@@ -519,6 +547,13 @@ fn capture_event(client: &AudioClient) -> Result<OwnedHandle> {
     let event = unsafe { OwnedHandle::from_raw_handle(raw.0) };
     unsafe { client.as_iaudioclient().SetEventHandle(raw)? };
     Ok(event)
+}
+
+// WASAPI can open a render endpoint for capture, which would record system audio.
+// Validate the selected endpoint before activating its audio client.
+fn check_endpoint(actual: Direction, requested: Direction) -> Result<()> {
+    ensure!(actual == requested, "selected audio endpoint has the wrong direction");
+    Ok(())
 }
 
 fn run_capture(
@@ -548,10 +583,7 @@ fn run_capture(
             let device = DeviceEnumerator::new()?
                 .get_device(&id)
                 .context("selected render endpoint unavailable")?;
-            ensure!(
-                device.get_direction() == Direction::Render,
-                "selected endpoint is not a render device"
-            );
+            check_endpoint(device.get_direction(), Direction::Render)?;
             (Vec::new(), initialize(device.get_iaudioclient()?)?)
         }
         Input::Microphone(id) => {
@@ -561,6 +593,7 @@ fn run_capture(
             } else {
                 devices.get_device(&id)?
             };
+            check_endpoint(device.get_direction(), Direction::Capture)?;
             (Vec::new(), initialize(device.get_iaudioclient()?)?)
         }
     };
@@ -628,12 +661,12 @@ fn run_capture(
                 let (count, info) = capture.read_from_device(&mut packet)?;
                 counts.packet(count, &info.flags);
                 let data = &packet[..count as usize * BYTES_PER_FRAME];
-                let (closed, packet_time, reanchored) = assembly.packet(&clock, data, &info, |frame| {
+                let (closed, timing) = assembly.packet(&clock, data, &info, Instant::now(), |frame| {
                     let result = frames.try_send(frame);
                     counts.delivery(&result);
                     matches!(result, Err(mpsc::error::TrySendError::Closed(_)))
                 });
-                counts.timing(packet_time, Instant::now(), reanchored);
+                counts.timing(timing);
                 if closed {
                     return Ok(());
                 }
@@ -646,6 +679,14 @@ fn run_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_saved_device_must_still_match_the_requested_audio_source() {
+        assert!(check_endpoint(Direction::Render, Direction::Capture).is_err());
+        assert!(check_endpoint(Direction::Capture, Direction::Render).is_err());
+        assert!(check_endpoint(Direction::Capture, Direction::Capture).is_ok());
+        assert!(check_endpoint(Direction::Render, Direction::Render).is_ok());
+    }
 
     #[tokio::test]
     async fn missing_pinned_output_reports_failure_without_opening_default() -> Result<()> {
@@ -713,6 +754,73 @@ mod tests {
     }
 
     #[test]
+    fn loopback_clock_jitter_does_not_keep_discarding_partial_frames() -> Result<()> {
+        let clock = CaptureClock::new()?;
+        let chunk = [0.5_f32; 2].map(f32::to_le_bytes).concat().repeat(480);
+        let mut assembly = PacketAssembly::default();
+        let mut frames = 0;
+        for i in 0..1_000 {
+            let now = clock.instant + sample_duration((i + 1) * 480);
+            let offset_ms = if i % 2 == 0 { 95 } else { 105 };
+            let qpc = clock.presentation_qpc(now) + offset_ms * 10_000;
+            let info = BufferInfo::new(0, 0, qpc as u64);
+            let (_, timing) = assembly.packet(&clock, &chunk, &info, now, |frame| {
+                assert_eq!((frame.segment, frame.sample_position), (0, frames * 960));
+                frames += 1;
+                false
+            });
+            assert!(!timing.reanchored);
+        }
+        assert_eq!(frames, 500);
+        Ok(())
+    }
+
+    #[test]
+    fn unflagged_loopback_clock_jumps_stay_on_the_sample_clock() -> Result<()> {
+        let clock = CaptureClock::new()?;
+        let start = clock.instant + Duration::from_secs(5);
+        let data = [0.25_f32, -0.5].map(f32::to_le_bytes).concat().repeat(480);
+        for offset_ms in [128_849_018_977_i128, 773_094_113_279, -3_000] {
+            let mut assembly = PacketAssembly::default();
+            let mut counts = CaptureCounts::default();
+            let mut output = Vec::new();
+            // Two seconds of 10 ms packets. Recover for half a second in the middle.
+            for i in 0..200 {
+                let now = start + Duration::from_millis((i + 1) * 10);
+                let qpc = clock.presentation_qpc(now);
+                let timestamp = match i {
+                    100..=149 => (qpc - 100_000) as u64,
+                    150 => u64::MAX,
+                    151 => 0,
+                    _ => (i128::from(qpc) + offset_ms * TICKS_PER_MS) as u64,
+                };
+                let info = BufferInfo::new(0, 0, timestamp);
+                let (_, timing) = assembly.packet(&clock, &data, &info, now, |frame| {
+                    output.push(frame);
+                    false
+                });
+                counts.timing(timing);
+                if i == 99 {
+                    if offset_ms > 0 {
+                        assert_eq!(counts.max_timestamp_lead_ms, offset_ms as u64);
+                    } else {
+                        assert_eq!(counts.max_timestamp_lag_ms, -offset_ms as u64);
+                    }
+                }
+            }
+            assert_eq!(counts.timestamp_outlier_packets, 150);
+            assert_eq!(counts.timestamp_reanchored_packets, 0);
+            assert_eq!(output.len(), 100);
+            for (i, frame) in output.iter().enumerate() {
+                assert_eq!((frame.segment, frame.sample_position), (0, i as u64 * 960));
+                assert_eq!(frame.presentation_time, start + sample_duration(i * 960));
+                assert!(frame.samples.chunks_exact(2).all(|s| s == [0.25, -0.5]));
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn timestamp_errors_preserve_pcm_silence_and_sample_progression() -> Result<()> {
         let clock = CaptureClock::new()?;
         let qpc = clock.now()?;
@@ -730,7 +838,7 @@ mod tests {
             let data = frame.repeat(count);
             let info = BufferInfo::new(flags, 0, timestamp);
             assert!(!assembly
-                .packet(&clock, &data, &info, |frame| {
+                .packet(&clock, &data, &info, Instant::now(), |frame| {
                     output.push(frame);
                     false
                 })
@@ -772,13 +880,13 @@ mod tests {
         let stale_data = [0.5_f32; 2].map(f32::to_le_bytes).concat().repeat(960);
         let stale_info = BufferInfo::new(timestamp_error, 0, u64::MAX);
         let before_reanchor = Instant::now() - Duration::from_millis(20);
-        let (closed, _, reanchored) = assembly.packet(&clock, &stale_data, &stale_info, |frame| {
+        let (closed, timing) = assembly.packet(&clock, &stale_data, &stale_info, Instant::now(), |frame| {
             output.push(frame);
             false
         });
         let after_reanchor = Instant::now() - Duration::from_millis(20);
         assert!(!closed);
-        assert!(reanchored);
+        assert!(timing.reanchored);
         let recovered = output.last().unwrap();
         assert_eq!((recovered.segment, recovered.sample_position), (2, 0));
         assert!((before_reanchor..=after_reanchor).contains(&recovered.presentation_time));

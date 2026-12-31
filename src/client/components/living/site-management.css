@@ -5,9 +5,9 @@
 .lr-site-list-header { justify-content: space-between; gap: 20px; }
 .lr-site-list-header > p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-list-header > span { flex: none; margin-left: auto; }
-.lr-site-list { list-style: none; margin: 8px 0 0; padding: 0; }
-.lr-site-list > li { padding: 4px 0; }
-.lr-site-list > li + li { border-top: 1px solid var(--line); }
+.lr-site-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+/* Channels only visited follow the saved ones, or the address form, under a quiet heading of their own. */
+.lr-site-management > .lr-site-visited-heading { margin: 16px 0 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 .lr-site-detail-heading span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-site-statuses { flex-wrap: wrap; gap: 6px 14px; }
 .lr-site-status { gap: 5px; color: var(--muted); font-size: var(--type-badge-size); line-height: var(--type-badge-line); }
@@ -47,7 +47,7 @@
 .lr-site-empty.is-slot .lr-btn { margin-block-start: 4px; margin-inline-start: calc(-1 * var(--button-edge)); }
 /* A list that could not be read keeps the empty list's place and says so in the failure colours. */
 .lr-site-empty.is-failed > .lr-site-row-symbol { color: var(--danger); }
-.lr-site-empty.is-failed p { color: var(--danger-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.lr-site-empty.is-failed p { font-size: var(--type-label-size); line-height: var(--type-label-line); }
 @media (max-width: 480px) {
   .lr-site-list-header { align-items: flex-start; gap: 12px; }
 }

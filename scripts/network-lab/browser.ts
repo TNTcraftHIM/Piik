@@ -112,15 +112,24 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
       result.mediaEdges = [[sourceBrowser + 1, 0], [0, browserRelay + 1], [browserRelay + 1, viewerBrowser + 1]];
     }
     if (mode === 'ordinary') {
-    await f.action(0, `sendMessage('${room}', 'Confirmed across calibrated NAT')`);
+    await f.action(0, `sendMessage('${room}', {id:crypto.randomUUID(),text:'Confirmed across calibrated NAT'})`);
     await f.until('Native confirmed chat', () => f.evaluate(1, `${f.hook}.snapshot().messagesByRoom['${room}']`), (messages: any[]) => messages?.some(message => message.text === 'Confirmed across calibrated NAT'));
     await f.action(1, `loadLatestHistory('${room}')`);
     result.history = await f.evaluate(1, `${f.hook}.snapshot().messagesByRoom['${room}'].map(message => ({seq:message.seq,text:message.text}))`);
     const stored = new DatabaseSync(join(output, 'host/room.sqlite'), { readOnly: true });
     try { result.nativeConfirmedMessages = stored.prepare('SELECT count(*) AS count FROM message WHERE room_id=?').get(room)!.count; assert.equal(result.nativeConfirmedMessages, 1); } finally { stored.close(); }
     }
+    const speech = await Promise.all([[sourceBrowser, viewerBrowser], [viewerBrowser, sourceBrowser]].map(async ([listener, speaker]) => {
+      const voice = await f.voicePublication(listener, room, result.initial[speaker].sessionId);
+      return () => f.evaluate(listener, f.selectedAudio(voice));
+    }));
     // Each blocked discovery edge can take a full attempt before Core finds the transit path.
-    await f.until('bidirectional Native-forwarded voice', () => Promise.all([sourceBrowser, viewerBrowser].map(index => f.sample(index))), (values: any[]) => values.every(value => value.inbound.some((row: any) => row.kind === 'audio' && row.samples > 0 && row.energy > 0)), 90_000);
+    let priorSpeech: unknown[] = [];
+    await f.until('bidirectional Native-forwarded voice', () => Promise.all(speech.map(read => read())), (current: unknown[]) => {
+      const advancing = current.every((sample, i) => f.audioAdvanced(priorSpeech[i], sample));
+      priorSpeech = current;
+      return advancing;
+    }, 90_000);
     await f.evaluate(sourceBrowser, 'window.__channelProbe.captureAudio(true)');
     const publication = await f.capturedScreen(sourceBrowser, room); result.publication = publication;
     await f.action(viewerBrowser, `watch(${JSON.stringify(publication)})`);
@@ -137,19 +146,18 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
     result.phase = 'viewer source audio progressing'; await f.audioProgressing(viewerBrowser, publication);
     result.phase = 'initial decoded continuity';
     const mediaSample = () => f.evaluate(viewerBrowser, `(async () => {
-      const snap=${f.hook}.snapshot(), stream=snap.streams.get(${JSON.stringify(publication)});
-      const video=[...document.querySelectorAll('video')].find(value=>value.srcObject===stream);
-      if(!video || video.readyState<2)return null;
+      const { stream, video } = ${f.selectedPicture(publication)};
+      const track = stream?.getVideoTracks()[0];
+      if (!video || video.readyState < 2 || track?.readyState !== 'live') return null;
       const canvas=document.createElement('canvas');canvas.width=16;canvas.height=9;
       const ctx=canvas.getContext('2d');ctx.drawImage(video,0,0,16,9);
       const pixels=Array.from(ctx.getImageData(0,0,16,9).data);
-      const stats=await window.__channelProbe.sample();
-      const track=stream.getAudioTracks()[0];
-      const pc=window.__channelProbe.peers.find(pc=>pc.connectionState==='connected'&&pc.getReceivers().some(receiver=>receiver.track===track));
-      const audio=pc ? [...(await pc.getReceivers().find(receiver=>receiver.track===track).getStats()).values()]
-        .filter(row=>row.type==='inbound-rtp'&&row.kind==='audio').map(row=>({id:row.id,samples:row.totalSamplesReceived,energy:row.totalAudioEnergy})) : [];
+      const [stats, audio] = await Promise.all([window.__channelProbe.sample(), ${f.selectedAudio(publication)}]);
+      const current = ${f.selectedPicture(publication)};
+      if (current.video !== video || current.stream?.getVideoTracks()[0] !== track || track.readyState !== 'live') return null;
       return {atMs:Date.now(),width:video.videoWidth,height:video.videoHeight,frames:video.getVideoPlaybackQuality().totalVideoFrames,time:video.currentTime,pixels,
-        audio,inbound:stats.inbound,connections:stats.connections,pairs:snap.state.pairs};})()`);
+        elementId:window.__channelProbe.objectId(video),trackObjectId:window.__channelProbe.objectId(track),
+        audio,inbound:stats.inbound,connections:stats.connections,pairs:current.snapshot.state.pairs};})()`);
     const selectedPath = async (value: any) => {
       const parent = relayed ? result.initial[browserRelay].sessionId : result.nativeEndpoint;
       assert(value.pairs.some((pair: any) => pair.peerId === parent && pair.incoming.some((flow: any) => flow.publicationId === publication && flow.selected)), 'selected picture must use the observed parent');
@@ -192,8 +200,9 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
         `add rule inet lab_filter faults ip daddr ${network.publicIP(to)} meta l4proto udp counter drop`,
       ]);
       const recovered = await f.until(`${route} decoded picture and source sound recover`, mediaSample, (value: any) => {
-        const advanced = value && previous && value.frames > previous.frames && value.time > previous.time && value.audio.some((row: any) =>
-          previous.audio.some((before: any) => row.id === before.id && row.samples > before.samples && row.energy > before.energy));
+        const advanced = value && previous && value.elementId === previous.elementId && value.trackObjectId === previous.trackObjectId
+          && value.frames > previous.frames && value.time > previous.time
+          && f.audioAdvanced(previous.audio, value.audio);
         previous = value;
         if (!initialPair || !relay) return advanced;
         const pair = connectedNativePair(relay.records, { since: result.recovery.restoredAt, replaces: initialPair });
@@ -215,7 +224,7 @@ export async function media(lab: MediaLab, mode: 'ordinary' | 'media' | 'recover
     if (mode === 'ordinary') {
     const bytes = 1024 * 1024 + 17;
     const expected = createHash('sha256').update(Buffer.from(Array.from({ length: bytes }, (_, index) => index % 251))).digest('hex');
-    await f.evaluate(sourceBrowser, `(async()=>{const bytes=Uint8Array.from({length:${bytes}},(_,i)=>i%251);await ${f.hook}.session.sendMessage('${room}','File through Native',[{id:crypto.randomUUID(),file:new File([bytes],'owned-proof.bin')}]);return true;})()`);
+    await f.evaluate(sourceBrowser, `(async()=>{const bytes=Uint8Array.from({length:${bytes}},(_,i)=>i%251);await ${f.hook}.session.sendMessage('${room}',{id:crypto.randomUUID(),text:'File through Native',files:[{id:crypto.randomUUID(),file:new File([bytes],'owned-proof.bin')}]});return true;})()`);
     const fileMessage = await f.until('Native confirms file description', () => f.evaluate(viewerBrowser, `${f.hook}.snapshot().messagesByRoom['${room}']?.find(message=>message.text==='File through Native')`), Boolean);
     assert.equal(fileMessage.attachments[0].sha256, expected);
     result.file = await f.evaluate(viewerBrowser, `(async()=>{const message=${JSON.stringify(fileMessage)},attachment=message.attachments[0];const file=await ${f.hook}.session.attachments.content({roomId:'${room}',messageSeq:message.seq,attachmentId:attachment.id},attachment,new AbortController().signal);const digest=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());return {size:file.size,sha256:[...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,'0')).join('')};})()`);

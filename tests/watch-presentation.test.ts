@@ -1,11 +1,13 @@
-import { createElement } from "react";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { PictureComic } from "../src/client/channel/components/ChannelMedia";
+import * as pictureHooks from "../src/client/components/living/use-picture-in-picture";
 import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelWatchVideo";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import { watchAudience, type AudiencePerson } from "../src/client/channel/presentation";
+import { refuseStrayFiles } from "../src/client/ui/file-drop";
 import { Glyph } from "../src/client/ui/icons";
 import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
@@ -20,11 +22,19 @@ import { completeWatchURL, hasUnsupportedWatchScheme, snapshotSchema, watchEntry
 import { channelErrorCopy } from "../src/client/ui/error-presentation";
 import { PrivateWatchPreview } from "../src/client/channel/components/PrivateWatchPreview";
 import type { WatchMedia } from "../src/client/channel/watch-media";
-import type { ChannelController } from "../src/client/channel/types";
+import { sourceActionKey, type ChannelController } from "../src/client/channel/types";
 import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
+import { OriginalPageDialog } from "../src/client/channel/components/OriginalPageDialog";
+
+// React detects text-input events when the DOM client loads.
+vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
+vi.stubGlobal("window", { document });
+const { mountReactDOM } = await import("./fixtures/react-dom");
+vi.unstubAllGlobals();
 
 vi.mock("../src/client/channel/bootstrap", () => ({}));
 vi.mock("../src/client/channel/components/ChannelRoomTool", () => ({ ChannelRoomTool: () => null }));
+vi.mock("../src/client/pages/room-workspace/MovingContent", () => ({ MovingContent: () => null }));
 vi.mock("../src/client/components/living/Header", async importOriginal => ({
   ...await importOriginal<typeof import("../src/client/components/living/Header")>(), HeaderControls: () => null,
 }));
@@ -55,7 +65,142 @@ function watchTimeReadout(html: string): string | undefined {
 
 const shareTarget = { kind: "add", id: "picker" } as const;
 
+/** The address form after a person entered an address into it, and pressed the button when `failure` says how that ended. */
+async function enteredAddress(app: { appConnected: boolean; pagePlayer: boolean }, address: string, failure?: string, correction?: string) {
+  const channel = { ...app, pending: new Set(), watchPlayers: new Map(), watchPage: () => undefined,
+    watchTogether: async () => { throw new Error(failure); },
+    watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
+  const { container, root, dispatch } = mountReactDOM();
+  try {
+    await act(() => root.render(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn(),
+      onConnectApp: app.appConnected ? undefined : vi.fn() })));
+    const input = Array.from(container.getElementsByTagName("input")).find(field => (field as unknown as HTMLInputElement).type !== "file")!;
+    await act(() => dispatch("change", Object.assign(input, { type: "text", value: address })));
+    if (failure) await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+    if (correction) await act(() => dispatch("change", Object.assign(input, { value: correction })));
+    const submit = Array.from(container.getElementsByTagName("button")).find(button => button.getAttribute("type") === "submit")!;
+    return { action: submit.getAttribute("aria-label"), ready: !submit.hasAttribute("disabled"),
+      invalid: input.getAttribute("aria-invalid") === "true", text: container.textContent };
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+}
+
 describe("Webpage watch presentation", () => {
+  it("retries only this stalled direct address after the old selection retires, never during commit", async () => {
+    const { container, root, dispatch } = mountReactDOM();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    let committing = false;
+    const pending = new Set<string>();
+    let retire!: (error: DOMException) => void, finish!: (value: "started") => void;
+    const watchTogether = vi.fn().mockImplementationOnce(() => new Promise((_, reject) => { retire = reject; }))
+      .mockImplementationOnce(() => new Promise<"started">(resolve => { finish = resolve; }));
+    const cancelScreenSelection = vi.fn(async () => {});
+    const channel = { pending, watchTogether, cancelScreenSelection, watchPage: () => undefined, watchPreview: () => undefined,
+      sourceSelectionCommitting: () => committing } as unknown as ChannelController;
+    const address = "https://media.test/clip.mp4", onClose = vi.fn();
+    const render = () => act(() => root.render(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, address, onClose })));
+    const submit = () => dispatch("submit", container.getElementsByTagName("form")[0]);
+    const retry = () => Array.from(container.getElementsByTagName("button")).some(button =>
+      button.getAttribute("aria-label") === "Retry" && !button.hasAttribute("disabled"));
+    try {
+      setCopy({ lang: "en" });
+      await render();
+      await act(submit);
+      pending.add(sourceActionKey("room", shareTarget));
+      await render();
+      expect(retry()).toBe(false);
+      await act(() => vi.advanceTimersByTimeAsync(LONG_WAIT_MS));
+      expect(retry()).toBe(true);
+      await act(() => { submit(); submit(); });
+      expect(cancelScreenSelection).toHaveBeenCalledOnce();
+      expect(watchTogether).toHaveBeenCalledOnce();
+      await act(async () => retire(new DOMException("Cancelled", "AbortError")));
+      expect(watchTogether).toHaveBeenCalledTimes(2);
+      expect(watchTogether).toHaveBeenLastCalledWith("room", shareTarget, address);
+      expect(retry()).toBe(false);
+      committing = true;
+      await render();
+      await act(() => vi.advanceTimersByTimeAsync(LONG_WAIT_MS));
+      expect(retry()).toBe(false);
+      await act(submit);
+      expect(cancelScreenSelection).toHaveBeenCalledOnce();
+      await act(async () => finish("started"));
+      expect(onClose).toHaveBeenCalledOnce();
+    } finally { await act(() => root.unmount()); vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
+
+
+  it("only the open video chooser takes its own file drop, including the backdrop", async () => {
+    const { root } = mountReactDOM();
+    const dialog = Object.assign(new EventTarget(), { localName: "dialog", open: true, inert: false, closest() { return this; } });
+    const create = vi.mocked(document.createElement).getMockImplementation()!;
+    vi.mocked(document.createElement).mockImplementation(tag => {
+      const node = create(tag);
+      if (tag === "input") Object.assign(node, { closest: () => dialog });
+      return node;
+    });
+    const file = new File(["video"], "clip.mp4");
+    const watchFile = vi.fn(async () => "choosing");
+    const channel = { pending: new Set(), watchPlayers: new Map(), watchPage: () => undefined,
+      watchPreview: () => undefined, sourceSelectionCommitting: () => false, watchFile } as unknown as ChannelController;
+    refuseStrayFiles(window);
+    const send = (type: string, target: EventTarget, claimed = false, path?: EventTarget[]) => {
+      const event = Object.assign(new Event(type, { cancelable: true }), { dataTransfer: { types: ["Files"], files: [file], dropEffect: "" } });
+      if (path) Object.defineProperties(event, {
+        target: { value: path[0] }, composedPath: { value: () => path },
+      });
+      if (claimed) event.preventDefault();
+      if (target !== window) target.dispatchEvent(event);
+      window.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+      return event.dataTransfer.dropEffect;
+    };
+    try {
+      await act(() => root.render(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() })));
+      expect(send("dragover", dialog)).toBe("copy");
+      expect(send("drop", new EventTarget())).toBe("none");
+      expect(send("drop", window, true)).toBe("");
+      expect(send("drop", dialog, true)).toBe("");
+      dialog.open = false;
+      expect(send("drop", dialog)).toBe("none");
+      dialog.open = true;
+      dialog.inert = true;
+      expect(send("drop", dialog)).toBe("none");
+      dialog.inert = false;
+      expect(watchFile).not.toHaveBeenCalled();
+      await act(() => { expect(send("drop", dialog)).toBe("copy"); });
+      expect(watchFile).toHaveBeenCalledExactlyOnceWith("room", shareTarget, file);
+      const other = document.implementation.createDocument(null, "dialog");
+      const text = other.createTextNode("Choose a video");
+      const child = Object.assign(other.documentElement!, { open: true, inert: false });
+      expect(send("drop", dialog, false, [text, child, dialog])).toBe("none");
+      child.inert = true;
+      expect(send("dragover", dialog, false, [text, child, dialog])).toBe("none");
+      child.open = false;
+      expect(send("drop", dialog, false, [text, child, dialog])).toBe("none");
+      expect(send("drop", dialog, false, [other, window])).toBe("none");
+      expect(watchFile).toHaveBeenCalledTimes(1);
+      const path = [text, other.createElement("span"), dialog];
+      expect(send("dragover", dialog, false, path)).toBe("copy");
+      await act(() => { expect(send("drop", dialog, false, path)).toBe("copy"); });
+      expect(watchFile).toHaveBeenCalledTimes(2);
+      await act(() => root.render(createElement(WatchSourceDialog, {
+        channel: { ...channel, sourceSelectionCommitting: () => true }, roomId: "room", target: shareTarget, onClose: vi.fn(),
+      })));
+      expect(send("drop", dialog)).toBe("none");
+      await act(() => root.render(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() })));
+      expect(send("dragover", dialog)).toBe("copy");
+      await act(() => root.render(null));
+      expect(send("drop", dialog)).toBe("none");
+      expect(watchFile).toHaveBeenCalledTimes(2);
+    } finally {
+      await act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("keeps private preview mute independent of output suppression and honors device-owned volume", () => {
     setCopy({ lang: "en" });
     vi.stubGlobal("CSS", { supports: () => true });
@@ -64,8 +209,8 @@ describe("Webpage watch presentation", () => {
     const media = { presentation: { kind: "video", element, audio } } as unknown as WatchMedia;
     try {
       watchButtonClicks.delete("playback.mute");
-      const html = renderToStaticMarkup(createElement(PrivateWatchPreview, { media, busy: false,
-        confirmLabel: "watch.startVideo", discardLabel: "common.cancel", onConfirm() {}, onDiscard() {} }));
+      const html = renderToStaticMarkup(createElement(PrivateWatchPreview, { media, busy: false, committing: false,
+        confirmLabel: "watch.startVideo", discardLabel: "common.cancel", onConfirm() {}, onCancel() {}, onDiscard() {} }));
       watchButtonClicks.get("playback.mute")!();
       expect(audio.muted).toBe(true);
       expect(element.muted).toBe(true);
@@ -206,7 +351,7 @@ describe("Webpage watch presentation", () => {
         }));
       });
       expect(html.match(/class="c3-mini-message"/g)).toHaveLength(1);
-      for (const title of ["Start local playback", "Show video in room", "Return to playback window"])
+      for (const title of ["Play on this device", "Show video in room", "Return to playback window"])
         expect(html).toContain(`aria-label="${title}"`);
       watchButtonClicks.get("watch.showInRoom")!();
       expect(showInRoom).toHaveBeenCalledOnce();
@@ -231,6 +376,31 @@ describe("Webpage watch presentation", () => {
     watchButtonClicks.get("watch.forward.direct")?.();
     expect(onDirect).toHaveBeenCalledOnce();
   });
+  it.each(["watch_media_failed", "invalid_watch_url"])("offers playback advice for the current role after %s", error => {
+    setCopy({ lang: "en" });
+    const render = (owned: boolean) => withWatchDocument(() => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player: { presentation: { kind: "embed" }, media: {}, error } as unknown as WatchPlayer,
+      owned, paused: false, label: "Source", presentation: "full", disabled: false, website: false,
+      originalPageAvailable: false, onFocusWindow: vi.fn(), theaterMode: false,
+      onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(),
+    })));
+    expect(render(true)).toContain("Check the video link or switch videos.");
+    expect(render(false)).toContain("Ask the sharer to check the video link.");
+  });
+
+  it.each(["watch_media_unplayable", "watch_resource_limit", "watch_media_failed", "watch_peer_unavailable"])("sends the viewer of a video without an address to neither a link nor a page after %s", error => {
+    setCopy({ lang: "en" });
+    const render = (addressed: boolean) => withWatchDocument(() => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player: { presentation: { kind: "embed" }, media: {}, error } as unknown as WatchPlayer,
+      owned: false, paused: false, label: "Source", presentation: "full", disabled: false, website: true, addressed,
+      originalPageAvailable: false, onFocusWindow: vi.fn(), theaterMode: false,
+      onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(),
+    })));
+    const advice = t("en", "watch.viewerUnplayable").replaceAll("'", "&#x27;");
+    expect(render(false)).toContain(advice);
+    expect(render(true)).not.toContain(advice);
+  });
+
   it.each(["video", "embed", "external"] as const)("offers the viewer original page in playback settings for %s", kind => {
     setCopy({ lang: "en" });
     const render = (owned: boolean, available: boolean, error: string | null = null) => withWatchDocument(() =>
@@ -306,12 +476,15 @@ describe("Webpage watch presentation", () => {
     { appConnected: false, pagePlayer: false, connectAdvice: true },
     { appConnected: true, pagePlayer: false, connectAdvice: false },
     { appConnected: true, pagePlayer: true, connectAdvice: false },
-  ])("uses the connected App's webpage capability in source advice: %j", ({ appConnected, pagePlayer, connectAdvice }) => {
+  ])("uses the connected App's webpage capability in source advice: %j", async ({ appConnected, pagePlayer, connectAdvice }) => {
     setCopy({ lang: "en" });
+    const entered = await enteredAddress({ appConnected, pagePlayer }, "https://video.test/watch?id=42");
+    expect(entered.text!.includes(t("en", "watch.pageNeedsApp"))).toBe(connectAdvice);
     const channel = { appConnected, pagePlayer, pending: new Set(), watchPage: () => undefined,
       watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
     const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
-    expect(html.includes(t("en", "watch.connectApp"))).toBe(connectAdvice);
+    // Only a webpage needs the App, so an empty address asks for nothing.
+    expect(html).not.toContain(t("en", "watch.pageNeedsApp"));
     // One action, whatever the address turns out to be: the kind of address is not a question for its person.
     expect(html.match(/<button[^>]*type="submit"[^>]*>/g)).toHaveLength(1);
     expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled/);
@@ -324,31 +497,34 @@ describe("Webpage watch presentation", () => {
     ["https://video.test/stream.mpd?token=signed", true, true],
     ["https://video.test/stream.mpd?token=signed", true, false],
     ["https://video.test/watch?id=42", false, true],
-  ] as const)("chooses the default playback entry for %s (direct %s, App connected %s)", (initialURL, direct, appConnected) => {
+    ["video.test/example.MP4?quality=hd#t=9", true, true],
+    ["video.test/watch?id=42#part=2", false, true],
+  ] as const)("chooses the default playback entry for %s (direct %s, App connected %s)", async (address, direct, appConnected) => {
     setCopy({ lang: "en" });
-    const channel = { appConnected, pagePlayer: appConnected, pending: new Set(), watchPage: () => undefined,
-      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", target: shareTarget, initialURL, onClose: vi.fn(),
-    }));
-    const action = direct ? "Start watching together" : "Open webpage and select video";
-    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain(`aria-label="${action}"`);
-    expect(html.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
-    expect(html).not.toContain(t("en", "watch.connectApp"));
-    expect(direct || appConnected).toBe(true);
+    const entered = await enteredAddress({ appConnected, pagePlayer: appConnected }, address);
+    expect(entered).toMatchObject({ action: direct ? "Start watching together" : "Open webpage and select video", ready: true, invalid: false });
+    expect(entered.text).not.toContain(t("en", "watch.pageNeedsApp"));
   });
 
-  it.each([true, false])("explains an unsupported protocol without suggesting the App (connected=%s)", connected => {
+  it.each([
+    ["Evening film", "invalid_watch_url", "client.bookmarks.invalidAddress"],
+    ["https://video.test/watch?id=42", "watch_media_unplayable", "watch.pageNeedsApp"],
+  ] as const)("says what is wrong with %s once, at the address, until it changes", async (address, failure, message) => {
     setCopy({ lang: "en" });
-    const channel = { appConnected: connected, pagePlayer: connected, pending: new Set(), watchPage: () => undefined,
-      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const html = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", target: shareTarget, initialURL: "ftp://video.test/stream.m3u8", onClose: vi.fn(),
-    }));
-    expect(html).toMatch(/type="submit"[^>]*aria-label="Start watching together"[^>]*disabled=""/);
-    expect(html).toContain(t("en", "client.bookmarks.invalidAddress"));
-    expect(html).toContain('aria-invalid="true"');
-    expect(html).not.toContain(t("en", "watch.connectApp"));
+    const browser = { appConnected: false, pagePlayer: false };
+    const refused = await enteredAddress(browser, address, failure);
+    expect(refused).toMatchObject({ ready: true, invalid: true });
+    expect(refused.text!.split(t("en", message))).toHaveLength(2);
+    expect(refused.text).not.toContain(channelErrorPresentation("watch_media_unplayable", (key, vars) => t("en", key, vars)).message);
+    expect(await enteredAddress(browser, address, failure, "https://video.test/film.mp4")).toMatchObject({ ready: true, invalid: false });
+  });
+
+  it.each([true, false])("explains an unsupported protocol without suggesting the App (connected=%s)", async connected => {
+    setCopy({ lang: "en" });
+    const entered = await enteredAddress({ appConnected: connected, pagePlayer: connected }, "ftp://video.test/stream.m3u8");
+    expect(entered).toMatchObject({ action: "Start watching together", ready: false, invalid: true });
+    expect(entered.text).toContain(t("en", "client.bookmarks.invalidAddress"));
+    expect(entered.text).not.toContain(t("en", "watch.pageNeedsApp"));
   });
 
   it("defaults bare watch addresses to HTTPS while preserving paths, queries, hashes and explicit HTTP", () => {
@@ -373,34 +549,21 @@ describe("Webpage watch presentation", () => {
       expect(watchEntryURL(invalid)).toBeNull();
     }
     expect(channelErrorCopy("invalid_watch_url")?.message).toBe("client.bookmarks.invalidAddress");
-
-    setCopy({ lang: "en" });
-    const channel = { appConnected: true, pagePlayer: true, pending: new Set(), watchPage: () => undefined,
-      watchPreview: () => undefined, sourceSelectionCommitting: () => false } as unknown as ChannelController;
-    const directHtml = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", target: shareTarget, initialURL: "video.test/example.MP4?quality=hd#t=9", onClose: vi.fn(),
-    }));
-    expect(directHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('aria-label="Start watching together"');
-    expect(directHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
-
-    const pageHtml = renderToStaticMarkup(createElement(WatchSourceDialog, {
-      channel, roomId: "room", target: shareTarget, initialURL: "video.test/watch?id=42#part=2", onClose: vi.fn(),
-    }));
-    expect(pageHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).toContain('aria-label="Open webpage and select video"');
-    expect(pageHtml.match(/<button[^>]*type="submit"[^>]*>/)?.[0]).not.toContain("disabled");
   });
 
-  it.each([[undefined, true], ["watch", true], [undefined, false]] as const)(
+  it.each([["share", true], ["watch", true], ["share", false]] as const)(
     "names each candidate for share and watch selection (%s, %s)",
-    (activityId, hasURL) => {
+    (use, hasURL) => {
       setCopy({ lang: "en" });
+      const page = { candidates: [
+        { id: "video", url: hasURL ? "https://video.test/video.mp4" : undefined },
+        { id: "named", title: "Evening clip" },
+      ] };
       const channel = { pending: new Set(), sourceSelectionCommitting: () => false, watchPreview: () => undefined,
-        watchPage: () => ({ candidates: [
-          { id: "video", url: hasURL ? "https://video.test/video.mp4" : undefined },
-          { id: "named", title: "Evening clip" },
-        ] }),
-      } as unknown as ChannelController;
-      const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: activityId ?? shareTarget, onClose: vi.fn() }));
+        watchPage: () => page, originalPage: () => page } as unknown as ChannelController;
+      const html = renderToStaticMarkup(use === "share"
+        ? createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() })
+        : createElement(OriginalPageDialog, { channel, activity: { id: "watch", roomId: "room" }, onClose: vi.fn() }));
       expect(html).toContain('aria-label="Select video 1"');
       expect(html).toContain('aria-label="Select video Evening clip"');
     },
@@ -460,7 +623,7 @@ describe("Webpage watch presentation", () => {
 
 
   it.each([
-    [["watch_live_hls_unsupported", "watch_media_encryption_unsupported", "watch_media_encoding_unsupported", "watch_media_range_unsupported", "watch_media_size_unavailable", "watch_manifest_extension_unsupported", "watch_manifest_limit", "watch_resource_limit", "watch_mp4_parse_failed", "watch_indexed_unsupported", "invalid_watch_index"], "watch.forward.unsupported", false],
+    [["watch_media_encryption_unsupported", "watch_media_encoding_unsupported", "watch_media_range_unsupported", "watch_media_size_unavailable", "watch_manifest_extension_unsupported", "watch_manifest_limit", "watch_resource_limit", "watch_mp4_parse_failed", "watch_indexed_unsupported", "invalid_watch_index"], "watch.forward.unsupported", false],
     [["watch_media_decode_failed"], "watch.decodeFailed", false],
     [["watch_source_inspection_unavailable"], "watch.sourceAccessRequired", false],
     [["watch_media_unsupported", "watch_mp4_mse_unavailable"], "watch.playbackUnsupported", false],
@@ -545,6 +708,29 @@ describe("Webpage watch presentation", () => {
     expect(render(false)).toContain(t("en", "watch.waiting"));
   });
 
+  it("shows whose video is buffering inside the main picture and clears it on resume or pause", () => {
+    setCopy({ lang: "en" });
+    const element = { ownerDocument: { fullscreenEnabled: true, pictureInPictureEnabled: false, visibilityState: "visible" } };
+    const render = (source: Partial<WatchStageSource>, local = false) => {
+      const player = { video: element, presentation: { kind: "video", element }, media: {}, mediaState: null,
+        hasPresentedFrame: true, waitingForPicture: local, buffering: local } as unknown as WatchPlayer;
+      const value: WatchStageSource = { kind: "watch", id: "activity", userId: "friend", name: "Ada", title: "Evening", roomName: "Friday",
+        audience: [], owned: false, subscribed: true, paused: true, buffering: true, website: false, addressed: true,
+        originalPageAvailable: false, browserSource: true, player, onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(),
+        onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), ...source };
+      const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
+        sources: [value], focusedId: null, canSubscribe: true, onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(),
+        onPause: vi.fn(), onStop: vi.fn(), onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
+      return html.split("<footer>")[0];
+    };
+    expect(render({})).toContain(t("en", "watch.sharerBuffering"));
+    expect(render({}, true)).toContain(t("en", "watch.sharerBuffering"));
+    expect(render({}, true)).not.toContain(t("en", "watch.buffering"));
+    expect(render({ buffering: false }, true)).toContain(t("en", "watch.buffering"));
+    for (const patch of [{ buffering: false }, { paused: false }, { owned: true }])
+      expect(render(patch)).not.toContain("c3-mini-message");
+  });
+
   it("shows buffering in the original-page placeholder after an observed picture", () => {
     setCopy({ lang: "en" });
     const player = { video: null, presentation: { kind: "external" }, media: {},
@@ -567,6 +753,25 @@ describe("Webpage watch presentation", () => {
     expect(render({ mode: "peer", failed: true, peerAvailable: false })).toMatch(/<button\b[^>]*disabled/);
     expect(render({ peerUnavailable: "watch_peer_requires_secure_context" })).toContain("trusted HTTPS address");
     expect(render({ peerUnavailable: "watch_peer_requires_secure_context" })).not.toContain("<button");
+  });
+
+  it.each([
+    [{ peerAvailable: true, browserSource: true }, "embed", true],
+    [{ peerAvailable: true, browserSource: false }, "embed", false],
+    [{ peerAvailable: false, browserSource: true }, "embed", false],
+    [{ peerAvailable: false, browserSource: true }, "external", true],
+    [{ peerAvailable: true, browserSource: false }, "external", true],
+  ])("asks how to receive a video only when there is another way (%j, %s)", (ways, kind, asked) => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("window", {});
+    try {
+      const player = { video: null, presentation: { kind }, media: {}, error: null, blocked: false, waitingForPicture: false, mediaState: { readyState: 4 } } as unknown as WatchPlayer;
+      const html = renderToStaticMarkup(createElement(ChannelWatchVideo, {
+        player, owned: false, paused: true, label: "Source", presentation: "full", disabled: false, website: true, originalPageAvailable: false,
+        theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(), onOpenConnections: vi.fn(),
+        receiving: { mode: "direct", onPeer: vi.fn(), onDirect: vi.fn(), ...ways } }));
+      expect(html.includes(t("en", "watch.forward.viewing"))).toBe(asked);
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("lets a browser viewer retry a failed direct source in place", () => {
@@ -623,24 +828,47 @@ describe("Webpage watch presentation", () => {
     setCopy({ lang: "en" });
     vi.stubGlobal("document", { fullscreenEnabled: false });
     try {
-      const render = (patch = {}) => {
+      const render = (patch = {}, owned = false) => {
         const player = { video: { readyState: 0, parentElement: null }, media: {}, mediaState: null, blocked: false, error: null, ...patch };
         Object.assign(player.video, { ownerDocument: document });
         return renderToStaticMarkup(createElement(ChannelWatchVideo, {
           player: Object.setPrototypeOf({ ...player, presentation: { kind: "video", element: player.video } }, WatchPlayer.prototype) as WatchPlayer,
-          owned: false, paused: true, label: "Preparing", presentation: "full", disabled: false,
+          owned, paused: true, label: "Preparing", presentation: "full", disabled: false,
           website: false, originalPageAvailable: false, theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
         }));
       };
       expect(render()).toContain('role="status"');
       expect(render()).toContain("Preparing video");
+      const pip = vi.spyOn(pictureHooks, "usePictureInPicture").mockReturnValue({
+        supported: true, active: false, failed: false, toggle: vi.fn(),
+      });
+      try {
+        const video = { readyState: 4, videoWidth: 0, videoHeight: 0, parentElement: null };
+        expect(render({ video })).toContain(t("en", "playback.pipWaiting"));
+        expect(render({ video: { ...video, videoWidth: 640, videoHeight: 360 }, hasPresentedFrame: true }))
+          .toContain(t("en", "playback.pip"));
+      } finally { pip.mockRestore(); }
       expect(render({ mediaState: { readyState: 4 } })).toContain("Preparing video");
       expect(render({ video: { readyState: 4, videoWidth: 640, parentElement: null } })).toContain("Preparing video");
       expect(render({ video: { readyState: 4, videoWidth: 640, parentElement: null }, hasPresentedFrame: true })).not.toContain("Preparing video");
       expect(render({ video: { readyState: 4, videoWidth: 0, parentElement: null } })).not.toContain("Preparing video");
+      for (const owned of [false, true]) {
+        const video = { readyState: 4, videoWidth: 640, parentElement: null };
+        expect(render({}, owned)).not.toContain("c3-watch-controls");
+        expect(render({ video }, owned)).not.toContain("c3-watch-controls");
+        expect(render({ video, hasPresentedFrame: true }, owned)).toContain("c3-watch-controls");
+        expect(render({ video: { ...video, readyState: 1 }, hasPresentedFrame: true }, owned)).toContain("c3-watch-controls");
+        expect(render({ video: { ...video, videoWidth: 0 } }, owned)).toContain("c3-watch-controls");
+      }
+      const autoplay = render({ blocked: true, blockedReason: "autoplay" });
+      expect(autoplay).toContain('aria-label="Play on this device"');
+      expect(autoplay).not.toContain("c3-watch-controls");
+      expect(render({ blocked: true, blockedReason: "local-seek" })).toContain('aria-label="Sync playback"');
       const frame = { video: { readyState: 2, videoWidth: 640, paused: true, parentElement: null }, hasPresentedFrame: true };
-      expect(render(frame)).not.toContain('role="status">Ended<');
-      expect(render({ ...frame, video: { ...frame.video, ended: true } })).toContain('role="status">Ended<');
+      // The caption says how a finite video stands. Only live media ends in the player's own words.
+      expect(render({ ...frame, ended: true })).not.toContain(">Ended<");
+      const live = { active: false, syncPosition: null, seekable: [] };
+      expect(render({ ...frame, mediaState: { readyState: 2, position: 0, live } })).toContain('role="status">Ended<');
       expect(render({ blocked: true })).not.toContain("Preparing video");
       expect(render({ error: "watch_media_failed" })).not.toContain("Preparing video");
     } finally { vi.unstubAllGlobals(); }
@@ -672,19 +900,37 @@ describe("Webpage watch presentation", () => {
     }
   });
 
+  it.each([[false, false], [true, true]])("the sharer reads that the video is paused only when they paused it (%s)", (paused, said) => {
+    const player = { video: null, presentation: { kind: "embed" }, media: {}, blocked: false, error: null, waitingForPicture: !paused,
+      mediaState: { position: 42, duration: 240, paused, rate: 1, readyState: 2, ended: false, buffered: [[0, 42]] } } as unknown as WatchPlayer;
+    const source: WatchStageSource = { kind: "watch", id: "activity", userId: "self", name: "Ada", title: "Evening", roomName: "Friday", audience: [],
+      owned: true, subscribed: false, paused: true, website: false, addressed: true, originalPageAvailable: false, browserSource: true, player,
+      onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn() };
+    const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(), sources: [source], focusedId: null, canSubscribe: true,
+      onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
+    expect(html.includes("c3-watch-paused")).toBe(said);
+  });
+
   it("offers a viewer one action wherever a route exists, and the webpage only when it is the one way", () => {
     setCopy({ lang: "en" });
     const source: WatchStageSource = { kind: "watch", id: "activity", userId: "friend", name: "Bo", title: "video.example/watch/evening",
-      roomName: "Friday", audience: [], owned: false, subscribed: false, paused: true, website: true, originalPageAvailable: true, browserSource: false,
+      roomName: "Friday", audience: [], owned: false, subscribed: false, paused: true, website: true, addressed: true, originalPageAvailable: true, browserSource: false,
       onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn(), onFocusWindow: vi.fn(), onAppWatch: vi.fn() };
-    const render = (value: WatchStageSource) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()], sources: [value], focusedId: null, canSubscribe: true,
+    const render = (value: WatchStageSource) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(), sources: [value], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() }));
     expect(render(source)).toContain('aria-label="Open webpage and select video"');
     const browser = render({ ...source, browserSource: true });
     expect(browser).toContain('aria-label="Watch"');
     expect(browser).not.toContain(source.roomName);
     expect(browser.split('class="c3-monitor-offer-actions"')[1]).toContain(t("en", "host.paused"));
+    for (const subscribed of [false, true]) {
+      const waiting = render({ ...source, subscribed, buffering: true });
+      expect(waiting).toContain(t("en", "watch.sharerBuffering"));
+      expect(waiting).not.toContain(t("en", "host.paused"));
+      expect(render({ ...source, subscribed, paused: false, buffering: true })).not.toContain(t("en", "watch.sharerBuffering"));
+    }
     expect(browser).not.toContain('aria-label="Open webpage and select video"');
     const offline = { ...source, browserSource: true, available: false };
     expect(render(offline)).toMatch(/<button[^>]*aria-label="Watch"[^>]*disabled/);
@@ -692,7 +938,7 @@ describe("Webpage watch presentation", () => {
       const label = t("en", owned ? "screen.stopSharing" : "screen.stopWatching", { title: source.title });
       const action = (state: Partial<WatchStageSource>) => render({ ...offline, owned, subscribed: !owned, ...state })
         .match(new RegExp('<button[^>]*aria-label="' + label + '"[^>]*>'))?.[0];
-      expect(action({})).toBeDefined();
+      expect(action({})).toContain('data-moves-away=""');
       expect(action({})).not.toContain("disabled");
       // A person can stop or leave while playback loads: only the stop or the leave itself disables its control.
       expect(action(owned ? { stopPending: true } : { leaving: true })).toContain("disabled");
@@ -722,9 +968,6 @@ describe("Webpage watch presentation", () => {
     ] as const) {
       expect(t(lang, "watch.pageUnsupported"), lang).toContain(desktopPhrase);
     }
-    const watchOfferTimeout = render({ ...source, browserSource: true, actionFailure: "request_timeout" });
-    expect(watchOfferTimeout).toContain(t("en", "channel.error.watchRequestTimeout"));
-    expect(watchOfferTimeout).not.toContain(t("en", "channel.error.requestTimeout"));
     const appAndForwarded = render({ ...source, receiving });
     expect(appAndForwarded).toContain('aria-label="Watch"');
     expect(appAndForwarded).not.toContain('aria-label="Receive from sharer"');
@@ -867,23 +1110,23 @@ it.each(["en", "zh"] as const)("renders every watched-screen preview in its tile
       ["requesting", "Connecting…", "正在连接画面", "signal-connecting"],
       ["no-route", "Connecting…", "正在连接画面", "signal-connecting"],
       ["connecting", "Connecting to Bo", "正在连接 Bo", "connecting-p2p"],
-      ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-p2p"],
+      ["connecting&picture-peer=friend", "Connecting through Dora", "正在通过 Dora 连接", "connecting-friend"],
       ["connecting&picture-peer=site", "Connecting through the server", "正在通过服务器连接", "connecting-sfu"],
       ["connected", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
-      ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for video…", "由 Dora 转发，正在等待画面", "connecting-p2p"],
+      ["connected&picture-peer=friend", "Forwarded by Dora. Waiting for video…", "由 Dora 转发，正在等待画面", "connecting-friend"],
       ["connected&picture-peer=site", "Server forwarding. Waiting for video…", "服务器转发，正在等待画面", "connecting-sfu"],
       ["slow", "From Bo. Waiting for video…", "来自 Bo，正在等待画面", "connecting-p2p"],
       ["failed", "No video yet.", "暂未收到画面。", "route-failed"],
-      ["recovering", "No video yet.", "暂未收到画面。", "recovering"],
+      ["recovering", "Reconnecting", "正在重连", "recovering"],
     ] as const) {
       vi.stubGlobal("location", new URL(`https://room.test/?screens=1&picture=${sample}`));
       const html = renderToStaticMarkup(createElement(ChannelRoomPreview));
-      const tile = html.match(/<article\b[^>]*data-publication-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
-      const status = tile?.match(/<span\b[^>]*\brole="status">([\s\S]*?)<\/span>/)?.[1];
+      const tile = html.match(/<article\b[^>]*data-source-id="sample-screen-0"[^>]*>([\s\S]*?)<footer>/)?.[1];
+      const status = tile?.match(/<span\b[^>]*\brole="status">([\s\S]*)$/)?.[1];
       expect(status, sample).toContain(lang === "zh" ? chinese : english);
-      // A wait that may still turn slow keeps the slow line's place hidden; the line shows once it is slow.
+      // The waiting line stands under the words until the wait turns slow; a state with a verdict has neither.
       expect(status!.includes(`<small>${t(lang, "screen.stage.slow")}`)).toBe(sample === "slow");
-      expect(status!.includes('<small data-later="true" aria-hidden="true">')).toBe(sample !== "slow" && sample !== "failed" && sample !== "recovering");
+      expect(status!.includes('class="lr-waiting-caption"')).toBe(sample !== "slow" && sample !== "failed" && sample !== "recovering");
       expect(status).not.toContain("-session");
       // One drawing, of this state, before the glyph it stands in for.
       expect(comicsIn(tile!), sample).toBe(comic ? 1 : 0);
@@ -897,18 +1140,18 @@ it.each([
   { step: "connecting", deliveryFailed: false, paused: false, label: "screen.connectingPicture", comic: undefined, failure: false },
   // Between attempts a failed delivery is a failure; while the room connects a new route it is recovering.
   { step: "routing", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "route-failed", failure: true },
-  { step: "connecting", deliveryFailed: true, paused: false, label: "screen.deliveryRetry", comic: "recovering", failure: false },
+  { step: "connecting", deliveryFailed: true, paused: false, label: "connection.status.reconnecting", comic: "recovering", failure: false },
   { step: "routing", deliveryFailed: true, paused: true, label: "host.pauseNotice", comic: "host-paused", failure: false },
 ] as const)("shows $label and the $comic drawing for a subscribed screen without a playable stream", ({ step, deliveryFailed, paused, label, comic, failure }) => {
   setCopy({ lang: "en" });
-  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
       subscribed: true, paused, audience: [], stage: { step }, deliveryFailed }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
-  expect(html).toContain('data-publication-id="picture"');
+  expect(html).toContain('data-source-id="picture"');
   expect(html.includes('data-failed="true"')).toBe(failure);
   // The glyph a small box shows in place of the drawing says the same.
   expect(html.includes(renderToStaticMarkup(createElement(Glyph, { name: "x", size: 24 })))).toBe(failure);
@@ -919,24 +1162,25 @@ it.each([
   expect(html).not.toContain(t("en", "channel.previewPage.reconnecting"));
 });
 
-it("shows a cancellable preparation in an otherwise empty picture stage", () => {
+it("gives a share being prepared a tile of its own, which cancels it", () => {
   setCopy({ lang: "en" });
-  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
-    sources: [], preparations: [{ key: "selection", phase: "preparing", onCancel() {} }],
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
+    sources: [{ kind: "waiting", id: "selection", preparing: "preparing", userId: "self", name: "You", title: "Shared screen", roomName: "Room", onClose() {} }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
-    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain(t("en", "host.capture.preparingPicture"));
   expect(html).toContain('aria-label="' + t("en", "host.capture.cancelPreparation") + '"');
-  expect(html).not.toContain(t("en", "host.capture.cancelPreparationHint"));
+  expect(html).not.toContain(t("en", "screen.namedShareEnded", { name: "You", title: "Shared screen" }));
+  expect(comicsIn(html)).toBe(0);
 });
 
 it("draws an ended share in the place its picture had", () => {
   setCopy({ lang: "en" });
-  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
     sources: [{ kind: "waiting", id: "picture", userId: "friend", name: "Friend", title: "Owned picture", roomName: "Room", onClose() {} }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, async onPause() {}, onStop() {},
-    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   expect(html).toContain(t("en", "screen.namedShareEnded", { name: "Friend", title: "Owned picture" }));
   expect(comicsIn(html)).toBe(1);
@@ -945,12 +1189,12 @@ it("draws an ended share in the place its picture had", () => {
 
 it.each([true, false])("a picture retry is offered only while its room can be reached (available=%s)", available => {
   setCopy({ lang: "en" });
-  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const html = renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: "Owned picture" }, title: null, owned: false, localSource: false,
       subscribed: true, paused: false, audience: [], deliveryFailed: true, available }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   const retry = html.match(new RegExp("<button[^>]*aria-label=\"" + t("en", "screen.retryPicture") + "\"[^>]*>"))?.[0];
   expect(retry).toBeDefined();
@@ -959,28 +1203,29 @@ it.each([true, false])("a picture retry is offered only while its room can be re
 
 it("offers picture help and stopping, but no retry, while a watched screen waits for an input", () => {
   setCopy({ lang: "en" });
-  const render = (step: "routing" | "connecting", since?: number) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
+  const render = (step: "routing" | "connecting", since?: number) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterId: null, onTheater: vi.fn(),
     sources: [{ kind: "screen", id: "picture", userId: "friend", name: "Friend", roomName: "Room",
       source: { kind: "screen", name: null }, title: null, owned: false, localSource: false,
       subscribed: true, paused: false, audience: [], stage: { step, since }, deliveryFailed: false }],
     focusedId: null, canSubscribe: true, onFocus() {}, onWatch() {}, onUnwatch() {}, onRetryPicture() {}, async onPause() {}, onStop() {},
-    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputDecide: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
+    onPlaybackSettings() {}, onInputPolicy: async () => {}, onInputSimultaneous: async () => {}, onInputShortcut: async () => ({ key: 1, available: false }),
   }));
   const waiting = render("routing");
   expect(waiting).toContain(t("en", "screen.connectingPicture"));
   expect(waiting).not.toContain('data-failed="true"');
   expect(waiting).toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
   expect(waiting).not.toContain('aria-label="' + t("en", "screen.retryPicture") + '"');
-  expect(waiting).toContain('aria-label="Stop watching Shared screen"');
+  expect(waiting).toContain('aria-label="Stop watching Friend’s screen"');
   const connecting = render("connecting");
   expect(connecting).toContain(t("en", "screen.connectingPicture"));
   expect(connecting).not.toContain(t("en", "screen.waitingPicture"));
-  // The question is asked only once a wait has run long: a short wait keeps its quiet help, or only holds the
-  // question's place, hidden and inert, so its arrival moves nothing.
+  // A wait for an input keeps its quiet help. A wait that connects only holds its actions' place, hidden and inert,
+  // until it has run long, so their arrival moves nothing.
   const asked = 'aria-label="' + t("en", "screen.troubleConnecting") + '"';
   expect(waiting).not.toContain(asked);
   expect(connecting).not.toContain('aria-label="' + t("en", "screen.pictureHelp") + '"');
-  expect(connecting).toMatch(/<span class="c3-wait-help" data-later="true" inert="">(?:(?!<\/span>).)*aria-label="No video\?"/s);
+  expect(connecting).toContain('<div class="c3-monitor-wait-actions" data-later="true" inert="">');
+  expect(connecting).toContain(asked);
   const long = performance.now() - LONG_WAIT_MS;
   expect(render("routing", long)).toContain(asked);
   expect(render("connecting", long)).toContain(asked);

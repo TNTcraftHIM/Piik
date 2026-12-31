@@ -21,6 +21,8 @@ const f2 = v => (+v).toFixed(2);
 export const UIW = MIN.W, UIH = MIN.H;
 /** A share's picture starts this far inside its tile's edge (the frame's line), the page's inside inside the page's line. */
 const TILE_B = MIN.frame.line, PAGE_B = MIN.line;
+/** How far a lit tile's ring and shade reach past it (UI px). */
+const TILE_SHADE = 70;
 /**
  * The danmaku over the shares: lanes (picture px from its top), crossing time (s), size, dark edge; and its comments,
  * [time, which of L.pic.bullets, lane, over which share]: 再来一个！ and 前方高能！ (what danmaku says before a big
@@ -184,7 +186,8 @@ export function makePage(host, F, L, { live }) {
     const sl = slotAt(name, t) || ONE, u = gH / 100;
     return [PAGE_B + sl.x + (TILE_B + gW / 2) * sl.s, PAGE_B + sl.y + (TILE_B + KILL_EMBLEM.y * u) * sl.s, KILL_EMBLEM.k * u * sl.s];
   };
-  parts.set = t => {
+  /** The page at t; seen(x, y, w, h): whether the camera sees any of a box on it (its centre, half its sides, UI px). */
+  parts.set = (t, seen = () => true) => {
     const linkK = pressK(t, T.linkClick), copyK = pressK(t, T.copyClick);
     const inviteK = t < T.linkClick ? 0 : t < T.plane + 0.1 ? spring(t - T.linkClick, 0.5, 3.4) : 1 - E.in3(clamp((t - T.plane - 0.1) / 0.2));
     // the TV holds his share from the burst until the page is on the wall, then gives way to the share's own frame
@@ -232,6 +235,7 @@ export function makePage(host, F, L, { live }) {
           zi = '2';
         } else op = 0.52;
       }
+      on &&= seen(PAGE_B + sl.x + TILE.w * sl.s / 2 + stageShift, PAGE_B + sl.y + TILE.h * sl.s / 2, TILE.w * sl.s / 2 + TILE_SHADE, TILE.h * sl.s / 2 + TILE_SHADE);
       if (on !== tl.on) { tl.host.style.display = on ? '' : 'none'; tl.on = on; }
       if (!on) continue;
       // (阿点's tap on 大聪明's fight presses it)

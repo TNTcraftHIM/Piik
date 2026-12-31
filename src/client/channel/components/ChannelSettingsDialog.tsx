@@ -1,4 +1,4 @@
-import { createContext, useContext, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent, type RefObject } from "react";
+import { createContext, useContext, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type PointerEvent, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Btn, DisclosureSummary } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -6,7 +6,7 @@ import type { UnsupportedVideoFormat } from "../../native/wire";
 import type { GlyphName } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { surfaceViewport } from "../../ui/window-appearance";
-import { placeSurface, sheetSlot } from "../../ui/sheet-dock";
+import { openBeside, placeSurface, sheetSlot, standInSlot } from "../../ui/sheet-dock";
 import type { ChannelView } from "../types";
 import { connectionPresentation } from "../presentation";
 import { ChannelAction } from "./ChannelAction";
@@ -14,7 +14,7 @@ import { channelErrorCopy, channelErrorPresentation, type ChannelErrorInput } fr
 import { GuideLink } from "../../components/GuideLink";
 import { openLayers, reloadFromRoomLayer, useLayer, useLayerHistory } from "../../ui/layer-history";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { motionDuration } from "../../ui/animation";
+import { motionDuration, whenStill } from "../../ui/animation";
 import "./channel-settings-dialog.css";
 
 /** The footer of the dialog a step renders in: `undefined` outside a dialog, `null` until that footer exists. */
@@ -45,23 +45,31 @@ export interface SettingsDialogSubpage {
   render(displayedKey: string | null): ReactNode;
 }
 
-/** Task contents keep their own state; the native modal owns focus and dismissal. */
-export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, subpage, onClose, children }: {
+function autofocusHeading(element: HTMLHeadingElement | null) {
+  element?.setAttribute("autofocus", "");
+  return () => element?.removeAttribute("autofocus");
+}
+
+/** Task contents keep their own state; the native modal, or the sheet beside the room, owns focus and dismissal. */
+export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, subpage, onKeyDown, onClose, children }: {
   /** Dismisses the dialog the way its close control does, for a task action that also finishes it. */
   control?: RefObject<SettingsDialogControl | null>;
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
   /**
    * A settings page the person works through and returns to is a sheet beside the content rather than over its middle.
-   * Above a phone it takes the place the workspace around it declares with `data-sheet-slot`, the companion's: below
+   * On a phone it is the whole screen. Above that it takes the place the workspace around it declares with `data-sheet-slot`, the companion's: below
    * the header, above any bar, at the frame's end edge. Without a workspace it docks to the window's end edge. The room
-   * is dimmed exactly when a click on it does not close the sheet. An undimmed sheet leaves along its edge before it
-   * closes.
+   * beside it stays in use: a press there closes the sheet and does what it does. While the sheet cannot be left so, the
+   * room is dimmed and out of reach. An undimmed sheet leaves along its edge before it closes.
    */
   sheet?: boolean;
   /** A child slides over a stationary settings list. Escape and Back reveal the list before closing the sheet. */
   subpage?: SettingsDialogSubpage;
-  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; onClose(): void; children: ReactNode;
+  onKeyDown?(event: KeyboardEvent<HTMLDialogElement>): void;
+  connection?: ChannelView["connection"]; title: string; caption?: string; compact?: boolean; material?: "surface" | "image"; error?: ChannelErrorInput; className?: string; dismissOnBackdrop?: boolean; closeDisabled?: boolean; children: ReactNode;
+  /** `left` says that the person went on beside the sheet instead of closing it: nothing takes them back to where it was opened. */
+  onClose(left?: boolean): void;
 }) {
   const ownerDocument = useSurfaceDocument();
   const dialog = useRef<HTMLDialogElement>(null);
@@ -94,6 +102,10 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
   // A dismissed dialog leaves Escape, Back and input at once, and closes once its exit has run.
   const [closing, setClosing] = useState(false);
   const dismiss = () => setClosing(true);
+  // Set for a sheet, which stands beside the room; every other dialog is a native modal.
+  const beside = useRef<ReturnType<typeof openBeside>>(null);
+  const held = !dismissOnBackdrop || closeDisabled;
+  const finish = useEffectEvent(onClose);
   useImperativeHandle(control, () => ({ close: dismiss }), []);
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
@@ -106,6 +118,10 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     const bounds = event.currentTarget.getBoundingClientRect();
     return event.clientX < bounds.left || event.clientX > bounds.right || event.clientY < bounds.top || event.clientY > bounds.bottom;
   };
+  // The sheet is placed in the column the room has made way for.
+  useLayoutEffect(() => {
+    if (sheet && !closing && dialog.current) return standInSlot(dialog.current);
+  }, [ownerDocument, sheet, closing]);
   useLayoutEffect(() => {
     const element = dialog.current;
     const view = element?.ownerDocument.defaultView;
@@ -115,7 +131,8 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     const frame = slot?.closest("[data-app-shell]");
     const place = () => placeSurface(element, slot);
     place();
-    element.showModal();
+    const standing = beside.current = sheet ? openBeside(element, dismiss) : null;
+    if (!standing) element.showModal();
     view.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);
     viewport?.addEventListener("scroll", place);
@@ -134,41 +151,37 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       follow?.disconnect();
       frame?.removeEventListener("scroll", place);
       view.removeEventListener("scroll", place);
-      if (element.open) element.close();
+      if (standing) standing.close();
+      else if (element.open) element.close();
     };
   }, [ownerDocument, sheet]);
+  useLayoutEffect(() => { beside.current?.hold(held && !closing); }, [ownerDocument, sheet, held, closing]);
   useLayoutEffect(() => {
     const element = dialog.current;
     if (!closing || !element) return;
-    let current = true;
-    const close = () => { if (current && element.open) element.close(); };
-    const exits = element.getAnimations?.() ?? [];
-    if (!exits.length) close();
-    else void Promise.allSettled(exits.map(animation => animation.finished)).then(close);
-    return () => { current = false; };
+    return whenStill(element, () => {
+      const standing = beside.current;
+      if (standing) {
+        standing.close();
+        finish(standing.left);
+      } else if (element.open) element.close();
+    });
   }, [closing]);
   useLayoutEffect(() => {
     if (!hasSubpage || subpageOpen || subpageView.state !== "open") return;
     const layer = subpageLayer.current;
     const view = layer?.ownerDocument.defaultView;
     const reduced = !layer || !view || typeof view.getComputedStyle !== "function"
-      || !!layer.closest?.("[data-comic-reduced-motion]")
       || !(motionDuration(layer, "surface") > 0);
     setSubpageView(current => reduced
       ? { state: "closed", key: null, title: "", initial: false }
       : { ...current, state: "closing", initial: false });
   }, [hasSubpage, subpageOpen, subpageView.state]);
   useLayoutEffect(() => {
-    const layer = subpageLayer.current;
-    if (subpageView.state !== "closing" || !layer) return;
-    let current = true;
-    const finish = () => { if (current) setSubpageView({ state: "closed", key: null, title: "", initial: false }); };
-    const exits = layer.getAnimations?.() ?? [];
-    if (!exits.length) finish();
-    else void Promise.allSettled(exits.map(animation => animation.finished)).then(finish);
-    return () => { current = false; };
+    if (subpageView.state !== "closing") return;
+    return whenStill(subpageLayer.current, () => setSubpageView({ state: "closed", key: null, title: "", initial: false }));
   }, [subpageView.state]);
-  useLayerHistory(dialog, !!ownerDocument && !closing);
+  useLayerHistory(dialog, !!ownerDocument && !closing, () => { if (!closeDisabled) dismiss(); });
   const activeBack = subpageOpen ? subpage?.onBack : undefined;
   // Registered after the dialog's own layer, so it is the newer one that Escape and Back close first.
   useLayer(!!activeBack && !closing, () => activeBack?.(), true);
@@ -188,7 +201,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     <header className="c3-settings-dialog-heading">
       {/* Focus the heading so entering a page does not open a tooltip. */}
       <div>{caption && <p>{caption}</p>}
-        <h2 id={titleId} tabIndex={-1} ref={element => { if (!subpageOpen) element?.setAttribute("autofocus", ""); }}>{title}</h2></div>
+        <h2 id={titleId} tabIndex={-1} ref={subpageOpen ? undefined : autofocusHeading}>{title}</h2></div>
       {!hasSubpage && closeButton}
     </header>
     <ActionsSlot.Provider value={actions}><div className="c3-settings-content">{children}</div></ActionsSlot.Provider>
@@ -215,13 +228,15 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
       else dismiss();
     }}
     role={alert ? "alertdialog" : undefined} aria-labelledby={hasSubpage && subpageOpen ? subpageTitleId : titleId} aria-describedby={describedBy}
+    onKeyDown={onKeyDown}
     onClose={event => { if (event.target === event.currentTarget && !event.currentTarget.open) onClose(); }}
     onPointerDown={event => {
       backdropPointer.current = event.button === 0 && event.target === event.currentTarget && dismissOnBackdrop
-        && (integrated || !("closedBy" in event.currentTarget)) && outside(event) ? event.pointerId : null;
+        && (integrated || !("closedBy" in event.currentTarget)) && outside(event)
+        && !event.currentTarget.querySelector(":popover-open:not([role=tooltip])") ? event.pointerId : null;
     }}
     onPointerUp={event => {
-      if (event.target === event.currentTarget && !closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
+      if (event.target === event.currentTarget && dismissOnBackdrop && !closeDisabled && backdropPointer.current === event.pointerId && outside(event)) dismiss();
       backdropPointer.current = null;
     }} onPointerCancel={() => { backdropPointer.current = null; }}>
     {hasSubpage ? <>
@@ -238,7 +253,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
         <header className="c3-settings-dialog-heading">
           <div>
             {backButton(subpage.onBack)}
-            <h2 id={subpageTitleId} tabIndex={-1} ref={element => { if (subpageView.initial) element?.setAttribute("autofocus", ""); }}>{subpageView.title}</h2>
+            <h2 id={subpageTitleId} tabIndex={-1} ref={subpageOpen && subpageView.initial ? autofocusHeading : undefined}>{subpageView.title}</h2>
           </div>
         </header>
         <div ref={subpageContent} className="c3-settings-content">

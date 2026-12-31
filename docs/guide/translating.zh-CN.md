@@ -13,14 +13,14 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 ## 从一处修改开始
 
 1. 先试用对应界面，看看附近有哪些操作。必要时对照中英文理解含义；
-   角色名称、术语与文风以[命名和文案规范](../standards/naming.md#voice-and-terminology)为准。
+   角色名称、术语见[命名规范](../standards/naming.md#voice-and-terminology)，文风见[文案规范](../standards/copy.md)。
 2. Fork 仓库，按[贡献流程](../../CONTRIBUTING.md#lean-workflow)修改。
    少量文字也可以通过 GitHub 文件编辑器提出修改。
 3. 在下表对应的文件里查找原文。语言文件中只修改冒号后的译文，保留键名和占位符。
    找到键名后，可以搜索它在哪些界面使用，例如：
 
    ```sh
-   rg -n -F 'host.title' src/client
+   rg -n -F 'channel.user.avatar' src/client
    ```
 
 4. 预览对应界面并运行[相关检查](#预览与检查)。仅修正某种语言的错字时，修改该语言即可；
@@ -47,19 +47,19 @@ App/Server 界面语言及其选择方式见[界面语言](../standards/naming.m
 
 ## 翻译时保留什么
 
-按目标语言的习惯表达；术语表与文风以[命名和文案规范](../standards/naming.md#voice-and-terminology)为准。
+按目标语言的习惯表达；术语表见[命名规范](../standards/naming.md#voice-and-terminology)，文风见[文案规范](../standards/copy.md)。
 按[延伸阅读](#延伸阅读)中 OBS 指南的做法，在运行中的界面校对机器辅助译文；原文本身有歧义时，在 PR 中说明。
 
 语言文件使用 TypeScript 对象。下面是现有的一组内容：
 
 ```ts
 // en.ts
-"host.title": "{name}'s screen",
+"channel.user.avatar": "{name}’s avatar",
 // zh.ts
-"host.title": "{name} 的屏幕",
+"channel.user.avatar": "{name} 的头像",
 ```
 
-保留查找键名 `host.title`。可调整 `{name}` 的位置，保留其拼写、花括号和出现次数。
+保留查找键名 `channel.user.avatar`。可调整 `{name}` 的位置，保留其拼写、花括号和出现次数。
 格式化函数对每个变量替换一次，使用普通字符串。需要复数、HTML 或其他句子组合时，
 在 PR 中给出具体需求，连同调用处与格式化函数一起调整。
 
@@ -137,7 +137,10 @@ npm run typecheck
 npm test -- tests/copy.test.ts
 ```
 
-这些检查覆盖缺少键名、空文案、占位符、语言选择和启动跳转；同时在运行界面中校对译文。
+测试会比对简体中文与英文的完整键名集合。新增语言时，先将消息对象的类型检查临时改为
+`satisfies Record<CopyKey, string>`，运行 `npm run typecheck` 找出缺少的消息。
+补齐后恢复 `Partial`，便于后续新增消息时回退到英文。测试还会检查过时键名、空文案、
+占位符、语言选择和启动跳转。请在运行界面中校对译文。
 
 按源码指南启动本地界面与服务端，在左下角的**个人设置 → 界面**选择语言。
 在 App 启动页，从**频道**侧栏底部打开 **App 设置**。窄屏请先展开侧栏。

@@ -1,12 +1,9 @@
 import { readFileSync } from "node:fs";
-import initializeCore from "../crates/browser/pkg/piik_browser";
-import { mediaFragmentBytes } from "../src/shared/media-resource";
+import { WATCH_MEDIA_FRAGMENT_BYTES } from "../src/shared/core-limits";
 import { BoxParser, createFile, DataStream, MP4BoxBuffer, type Box, type ISOFile } from "mp4box";
-import { beforeAll, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import { inspectIndexedTrack, indexedMediaSelection, type IndexedMetadataRead } from "../src/client/channel/watch-indexed-source";
 import { nativePageIndexedTrackRecipeSchema } from "../src/client/native/wire";
-
-beforeAll(async()=>{await initializeCore({module_or_path:readFileSync("crates/browser/pkg/piik_browser_bg.wasm")});});
 
 // Six seconds of owned synthetic picture/sine, encoded AV1 or copied AAC into fMP4.
 // Fixtures contain no website bytes. GPAC writes structural variants without a second parser.
@@ -63,7 +60,8 @@ test.each([
   expect(init.moov.mvhd.duration).toBe(0); expect(init.moov.traks[0].tkhd.duration).toBe(0);
   expect(init.moov.traks[0].edts!.elst!.entries).toEqual(source.moov.traks[0].edts!.elst!.entries);
   expect(trex(init)).toEqual(trex(source)); expect(sampleDescription(init)).toEqual(sampleDescription(source));
-  expect(inspection.metadata).toMatchObject({ kind: value.kind === "av1" ? "video" : "audio", firstPTS: value.firstPTS, timescale: value.timescale });
+  expect(inspection.metadata).toMatchObject({ kind: value.kind === "av1" ? "video" : "audio" });
+  expect(inspection.recipe.timescale).toBe(value.timescale);
   expect(inspection.recipe.mediaOffset).toBe(source.sidx.start! + source.sidx.size + source.sidx.first_offset);
   expect(inspection.recipe.segments).toEqual(source.sidx.references.map(reference => [reference.referenced_size, reference.subsegment_duration]));
   expect(source.moofs[0].trafs[0].tfdt.baseMediaDecodeTime).toBe(0);
@@ -100,7 +98,7 @@ test("SIDX keeps its own time units without changing media time or byte ranges",
 test.each([
   { name: "nested index", change: (p: ISOFile) => { p.sidx.references[0].reference_type = 1; }, error: "watch_indexed_unsupported" },
   { name: "non-random access", change: (p: ISOFile) => { p.sidx.references[0].starts_with_SAP = 0; }, error: "watch_indexed_unsupported" },
-  { name: "oversized fragment", change: (p: ISOFile) => { p.sidx.references[0].referenced_size = mediaFragmentBytes() + 1; }, error: "watch_resource_limit" },
+  { name: "oversized fragment", change: (p: ISOFile) => { p.sidx.references[0].referenced_size = WATCH_MEDIA_FRAGMENT_BYTES + 1; }, error: "watch_resource_limit" },
   { name: "protected sample entry", change: (p: ISOFile) => { p.moov.traks[0].mdia.minf.stbl.stsd.entries[0].addBox(new BoxParser.box.sinf()); }, error: "watch_media_encryption_unsupported" },
   { name: "multiple media edits", change: (p: ISOFile) => { edits(p, 20); p.moov.traks[0].edts!.elst!.entries[0].media_time = 0; }, error: "watch_indexed_unsupported" },
 ])("unsupported $name is refused by the same generic parser", async ({ change, error }) => {

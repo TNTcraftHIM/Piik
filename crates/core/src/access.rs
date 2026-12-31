@@ -67,7 +67,8 @@ pub const MIN_AUDIO_SEND_BITRATE: u32 = 6_000;
 pub const MAX_AUDIO_SEND_BITRATE: u32 = 320_000;
 pub const DEFAULT_RELAY_CAPACITY: Option<u32> = None;
 pub const PASSWORD_UTF16_LIMIT: usize = 128;
-pub(crate) const ACCESS_RETRY_MS: u64 = 2_000;
+/// Minimum interval after an incorrect room password.
+pub const ACCESS_RETRY_MS: u64 = 2_000;
 
 pub fn supports_audio_send_bitrate(bitrate: u32) -> bool {
     (MIN_AUDIO_SEND_BITRATE..=MAX_AUDIO_SEND_BITRATE).contains(&bitrate)

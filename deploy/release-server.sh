@@ -138,6 +138,39 @@ check_channel_writer() {
   test "$reply" = '{"error":"forbidden"}403'
 }
 
+restart_count() {
+  local count
+  if ! count="$(systemctl show "$1.service" -p NRestarts --value 2>/dev/null)" || ! [[ "$count" =~ ^[0-9]+$ ]]; then
+    printf 'restart_count=unavailable unit=%s.service\n' "$1" >&2
+    return 1
+  fi
+  printf '%s' "$count"
+}
+
+check_restarts() {
+  local count
+  count="$(restart_count "$1")" || return 1
+  if [ "$count" != "$2" ]; then
+    printf 'restart_count=changed unit=%s.service expected=%s actual=%s\n' "$1" "$2" "$count" >&2
+    return 1
+  fi
+}
+
+check_unit_journal() {
+  # Journal priority includes manager warnings. Plain Server stderr has no severity marker.
+  # Keep arbitrary journal messages out of deployment logs.
+  local warning
+  if ! warning="$(journalctl -u piik3.service --since "$cutover_since" -p warning --quiet --no-pager \
+      -n 1 --output=json --output-fields=PRIORITY 2>/dev/null)"; then
+    printf 'unit_journal=unavailable unit=piik3.service\n' >&2
+    return 1
+  fi
+  if [ -n "$warning" ]; then
+    printf 'unit_journal=warning unit=piik3.service since=%s\n' "$cutover_since" >&2
+    return 1
+  fi
+}
+
 recover() {
   local code="${1:-$?}" ok=1 link=''
   trap - ERR HUP INT TERM EXIT
@@ -190,7 +223,6 @@ test "$(sha256sum "$artifact" | awk '{print $1}')" = "$artifact_sha"
 test "$(sha256sum "$manifest" | awk '{print $1}')" = "$manifest_sha"
 for service in piik3 "$proxy_service"; do
   test "$(systemctl show "${service}.service" -p ActiveState --value)" = 'active'
-  test "$(systemctl show "${service}.service" -p NRestarts --value)" = '0'
 done
 test -x "$old_release/piik-server"
 old_pid="$(systemctl show piik3.service -p MainPID --value)"
@@ -273,8 +305,8 @@ test "$(stat -c '%U:%G %a' "$release")" = 'root:root 755'
 
 # Compare rules without traffic counters; no operator-specific table name.
 firewall_before="$(nft --stateless list ruleset | sha256sum | awk '{print $1}')"
-proxy_restarts="$(systemctl show "${proxy_service}.service" -p NRestarts --value)"
-cutover_since="$(date '+%Y-%m-%d %H:%M:%S')"
+proxy_restarts="$(restart_count "$proxy_service")" || exit 1
+cutover_since="$(date '+%Y-%m-%d %H:%M:%S.%6N')"
 cutover_start="$(date +%s%3N)"
 cutover_phase=switching
 systemctl stop piik3.service
@@ -303,8 +335,8 @@ wait_for_health
 health_ready="$(date +%s%3N)"
 
 test "$(systemctl show piik3.service -p ActiveState --value)" = 'active'
-test "$(systemctl show piik3.service -p NRestarts --value)" = '0'
-test "$(systemctl show "${proxy_service}.service" -p NRestarts --value)" = "$proxy_restarts"
+check_restarts piik3 0
+check_restarts "$proxy_service" "$proxy_restarts"
 test "$(nft --stateless list ruleset | sha256sum | awk '{print $1}')" = "$firewall_before"
 test "$(readlink -f -- "$current")" = "$release"
 pid="$(systemctl show piik3.service -p MainPID --value)"
@@ -322,8 +354,7 @@ test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$public_origin/$ma
 if [ "$old_asset" != "$main_asset" ]; then
   test "$(curl -sS -o /dev/null -w '%{http_code}' --max-time 8 "$old_asset_origin/$old_asset")" = '404'
 fi
-warnings="$(journalctl -u piik3.service --since "$cutover_since" -p warning --no-pager --output=cat)"
-test -z "$warnings"
+check_unit_journal
 
 asset_sha="$(curl --compressed -fsS --max-time 8 "$public_origin/$main_asset" | sha256sum | awk '{print $1}')"
 expected_asset_sha="$(awk -F'\t' -v path="web/$main_asset" '$3 == path { print $1 }' "$manifest")"

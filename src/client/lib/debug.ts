@@ -1,3 +1,5 @@
+import { absoluteURL } from "./absolute-url";
+
 type DebugValue = null | boolean | number | string | DebugValue[] | { [key: string]: DebugValue };
 type DebugDetails = object;
 interface BrowserDebugEvent {
@@ -12,8 +14,8 @@ interface BrowserDebugEvent {
 
 /**
  * The developer's flag, `?debug=1` at load. The page always records what happens into a bounded
- * history for a later report; this flag only adds the active probes that cost work of their own:
- * the per-frame gap loop and the console echo of every event.
+ * history for a later report. The flag adds the frame gap probe, detailed samples from existing
+ * reads and a console echo of each event.
  */
 export const browserDebugProbes = typeof window !== "undefined" &&
   new URLSearchParams(window.location.search).get("debug") === "1";
@@ -30,18 +32,18 @@ export function withBrowserDebug(target: string, enabled = browserDebugProbes): 
 // Each kind of event keeps its own newest few hundred in an O(1) circular ring:
 // an event repeated all session long cannot push out the rare one that explains a failure.
 const MAX_EVENTS_PER_KIND = 512;
+// The history's size, and retainedBytes in the report, is an estimate of the memory it takes:
+// a byte per character of text and key, two where one is beyond Latin-1, and a flat amount per value and per event.
 const MAX_BYTES = 8 * 1024 * 1024;
+const VALUE_BYTES = 8;
+const EVENT_BYTES = 128;
+// Leave room for the report envelope inside the App JSON reader’s 128 nested containers.
+const MAX_DETAIL_DEPTH = 120;
+const MAX_TEXT_LENGTH = 256 * 1024;
+// One record stops here: with the key and text it may still add, it fits the whole budget.
+const MAX_RECORD_BYTES = MAX_BYTES - 5 * MAX_TEXT_LENGTH;
 // Match the Long Animation Frames API's threshold (w3.org/TR/long-animation-frames/).
 const LONG_ANIMATION_FRAME_MS = 50;
-// Compact JSON envelope bytes for BrowserDebugEvent excluding dynamic values and optional truncated flag:
-// {"sequence":,"at":,"elapsedMs":,"scope":,"event":,"details":}
-const RECORD_ENVELOPE_BYTES = 61;
-const TRUNCATED_FLAG_BYTES = 17; // ,"truncated":true
-const TRUNCATED_VALUE_BYTES = 13; // "[truncated]"
-const CIRCULAR_VALUE_BYTES = 12; // "[circular]"
-const UNAVAILABLE_VALUE_BYTES = 15; // "[unavailable]"
-const UNAVAILABLE_OBJECT_BYTES = 20; // {"unavailable":true}
-const MIN_SLOT_BYTES = UNAVAILABLE_OBJECT_BYTES;
 interface KindEntry { record: BrowserDebugEvent; bytes: number }
 interface KindRing { slots: Array<KindEntry | undefined>; head: number; length: number; bytes: number }
 const kinds = new Map<string, KindRing>();
@@ -50,62 +52,6 @@ const started = performance.now();
 let sequence = 0, retainedBytes = 0, evictedEvents = 0, truncatedEvents = 0;
 // While a report is being made, what the live owners say of themselves is its state.
 let collecting: BrowserDebugEvent[] | null = null;
-
-/** Exact UTF-8 byte length of JSON.stringify(text) without allocating an escaped string or TextEncoder buffer. */
-function jsonStringBytes(text: string): number {
-  let bytes = 2; // opening and closing quotes
-  for (let i = 0; i < text.length; i++) {
-    const code = text.charCodeAt(i);
-    if (code < 0x80) {
-      if (code === 0x22 || code === 0x5c || code === 0x08 || code === 0x09 || code === 0x0a || code === 0x0c || code === 0x0d) {
-        bytes += 2;
-      } else if (code < 0x20) {
-        bytes += 6; // \u00xx
-      } else {
-        bytes += 1;
-      }
-    } else if (code < 0x800) {
-      bytes += 2;
-    } else if (code >= 0xd800 && code <= 0xdbff) {
-      if (i + 1 < text.length) {
-        const low = text.charCodeAt(i + 1);
-        if (low >= 0xdc00 && low <= 0xdfff) { bytes += 4; i++; continue; }
-      }
-      bytes += 6; // lone high surrogate escaped as \udXXX by well-formed JSON.stringify
-    } else if (code >= 0xdc00 && code <= 0xdfff) {
-      bytes += 6; // lone low surrogate escaped as \udXXX
-    } else {
-      bytes += 3;
-    }
-  }
-  return bytes;
-}
-
-function jsonNumberBytes(value: number): number {
-  return Number.isFinite(value) ? String(value).length : 4;
-}
-
-function jsonValueBytes(value: DebugValue): number {
-  if (typeof value === "string") return jsonStringBytes(value);
-  if (typeof value === "number") return jsonNumberBytes(value);
-  if (value === null) return 4;
-  if (typeof value === "boolean") return value ? 4 : 5;
-  if (Array.isArray(value)) {
-    let bytes = 2;
-    for (let i = 0; i < value.length; i++) {
-      if (i > 0) bytes += 1;
-      bytes += jsonValueBytes(value[i]!);
-    }
-    return bytes;
-  }
-  let bytes = 2, first = true;
-  for (const key of Object.keys(value)) {
-    if (!first) bytes += 1;
-    first = false;
-    bytes += jsonStringBytes(key) + 1 + jsonValueBytes(value[key]!);
-  }
-  return bytes;
-}
 
 function evictOldest(ring: KindRing): void {
   const oldest = ring.slots[ring.head]!;
@@ -137,11 +83,14 @@ function retain(record: BrowserDebugEvent, bytes: number): void {
 // Match a secret value's field, not technical metadata such as grantCount or sdpLineNumber.
 const privateField = /(?:token|password|passwd|passwordhash|secret|credential|credentials|cookie|cookies|authorization|privatekey|icepwd|ufrag|usernamefragment|sdp|grant)$|^(?:ownerkey|invitekey|candidate|username|title|displayname|imei|serialnumber|filename|filecontent|mediacontent|inputevents|serial|__proto__|constructor)$/i;
 const contentField = /^(?:text|chattext|clipboard|clipboardtext|body|payload|data)$/i;
-const endpointField = /^(?:(?:local|remote|related|server|endpoint|peer|ip|source|destination|bind)?(?:address|host|hostname|ip|port)|url|urls|localCandidateUrl|remoteCandidateUrl)$/i;
+const endpointField = /^(?:(?:local|remote|related|server|endpoint|peer|ip|source|destination|bind)?(?:address|host|hostname|ip|port)|controlPort|sitePort|url|urls|localCandidateUrl|remoteCandidateUrl)$/i;
 const networkURL = /\b(?:(?:https?|wss?):\/\/|(?:stun|stuns|turn|turns):(?:\/\/)?)[^\s<>"')]+/gi;
+function parseEndpointURL(text: string): URL {
+  return new URL(text.replace(/^((?:stun|turn)s?):(?:\/\/)?/i, "$1://"));
+}
 function endpointURL(text: string, includeAddress: boolean): string {
   try {
-    const url = new URL(text.replace(/^((?:stun|turn)s?):(?:\/\/)?/i, "$1://"));
+    const url = parseEndpointURL(text);
     const ice = /^(?:stun|turn)s?:$/.test(url.protocol);
     const transport = ice ? url.searchParams.get("transport") : null;
     const suffix = transport === "udp" || transport === "tcp" ? `?transport=${transport}` : "";
@@ -161,61 +110,35 @@ function isValidIPv4(text: string): boolean {
 }
 
 function isValidIPv6(text: string): boolean {
-  if (!text.includes(":")) return false;
-  const halves = text.split("::");
-  if (halves.length > 2) return false;
-  const parseGroups = (part: string, allowIPv4: boolean): number | null => {
-    if (part === "") return 0;
-    const groups = part.split(":");
-    let count = 0;
-    for (let i = 0; i < groups.length; i++) {
-      const group = groups[i]!;
-      if (allowIPv4 && i === groups.length - 1 && group.includes(".")) {
-        if (!isValidIPv4(group)) return null;
-        count += 2;
-      } else if (/^[0-9a-fA-F]{1,4}$/.test(group)) {
-        count += 1;
-      } else {
-        return null;
-      }
-    }
-    return count;
-  };
-  const left = parseGroups(halves[0]!, halves.length === 1);
-  if (left === null) return false;
-  if (halves.length === 1) return left === 8;
-  const right = parseGroups(halves[1]!, true);
-  return right !== null && left + right < 8;
+  // Every address has "::" or six colons. A refused parse throws, too slow for each time and line number of a report.
+  return /::|(?::[^:]+){6}/.test(text) && absoluteURL(`http://[${text}]`) !== null;
 }
 
 function trailingEndpointBoundaryOk(source: string, end: number): boolean {
   const next = source[end];
   if (next === undefined) return true;
-  if (/[A-Za-z0-9_.]/.test(next)) return false;
+  if (next === ".") return !/[A-Za-z0-9_.-]/.test(source[end + 1] ?? "");
+  if (/[A-Za-z0-9_]/.test(next)) return false;
   if (next === ":" && source[end + 1] !== undefined && /[A-Za-z0-9_:]/.test(source[end + 1]!)) return false;
   return true;
 }
 
-function redactInlineEndpoints(text: string): string {
+function redactInlineEndpoints(text: string, hosts?: ReadonlySet<string>): string {
+  if (!text.includes(":")) return text;
   let out = text.replace(networkURL, match => endpointURL(match, false));
   out = out.replace(/\[([0-9A-Fa-f:.]+)(?:%[A-Za-z0-9_.-]+)?\](?::(\d+))?/g, (match, addr: string, port: string | undefined, offset: number, source: string) => {
     if (!isValidIPv6(addr)) return match;
     if (port !== undefined) {
       return isValidPort(port) && trailingEndpointBoundaryOk(source, offset + match.length) ? "[endpoint]" : match;
     }
-    return /\d/.test(addr) ? "[endpoint]" : match;
+    return /\d/.test(addr) || hosts?.has(addr.toLowerCase()) ? "[endpoint]" : match;
   });
-  out = out.replace(/\d+\.\d+\.\d+\.\d+:\d+/g, (match, offset: number, source: string) => {
-    const before = source[offset - 1];
-    if (before !== undefined && /[A-Za-z0-9_.:]/.test(before)) return match;
-    if (!trailingEndpointBoundaryOk(source, offset + match.length)) return match;
-    const colon = match.lastIndexOf(":");
-    return isValidIPv4(match.slice(0, colon)) && isValidPort(match.slice(colon + 1)) ? "[endpoint]" : match;
-  });
-  out = out.replace(/[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9_.-]+)?/g, (match, offset: number, source: string) => {
+  // Resolve mapped IPv6 before looking for dotted sockets.
+  out = out.replace(/[0-9A-Fa-f]{0,4}:[0-9A-Fa-f:.]*(?:%[A-Za-z0-9_.-]+)?/g, (match, offset: number, source: string) => {
     const before = source[offset - 1];
     const after = source[offset + match.length];
-    if (before !== undefined && /[A-Za-z0-9_:]/.test(before)) return match;
+    const label = before !== undefined && /[A-Za-z0-9_]/.test(before);
+    if (before === ":") return match;
     if (after !== undefined && /[A-Za-z0-9_:]/.test(after)) return match;
     const zoneIndex = match.indexOf("%");
     let body: string;
@@ -232,7 +155,19 @@ function redactInlineEndpoints(text: string): string {
     } else {
       body = match;
     }
-    return /\d/.test(body) && isValidIPv6(body) ? `[endpoint]${suffix}` : match;
+    // Prefer a complete address. Otherwise the regex can include a label's hex suffix.
+    const bare = !label && isValidIPv6(body);
+    const start = bare ? 0 : match.indexOf(":") + 1;
+    const addr = body.slice(start);
+    return (bare || isValidIPv6(addr)) && (/\d/.test(addr) || hosts?.has(addr.toLowerCase()))
+      ? match.slice(0, start) + "[endpoint]" + suffix : match;
+  });
+  out = out.replace(/\d+\.\d+\.\d+\.\d+:\d+/g, (match, offset: number, source: string) => {
+    const before = source[offset - 1];
+    if (before !== undefined && /[A-Za-z0-9_.]/.test(before)) return match;
+    if (!trailingEndpointBoundaryOk(source, offset + match.length)) return match;
+    const colon = match.lastIndexOf(":");
+    return isValidIPv4(match.slice(0, colon)) && isValidPort(match.slice(colon + 1)) ? "[endpoint]" : match;
   });
   return out;
 }
@@ -254,84 +189,64 @@ function safeText(value: string): string {
     .replace(/\b(?:(?:blob|data|file):|content:\/\/)[^\s<>"')]+/gi, "[redacted resource]");
 }
 
-// Scrub inline secrets and drop secret/content fields at capture time while tracking exact
-// compact JSON UTF-8 bytes of the retained value without JSON.stringify or TextEncoder work.
-function sanitize(value: unknown, maxBytes = MAX_BYTES): { value: DebugValue; bytes: number; truncated: boolean } {
-  let used = 0, truncated = false;
+// Scrub inline secrets and drop secret/content fields at capture time, and estimate the size of what is left.
+function sanitize(value: unknown): { value: DebugValue; bytes: number; truncated: boolean } {
+  let bytes = 0, truncated = false;
   const seen = new WeakSet<object>();
-  const visit = (input: unknown): DebugValue => {
-    if (typeof input !== "object" || input === null) {
-      const primitive: DebugValue = typeof input === "string" ? safeText(input)
-        : typeof input === "number" ? (Number.isFinite(input) ? input : null)
-        : input === null || typeof input === "boolean" ? input : `[${typeof input}]`;
-      const cost = typeof primitive === "string" ? jsonStringBytes(primitive)
-        : typeof primitive === "number" ? jsonNumberBytes(primitive)
-        : primitive === null ? 4 : primitive ? 4 : 5;
-      if (used + cost > maxBytes) {
-        truncated = true;
-        used += TRUNCATED_VALUE_BYTES;
-        return "[truncated]";
-      }
-      used += cost;
-      return primitive;
+  const text = (input: string): string => {
+    let safe = safeText(input);
+    if (safe.length > MAX_TEXT_LENGTH) {
+      truncated = true;
+      safe = "[truncated]";
     }
-    if (seen.has(input)) { used += CIRCULAR_VALUE_BYTES; return "[circular]"; }
+    bytes += safe.length * (/[^\0-\xff]/.test(safe) ? 2 : 1);
+    return safe;
+  };
+  const full = () => bytes > MAX_RECORD_BYTES && (truncated = true);
+  const visit = (input: unknown, depth = 0): DebugValue => {
+    bytes += VALUE_BYTES;
+    if (typeof input === "string") return text(input);
+    if (typeof input === "number") return Number.isFinite(input) ? input : null;
+    if (input === null || typeof input === "boolean") return input;
+    if (typeof input !== "object") return `[${typeof input}]`;
+    if (depth >= MAX_DETAIL_DEPTH) { truncated = true; return "[truncated]"; }
+    if (seen.has(input)) return "[circular]";
     seen.add(input);
-    const startUsed = used;
-    used += 2;
     try {
       if (Array.isArray(input)) {
         const values: DebugValue[] = [];
         for (const item of input) {
-          const comma = values.length > 0 ? 1 : 0;
-          if (used + comma + MIN_SLOT_BYTES > maxBytes) { truncated = true; break; }
-          used += comma;
-          values.push(visit(item));
+          if (full()) break;
+          values.push(visit(item, depth + 1));
         }
         return values;
       }
       const output: { [key: string]: DebugValue } = {};
-      let count = 0;
       for (const key of Object.keys(input)) {
         const field = key.replace(/[-_]/g, "");
         if (key === "__proto__" || privateField.test(field) && !(/^has[A-Z]/.test(key) && typeof (input as Record<string, unknown>)[key] === "boolean")) continue;
-        const name = safeText(key);
+        if (full()) break;
+        const name = text(key);
         let raw: unknown;
         try {
           raw = (input as Record<string, unknown>)[key];
         } catch {
-          const existing = Object.prototype.hasOwnProperty.call(output, name);
-          const oldBytes = existing ? jsonValueBytes(output[name]!) : 0;
-          const keyCost = existing ? 0 : (count > 0 ? 1 : 0) + jsonStringBytes(name) + 1;
-          if (used - oldBytes + keyCost + UNAVAILABLE_VALUE_BYTES > maxBytes) { truncated = true; break; }
-          if (existing) used -= oldBytes;
-          else count++;
-          used += keyCost + UNAVAILABLE_VALUE_BYTES;
           output[name] = "[unavailable]";
           truncated = true;
           continue;
         }
         if (contentField.test(field) && (typeof raw === "string" || ArrayBuffer.isView(raw) || raw instanceof ArrayBuffer
           || Array.isArray(raw) && raw.every(byte => Number.isInteger(byte) && byte >= 0 && byte <= 255))) continue;
-        const existing = Object.prototype.hasOwnProperty.call(output, name);
-        const oldBytes = existing ? jsonValueBytes(output[name]!) : 0;
-        const keyCost = existing ? 0 : (count > 0 ? 1 : 0) + jsonStringBytes(name) + 1;
-        if (used - oldBytes + keyCost + MIN_SLOT_BYTES > maxBytes) { truncated = true; break; }
-        if (existing) used -= oldBytes;
-        else count++;
-        used += keyCost;
-        output[name] = visit(raw);
+        output[name] = visit(raw, depth + 1);
       }
       return output;
     } catch {
       truncated = true;
-      used = startUsed + UNAVAILABLE_OBJECT_BYTES;
       return { unavailable: true };
     }
     finally { seen.delete(input); }
   };
-  const sanitized = visit(value);
-  return { value: sanitized, bytes: used, truncated };
+  return { value: visit(value), bytes, truncated };
 }
 
 function errorDetails(error: unknown, operation = true, seen = new WeakSet<object>()): object {
@@ -341,8 +256,9 @@ function errorDetails(error: unknown, operation = true, seen = new WeakSet<objec
     if (seen.has(error)) return { cause: "[circular]" };
     seen.add(error);
     const nativeError = error instanceof Error || error instanceof DOMException;
-    const stack = nativeError ? scriptFrames(error.stack) : [];
-    const name = error instanceof DOMException ? error.name : error instanceof Error
+    const wasm = typeof WebAssembly !== "undefined" && error instanceof WebAssembly.RuntimeError;
+    const stack = nativeError ? scriptFrames(error.stack, wasm) : [];
+    const name = wasm ? "RuntimeError" : error instanceof DOMException ? error.name : error instanceof Error
       ? [TypeError, RangeError, ReferenceError, SyntaxError, URIError, EvalError, AggregateError].find(type => error instanceof type)?.name ?? "Error" : "object";
     const code = "code" in error ? error.code : nativeError && operation ? error.message : undefined;
     const safeCode = typeof code === "number" || typeof code === "string" && /^(?:[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[A-Z][A-Z0-9_]+)$/.test(code);
@@ -359,19 +275,15 @@ function record(scope: string, event: string, details: DebugDetails, history: bo
     const seq = ++sequence;
     const at = new Date().toISOString();
     const elapsedMs = performance.now() - started;
-    const headerBytes = RECORD_ENVELOPE_BYTES + jsonNumberBytes(seq) + jsonStringBytes(at) +
-      jsonNumberBytes(elapsedMs) + jsonStringBytes(scope) + jsonStringBytes(event);
-    const maxDetailsBytes = Math.max(MIN_SLOT_BYTES, MAX_BYTES - headerBytes - TRUNCATED_FLAG_BYTES);
-    const safe = sanitize(details, maxDetailsBytes);
+    const safe = sanitize(details);
     const entry: BrowserDebugEvent = {
       sequence: seq, at, elapsedMs,
       scope, event, details: safe.value as BrowserDebugEvent["details"],
       ...(safe.truncated ? { truncated: true } : {}),
     };
-    const recordBytes = headerBytes + safe.bytes + (safe.truncated ? TRUNCATED_FLAG_BYTES : 0);
     collecting?.push(entry);
     if (history) {
-      retain(entry, recordBytes);
+      retain(entry, EVENT_BYTES + safe.bytes);
       if (safe.truncated) truncatedEvents++;
     }
     if (browserDebugProbes) console.info("[piik]", entry);
@@ -442,16 +354,64 @@ export async function exportBrowserDebug({ includeNetworkAddresses = false }: Ex
   return stringifyDebugValue({ ...report, includeNetworkAddresses }, includeNetworkAddresses);
 }
 
+// A reconnect error can repeat an endpoint from a different record. Index only
+// endpoint fields and ICE URLs, never room IDs, provider labels or host roles.
+function observedHosts(value: unknown, hosts: Set<string>, key = "", parents = new Set<object>()): void {
+  if (value && typeof value === "object") {
+    if (parents.has(value)) return; // JSON.stringify owns reporting circular input.
+    parents.add(value);
+    if (Array.isArray(value)) {
+      for (const item of value) observedHosts(item, hosts, key, parents);
+    } else {
+      for (const [field, item] of Object.entries(value)) {
+        if (field.toLowerCase() === "host" && typeof item === "string" && typeof (value as { port?: unknown }).port === "number")
+          hosts.add(item.toLowerCase());
+        observedHosts(item, hosts, field, parents);
+      }
+    }
+    parents.delete(value);
+  } else if (typeof value === "string") {
+    if (value.includes(":")) {
+      for (const [url] of value.matchAll(networkURL)) {
+        try { hosts.add(parseEndpointURL(url).hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase()); } catch { /* Already redacted. */ }
+      }
+    }
+    if (endpointField.test(key.replace(/[-_]/g, "")) && !/port$/i.test(key)
+      && !/^(?:https?|wss?|stuns?|turns?):/i.test(value) && (key.toLowerCase() !== "host" || /[.:]/.test(value))) {
+      hosts.add(value.replace(/^\[([^\]]+)\](?::\d+)?$|^([^:]+):\d+$/, "$1$2").toLowerCase());
+    }
+  }
+}
+
 export function stringifyDebugValue(value: unknown, includeNetworkAddresses: boolean): string {
+  const hosts = new Set<string>();
+  if (!includeNetworkAddresses) observedHosts(value, hosts);
   return JSON.stringify(value, function(key, value) {
     if (includeNetworkAddresses) return value;
     const normalized = key.replace(/[-_]/g, "");
     if (key.toLowerCase() === "url" && typeof value === "string" && /^(?:stun|turn)s?:/i.test(value)) return endpointURL(value, false);
     if (key.toLowerCase() === "urls" && Array.isArray(value) && value.every(url => typeof url === "string"))
       return value.filter(url => /^(?:stun|turn)s?:/i.test(url)).map(url => endpointURL(url, false));
-    if (key.toLowerCase() === "host" && typeof value === "string" && typeof this.port !== "number" && !/^(?:https?|wss?|stuns?|turns?):/i.test(value)) return value;
+    if (key.toLowerCase() === "host" && typeof value === "string" && typeof this.port !== "number" && !/[.:]/.test(value)) return value;
+    if (endpointField.test(normalized) && Array.isArray(value)) {
+      // Array indices lose the field name. Keep structured samples for their own field checks.
+      return value.filter(item => item !== null && typeof item === "object" && !Array.isArray(item));
+    }
     if (endpointField.test(normalized) && (typeof value === "string" || typeof value === "number" && /port$/i.test(normalized))) return undefined;
-    if (typeof value === "string") return redactInlineEndpoints(value);
+    const isError = /^(?:message|error|errorText|detail|cause|causes|stack)$/i.test(normalized);
+    if (!isError) return typeof value === "string" ? redactInlineEndpoints(value) : value;
+    const ice = /^errortext$/i.test(normalized);
+    const scrub = (item: string) => {
+      const text = redactInlineEndpoints(item, hosts);
+      return text.replace(/([\w-]+(?:\.[\w-]+)*)(?::(\d+)(?!\d|\.\w))?/g, (match, host: string, port: string | undefined, offset: number) => {
+        if (!hosts.has(host.toLowerCase()) && !/\.(?:local|lan)$/i.test(host)
+          && !(ice && isValidIPv4(host) && !/(?:version |Chrome\/)$/i.test(text.slice(Math.max(0, offset - 8), offset)))) return match;
+        return port && (!isValidPort(port) || !trailingEndpointBoundaryOk(text, offset + match.length))
+          ? "[endpoint]:" + port : "[endpoint]";
+      });
+    };
+    if (typeof value === "string") return scrub(value);
+    if (Array.isArray(value)) return value.map(item => typeof item === "string" ? scrub(item) : item);
     return value;
   }, 2);
 }
@@ -462,11 +422,14 @@ async function makeReport() {
   finally { collecting = null; }
 }
 
-export async function boundedDiagnosticSample<T>(work: Promise<T>): Promise<T> {
+export async function boundedDiagnosticSample<T>(work: Promise<T>, onTimeout?: () => void): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     return await Promise.race([work, new Promise<never>((_, reject) => {
-      timer = setTimeout(() => reject(new Error("Diagnostic snapshot timed out")), 1_000);
+      timer = setTimeout(() => {
+        reject(new Error("Diagnostic snapshot timed out"));
+        onTimeout?.();
+      }, 1_000);
     })]);
   } finally { clearTimeout(timer); }
 }
@@ -481,14 +444,8 @@ async function writeReport(state: BrowserDebugEvent[]) {
       hardwareConcurrency: nav.hardwareConcurrency, visibility: document.visibilityState,
       online: nav.onLine, secureContext: globalThis.isSecureContext };
     if (nav.userAgentData) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      try {
-        const userAgentData = await Promise.race([
-          nav.userAgentData.getHighEntropyValues(["fullVersionList", "platformVersion", "architecture", "model"]),
-          new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("Browser version collection timed out")), 1_000); }),
-        ]);
-        environment = { ...environment, userAgentData };
-      } finally { clearTimeout(timer); }
+      const userAgentData = await boundedDiagnosticSample(nav.userAgentData.getHighEntropyValues(["fullVersionList", "platformVersion", "architecture", "model"]));
+      environment = { ...environment, userAgentData };
     }
   } catch (error) { collectorErrors.push({ collector: "environment", error: errorDetails(error) }); }
   const collectors = [...exportCollectors];
@@ -571,7 +528,7 @@ function observeFrameGaps(): () => void {
 // Browser ErrorEvent supplies the script location. Stack text can contain URLs from a media failure.
 function scriptLocation(filename: string, line: number, column: number): { asset: string; line: number; column: number } | undefined {
   if (!filename || !(line > 0)) return;
-  const entry = typeof document !== "undefined" && document.querySelector?.<HTMLScriptElement>('script[type="module"][src]');
+  const entry = typeof document !== "undefined" && document.querySelector<HTMLScriptElement>('script[type="module"][src]');
   if (!entry) return;
   try {
     const script = new URL(filename);
@@ -583,9 +540,17 @@ function scriptLocation(filename: string, line: number, column: number): { asset
   } catch { return; }
 }
 
-function scriptFrames(stack?: string) {
+function scriptFrames(stack: string | undefined, wasm: boolean) {
   const frames = [];
   for (const line of stack?.split("\n") ?? []) {
+    if (wasm) {
+      // Keep coordinates only. A trap does not establish a Rust panic or identify the module.
+      const trap = /^\s*at (?:[^()\s]+ \()?wasm:\/\/wasm\/[\da-f]+:wasm-function\[(\d{1,8})\]:0x([\da-f]{1,8})\)?$/i.exec(line);
+      if (trap) {
+        frames.push({ wasmFunction: Number(trap[1]), wasmOffset: Number.parseInt(trap[2], 16) });
+        continue;
+      }
+    }
     const match = /(?:^\s*at\s+(?:.*?\()?|^.*?@)(https?:\/\/[^\s()]+):(\d+):(\d+)\)?\s*$/.exec(line);
     if (!match) continue;
     const frame = scriptLocation(match[1], Number(match[2]), Number(match[3]));

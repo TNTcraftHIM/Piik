@@ -2,7 +2,7 @@ import type { NativeCaptureSelection } from "../../native/capture-selection";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState } from "react";
 
 import type { NativeCaptureTarget } from "../../native/wire";
-import { nativeCaptureTargetKey } from "../../native/capture-selection";
+import { audioApplicationKey, nativeCaptureTargetKey } from "../../native/capture-selection";
 import { useCopy } from "../../ui/copy";
 import { useLayer } from "../../ui/layer-history";
 import { Glyph } from "../../ui/icons";
@@ -10,7 +10,7 @@ import { useElementLayout } from "../../lib/use-element-size";
 import { Btn } from "./primitives";
 import { CameraSources, cameraTitle, useCameraSources } from "./CameraSources";
 import { CaptureSourceTabs, SOURCE_ICONS, appSourceTab, sourceTabs, type SourceTab } from "./CaptureSourceTabs";
-import { NativeSourceCard, NativeSourceStatus, nativeAppDetected, type NativeSourceList } from "./NativeSourceList";
+import { NativeSourceCard, NativeSourceStatus, type NativeSourceList } from "./NativeSourceList";
 import { usePageTransition } from "./use-page-transition";
 import { ObsFormat } from "./ObsFormat";
 import { useSourceOptions, type SourceOptions } from "./use-source-options";
@@ -24,6 +24,14 @@ const pickerLayout = (width: number) => ({ split: width >= SPLIT_WIDTH });
 /** Camera ids share the staged slot with native target keys, which start with their own kind. */
 const cameraKey = (deviceId: string) => `camera:${deviceId}`;
 
+function sameNativeSelection(a: NativeCaptureSelection, b: NativeCaptureSelection): boolean {
+  return nativeCaptureTargetKey(a.target) === nativeCaptureTargetKey(b.target)
+    && a.audio === b.audio && a.showCaptureBorder === b.showCaptureBorder
+    && (a.showCursor ?? true) === (b.showCursor ?? true)
+    && (!a.audio || (a.renderEndpointId ?? "") === (b.renderEndpointId ?? "")
+      && (a.excludeAudio ? audioApplicationKey(a.excludeAudio) : "") === (b.excludeAudio ? audioApplicationKey(b.excludeAudio) : ""));
+}
+
 export function CaptureSourcePicker({
   nativeSources,
   systemPicker = false,
@@ -33,6 +41,7 @@ export function CaptureSourcePicker({
   settings,
   settingsSummary,
   onBrowser,
+  onConnectApp,
   onWatch,
   onCamera,
   onNative,
@@ -45,7 +54,8 @@ export function CaptureSourcePicker({
   cameraSupported = true,
   initialTab = "window",
   initialCamera = "",
-  activeCameraVideo,
+  currentNative,
+  currentBrowser = false,
   loadCameras,
   initialAudio = true,
   initialShowCaptureBorder = false,
@@ -66,17 +76,22 @@ export function CaptureSourcePicker({
   /** The next share's picture and sound settings, given the chosen source's own options to lead their sections. They stand
       beside the sources where the panel has room; elsewhere a row beside the commit names the current value and opens them
       as the picker's second page. */
-  settings?: (source: SourceOptions) => React.ReactNode;
-  settingsSummary?: React.ReactNode;
+  settings: (source: SourceOptions) => React.ReactNode;
+  settingsSummary: React.ReactNode;
   onBrowser: () => void;
-  onWatch?: () => void;
+  /** On a phone whose browser cannot share the screen, the App can. */
+  onConnectApp?: () => void;
+  onWatch: () => void;
   onCamera: (deviceId: string) => void;
   initialCamera?: string;
-  activeCameraVideo?: HTMLVideoElement | null;
-  loadCameras?: typeof loadCameraPreviews;
+  /** The running App capture this switch picker is replacing, marked in place. */
+  currentNative?: NativeCaptureSelection;
+  /** Whether the running share this switch picker is replacing is a browser screen capture. */
+  currentBrowser?: boolean;
+  loadCameras: typeof loadCameraPreviews;
   onNative: (selection: NativeCaptureSelection) => void;
   /** A switch the person changes is reported on its own, whether or not a source is picked. */
-  onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
+  onOptions: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
   /** OBS connects to Piik itself. Its page holds the steps in OBS with the values Piik makes when the page opens and
    *  releases when it is left; its foot starts the share as every source's does once the values are ready. */
   external?: { steps: React.ReactNode; status: React.ReactNode; ready: boolean; onOpen(): void; onLeave(): void; onStart(): void };
@@ -95,7 +110,7 @@ export function CaptureSourcePicker({
   initialRenderEndpointId?: string;
   initialExcludeAudio?: NativeCaptureTarget;
   selectionDisabled?: boolean;
-  soundCarrier?: (target: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => string | undefined;
+  soundCarrier: (target: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => string | undefined;
 }) {
   const { t } = useCopy();
   const pickerId = useId();
@@ -103,11 +118,11 @@ export function CaptureSourcePicker({
   const bodyRef = useRef<HTMLDivElement>(null);
   const [tab, setTab] = useState<SourceTab | null>(null);
   // A click only stages a source; nothing is captured or shown to the room before the commit.
-  const [staged, setStaged] = useState<string | null>(initialCamera ? cameraKey(initialCamera) : null);
-  const nativeOffered = nativeAppDetected(nativeSources) || nativeSources.kind === "loading";
+  const [staged, setStaged] = useState<string | null>(null);
+  const nativeOffered = nativeSources.kind !== "browser" && nativeSources.kind !== "unavailable";
   const hasNativeGrid = nativeOffered && !systemPicker;
   const requestedTab = tab ?? initialTab;
-  const { tabs, active: activeTab } = sourceTabs({ native: nativeOffered, systemPicker, browser: browserSupported || !!onWatch,
+  const { tabs, active: activeTab } = sourceTabs({ native: nativeOffered, systemPicker,
     camera: cameraSupported, external: !!external, requested: requestedTab });
   const nativeTab = appSourceTab(activeTab);
   const retryNativeTab = nativeSources.kind === "unavailable" && appSourceTab(requestedTab);
@@ -121,12 +136,13 @@ export function CaptureSourcePicker({
   const listScroll = useRef<number>(undefined);
   const closeSettings = useCallback(() => setSettingsPage(false), []);
   const browserCapture = activeTab === "browser";
-  const cameraSources = useCameraSources(activeTab === "camera", activeCameraVideo, loadCameras);
+  const cameraSources = useCameraSources(activeTab === "camera", loadCameras);
 
   const sources =
     nativeTab && nativeSources.kind === "ready"
       ? nativeSources.sources.filter(
-          (target) => target.kind === activeTab || target.kind === "picker",
+          target => target.kind === "picker" || (target.kind === activeTab
+            && !(target.kind === "window" && nativeSources.cloakedWindows?.has(target.sourceId))),
         )
       : [];
   const options = useSourceOptions({ nativeSources, tab: activeTab, sources, split, disabled: selectionDisabled, soundCarrier, onOptions, onRefresh,
@@ -141,12 +157,19 @@ export function CaptureSourcePicker({
   const stagedCamera = activeTab === "camera" ? cameraSources.sources.findIndex(source => cameraKey(source.id) === staged) : -1;
   const stagedTitle = stagedTarget?.title ?? (stagedCamera < 0 ? undefined
     : cameraTitle(cameraSources.sources[stagedCamera], stagedCamera, t("host.device.camera")));
-  const commit = stagedTarget ? () => startNative(stagedTarget)
+  const currentNativeKey = switching && currentNative && currentNative.target.kind !== "picker"
+    ? nativeCaptureTargetKey(currentNative.target) : undefined;
+  const stagedSameNative = Boolean(switching && currentNative && stagedTarget
+    && sameNativeSelection(options.selection(stagedTarget), currentNative));
+  const stagedSameCamera = Boolean(switching && initialCamera && stagedCamera >= 0
+    && cameraSources.sources[stagedCamera].id === initialCamera);
+  const sameSourceUnchanged = stagedSameNative || stagedSameCamera;
+  const commit = sameSourceUnchanged ? undefined
+    : stagedTarget ? () => startNative(stagedTarget)
     : stagedCamera < 0 ? undefined : () => startCamera(cameraSources.sources[stagedCamera].id);
   const staging = activeTab === "camera" || activeTab === "window" || activeTab === "display";
   const stageable = activeTab === "camera" ? cameraSources.sources.length > 0 : sources.some(target => target.kind !== "picker");
   const commitLabel = switching ? "host.sourcePicker.switch" : "host.start";
-  const settingsOffered = activeTab !== "external" ? settings : undefined;
   // The OBS page holds its input while it is shown, as the camera page holds its cameras.
   const obsPage = activeTab === "external" ? external : undefined;
   const obsPageShown = !!obsPage;
@@ -157,14 +180,13 @@ export function CaptureSourcePicker({
     openObsPage();
     return () => leaveObsPage();
   }, [obsPageShown]);
-  const pageOffered = !split && (!!settingsOffered || options.more);
+  // OBS sets its own picture and sound. What it must send stands in the options column, or under its steps on a narrow panel.
+  const obsFormat = activeTab === "external" && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-obs`}>
+    <small id={`${pickerId}-obs`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small><ObsFormat />
+  </div>;
+  const pageOffered = !split && !obsFormat;
   const onSecondPage = settingsPage && pageOffered;
   const optionsShown = split || onSecondPage;
-  // Where the picture and sound are set when this picker does not hold them: OBS sets its own, and a running share
-  // keeps its Share settings. It stands in the options column, or under the sources on a narrow panel.
-  const settingsElsewhere = activeTab === "external" ? <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-obs`}>
-    <small id={`${pickerId}-obs`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small><ObsFormat />
-  </div> : switching && <p className="lr-source-picker-note">{t("host.sourcePicker.shareSettingsElsewhere")}</p>;
   // Only a separate page takes a Back step. A wider panel shows both columns at once.
   if (settingsPage && !onSecondPage) setSettingsPage(false);
   useLayer(onSecondPage, closeSettings, true);
@@ -225,38 +247,45 @@ export function CaptureSourcePicker({
         </header>
 
         <div className="lr-source-picker-view" data-page hidden={onSecondPage}>
-        {tabs.length > 0 && <CaptureSourceTabs id={pickerId} tabs={tabs} active={activeTab} onSelect={setTab} />}
+        <CaptureSourceTabs id={pickerId} tabs={tabs} active={activeTab} onSelect={setTab} />
 
         <div
           ref={bodyRef}
           className="lr-source-picker-body"
-          role={activeTab ? "tabpanel" : undefined}
+          role="tabpanel"
           id={`${pickerId}-panel`}
-          aria-labelledby={activeTab ? `${pickerId}-${activeTab}` : undefined}
+          aria-labelledby={`${pickerId}-${activeTab}`}
         >
           {activeTab === "camera" ? <CameraSources {...cameraSources}
             selected={stagedCamera < 0 ? undefined : cameraSources.sources[stagedCamera].id}
+            current={switching ? initialCamera : undefined}
             disabled={selectionDisabled} onRefresh={cameraSources.refresh}
-            onSelect={id => setStaged(cameraKey(id))} onCommit={startCamera} /> : <>
-          <div className="lr-source-picker-list" data-tooltip-controls>
+            onSelect={id => setStaged(cameraKey(id))}
+            onCommit={deviceId => {
+              if (!(switching && initialCamera && deviceId === initialCamera)) startCamera(deviceId);
+            }} /> : <>
+          <div className="lr-source-picker-list">
             {browserCapture ? (
               <button
                 type="button"
                 className="lr-source-option is-action"
+                data-current-source={switching && currentBrowser ? "" : undefined}
+                aria-current={switching && currentBrowser ? "true" : undefined}
                 aria-label={t("host.sourcePicker.browser")}
-                disabled={selectionDisabled || !browserSupported}
-                onClick={onBrowser}
+                disabled={selectionDisabled || !browserSupported && !onConnectApp}
+                onClick={browserSupported ? onBrowser : onConnectApp}
               >
                 <span className="lr-source-option-icon" aria-hidden="true">
                   <Glyph name={SOURCE_ICONS.browser} size={23} />
                 </span>
                   <span className="lr-source-option-copy">
                     <strong>{t("host.sourcePicker.browser")}</strong>
-                    <small>{t(browserSupported ? "host.sourcePicker.browserHint" : "host.sourcePicker.browserUnavailable")}</small>
+                    <small>{t(browserSupported ? "host.sourcePicker.browserHint" : onConnectApp ? "client.connect.androidHint" : "host.sourcePicker.browserUnavailable")}</small>
                   </span>
+                {switching && currentBrowser && <span className="lr-source-option-live"><span className="lr-source-live-dot" aria-hidden="true" />{t("channel.roomParticipants.sharing")}</span>}
               </button>
             ) : null}
-            {browserCapture && onWatch && <button type="button" className="lr-source-option is-action"
+            {browserCapture && <button type="button" className="lr-source-option is-action"
               disabled={selectionDisabled} onClick={onWatch} aria-label={t("watch.start")}>
               <span className="lr-source-option-icon" aria-hidden="true"><Glyph name="play" size={23} /></span>
               <span className="lr-source-option-copy"><strong>{t("watch.start")}</strong><small>{t("watch.sourceHint")}</small></span>
@@ -276,9 +305,12 @@ export function CaptureSourcePicker({
                       selectionDisabled || options.exclusionUnavailable
                     }
                     selected={target === stagedTarget}
+                    current={target.kind !== "picker" && nativeCaptureTargetKey(target) === currentNativeKey}
                     onPreview={onPreview}
                     onSelect={stages ? () => setStaged(nativeCaptureTargetKey(target)) : () => startNative(target)}
-                    onCommit={stages ? () => startNative(target) : undefined}
+                    onCommit={stages ? () => {
+                      if (!(switching && currentNative && sameNativeSelection(options.selection(target), currentNative))) startNative(target);
+                    } : undefined}
                   />;
                 })
               : null}
@@ -287,30 +319,25 @@ export function CaptureSourcePicker({
 
           {activeTab === "external" && external?.steps}
           {retryNativeTab && <p className="lr-source-picker-status" role="status">{t("channel.error.appDisconnected")}</p>}
-          {(nativeTab || !activeTab) && <NativeSourceStatus sources={nativeSources} native={nativeTab} listed={sources.length} />}
-          {!split && settingsElsewhere}
+          {nativeTab && <NativeSourceStatus sources={nativeSources} listed={sources.length} />}
+          {!split && obsFormat}
         </div>
 
         {/* Only the sources scroll. Beside the commit stay the one switch people reach for, and the way to the rest. */}
         {!split && options.soundSwitch}
         {pageOffered && <button ref={settingsRow} type="button" className="lr-disclosure-summary lr-source-picker-settings"
           onClick={() => { listScroll.current = bodyRef.current?.scrollTop ?? 0; setSettingsPage(true); }}>
-          {t("host.sourcePicker.moreOptions")}{settingsOffered && settingsSummary}<Glyph name="chevron" size={16} />
+          {t("host.sourcePicker.moreOptions")}{settingsSummary}<Glyph name="chevron" size={16} />
         </button>}
         </div>
-        {(split || pageOffered) && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!optionsShown} data-tooltip-controls>
-          {/* The sharing settings mount when they are shown, as they did behind a disclosure, and the source's own options
-              lead their sections. Otherwise those options keep the same order under one heading. */}
-          {settingsOffered && optionsShown ? settingsOffered(options.groups)
-            : (options.pictureOptions || options.soundOptions) && <div className="lr-source-picker-options" role="group" aria-labelledby={`${pickerId}-options`}>
-              <small id={`${pickerId}-options`} className="lr-sharing-heading">{t("host.sourcePicker.options")}</small>
-              {options.pictureOptions}{options.soundOptions}
-            </div>}
-          {split && settingsElsewhere}
+        {(split || pageOffered) && <div className="lr-source-picker-body lr-source-picker-page" data-page hidden={!optionsShown}>
+          {/* The sharing settings mount when they are shown. The source's own options lead their sections. */}
+          {obsFormat || optionsShown && settings(options.groups)}
         </div>}
 
         {(obsPage || staging) && <footer className="lr-source-picker-foot">
-          <span role="status">{obsPage ? obsPage.status : stagedTitle ? t("host.sourcePicker.chosen", { title: stagedTitle })
+          <span role="status">{obsPage ? obsPage.status : stagedTitle
+            ? (sameSourceUnchanged ? `${t("channel.roomParticipants.sharing")} · ${stagedTitle}` : t("host.sourcePicker.chosen", { title: stagedTitle }))
             : stageable ? t("host.sourcePicker.choose") : null}</span>
           <Btn icon={switching ? "switchSource" : "cast"} size="compact" tone="primary" title={commitLabel} cap={commitLabel}
             disabled={obsPage ? !obsPage.ready || selectionDisabled : !commit || selectionDisabled || !!stagedTarget && options.exclusionUnavailable}

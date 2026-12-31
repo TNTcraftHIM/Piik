@@ -145,10 +145,21 @@ forwarded videos use participant paths first. The 2.x `SFU_ONLY` setting is
 rejected by the 3.0 Server.
 
 This policy applies to Server-, Browser- and App-hosted rooms in the channel.
-The room manager controls **Use server forwarding** under **Room settings →
-Network**. Turning it off stops delivery for each required kind and keeps
+The room manager controls **Allow server forwarding** under **Room settings →
+Connection settings**. The room can retain or revoke permission while the service is offline.
+Granting permission in the room settings requires an available service.
+Turning it off stops delivery for each required kind and keeps
 other traffic on eligible participant paths. The setting defaults to on, stays
 with the room across reconnections, and returns to the default for a room copy.
+
+Even in the initial rooms that Piik Server hosts on a lightweight channel,
+it forwards one participant’s traffic to another only when both the operator
+and the room allow it for that kind. Browser and App hosts keep their ordinary
+participant roles. An endpoint can still send its own content with forwarding off.
+
+If you relied on those rooms for connectivity on a restrictive network,
+set `PIIK_SERVICE_TRANSIT=auto` when upgrading to offer a fallback where
+room permission and network reachability allow it.
 
 Direct playback from the original website, opening a local file and displaying
 a paired App's capture remain local to those operations. Room hosting, access,
@@ -175,14 +186,15 @@ owner key; changing or removing the environment value does not rotate it.
 Server does not print key-bearing URLs.
 
 The [Compose recipe](../../deploy/container/compose.yaml) keeps the root filesystem
-read-only. `piik3-data` holds durable channel and room data; the separate `piik3-tmp` disk
-volume at `/tmp` holds backup snapshots and room import staging. The Server stages one
-full room restore or room copy import at a time and accepts a history ZIP up to one eighth of
-the scratch space available at the start of that upload. SQLite staging and
-installation also require free space on the temporary and data volumes.
-Normal completion, rejection and
-cancellation remove their temporary directories. After an abnormal container stop,
-the scratch volume can be recreated while the service is stopped; keep `piik3-data`.
+read-only. It mounts `piik3-tmp` at `/tmp` for system temporary files.
+The Server stages restore and room copy uploads in `/home/nonroot/tmp` and
+room backup snapshots in `/home/nonroot/rooms/<channel>/<owner>/tmp`.
+Both use `piik3-data`. Allow space there for a room snapshot and for SQLite
+staging and installation. The Server stages one full room restore or room
+copy import at a time and limits the history ZIP to one eighth of the space
+available on that volume when the upload starts. Normal completion, rejection
+and cancellation remove temporary directories. On startup, the Server checks
+for leftover restore and backup directories and attempts to remove them.
 
 In another terminal, start the development interface:
 
@@ -228,8 +240,9 @@ or `piik-server --help` (or `-h`) to list commands and environment variables.
 Run `piik-server --check-release` to check for an update without starting the
 service or supplying room keys. It prints one JSON result and exits with `0`
 (up to date), `10` (an official update or different build is available), or `20`
-(unavailable). `--api-url <endpoint>` checks that endpoint alone. Released builds
-also check once after startup; network access never delays the listener.
+(unavailable). The check reads public release metadata anonymously.
+`--api-url <endpoint>` checks that endpoint alone. Released builds also
+check once after startup, independently of listener startup.
 
 For a standalone source deployment, build the
 [same frontend as static assets](../browser/README.md), then set
@@ -299,6 +312,9 @@ empty data directory using the drop-in.
 Set `PIIK_WEB_ORIGIN` to the exact HTTPS origin users will open.
 Point the channel domain at your reverse proxy. Install a certificate that matches
 the domain and is trusted by visitors’ devices, and enable automatic renewal.
+With Certbot and systemd-managed nginx, install the executable
+[reload hook](../../deploy/certbot/reload-nginx.sh) in
+`/etc/letsencrypt/renewal-hooks/deploy/` so nginx loads each renewed certificate.
 Terminate HTTPS at the proxy and forward HTTP/WebSocket traffic to the
 Server; the [nginx example](../../deploy/nginx/piik.conf.example) uses
 `127.0.0.1:8787`, matching the standalone Server, Compose and systemd defaults.
@@ -331,7 +347,12 @@ not implement the 2.x `TLS_SELF_SIGNED` option. Its standalone loopback HTTP
 entry is suitable for a local trial.
 
 Standalone Server serves all frontend assets from its own origin by default
-(`PIIK_ASSET_BASE=self`). Set `PIIK_ASSET_BASE=piik` to serve a local HTML shell
+(`PIIK_ASSET_BASE=self`). A CDN in front of it, or of a tunnel server with
+`--web-dir`, can cache the content-hashed files under `/assets/`. Cloudflare's
+[default cache rules](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/#default-cached-file-extensions)
+exclude `.wasm`. To cache these modules, add a
+[cache rule](https://developers.cloudflare.com/cache/how-to/cache-rules/) for
+`/assets/*.wasm`. Set `PIIK_ASSET_BASE=piik` to serve a local HTML shell
 (`index.external.html`) that loads verified files from
 `https://assets.piik.tv/<tag>/` for stable releases (`vMAJOR.MINOR.PATCH`).
 For a custom mirror, set `PIIK_ASSET_BASE` to an HTTPS base URL without
@@ -406,12 +427,14 @@ Configure `piik-server tunnel` with environment variables (and optional CLI flag
   malformed values.
 - `PIIK_TUNNEL_MAX_TUNNELS` (optional): maximum concurrent active tunnels
   (default: unlimited).
-- `PIIK_TUNNEL_REGISTER_RATE` (optional): per-IP registration limit per minute on
-  `POST /v1/channel`, evaluated before credential or join-key checks (default:
-  `10`, with a `4×` aggregate cap per IPv6 `/48` prefix).
+- `PIIK_TUNNEL_REGISTER_RATE` limits `POST /v1/channel` attempts per minute
+  per IPv4 address or IPv6 `/64` prefix (default 10). Each IPv6 `/48` also
+  shares an aggregate limit of four times that rate. Both limits apply before
+  credential or join-key checks.
 - `PIIK_TUNNEL_WEB_DIR` (optional, or `--web-dir <dir>`): static Web UI directory
-  served directly by the tunnel server for online channels (matching the `web/`
-  bundle validated with `web::frontend_with_assets` and optional `PIIK_ASSET_BASE`).
+  served directly by the tunnel server for online channels. Use the matching
+  `web/` bundle. The tunnel server applies the same frontend checks as a
+  standalone Server and uses its own `PIIK_ASSET_BASE` setting.
   When set, static routes (`/`, `/assets/*`, etc.) never enter the tunnel and
   only `GET /channel` (WebSocket upgrade), `/healthz` and `/channel/*` data
   requests reach the connected channel; offline or retired channels still receive
@@ -511,7 +534,11 @@ Cloudflare DNS-01):
 - Visitor traffic terminates TLS at the tunnel/proxy and flows over HTTP/2 to the
   host App (`20 s` control requests and tunnel setup, `15 s` upstream response
   headers, `30 s` upload idle timeout, `25 s` / `15 s` ping/pong, `2 s` graceful
-  close). `VisitorGuard` checks exact `:scheme`, `:authority`, optional `Host`,
+  close). With or without `--web-dir`, the standalone tunnel closes a visitor
+  HTTP/1 connection when a pending write to the client or reverse proxy makes
+  no progress for 30 s. A progressing download has no total time limit. This
+  write timer ends on WebSocket upgrade.
+  `VisitorGuard` checks exact `:scheme`, `:authority`, optional `Host`,
   and optional `Origin` against the channel’s visitor origin, rejects
   `Connection`-nominated `Origin`/`Host`, and strips `Cookie`/`Set-Cookie`,
   hop-by-hop headers, and edge/forwarding IP headers in both directions.
@@ -568,26 +595,33 @@ system WebView. Window controls belong to the shell; rooms, media and web addres
 keep their existing owners. Right-click the main title bar and choose **Hide to tray**
 to hide the main window while your current activity continues. The Piik notification
 area icon opens the same window and its menu offers **Open Piik** and **Quit Piik**.
-Closing the main window stops the App and its child windows, as does **Quit Piik**.
-Pass `--browser` to use the system Browser instead; this is also the fallback
-when the system WebView cannot be created. Windows only creates a new terminal
-window for that fallback. Other desktop platforms use the Browser.
+Closing the main window follows the saved close preference. **Quit Piik** stops the App and its child windows.
+Choose **Switch to browser mode** from the Windows tray menu or **Open in browser**
+on the launcher error page. The App stays in the notification area when available.
+Its icon then opens the launcher in the browser.
+A second graphical launch using the same data directory activates the running
+window or reopens the browser launcher while the tray manages the session.
+Passing `--browser` or starting without a working WebView keeps the terminal
+entry. Other desktop platforms use the browser.
 The launcher and saved startup choice work in either interface.
 Windows microphone and camera requests use a Piik permission window naming the
 requesting web address. Allow is remembered by the system WebView profile for that exact
 origin and permission kind, including microphone changes and later visits.
 Rejecting, closing or pressing Esc denies only the current request. Closing the
 requesting window cancels its pending requests without saving a denial.
-The App menu opens **My channels** without leaving the current page. One
-list combines saved destinations and approved exact origins; each channel's details
-separate its bookmark, App consent and startup preference. A fresh App profile starts
+In the launcher, open **Channels** and choose **Manage** for a channel
+to review its bookmark, App access and startup preference. A connected
+page also offers **Review this channel’s App access** under **App**.
+A fresh App profile starts
 with one ordinary bookmark for `Piik Demo` (`https://demo.piik.tv`) without automatic
 approval or startup; removing it does not restore it. Bookmarks store a
 channel address and optional name separately from device approval. Editing or
 removing a bookmark does not grant or revoke access. A changed invitation address
 can be updated manually; saved bookmarks contain no room invitation key.
-The launcher checks the public Piik marker at the web origin before adding, changing or
-opening a channel address. A saved bookmark can be renamed offline. An unavailable channel can be retried. In the Windows workspace,
+The launcher checks the public Piik marker before saving a new or changed
+address unless that exact origin already has App approval. A saved bookmark can
+be renamed offline. Saving a bookmark never skips verification when opening an
+external channel. An unavailable channel can be retried. In the Windows workspace,
 external links open in the system Browser. The webpage player accepts ordinary media sites.
 
 From a Browser page, **App → Open in App** finds a running native-window App
@@ -596,8 +630,8 @@ the Browser's identity or approve its origin. Confirming **Open** verifies the
 channel and grants that exact origin before navigation. Opening a different
 channel ends the old page's personal activities and Browser-hosted rooms;
 App-hosted rooms continue. Room links within the same channel retain ordinary room navigation.
-The star remains available when a channel fails to load. Platforms using the Browser
-entry can use **My channels** in the launcher without a native-window handoff.
+The star remains available when a channel fails to load. In browser mode,
+open **Channels** in the launcher to manage saved channels.
 
 The launcher and the channel's App control show release notes and update notices.
 Follow the download link to get a newer release. See
@@ -637,7 +671,9 @@ reachability without withdrawing the address. Tunnel process exit or replacement
 withdraws the old public origin while local rooms continue. In **Piik Tunnel**
 mode, once the tunnel is active, the App runs a non-blocking `/healthz`
 reachability self-check (`verified`, `different_channel`, or `unverified`)
-without delaying publication or disabling copy. Automatic startup saves the
+without delaying publication or disabling copy. If the App gets no HTTP response
+and the tunnel stays connected for another minute, it checks once more.
+An HTTP error, including a rate limit, ends the check. Automatic startup saves the
 selected mode, provider and tunnel server (never persisting or echoing
 `tunnelJoinKey`), or any configured existing address. An existing address
 requires its own device approval. This HTTP/WSS entry carries web and signaling
@@ -654,15 +690,38 @@ to apply changes. This interrupts calls and shares. The App starts the channel
 again automatically and keeps the draft for retry if startup fails.
 If the tunnel operator requires a join key, enter it when the node asks and retry.
 
-The App stores each tunnel server's generated channel key and assigned origin
-(under the preserved `relay:<server>` key) in `app.sqlite`. Back up this file
-privately. An unconfirmed revocation marks the record `retiring` and retries on
-restart; a confirmed revocation or permanent `retired` / `credential` rejection
-writes `Paused` and clears the URL so the dead address cannot reappear across
-stops or restarts until the owner explicitly requests **Get a new address**
-(`renew`) while running in Piik Tunnel mode. If another device replaces the
-active tunnel (WebSocket close `4409`), the displaced App stops reconnecting and
-offers **Use here** (`retry`). If a tunnel server rejects `v1`
+The App keeps one registration per tunnel server in `app.sqlite`, under
+`relay:<server>`. It includes the channel identity, generated key and assigned
+origin. Keep backups private. Stopping the channel or changing modes leaves the
+fixed address available for separate revocation in the launcher. The launcher
+also offers **Revoke address** when the saved address belongs to a different
+channel. A transient disconnect during automatic reconnection preserves a fixed
+address already published by this channel. A saved URL alone cannot publish it.
+
+While the channel runs through Piik Tunnel, **Get another address** in the
+local launcher submits `replace` to `POST /api/app-launcher/tunnel`.
+The running channel must own the registration on the selected server, and the
+supplied URL must match the saved address. Channel control connections cannot
+request replacement. The App first saves `retiring: true` and `replacing: true`,
+then stops the old tunnel and requests revocation. The launcher keeps the URL
+for retries. Channel control events omit the URL during retirement.
+
+The App accepts a DELETE response of `204` or an explicit `401` with the
+`credential` problem type. Until confirmation, it retains the pending operation
+and retries revocation on restart. After confirmation, the App saves a fresh
+key without a URL before requesting a new address. Registration resumes with
+that key when the same channel runs through that server. A lost registration
+reply can therefore be retried without allocating another address. Public access
+is interrupted during replacement, and the server may require a join key.
+
+A confirmed standalone revocation or a permanent `retired` or `credential`
+rejection of the current registration leaves it `Paused`. To request another
+address, choose **Get a new address** (`renew`) while running in Piik Tunnel
+mode.
+
+If another device replaces the active tunnel (WebSocket close `4409`), the
+displaced App stops reconnecting and offers **Use here** (`retry`). If a tunnel
+server rejects `v1`
 (`version_retired`), the App shows the update guidance without retrying. Backoff
 resets after `60 s` of stable tunnel operation and uses full jitter with
 `Retry-After` honored. The launcher diagnostic snapshot records the link state
@@ -688,25 +747,26 @@ Neither the LAN nor public listener exposes App approval or control. Returning
 to the launcher reopens the same running domain. Startup continues if that page closes;
 a failed attempt releases its resources before the next retry.
 
-On a running channel, select **App → Open App page** and approve its web address on the local page.
+In a channel, select **Connect App**. If prompted, choose **Open approval page**
+and review the channel address on the local page.
 New rooms then use the App's SQLite storage. The create-room form names the
 current hosting runtime. Existing Browser rooms remain in their pages and are
 not migrated; a remembered App preference cannot prevent Browser hosting when
 the App is absent.
 
-An incompatible App Link prompts the user to update the older App or Server.
-Without a selected port, discovery keeps looking for a compatible process
-before it reports the mismatch, and Browser capture stays available. Discovery
-has one bounded deadline, which starts once the Browser's local-network consent
-is no longer pending; a failed fetch alone does not establish that consent was
-denied. An explicit App action waits for that consent. Automatic checks do not:
-while local App access still needs consent or is denied, they treat the App as
-unavailable and ask again on a later attempt. In its main WebView2 window, a
-launched page with a selected App port also tries that single port within the
-network deadline when WebView2 reports a pending permission. The App still
-checks approval for the web address. Loopback pages, including App Local,
-need no cross-address-space consent, and Browsers without a permission query keep
-the bounded discovery.
+Discovery targets the requested listener, then uses the tab's launch port when
+the caller has no target. A selected port never falls back to another process.
+With neither port set, Piik checks the discovery range in parallel. If the
+first compatible listener needs approval, the approval action is available
+immediately. Another compatible App already authorized for this site can
+connect until the user starts approval. Browser capture remains available.
+
+An explicit connection can ask for local-network permission. Automatic checks
+skip discovery when the browser reports pending or denied permission. The main
+WebView2 window can still contact its own launch port on a pending result.
+Loopback pages and browsers without a permission query use ordinary discovery.
+The browser or caller can cancel outstanding requests. Piik sets no overall
+discovery deadline. A failed fetch alone cannot identify a permission denial.
 
 **Start sharing** reuses the product source picker for Browser capture and the
 App's available sources, with small Native window/display thumbnails. Closing
@@ -726,8 +786,9 @@ Approval covers room hosting and local window/screen capture and belongs to an
 exact web origin. Opening a verified Piik invitation or channel through the App
 grants that origin before navigation; its first page load can connect without
 another approval. Ordinary Browser visits still require approval for the web address.
-Discovery exposes only the local
-approval address; the authorized health response supplies the process token.
+The discovery response advertises the service, protocol version, port,
+local approval URL and window navigation support. The authorized health
+response supplies the process token and build identity.
 The token never appears in launch or room invitation URLs. Native verifies the
 Browser account through its authenticated channel identity before opening its room data.
 Each approved origin owns a separate local namespace; replacing a tunnel origin
@@ -786,7 +847,9 @@ The App uses the platform's local application-data directory under `Piik/channel
 `PIIK_APP_DATA_DIR` selects isolated development data. One process owns
 that directory. `PIIK_APP_PORT` may select a loopback port instead of the
 normal discovery range; a launch URL can supply the non-secret `piik-app-port`
-query parameter. `PIIK_APP_WEB_DIR` selects the built frontend,
+query parameter. The selection survives reloads in the same tab when session
+storage is available. A fresh App launch replaces it or clears it if the new
+launch supplies no valid port. `PIIK_APP_WEB_DIR` selects the built frontend,
 and `PIIK_APP_NO_BROWSER=1` (also `true` or `yes`) suppresses browser opening for automated checks.
 
 ## Local OBS input
@@ -836,7 +899,7 @@ start. Keep the endpoint and bearer out of the report.
 The [sharing guide](../../docs/guide/sharing.md#watch-a-webpage-video-together)
 gives the steps. If preparing an embedded player is unavailable, the explicit
 App webpage entry remains available. A hidden embedded player pauses locally;
-**Start local playback** returns it to the shared position. With App forwarding, the App sends the original encoded bytes through the room's peer paths;
+**Play on this device** returns it to the shared position. With App forwarding, the App sends the original encoded bytes through the room's peer paths;
 the [website verification record](../../docs/verification-status.md) records current limits.
 The sharer controls play, pause, position and speed. Each viewer controls local
 sound and can stop watching independently.
@@ -940,6 +1003,19 @@ accepted by that sender queue, the sample time and the output age. The pair
 alias joins the connection record. A new output starts a fresh count even when
 it reuses a MID. Retirement writes the final count to `events.ndjson`. Network
 transmission, decoding and presentation use their respective measurements.
+
+For each output and RID, `last_submitted.last_known_dimensions` gives the
+latest known encoded width and height at SDK admission. A later blocked frame
+leaves this sample intact. `last_submitted.encoding_origin` describes this hop.
+`supplied` means the output used an existing source encoding, `capture_derived`
+means a separate encoding from local capture, and `transcoded` means the App
+decoded and re-encoded video. Missing or null fields mean unknown. Compare
+with the viewer's playback measurements to see what reached the screen.
+
+Within one output and RID, `submitted_h264_idrs` counts confirmed H.264 IDRs,
+their payload bytes and adjacent pairs accepted by the SDK. A pair can span
+sample boundaries, a pause or a change of encoder. Compare successive samples
+to identify bursts. A missing field in an older report means the count is unknown.
 
 Pair preparation records its existing stages and terminal outcome. A single
 check summary also records opened and primed pool sockets, sent checks and
@@ -1072,10 +1148,14 @@ uses the separate App connection.
 
 ### ICE server configuration
 
-**Local network** supplies only App's STUN listener on the selected network.
-**Public access** and standalone Server use public STUN services by default.
-`PIIK_ICE_SERVERS` replaces that list with an ICE-server JSON array.
-Use `[]` to disable configured ICE servers for isolated loopback checks.
+In **Local network** mode, the App advertises only its own STUN listener on
+the selected network, even when `PIIK_ICE_SERVERS` is set.
+In **Public access** mode and on a standalone Server, public STUN services
+are the default. Set `PIIK_ICE_SERVERS` to a JSON array to replace that list
+or to `[]` to disable configured ICE servers for isolated loopback checks.
+Omit the port to use the service default or specify a port from 1 to 65535.
+Port zero is invalid. Native counts repeated URLs with identical credentials
+once against its lookup limit.
 The channel sends the configured URLs and credentials to Browser and Native
 endpoints when they join. Use participant credentials issued by your TURN service.
 The local checks do not establish a public-NAT success rate or reliable
@@ -1288,6 +1368,7 @@ capture-enabled App and select the executables when using a custom target direct
 cargo +1.91.0 build --manifest-path crates/server/Cargo.toml --features capture --bin piik-app
 node crates/server/run-browser-check.mjs
 node crates/server/run-browser-check.mjs --rooms
+node crates/server/run-browser-check.mjs --playback
 node crates/server/run-browser-check.mjs --backup
 node crates/server/run-browser-check.mjs --identity
 node crates/server/run-browser-check.mjs --previews
@@ -1295,6 +1376,7 @@ node crates/server/run-browser-check.mjs --lifecycle
 node crates/server/run-browser-check.mjs --hosts
 node crates/server/run-browser-check.mjs --base
 node crates/server/run-browser-check.mjs --app
+node crates/server/run-browser-check.mjs --app --manual-app-relay
 ```
 
 The real Native session integration tests live in `tests/native_session.rs`
@@ -1312,6 +1394,11 @@ The [Native participant checks](../native/README.md#checks) add
 `--native` for concurrent Browser-to-Native picture, voice and file forwarding,
 room storage and restart. `--app` exercises independent App hosting and Browser
 participation, including page closure, App loss and saved-room restoration.
+By default the handover runs with automatic forwarding. For a separate run
+with one forwarding slot, use `--app --manual-app-relay`. It checks that the
+linked App and channel both confirm the change, then restores the previous
+setting before disconnecting the App. The manual run records its settings
+in `app-helper-budget.json`. It does not verify automatic admission.
 
 The existing CI workflow can compile Native and App against the macOS SDK:
 
@@ -1329,15 +1416,25 @@ with acceptance results, since evidence applies only to the tested runtime. The 
 chooses free loopback ports and temporary test keys, starts its own Rust/Vite
 services, runs acceptance, and stops them on exit. It does not leave a preview
 service running or restart another instance. Default acceptance covers multiple
-real Browser peers and relay recovery; `--rooms` exercises room access and files;
+real Browser peers and relay recovery. `--rooms` exercises room access, files,
+reactions, profiles and history. `--identity` checks channel and room pictures,
+including cancellation, invalid uploads and persistence across reloads.
 `--backup` uses an ordinary member's real UI to export and restore a Browser room's
-history, then reopen it from IndexedDB after reload, without media fixtures;
-`--lifecycle` focuses on capture, offline intent and expiry; `--hosts` exercises
+history, then reopen it from IndexedDB after reload, without media fixtures.
+`--lifecycle` focuses on capture, offline intent and expiry. `--hosts` exercises
 separate domain/Browser ownership, private admission, room recovery, cross-room
-media and actual IndexedDB/SQLite placement. `--base` blocks one direct negotiation
-and verifies bidirectional voice through a non-listening relay, DataChannel failure
-recovery and independent cross-room media leases. Generated captures
+media and actual IndexedDB/SQLite placement.
+
+`--base` checks DataChannel recovery under active room data demand. It checks
+bidirectional voice separately by blocking a direct connection and verifying
+audio at both listeners through a relay that does not listen. It also checks
+that media leases in different rooms can end independently. Generated captures
 replace only the system picker, not business state, routing or peer connections.
+
+Set `CHANNEL_ACCEPTANCE_OUTPUT` to a fresh directory for each Browser run
+(default `build/channel-acceptance`). Individual scenarios can write evidence
+before the run finishes. Check the command's exit status for the full result.
+
 The Rust runtime checks cover room storage, restart, failed writes and orderly
 shutdown. The Browser runner accepts `CHANNEL_EXECUTABLE` to select a Server
 artifact. On Windows it copies the default Cargo build into its temporary run

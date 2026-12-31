@@ -1,5 +1,27 @@
 use super::*;
 
+#[tokio::test(start_paused = true)]
+async fn native_channel_writes_share_the_wire_deadline() {
+    let limit = piik_core::wire::WS_WRITE_TIMEOUT;
+    for delay in [limit / 2, limit + Duration::from_secs(1)] {
+        let mut sink = Box::pin(futures_util::sink::unfold((), move |(), _: Message| async move {
+            time::sleep(delay).await;
+            Ok::<(), SocketError>(())
+        }));
+        let started = Instant::now();
+        let result = write_frame(&mut sink, Message::Text("test".into())).await;
+        if delay < limit {
+            result.unwrap();
+        } else {
+            assert!(matches!(
+                result.unwrap_err().downcast_ref::<SocketError>(),
+                Some(SocketError::Io(error)) if error.kind() == std::io::ErrorKind::TimedOut
+            ));
+            assert_eq!(started.elapsed(), limit);
+        }
+    }
+}
+
 #[test]
 fn signaling_retries_spread_and_stay_capped() {
     let mut window = Duration::from_secs(1);
@@ -54,6 +76,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
         app_forwarding_seq: 0,
             snapshot_form: Default::default(),
             can_patch_state: false,
+            can_page_room_removals: false,
             version: piik_core::PRODUCT_VERSION,
             name: "Memory client".into(),
             avatar: None,
@@ -61,6 +84,7 @@ async fn reader_preserves_rejection_and_malformed_frame_before_close() {
             owner_key: None,
             session_id: None,
             can_use_peer_transport: true,
+            can_forward_strict_video: false,
             can_prepare_udp: false,
             can_receive_large_h264: false,
             can_receive_video_layers: false,
@@ -135,6 +159,7 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
         app_forwarding_seq: 0,
         snapshot_form: Default::default(),
         can_patch_state: false,
+        can_page_room_removals: false,
         version: piik_core::PRODUCT_VERSION,
         name: "Memory client".into(),
         avatar: None,
@@ -142,6 +167,7 @@ async fn reader_keeps_invalid_utf8_on_carrier_recovery_path() {
         owner_key: None,
         session_id: None,
         can_use_peer_transport: true,
+        can_forward_strict_video: false,
         can_prepare_udp: false,
         can_receive_large_h264: false,
         can_receive_video_layers: false,
@@ -172,8 +198,8 @@ async fn reader_services_ping_while_business_has_not_consumed_its_frame() {
     ))
     .await
     .unwrap();
-    for _ in 0..3 {
-        time::advance(Duration::from_secs(8)).await;
+    for delay in [8, 21, 8] {
+        time::advance(Duration::from_secs(delay)).await;
         peer.send(Message::Ping(vec![1].into())).await.unwrap();
         assert!(
             matches!(peer.next().await, Some(Ok(Message::Pong(bytes))) if bytes.as_ref() == [1])
@@ -191,6 +217,19 @@ async fn reader_services_ping_while_business_has_not_consumed_its_frame() {
         budget.available_permits(),
         SIGNALING_QUEUE_BYTES + std::mem::size_of::<Incoming>()
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_full_ingress_budget_keeps_its_own_deadline() {
+    let budget = Arc::new(tokio::sync::Semaphore::new(0));
+    let (tx, mut rx) = mpsc::channel(1);
+    let mut wire = futures_util::stream::iter([Ok(Message::Text("{}".into()))])
+        .chain(futures_util::stream::pending());
+    let started = Instant::now();
+    let result = read_budgeted(&mut wire, tx, budget).await;
+    assert!(result.unwrap_err().is::<time::error::Elapsed>());
+    assert_eq!(started.elapsed(), Duration::from_secs(20));
+    assert!(rx.try_recv().is_err());
 }
 
 #[tokio::test(start_paused = true)]
@@ -297,9 +336,15 @@ async fn stalled_handshake_can_be_stopped() {
 
 #[tokio::test]
 async fn join_advertises_udp_preparation_for_ordinary_native() -> Result<()> {
-    for fixed in [false, true] {
+    for (fixed, service) in [(false, false), (true, false), (true, true)] {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
         let mut session = connection_session(format!("ws://{}", listener.local_addr()?));
+        let (admission, _requests) = mpsc::channel(1);
+        if service {
+            session.service_admission = Some(admission);
+            session.starting_service = true;
+            session.config.owner_key = Some("owner".into());
+        }
         if fixed {
             session.config.server_udp = Some(crate::peer::server_udp::ServerUdp::bind(&[(
                 "127.0.0.1:0".parse()?,
@@ -320,7 +365,9 @@ async fn join_advertises_udp_preparation_for_ordinary_native() -> Result<()> {
             result = session.drive(&mut stopped, Routing::Configured) => panic!("session ended before Join: {result:?}"),
         };
         assert!(
-            matches!(request.command, Command::Join { can_prepare_udp, .. } if can_prepare_udp != fixed)
+            matches!(request.command, Command::Join {
+                can_prepare_udp, can_page_room_removals, can_patch_state: false, ..
+            } if can_prepare_udp != fixed && can_page_room_removals == service)
         );
         eprintln!("received Join fixed={fixed} after {:?}", start.elapsed());
     }
@@ -367,9 +414,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
-        commands: events,
-        offline_candidates: Vec::new(),
-        pairs: BTreeSet::new(),
+        events: PeerEvents::new(events),
     });
     let (complete, handshake) = oneshot::channel();
     let server = async {
@@ -409,6 +454,7 @@ async fn stalled_handshake_drains_peer_events_and_keeps_the_endpoint_for_join() 
                 Command::Join {
                     session_id: Some(id),
                     can_use_peer_transport: true,
+                    can_forward_strict_video: true,
                     can_prepare_udp: true,
                     ..
                 } if id == previous.to_string()
@@ -455,9 +501,7 @@ async fn unsupported_software_execution_rejects_before_room_or_capture_effects()
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
-        commands: mpsc::channel(1).1,
-        offline_candidates: Vec::new(),
-        pairs: BTreeSet::new(),
+        events: PeerEvents::new(mpsc::channel(1).1),
     });
     for codec_mode in [
         VideoCodecMode::Auto,
@@ -549,9 +593,7 @@ async fn refused_rejoin_retires_the_existing_endpoint_without_another_attempt() 
             snapshot: watch::channel(None).0,
         },
         peers: NativePeers::new(previous, vec![], commands),
-        commands: events,
-        offline_candidates: Vec::new(),
-        pairs: BTreeSet::new(),
+        events: PeerEvents::new(events),
     });
     let server = async {
         let mut socket = tokio_tungstenite::accept_async(listener.accept().await?.0).await?;

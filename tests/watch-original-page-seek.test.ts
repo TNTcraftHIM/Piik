@@ -65,10 +65,10 @@ function originalPageSession(state: WatchMediaState) {
   const player = new WatchPlayer('room', false, media, () => {});
   player.mode = 'direct';
   const session = new ChannelSession();
-  const request = vi.fn(async (_command: object, reply: (event: object) => void) => {
-    reply({ type: 'watch_ready', serverTime: performance.now() });
-  });
-  Object.assign(session, { request, view: { ...session.getSnapshot(), connection: 'connected' } });
+  const request = vi.fn(async (_command: object) => ({ type: 'watch_ready', serverTime: performance.now() }));
+  Object.assign(session, { view: { ...session.getSnapshot(), connection: 'connected' } });
+  Object.assign(Reflect.get(session, 'connection'), { socket: { readyState: WebSocket.OPEN, send: vi.fn(), close: vi.fn() } });
+  Object.assign(Reflect.get(session, 'requests'), { request });
   const stage = (session as unknown as { stages: RoomStages }).stages.stage('room');
   stage.useWatch('activity', player);
   return { session, player, patch, request, event: (value: WatchMediaEvent) => event(value) };
@@ -78,7 +78,7 @@ test('foreground refresh keeps original-page drift and buffering under the ordin
   vi.useFakeTimers(); let now = 0;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   const state: WatchMediaState = { position: 10, paused: false, rate: 1, duration: 120, readyState: 4, buffered: [[0, 120]], ended: false };
-  const { session, player, patch, event } = originalPageSession(state);
+  const { session, player, patch, request, event } = originalPageSession(state);
   try {
     player.calibrate(0, 0, 0);
     player.update({ timeline: 'media', position: 10, rate: 1, paused: false, anchorTime: 0 });
@@ -92,6 +92,7 @@ test('foreground refresh keeps original-page drift and buffering under the ordin
     state.readyState = 2; state.buffered = [[0, 10.8]]; event('waiting');
     now = 3000;
     await session.resumeWatches('refresh');
+    expect(request).toHaveBeenCalledTimes(2);
     await player.serialize(async () => {});
     expect(patch).not.toHaveBeenCalled();
     state.readyState = 4; event('playing');
@@ -126,7 +127,7 @@ test('actual rejoin and a changed clock still align an original-page player with
     expect(patch).toHaveBeenCalledExactlyOnceWith({ position: 20 }, 'generated-video', true);
     // A clock jump, unlike an ordinary foreground refresh, invalidates the old alignment.
     now = 11000;
-    request.mockImplementationOnce(async (_command, reply) => { reply({ type: 'watch_ready', serverTime: now + 10000 }); });
+    request.mockResolvedValueOnce({ type: 'watch_ready', serverTime: now + 10000 });
     await session.resumeWatches('refresh');
     await player.serialize(async () => {});
     expect(patch).toHaveBeenLastCalledWith({ position: 31 }, 'generated-video', true);

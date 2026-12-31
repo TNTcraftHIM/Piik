@@ -4,7 +4,7 @@
 
 本文档负责常规的不可变 Server 发布流程。Rust 运行时的环境变量见[服务端启动说明](../crates/server/README.md#run)；[systemd](../deploy/systemd/piik.service.example) 与[容器](../deploy/container/compose.yaml)示例均读取这套配置。生产环境的精确版本身份由不可变发布描述文件（release descriptor）、运行时 `REVISION` 文件及部署记录决定。
 
-本文适用于 Piik Server 3.0。仓库内的 `release-server.sh` 用于更新已有的 Rust 部署（裸机 nginx 或 Caddy、nftables 防火墙及应用端口 8787）。从 2.x 升级时，请先[单独部署 3.0](#隔离-2x-与-30-部署)。若使用其他反向代理、防火墙管理方、应用端口或首次安装，请准备对应范围的初始化或更新脚本，不要把该包装脚本视为通用工具。脚本中的防火墙校验会在忽略流量计数器的前提下比对 nftables 规则集，不依赖特定表名。其他防火墙写入方需避开切换窗口协调操作。参见 [nft 输出选项](https://netfilter.org/projects/nftables/manpage.html)。
+本文适用于 Piik Server 3.0。仓库内的 `release-server.sh` 用于更新已有的 Rust 部署（裸机 nginx 或 Caddy、nftables 防火墙，且可通过 `127.0.0.1` 访问应用的 HTTP 端口）。脚本默认探测 8787 端口。若服务使用其他端口，请向脚本传入与服务一致的 [`PIIK_PORT`](#原子切换)。从 2.x 升级时，请先[单独部署 3.0](#隔离-2x-与-30-部署)。首次安装、使用其他反向代理或由其他工具管理防火墙时，需要单独准备安装或更新流程。脚本中的防火墙校验会在忽略流量计数器的前提下比对 nftables 规则集，不依赖特定表名。其他防火墙写入方需避开切换窗口协调操作。参见 [nft 输出选项](https://netfilter.org/projects/nftables/manpage.html)。
 
 ## 以频道所有者身份打开频道
 
@@ -57,7 +57,7 @@ Vercel 可以托管 Web 静态资源，且其 [WebSocket 支持已正式可用](
 3. 设置精确的公网 HTTPS 源站地址，通常为 `https://<app-name>.fly.dev`。通过私有标准输入执行 [`fly secrets import --stage --app <app-name>`](https://docs.fly.io/flyctl/cmd/fly_secrets_import) 导入私有的所有者种子 `PIIK_OWNER_KEY`，避免凭据进入模板或命令行历史。在试用配置中开启[服务端转发](../crates/server/README.md#server-forwarding)以验证 Server 媒体路径。
 4. 执行 `fly deploy --config /path/to/fly.toml --ha=false`，使用选定镜像部署并在首次部署时创建配置的数据卷。确认恰好只有一台 Machine 挂载该卷，保持单一权威实例；额外独立数据卷不会同步复制频道状态。更新使用常规滚动策略，会短暂断开该单台 Machine 上的参与者连接。
 
-持久化挂载点保留镜像默认的 `/home/nonroot` 数据路径与 UID/GID 65532。Fly 的可写临时根文件系统提供 `/tmp` 供备份与恢复暂存；持久化数据绝不应放在 `/tmp`。验收前请实测一次房间备份与恢复，以确认两个目录的实际权限。[Fly Volumes](https://docs.fly.io/volumes/overview) 可跨重启和部署保留数据，但绑定在特定物理宿主机上。请保留独立的私有备份；仅靠云商快照不足以证明可恢复。
+持久化挂载点保留镜像默认的 `/home/nonroot` 数据路径与 UID/GID 65532。房间备份快照、恢复和房间副本导入都在持久化数据卷上暂存。请在该卷上为房间快照、上传的 ZIP 和数据库安装预留空间。验收前请实测房间备份和恢复，确认写入权限。[Fly Volumes](https://docs.fly.io/volumes/overview) 可跨重启和部署保留数据，但绑定在特定物理宿主机上。请保留独立的私有备份；仅靠云商快照不足以证明可恢复。
 
 完整验收需确认：公网健康检查与匹配的 Web 资源正常、常规房间中的聊天与画面/声音或文件能经 Server UDP 路径传输、且在 Machine 重启和更换镜像后仍保留身份、房间策略与历史记录。同时演练备份恢复以及重新挂载同一数据卷。替换镜像前记录镜像摘要、数据卷和配置；应用层恢复即使用同一数据卷与密钥重新部署原镜像，数据层恢复则执行下方独立验证过的备份恢复流程。本地 Server 测试无法证明云商的挂载权限、UDP 入站连通性或房间生命周期。
 
@@ -86,7 +86,7 @@ Server 与 App 共用构建身份和前端构建器。
 
 构建出的前端目录还包含 `asset-integrity.json`（全量 SHA-384 摘要与 `.wasm` 原始字节上限）以及供服务端注入的模板 `index.external.html`（Rust 服务端会拒绝直接静态访问该模板）。独立 Server 与 Piik App 默认使用 `PIIK_ASSET_BASE=self`，从自身源站提供全部资源；可选镜像配置见[服务端公网源站与 UDP 参考](../crates/server/README.md#public-origin-and-udp)。
 
-App 组装需在对应目标平台上运行，并开启采集特性编译 Rust 运行时。使用 `--with-tunnel` 或制作桌面发布包时，请安装 [`.go-version`](../.go-version) 指定的 Go 版本。两种方式都使用[共用的 cloudflared 构建脚本](../mobile/cloudflared/README.md)。
+App 组装需在对应目标平台上运行，并开启采集特性编译 Rust 运行时。桌面端使用 `--with-tunnel` 组装或制作发布包时，会为可选的 Cloudflare Quick Tunnel 打包[官方 cloudflared 二进制文件](../mobile/cloudflared/README.md)。默认使用 Piik 隧道。只有构建 Android 版辅助程序才需要 Go。
 
 ```sh
 node scripts/assemble-app.mjs \
@@ -101,7 +101,7 @@ macOS App 组装需要对应原生 SDK；Linux App 组装需要发行版的 GStr
 
 Windows 将图标嵌入 Rust 可执行文件。Linux 在 `share/` 下生成 freedesktop 桌面入口和图标。macOS 遵循 [Apple 的应用包布局](https://developer.apple.com/documentation/bundleresources/placing-content-in-a-bundle)，将 Mach-O 主程序和辅助程序放在 `Contents/MacOS/`，将图标、`web/`、许可声明与 `REVISION` 放在 `Contents/Resources/`。单独移动 `.app` 即可保留全部运行时依赖。
 
-Mac 构建先为本地编译的辅助程序签名，再为整个应用包签名。静态检查对解压后的应用包执行 `codesign --verify --deep --strict`。这种临时签名（ad hoc）用于验证完整性，不提供开发者身份认证或 Apple 公证。首次打开的体验须在 Mac 上用浏览器下载并保留隔离属性，从 Finder 启动验收。
+Mac 构建保留并验证辅助程序的原始签名，再为外层应用包添加临时签名（ad hoc）。静态检查对解压后的应用包执行 `codesign --verify --deep --strict`，确认完整性。外层应用包尚未获得开发者身份签名或 Apple 公证。首次启动需在 Mac 上通过浏览器下载，保留隔离属性，再从 Finder 打开验收。
 
 CI 与本地发布候选构建均在目标原生操作系统上使用同一封装脚本：
 
@@ -111,7 +111,7 @@ node scripts/package-app-candidate.mjs \
   /outside/repository/app-candidate
 ```
 
-该脚本会校验固定版本的 cloudflared 源码包，编译辅助程序和集成原生采集的目标 App，在解压后的目录中实际运行每个打包组件，最终输出单个 `.zip` 及其 SHA-256 文件。
+该脚本会校验固定版本的 cloudflared 官方发布文件，编译集成原生采集的目标 App，在解压后的目录中实际运行每个打包组件，最终输出单个 `.zip` 及其 SHA-256 文件。
 
 已组装或已解压的 App 目录也可单独检验：
 
@@ -187,7 +187,13 @@ sudo env PIIK_WEB_ORIGIN=https://share.example.com \
 
 `PIIK_DATA_DIR` 存放 Server 的域目录与房间数据库，其内部结构见[房间数据模型](./research/channel-storage-and-identity.md)。该目录及其权限归 systemd 服务所有，位于不可变运行时发布目录之外。`channel.sqlite` 与 `rooms/` 下的房间数据库均启用 SQLite `WAL` 与 `synchronous = FULL`；持有活跃读快照期间，旧 WAL 帧的截断回收可能顺延至快照退出后生效。服务重启后会恢复已保存的身份、房间策略和已确认历史；在线参与者、路由与媒体连接会自动重建。
 
-可选的自建 Piik 隧道服务（`piik-server tunnel`）须使用独立的 `PIIK_DATA_DIR`（内含 `WAL + synchronous=FULL` 模式的 `relay.sqlite` 与 `relay.lock`，为保持存储兼容沿用该文件名）和监听端口，在控制域提供 `/healthz`（`piik-tunnel`），默认分配 6 位随机字符起步、冲突时自动延长的子域名（既有 16 位历史记录继续保留），按源 IP 实施 `10/min` 注册限流，支持在本机通过 `piik-server tunnel revoke <channel-id-or-origin>` 作废频道，并将已作废的频道 ID 与密钥摘要（`key_digest`）永久写入 `retired_channel` 墓碑表以确保永不重分。公开运营的隧道服务也可通过 `--web-dir` / `PIIK_TUNNEL_WEB_DIR` 优先向访客直接提供自身配置的静态网页并只经隧道转发数据接口（默认使用 `PIIK_ASSET_BASE=self`，除非运营者显式指定外部镜像），以及通过可重复的 `--tunnel-url` / `PIIK_TUNNEL_URLS` 配置最多 5 条运营方菜单入口与可选的自定义 `404` 离线页（支持远程 HTTPS 网页或本地 `.html`/`.htm` 静态文件）。切勿将 `relay.sqlite` 回退到旧副本以免令已作废地址或密钥复活（如恢复备份须保留墓碑并集）；若与频道服务共用 Caddy 或 Nginx 反向代理，重载配置前须配置 `stream_close_delay` 或安排在低峰并留意 WebSocket 断连影响。详见[Piik 隧道参考](../crates/server/README.md#piik-tunnel)。
+**备份 Compose 部署。** 随附的 Compose 配置把 `piik3-data` 挂载到 `/home/nonroot`，另用独立的临时卷挂载 `/tmp`。
+
+1. 在原项目中运行 `docker compose stop piik`，确认服务正常退出并保留原卷。为整个数据卷创建私密快照，包含隐藏目录，保留数字属主、属组和权限。记录镜像摘要，另行妥善保存配套配置。
+2. 恢复到隔离的空卷。Server 在容器内以 `65532:65532` 运行，需要能写入数据目录和数据库。若有 `.operator` 目录，容器内属主必须是 UID 65532，属组与其他用户均不得有任何权限（通常为 0700）。启动前请在恢复卷中核对这些权限。
+3. 保持外部访问关闭，用原镜像挂载恢复卷并启动。确认 `/healthz` 返回 `piik-channel`，核对原频道和房间，在临时测试房间写入内容，重启后确认内容仍在。重新开放访问前按[恢复与回滚](#恢复与回滚)核对权限。只允许一个副本对外提供该频道。
+
+可选的自建 Piik 隧道服务（`piik-server tunnel`）须使用独立的 `PIIK_DATA_DIR`（内含 `WAL + synchronous=FULL` 模式的 `relay.sqlite` 与 `relay.lock`，为保持存储兼容沿用该文件名）和监听端口，在控制域提供 `/healthz`（`piik-tunnel`），默认分配 6 位随机字符起步、冲突时自动延长的子域名（既有 16 位历史记录继续保留），默认每个 IPv4 地址或 IPv6 `/64` 前缀每分钟最多尝试注册 10 次，每个 IPv6 `/48` 前缀的合计上限为该值的 4 倍。可在本机通过 `piik-server tunnel revoke <channel-id-or-origin>` 作废频道，并将已作废的频道 ID 与密钥摘要（`key_digest`）永久写入 `retired_channel` 墓碑表以确保永不重分。公开运营的隧道服务也可通过 `--web-dir` / `PIIK_TUNNEL_WEB_DIR` 优先向访客直接提供自身配置的静态网页并只经隧道转发数据接口（默认使用 `PIIK_ASSET_BASE=self`，除非运营者显式指定外部镜像），以及通过可重复的 `--tunnel-url` / `PIIK_TUNNEL_URLS` 配置最多 5 条运营方菜单入口与可选的自定义 `404` 离线页（支持远程 HTTPS 网页或本地 `.html`/`.htm` 静态文件）。切勿将 `relay.sqlite` 回退到旧副本以免令已作废地址或密钥复活（如恢复备份须保留墓碑并集）；若与频道服务共用 Caddy 或 Nginx 反向代理，重载配置前须配置 `stream_close_delay` 或安排在低峰并留意 WebSocket 断连影响。详见[Piik 隧道参考](../crates/server/README.md#piik-tunnel)。
 
 ## 发布后验收
 

@@ -1021,6 +1021,32 @@ fn a_relay_checks_each_frame_against_the_read() {
 }
 
 #[test]
+fn a_late_pull_is_retired_on_the_surviving_control_lane() {
+    let (mut source, mut relay, _) = line();
+    let pending = the_pull(&relay.control(id(3), pull(20, 0, 4)), id(1));
+    // The two lanes close independently. Deliver the old pull after bulk closes.
+    assert!(source.bulk_lost(id(2)).is_empty());
+    let retired = relay.bulk_lost(id(1));
+    assert!(relay.bulk_lost(id(1)).is_empty());
+    let [stop] = sent(&retired, id(1)).try_into().ok().expect("one cancel");
+    assert_eq!(cancels(&retired, id(1)), 1);
+    assert_eq!(request_of(&stop), request_of(&pending));
+    let old_read = the_read(&source.control(id(2), pending));
+    let released = source.control(id(2), stop);
+    assert!(released.iter().any(|e| matches!(e, ByteEffect::CancelRead { request_id } if *request_id == old_read)));
+
+    // The new pull can reach the source before it sees its own replacement bulk lane.
+    let retry = the_pull(&relay.peer_ready(id(1)), id(1));
+    let new_read = the_read(&source.control(id(2), retry));
+    assert!(source.peer_ready(id(2)).is_empty());
+    let ending = relay.control(id(3), cancel(id(20)));
+    let [stop] = sent(&ending, id(1)).try_into().ok().expect("one cancel");
+    let released = source.control(id(2), stop);
+    assert!(released.iter().any(|e| matches!(e, ByteEffect::CancelRead { request_id } if *request_id == new_read)));
+    assert!(source.engine.ranges.is_empty());
+}
+
+#[test]
 fn a_range_waits_through_a_lost_supplier() {
     // The lane opens again.
     let (_, mut relay, _) = line();
@@ -1459,4 +1485,186 @@ fn prefix_descriptor_is_checked_before_buffering() {
     assert!(!live.accepts(0, Some(RANGE_BYTES), RANGE_BYTES + 1, &description));
     assert!(!live.accepts(0, Some(RANGE_BYTES), 0, &description));
     assert!(live.accepts(0, Some(RANGE_BYTES), 1, &description));
+}
+
+fn shared_watch_relay() -> ByteDelivery {
+    let mut relay = ByteDelivery::new();
+    let mut grants = peers();
+    grants.push((id(4), vec!["room".into()]));
+    relay.update(plan(2, Some(1), &[3, 4], true), grants);
+    relay
+}
+
+#[test]
+fn a_waiting_window_shares_one_pull_after_its_first_consumer_cancels() {
+    let mut relay = shared_watch_relay();
+    // Close the supplier lane to force a queue independently of its credit policy.
+    relay.peer_lost(id(1));
+    for offset in 0..READ_WINDOW as u64 {
+        assert!(relay
+            .control(id(4), pull(100 + u128::from(offset), offset, 1))
+            .is_empty());
+    }
+    // B, A and the local reader can independently choose the same request id.
+    assert!(relay.control(id(3), pull(100, 0, 1)).is_empty());
+    assert!(relay.read(key(), id(100), 0, 1).is_empty());
+    assert!(matches!(
+        relay.control(id(4), cancel(id(100))).as_slice(),
+        [ByteEffect::DropRequest { peer, request_id }] if *peer == id(4) && *request_id == id(100)
+    ));
+
+    // An extent whose last reader leaves while it is queued must never be dispatched.
+    let abandoned = READ_WINDOW as u64;
+    assert!(relay.control(id(3), pull(80, abandoned, 1)).is_empty());
+    assert!(relay.read(key(), id(80), abandoned, 1).is_empty());
+    assert!(sent(&relay.control(id(3), cancel(id(80))), id(1)).is_empty());
+    assert!(relay.cancel(id(80)).is_empty());
+
+    // Drain any order and any number of pulls per turn. Each released credit
+    // may make further waiting ranges runnable.
+    let mut requests = pulls(&relay.peer_ready(id(1)), id(1));
+    let mut served = BTreeSet::new();
+    while let Some(request) = requests.pop() {
+        let offset = pulled_offset(&request);
+        assert!(served.insert(offset), "duplicate upstream read of {offset}");
+        let data = reply(vec![9], None, false);
+        let chunks =
+            ReplyFrames::new(request_of(&request), offset, Arc::new(data.clone())).unwrap();
+        let effects = pass(&mut relay, id(1), chunks.collect());
+        requests.extend(pulls(&effects, id(1)));
+        assert!(failed(&effects).is_empty());
+        let replies: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                ByteEffect::SendReply {
+                    peer, request_id, ..
+                } => Some((*peer, *request_id)),
+                _ => None,
+            })
+            .collect();
+        if offset == 0 {
+            assert_eq!(received(&effects), [(id(100), data)]);
+            assert_eq!(replies, [(id(3), id(100))]);
+        } else {
+            assert!(received(&effects).is_empty());
+            assert_eq!(replies, [(id(4), id(100 + u128::from(offset)))]);
+        }
+    }
+    assert_eq!(served, (0..READ_WINDOW as u64).collect::<BTreeSet<_>>());
+}
+
+#[test]
+fn only_the_last_consumer_cancels_a_shared_pull_and_late_bytes_cannot_finish_its_replacement() {
+    let mut relay = shared_watch_relay();
+    let old = request_of(&the_pull(
+        &relay.control(id(4), pull(20, 7, FRAME_BYTES)),
+        id(1),
+    ));
+    let mut chunks =
+        ReplyFrames::new(old, 7, Arc::new(reply(vec![1; FRAME_BYTES], None, false))).unwrap();
+    assert!(relay
+        .chunk(id(1), &chunks.next().unwrap())
+        .unwrap()
+        .is_empty());
+    assert!(relay.control(id(3), pull(20, 7, FRAME_BYTES)).is_empty());
+    assert!(relay.read(key(), id(20), 7, FRAME_BYTES).is_empty());
+    assert!(relay.cancel(id(20)).is_empty());
+    assert_eq!(cancels(&relay.control(id(4), cancel(id(20))), id(1)), 0);
+    let ended = relay.control(id(3), cancel(id(20)));
+    assert!(matches!(
+        sent(&ended, id(1)).as_slice(),
+        [ControlFrame::Watch(ByteControl::Cancel { request_id, .. })] if *request_id == old
+    ));
+    let next = request_of(&the_pull(&relay.read(key(), id(21), 7, FRAME_BYTES), id(1)));
+    assert_ne!(old, next);
+    assert!(!chunks.finished());
+    for late in chunks {
+        assert!(relay.chunk(id(1), &late).unwrap().is_empty());
+    }
+    assert!(relay.control(id(1), error(old, "source_failed")).is_empty());
+    let data = reply(vec![2; FRAME_BYTES], None, false);
+    let fresh = ReplyFrames::new(next, 7, Arc::new(data.clone())).unwrap();
+    let effects = pass(&mut relay, id(1), fresh.collect());
+    assert_eq!(received(&effects), [(id(21), data)]);
+    assert_eq!(effects.len(), 1);
+}
+
+#[test]
+fn moving_a_shared_pull_rechecks_both_room_grants_before_dispatch() {
+    let mut relay = shared_watch_relay();
+    let old = request_of(&the_pull(&relay.control(id(4), pull(20, 0, 1)), id(1)));
+    assert!(relay.control(id(3), pull(21, 0, 1)).is_empty());
+    assert!(relay.read(key(), id(22), 0, 1).is_empty());
+    // The plan still lists B, but B and the old upstream lost the room.
+    // The new supplier is paired and has yet to receive the room grant.
+    let mut grants = vec![(id(3), vec!["room".into()])];
+    for peer in [1, 4, 5] {
+        grants.push((id(peer), vec!["other".into()]));
+    }
+    let route = || plan(2, Some(5), &[3, 4], true);
+    let moved = relay.update(route(), grants.clone());
+    assert!(
+        matches!(moved.as_slice(), [ByteEffect::DropScope { peer, scope: lost }]
+        if *peer == id(4) && *lost == scope())
+    );
+    grants
+        .iter_mut()
+        .find(|(peer, _)| *peer == id(5))
+        .unwrap()
+        .1
+        .push("room".into());
+    let next = request_of(&the_pull(&relay.update(route(), grants), id(5)));
+    assert_ne!(old, next);
+    let data = reply(vec![7], None, false);
+    for (peer, request) in [(1, old), (1, next), (5, old)] {
+        let late = ReplyFrames::new(request, 0, Arc::new(data.clone())).unwrap();
+        assert!(pass(&mut relay, id(peer), late.collect()).is_empty());
+    }
+    let fresh = ReplyFrames::new(next, 0, Arc::new(data.clone())).unwrap();
+    let effects = pass(&mut relay, id(5), fresh.collect());
+    assert_eq!(received(&effects), [(id(22), data)]);
+    assert!(!frames(&effects, id(3)).is_empty());
+    assert_eq!(effects.len(), 2, "no reply to the revoked consumer");
+}
+
+#[test]
+fn pulls_that_precede_their_plan_keep_arrival_order_across_peers() {
+    let mut source = ByteDelivery::new();
+    source.update(vec![], peers());
+    // Start with a seek. Peer ids, request ids and byte offsets all differ from arrival order.
+    for (peer, request, offset) in [(3, 90, 7), (2, 80, 9), (3, 10, 1), (2, 100, 7)] {
+        assert!(source.control(id(peer), pull(request, offset, 1)).is_empty());
+    }
+    assert!(source.control(id(3), pull(90, 7, 1)).is_empty());
+    assert!(source.control(id(2), pull(5, 6, 1)).is_empty());
+    source.control(id(2), cancel(id(5)));
+    let admitted = source.update(plan(1, None, &[2, 3], false), peers());
+    let reads = reads(&admitted);
+    assert_eq!(reads.iter().map(|entry| entry.1).collect::<Vec<_>>(), [7, 9, 1]);
+    let shared = source.read_result(reads[0].0, reply(vec![8], None, false));
+    assert!(!frames(&shared, id(2)).is_empty());
+    assert!(!frames(&shared, id(3)).is_empty());
+}
+
+#[test]
+fn a_held_window_keeps_its_head_when_credit_runs_out() {
+    let mut relay = ByteDelivery::new();
+    relay.update(plan(2, Some(1), &[], true), peers());
+    let bound = MAX_RANGES as u64;
+    let active = read_each(&mut relay, 0..bound);
+    let mut upstream = pulls(&active, id(1)).into_iter();
+    // Cancelling and resubmitting the earlier pull gives it a new place.
+    relay.control(id(3), pull(20, bound + 1, 1));
+    relay.control(id(3), pull(99, bound + 2, 1));
+    relay.control(id(3), cancel(id(20)));
+    relay.control(id(3), pull(20, bound + 1, 1));
+    // A later local read is admitted first. Another peer request joins that same range.
+    assert!(read_each(&mut relay, [bound]).is_empty());
+    assert!(relay.control(id(3), pull(30, bound, 1)).is_empty());
+    assert!(relay.update(plan(2, Some(1), &[3], true), peers()).is_empty());
+    for offset in [bound, bound + 2, bound + 1] {
+        let released = request_of(&upstream.next().unwrap());
+        let effects = relay.control(id(1), error(released, "source_failed"));
+        assert_eq!(pulled_offset(&the_pull(&effects, id(1))), offset);
+    }
 }

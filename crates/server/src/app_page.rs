@@ -192,6 +192,8 @@ pub enum ResourceRequest {
         candidate_id: Option<Uuid>,
         choice_id: Uuid,
         read_id: Uuid,
+        #[serde(default)]
+        retain_catalog: bool,
     },
     ReadMetadata {
         page_id: Uuid,
@@ -375,6 +377,8 @@ enum MediaSelection {
         audio: Option<indexed::TrackRecipe>,
     },
 }
+type PendingPageRequest = (oneshot::Receiver<Result<Value, String>>, Option<(Uuid, Uuid, Uuid)>);
+
 pub struct Connection {
     owner: Uuid,
     dispatch: Option<Dispatcher>,
@@ -471,7 +475,14 @@ impl Connection {
             .send(ControlEvent::PageMediaChanged { page_id: page });
     }
     pub fn stop_media(&self, page: Uuid) {
-        self.media.lock().unwrap().remove(&(page, None));
+        // Stop the reader and any unfinished work. The last completed catalog
+        // belongs to this document's picker, not to the stopped registration.
+        let mut slots = self.media.lock().unwrap();
+        if let Some(mut old) = slots.remove(&(page, None)) {
+            if let Some(catalog) = old.mpd.take().filter(|catalog| catalog.retain_on_stop && catalog.current()) {
+                slots.entry((page, None)).or_default().mpd = Some(catalog);
+            }
+        }
     }
     pub fn prepare_indexed_media(
         self: &Arc<Self>,
@@ -532,6 +543,13 @@ impl Connection {
                     watch::Receiver<bool>,
                 ) = match selection {
                     MediaSelection::Mpd { catalog, selected, anchors } => {
+                        // The same page can switch frames without closing. Ask the window
+                        // for the current choice, without re-reading the manifest.
+                        let (current, _) = resolve(catalog.choice, false).await?;
+                        let original = &catalog.reader.context;
+                        ensure!(current.format == Format::Dash && current.retired.same_channel(&original.retired)
+                            && current.url == original.url && current.request == original.request
+                            && current.size == original.size, "watch_source_changed");
                         let reader = catalog.reader.admit_mpd(
                             catalog.snapshot.clone(), selected, anchors, cancel.subscribe(),
                         ).await?;
@@ -788,7 +806,42 @@ impl Connection {
             }
         }
     }
-    pub async fn request(&self, operation: Operation) -> Result<Value> {
+    // Dispatch before returning the future. The window sees socket order even if
+    // another page answers first or the socket closes before the first poll.
+    pub fn request(&self, operation: Operation) -> impl std::future::Future<Output = Result<Value>> + '_ {
+        let sources = match &operation {
+            Operation::PageMediaSources { page_id, candidate_id } => Some((*page_id, *candidate_id)),
+            _ => None,
+        };
+        let pending = self.dispatch_request(operation);
+        async move {
+            let (mut result, commit) = pending?;
+            let response = match tokio::time::timeout(Duration::from_secs(5), &mut result).await {
+                Ok(reply) => reply.map_err(|_| anyhow!("page_player_closed"))?,
+                Err(_) => {
+                    // A UI reply can win the send while the timer wins the poll.
+                    result.close();
+                    result.try_recv().map_err(|_| anyhow!("page_player_timeout"))?
+                }
+            };
+            let mut value = response.map_err(anyhow::Error::msg)?;
+            if let Some((page, candidate, root)) = commit {
+                let mut slots = self.media.lock().unwrap();
+                let key = (page, Some(candidate));
+                ensure!(slots.get(&key).and_then(|slot| slot.active.as_ref()).is_some_and(|reader| reader.source.resource_id == root), "watch_source_retired");
+                let ready = slots.remove(&key).ok_or_else(|| anyhow!("watch_source_retired"))?;
+                slots.insert((page, None), ready);
+            }
+            if let Some((page, candidate)) = sources {
+                let media = self.media_sources(page, candidate);
+                value["reader"] = serde_json::to_value(media.reader)?;
+                value["byteSource"] = serde_json::to_value(media.byte_source)?;
+            }
+            Ok(value)
+        }
+    }
+
+    fn dispatch_request(&self, operation: Operation) -> Result<PendingPageRequest> {
         if let Operation::PageClose { page_id } = &operation {
             self.close_page(*page_id);
         }
@@ -805,7 +858,7 @@ impl Connection {
             }
             _ => None,
         };
-        let (reply, mut result) = oneshot::channel();
+        let (reply, result) = oneshot::channel();
         if !dispatch(Command::Request {
             owner: self.owner,
             operation,
@@ -814,23 +867,7 @@ impl Connection {
         }) {
             bail!("page_player_unavailable");
         }
-        let response = match tokio::time::timeout(Duration::from_secs(5), &mut result).await {
-            Ok(reply) => reply.map_err(|_| anyhow!("page_player_closed"))?,
-            Err(_) => {
-                // A UI reply can win the send while the timer wins the poll.
-                result.close();
-                result.try_recv().map_err(|_| anyhow!("page_player_timeout"))?
-            }
-        };
-        let value = response.map_err(anyhow::Error::msg)?;
-        if let Some((page, candidate, root)) = commit {
-            let mut slots = self.media.lock().unwrap();
-            let key = (page, Some(candidate));
-            ensure!(slots.get(&key).and_then(|slot| slot.active.as_ref()).is_some_and(|reader| reader.source.resource_id == root), "watch_source_retired");
-            let ready = slots.remove(&key).ok_or_else(|| anyhow!("watch_source_retired"))?;
-            slots.insert((page, None), ready);
-        }
-        Ok(value)
+        Ok((result, commit))
     }
 }
 impl Drop for Connection {
@@ -1074,7 +1111,7 @@ mod tests {
         let connection = Arc::new(Connection::new(None, events));
         let page = Uuid::new_v4();
         for _ in 0..2 {
-            let inspection = connection.inspect_mpd(page, Some(Uuid::new_v4()), Uuid::new_v4(), Uuid::new_v4())
+            let inspection = connection.inspect_mpd(page, Some(Uuid::new_v4()), Uuid::new_v4(), Uuid::new_v4(), false)
                 .expect("the previous failed inspection released its slot");
             assert_eq!(inspection.await.unwrap_err().to_string(), "page_player_unavailable");
         }

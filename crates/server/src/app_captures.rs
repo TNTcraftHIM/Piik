@@ -407,6 +407,7 @@ impl<'a> PageCaptures<'a> {
         id: &str,
         publication_id: Uuid,
         capture_id: Uuid,
+        control_off: bool,
     ) -> Result<()> {
         let capture = self
             .publications
@@ -437,7 +438,7 @@ impl<'a> PageCaptures<'a> {
         self.pending.push(
             async move {
                 let result = Abortable::new(
-                    commit_capture(&commands, lease, replacing),
+                    commit_capture(&commands, lease, replacing, control_off),
                     registration,
                 )
                 .await
@@ -698,6 +699,17 @@ impl<'a> PageCaptures<'a> {
             .ok_or_else(|| anyhow!("capture_unavailable"))
     }
 
+    fn settings_publisher(&self, lease: &CaptureLease) -> impl Fn(piik_core::wire::VideoSettings) -> BoxFuture<'static, Result<()>> + Send + 'static {
+        let commands = self.commands.clone();
+        let scope = lease.scope.clone();
+        let producer = lease.producer_id();
+        move |settings| {
+            let commands = commands.clone();
+            let scope = scope.clone();
+            async move { publish_capture_settings(&commands, scope, producer, settings).await }.boxed()
+        }
+    }
+
     pub(super) fn configure_encoding(
         &self,
         publication_id: Uuid,
@@ -705,7 +717,8 @@ impl<'a> PageCaptures<'a> {
         mode: VideoCodecMode,
         execution: EncodingExecution,
     ) -> Result<impl Future<Output = Result<VideoCodec>> + Send + 'static> {
-        self.selected_lease(publication_id, capture_id)?.configure_encoding(mode, execution)
+        let lease = self.selected_lease(publication_id, capture_id)?;
+        lease.configure_encoding(mode, execution, self.settings_publisher(lease))
     }
 
     pub(super) fn configure_video(
@@ -715,12 +728,7 @@ impl<'a> PageCaptures<'a> {
         settings: Settings,
     ) -> Result<impl Future<Output = Result<()>> + Send + 'static> {
         let lease = self.selected_lease(publication_id, capture_id)?;
-        let commands = self.commands.clone();
-        let scope = lease.scope.clone();
-        let producer = lease.producer_id();
-        lease.configure_video(settings, async move {
-            publish_capture_settings(&commands, scope, producer, settings.into()).await
-        })
+        lease.configure_video(settings, self.settings_publisher(lease))
     }
 
     pub(super) fn configure_microphone(
@@ -763,10 +771,11 @@ impl<'a> PageCaptures<'a> {
             .set_input_policy(mode, password, simultaneous)
     }
 
-    fn input_source(&self, publication_id: Uuid) -> Result<&piik_native::input::Source> {
+    fn input_source(&self, publication_id: Uuid, capture_id: Option<Uuid>) -> Result<&piik_native::input::Source> {
         self.publications
             .get(&publication_id)
             .and_then(Capture::lease)
+            .filter(|lease| capture_id.is_none_or(|id| id == lease.id))
             .and_then(|lease| lease.remote.as_ref())
             .ok_or_else(|| anyhow!("input_source_unavailable"))
     }
@@ -777,17 +786,22 @@ impl<'a> PageCaptures<'a> {
         controller_session_id: Uuid,
         intent: Uuid,
         allow: bool,
+        stop_shortcut: Option<u8>,
     ) -> Result<()> {
-        self.input_source(publication_id)?
-            .decide(controller_session_id, intent, allow)
+        let source = self.input_source(publication_id, None)?;
+        if allow {
+            source.ensure_decision_shortcut(controller_session_id, intent, stop_shortcut)?;
+        }
+        source.decide(controller_session_id, intent, allow)
     }
 
     pub(super) fn set_input_shortcut(
         &self,
         publication_id: Uuid,
+        capture_id: Option<Uuid>,
         key: u8,
     ) -> Result<impl Future<Output = Result<()>> + Send + 'static> {
-        self.input_source(publication_id)?.set_shortcut(key)
+        self.input_source(publication_id, capture_id)?.set_shortcut(key)
     }
 
     fn install_prepared(
@@ -800,7 +814,7 @@ impl<'a> PageCaptures<'a> {
             .publications
             .get_mut(&publication_id)
             .expect("a live capture request owns its slot");
-        let value = json!({"captureId":lease.id,"sessionId":lease.session_id,"codec":codec});
+        let value = json!({"captureId":lease.id,"sessionId":lease.session_id,"codec":codec.wire_name()});
         if let Some(audio) = lease.audio.take() {
             capture.audio = Some(PublicationAudio {
                 updates: audio.audio_state(),
@@ -1052,6 +1066,16 @@ pub(super) fn capture_end_event(
     }
 }
 
+fn capture_start_error(error: anyhow::Error) -> anyhow::Error {
+    if error.is::<Aborted>() {
+        anyhow!("capture_cancelled")
+    } else if error.is::<piik_native::capture::EncoderConfigurationFailed>() {
+        anyhow!("{}", piik_native::capture::EncoderConfigurationFailed)
+    } else {
+        anyhow!("capture_failed")
+    }
+}
+
 pub(super) async fn prepare_capture(
     commands: &mpsc::Sender<HostCommand>,
     publication_id: Uuid,
@@ -1094,13 +1118,7 @@ pub(super) async fn prepare_capture(
             })
             .await?;
     }
-    lease.ready().await.map_err(|error| {
-        if error.is::<Aborted>() {
-            anyhow!("capture_cancelled")
-        } else {
-            anyhow!("capture_failed")
-        }
-    })?;
+    lease.ready().await.map_err(capture_start_error)?;
     let codec = lease.video_codec()?;
     Ok((lease, codec))
 }
@@ -1109,6 +1127,7 @@ async fn commit_capture(
     commands: &mpsc::Sender<HostCommand>,
     mut lease: SourceLease,
     replacing: bool,
+    control_off: bool,
 ) -> Result<SourceLease> {
     anyhow::ensure!(!lease.is_stopped(), "capture_cancelled");
     let capture = lease.capture();
@@ -1123,6 +1142,7 @@ async fn commit_capture(
                 SourceLease::External(_) => CaptureLifetime::NetworkSession,
             },
             replacing,
+            control_off,
             retaining,
             video_settings,
             result,
@@ -1157,6 +1177,14 @@ pub(super) async fn publish_capture_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_start_reports_only_the_actionable_failure_code() {
+        let failure = anyhow!("private provider detail").context(piik_native::capture::EncoderConfigurationFailed);
+        assert_eq!(capture_start_error(failure).to_string(), "capture_encoder_configuration_failed");
+        assert_eq!(capture_start_error(anyhow!("capture_encoder_configuration_failed")).to_string(), "capture_failed");
+        assert_eq!(capture_start_error(Aborted.into()).to_string(), "capture_cancelled");
+    }
 
     #[test]
     fn publication_audio_settings_survive_pending_picture_work_and_end_with_the_page_capture() {

@@ -17,8 +17,8 @@ personal content. You can send a suggestion without setting up development tools
 ## Make your first correction
 
 1. Try the affected screen and read the nearby controls. Check existing
-   languages when helpful; the [terminology and voice guide](../standards/naming.md#voice-and-terminology)
-   owns names and writing style.
+   languages when helpful. Follow the [naming guide](../standards/naming.md#voice-and-terminology)
+   for names and the [copy guide](../standards/copy.md) for writing style.
 2. Fork Piik and follow [Contributing](../../CONTRIBUTING.md#lean-workflow).
    Small text edits can also be proposed through GitHub's file editor.
 3. Find the text in the files below. In a locale file, change the string value
@@ -26,7 +26,7 @@ personal content. You can send a suggestion without setting up development tools
    source to see where it appears; for example:
 
    ```sh
-   rg -n -F 'host.title' src/client
+   rg -n -F 'channel.user.avatar' src/client
    ```
 
 4. Preview the affected screen and run the [relevant checks](#preview-and-check).
@@ -62,8 +62,8 @@ one shared version under [documentation ownership](../standards/documentation.md
 ## Preserve meaning and syntax
 
 Write naturally for the target audience; the
-[terminology and voice guide](../standards/naming.md#voice-and-terminology) owns
-the glossary and writing style. Proofread machine-assisted drafts in the running
+[glossary](../standards/naming.md#voice-and-terminology) and the [copy guide](../standards/copy.md)
+cover terminology and writing style. Proofread machine-assisted drafts in the running
 screen, as the OBS guide under [Further reading](#further-reading) advises, and
 raise unclear source text in the PR instead of guessing.
 
@@ -71,12 +71,12 @@ Locale files are TypeScript objects. These are existing examples:
 
 ```ts
 // en.ts
-"host.title": "{name}'s screen",
+"channel.user.avatar": "{name}’s avatar",
 // zh.ts
-"host.title": "{name} 的屏幕",
+"channel.user.avatar": "{name} 的头像",
 ```
 
-Keep the lookup key `host.title`. Move `{name}` to fit the sentence, preserving
+Keep the lookup key `channel.user.avatar`. Move `{name}` to fit the sentence, preserving
 its spelling, braces and occurrence count. The formatter replaces each variable
 once and accepts plain strings. For plural forms, HTML or different sentence
 composition, describe the needed change in the PR so the caller and formatter
@@ -170,8 +170,12 @@ npm run typecheck
 npm test -- tests/copy.test.ts
 ```
 
-These checks cover missing keys, empty text, placeholders, language selection
-and handoff. Proofread the translation in the running UI too.
+The tests compare the full key sets of Chinese and English. For a new language,
+temporarily use `satisfies Record<CopyKey, string>` on the message object
+and run `npm run typecheck` to find missing messages. After filling them in,
+restore `Partial` so future additions can fall back to English. Tests also check
+for obsolete keys, empty translations, placeholders, language selection and
+handoff. Proofread the translation in the running UI too.
 
 Run the local UI and server as described in the source guide. Choose the language
 from **Personal settings → Interface** at the bottom-left (or **App settings**

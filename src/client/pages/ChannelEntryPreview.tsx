@@ -1,5 +1,6 @@
+import { DiagnosticScope } from "../components/living/ReportProblem";
 import { useState } from "react";
-import { AppHeader } from "../components/living/Header";
+import { PreviewHeader } from "./PreviewHeader";
 import { ChannelSiteEntry } from "../channel/components/ChannelSiteEntry";
 import { channelErrorPresentation } from "../ui/error-presentation";
 import { useCopy } from "../ui/copy";
@@ -29,7 +30,7 @@ export function ChannelEntryPreview() {
     canReplaceAttempt: () => true,
   };
   return <div className="lr-app sp-page">
-    <AppHeader appControl={null} diagnostics={false} homeHref="/__status-preview" />
+    <PreviewHeader />
     <div className="sp-main">
       <h1>{zh ? "频道连接" : "Channel connection"}</h1>
       <label className="sp-failure-choice">{zh ? "状态示例" : "Sample state"}
@@ -40,7 +41,7 @@ export function ChannelEntryPreview() {
       <p role="status">{action === "retry" ? (zh ? "预览已收到重连操作。" : "Reconnect action received in this preview.")
         : (zh ? "正式组件与示例状态，不会连接频道。" : "Production components with sample states; no channel connection.")}</p>
     </div>
-    <ChannelSiteEntry key={sample.value} channel={channel}
-      failure={channelErrorPresentation(sample.error, t)} />
+    <DiagnosticScope><ChannelSiteEntry key={sample.value} channel={channel}
+      failure={channelErrorPresentation(sample.error, t)} /></DiagnosticScope>
   </div>;
 }

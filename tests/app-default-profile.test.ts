@@ -22,12 +22,12 @@ class FakeSocket {
   readyState = FakeSocket.OPEN;
   onopen: (() => void | Promise<void>) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   sent: Array<Record<string, unknown>> = [];
   constructor(_url: URL) { FakeSocket.current = this; }
   send(data: string) { this.sent.push(JSON.parse(data)); }
-  close() { this.readyState = 3; this.onclose?.(); }
+  close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
   receive(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
 }
 
@@ -355,9 +355,9 @@ describe("App-default visible profile", () => {
         header: { appVersion: "3.0", appControl: null, diagnostics: false },
         directory: () => null,
         onAddBookmark: () => {}, onSettings: () => {},
-        ready: false,
+        stage: "off",
         invitationForm: createElement("div"),
-        localSiteAction: createElement("button", { type: "button" }, "Start"),
+        startAction: createElement("button", { type: "button" }, "Start"), siteActions: null,
         profile: { name: "", avatar: null, ready: true, busy: false, onSave: saved },
       })));
       const buttons = Array.from(container.getElementsByTagName("button"));

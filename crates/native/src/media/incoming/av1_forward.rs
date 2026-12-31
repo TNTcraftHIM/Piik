@@ -5,6 +5,69 @@ use rtc_shared::time::SystemInstant;
 use scuffle_av1::{ObuHeader, ObuType};
 use std::{io::Cursor, time::Duration};
 
+#[test]
+fn av1_only_a_self_contained_key_can_skip_a_recent_gap() -> Result<()> {
+    // Main/9/1 sequence and displayed-key prefix from media::av1::tests::KEY.
+    // As in that fixture, exercise AU admission rather than a full decoder.
+    let key = [
+        0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32,
+        1, 0x10,
+    ];
+    let mut inter = key;
+    *inter.last_mut().unwrap() = 0x30;
+    let mut header_only = key;
+    header_only[key.len() - 3] = 0x1a; // OBU_FRAME_HEADER, no tile group
+    let codec = crate::media::av1::independent_format(&key)?.rtp();
+    for successor in [&key[key.len() - 3..], &inter[..], &header_only[..], &key[..]] {
+        let epoch = Instant::now();
+        let mut sender = Packetizer::new(
+            &codec,
+            45,
+            17,
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Default::default(),
+        )?;
+        let mut input = Incoming::for_codec(
+            &codec,
+            SourceTime::incoming(epoch, 0, Default::default()),
+            Default::default(),
+        )?;
+        let mut send = |input: &mut Incoming, bytes: &[u8], seq: u16| -> Result<()> {
+            let ms = u64::from(seq - 1) * 20;
+            let mut packets =
+                sender.packetize(bytes.to_vec(), epoch + Duration::from_millis(ms), None)?;
+            assert_eq!(packets.len(), 1);
+            let mut packet = packets.pop().unwrap();
+            assert!(packet.header.marker);
+            packet.header.sequence_number = seq;
+            packet.header.timestamp = (ms * 90) as u32;
+            input.push(seq.into(), ms * 90, packet);
+            Ok(())
+        };
+        send(&mut input, &key, 1)?;
+        assert!(input.pop()?.unwrap().keyframe);
+        let requests = input.video().requests();
+
+        // Packet 2 is missing. The old sequence must not prime a bare key,
+        // and a new sequence alone cannot make an inter picture independent.
+        send(&mut input, successor, 3)?;
+        if successor != key.as_slice() {
+            assert!(input.pop()?.is_none());
+            continue;
+        }
+        let frame = input.pop()?.context("complete key blocked behind an earlier gap")?;
+        assert!(frame.keyframe);
+        assert_eq!(frame.presentation_time, epoch + Duration::from_millis(40));
+        assert_eq!(frame.bytes, key);
+        assert_eq!(*requests.borrow(), 0);
+        send(&mut input, &inter, 2)?;
+        assert!(input.pop()?.is_none(), "late repair must not rewind recovery");
+        send(&mut input, &inter, 4)?;
+        assert!(!input.pop()?.unwrap().keyframe);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "reads a recorded AV1 capture from PIIK_AV1_INPUT and writes its forwarded copy beside it"]
 async fn received_av1_reuses_sequence_and_forwards_real_payload() -> Result<()> {

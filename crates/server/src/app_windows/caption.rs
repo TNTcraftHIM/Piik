@@ -21,6 +21,7 @@ pub(super) struct Caption {
     title: RefCell<String>,
     panel: Cell<bool>,
     share_picker: Cell<bool>,
+    top_edge: Cell<bool>,
 }
 
 #[derive(Default)]
@@ -88,7 +89,9 @@ impl Caption {
                     "drag" => ServiceEvent::Caption(id, WindowAction::Drag),
                     "close" => ServiceEvent::Caption(id, WindowAction::Close),
                     other => {
-                        if let Some(value) = other.strip_prefix("scale:") {
+                        if let Some(edge) = super::TopResize::from_ipc(other) {
+                            ServiceEvent::Caption(id, WindowAction::Resize(edge))
+                        } else if let Some(value) = other.strip_prefix("scale:") {
                             let Ok(scale) = value.parse::<f64>() else { return };
                             if !scale.is_finite() || scale <= 0.0 { return; }
                             reported_scale.set(Some(scale));
@@ -120,6 +123,7 @@ impl Caption {
             title: RefCell::new(String::new()),
             panel: Cell::new(false),
             share_picker: Cell::new(false),
+            top_edge: Cell::new(true),
         })
     }
 
@@ -144,8 +148,15 @@ impl Caption {
         }
     }
 
+    pub(super) fn set_top_edge(&self, enabled: bool) {
+        if self.top_edge.replace(enabled) != enabled {
+            let _ = self.view.evaluate_script(&format!("window.updateTopEdge({enabled})"));
+        }
+    }
+
     pub(super) fn ready(&self, theme: &Theme, language: Language) {
         let _ = self.view.evaluate_script(&format!("window.sharePicker({})", self.share_picker.get()));
+        let _ = self.view.evaluate_script(&format!("window.updateTopEdge({})", self.top_edge.get()));
         if self.panel.get() {
             self.set_panel();
         }
@@ -223,6 +234,11 @@ pub(super) fn apply(window: &Window, action: &WindowAction) {
         WindowAction::Drag => {
             if window.fullscreen().is_none() {
                 let _ = window.drag_window();
+            }
+        }
+        WindowAction::Resize(edge) => {
+            if !window.is_maximized() && window.fullscreen().is_none() && window.is_resizable() {
+                let _ = window.drag_resize_window(edge.direction());
             }
         }
         WindowAction::Close => {

@@ -55,7 +55,30 @@ relevant events does not displace an earlier record. The recorder keeps
 observed endpoint addresses locally. It writes changed state once a second
 and on shutdown, so an abrupt exit can lose the most recent changes.
 Local launcher and terminal exports include recent checkpoints automatically.
-Linked pages keep their existing limit of one previous checkpoint.
+Linked pages include at most one previous checkpoint.
+
+For a linked export, the authenticated App connection supplies a
+`diagnosticInstance` for the current site approval. The local export window
+opens `/api/app-launcher/debug/linked` and uses one WebSocket to identify the
+approval, submit the page report and receive the ZIP. The page checks the
+window, origin and instance before sending its report over the transferred
+`MessagePort`. The App checks that the approval is still current before
+collecting records. Only the local window receives the ZIP.
+
+If the connection ends before handoff, the instance differs or an older App
+lacks the identifier, export partial page JSON. Never retry the handoff
+against a replacement on the same port. After handoff, follow the original
+window's result. An explicit archive transfer failure allows page fallback.
+Cancellation stops the pending export. If the window closes without a receipt
+or the user closes the export UI once saving starts, report an unconfirmed outcome.
+Neither outcome starts another download. Choosing a page-only export while
+waiting replaces the pending request.
+
+Pages from 3.0 through 3.2 omit the handoff version and wait for a reply
+after posting their report to the local window. The window checks the
+opener and origin, declines the legacy message without reading its report
+or submitting it to the App, and lets the page save its own JSON. An
+unknown explicit version cannot start the legacy exchange.
 
 **Redact** is on by default for each export.
 Turning it off includes observed endpoint IPs, hostnames and ports used by Piik.
@@ -108,8 +131,31 @@ actual exports; test counts and file inventories alone do not establish coverage
 
 - **Scope.** Browser JSON covers one page. Check `app.status` and `partial` before interpreting missing evidence. App ZIP contents depend on the export entry and available collectors. A linked page has less checkpoint history than the local launcher.
 - **Connection preparation.** Match the same attempt across both endpoints using shared identifiers and overlapping timestamps. Nonzero `checks_sent` with zero `datagrams_received` describes one endpoint during the observation period. A timeout alone does not establish packet loss. Native `peer_refused` means the peer signaled that preparation was unavailable. None of these outcomes identifies a NAT type or proves a person declined.
-- **Encoding.** Browser senders may report `qualityLimitationReason`. For Native output, check `outputs[].encoderLimitations` when present. A missing sample does not establish that the encoder was unrestricted.
-- **Playback.** A path marked `presentation: true` describes local presentation. Compare it with the incoming network path separately.
+- **Encoding.** The [uplink estimate](https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats-availableoutgoingbitrate) covers all outgoing streams on the connection, including bandwidth already in use. Check the configured bitrate cap when a Browser sender reports `qualityLimitationReason` as `bandwidth`. For Native output, check `outputs[].encoderLimitations` when present. Missing samples leave the cause unknown.
+- **Browser screen history.** In `state`, `screen-progress` holds up to 120 recent sender samples across the page, including retired senders. Compare `sourceWidth` and `sourceHeight` from the linked video source with `width` and `height` from the outbound stream. Compare counters only within the same page-local `series`. For pooled output, the encoder's loopback traffic cannot establish what a viewer received.
+- **Browser startup.** Match `screen-startup` in the event history to the sender's page-local `slot`. For a single-layer publisher using `balanced`, `low-target` marks the first extra wait. `release` records a decision to restore the preference. `deadline` records expiry without a fresh sample, so its measurement fields are `null`. A stop or replacement can end a wait without a release. These decisions establish neither the viewer's first frame nor the success of a settings write.
+- **Encoded size changes.** `screen-size` retains both sizes when time and encoded frames advance on the same source, codec and RTP layer. An encoder implementation change starts a new counter series. The event links `previousSeries` and `series` without naming either implementation. Look at the source size, `targetBps` and the reported limitation to interpret the change. Switching sources or shared producers starts a new comparison. In that case check the surrounding `screen-progress` samples for the same `slot` separately.
+- **Browser transport history.** Load each page with `?debug=1` and keep its connection panel visible. `sender-progress` samples selected outgoing video before shared encoder metrics replace the transport row. Match its page-local `slot` to `screen-progress` for the same sender. Use `framesSent` from the outbound transport to check whether frames left that sender. Compare deltas only within one `series`. Local App copies and presentation links are excluded. `viewer-progress` follows subscribed video after first decode and excludes relay-only inputs. `decode-progress` covers the separate first-frame check.
+- **Reading the counters.** Compare increasing timestamps in one page-local `series` during one observation period. For seconds per packet, divide the change in [local send delay](https://www.w3.org/TR/webrtc-stats/#dom-rtcoutboundrtpstreamstats-totalpacketsenddelay) by the change in `packetsSent`. On receipt, check [complete frames](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-framesreceived), jitter buffer output and decoded frames separately. Divide the changes in `totalAssemblyTime`, `jitterBufferDelay` and `totalDecodeTime` by the corresponding changes in [multi-packet frames](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-framesassembledfrommultiplepackets), `jitterBufferEmittedCount` and `framesDecoded`. The intervals can overlap. A missing value, gap, counter reset or zero denominator leaves the mean unknown.
+- **Screen route.** While a viewer inspects a received screen, `screen-route-observed` records the first result and changes for the local `flowId` and `publicationId`. On a confirmed path, `member` or `server` identifies the first forwarder encountered from the viewer back toward the source. A confirmed path without a forwarding participant or transit server is `direct` in the room topology. This alone does not establish a direct UDP connection. An unconfirmed path is `unknown`. A paired App displaying the picture locally does not count as a relay. Use the event time. Closing the panel stops observation, and export makes no route request. Missing history leaves the route unknown.
+- **Playback.** A path marked `presentation: true` describes local presentation. Compare it with the incoming network path separately. When a selected remote screen detaches, the page can retain its final dimensions and counters in a `retired-screen` event. Local previews and unselected inputs do not produce this event. In `screen-progress` and `retired-screen`, unavailable video dimensions are `null`. Neither includes a title, media content or raw stream identifiers.
+- **Screen buffering.** In `media-snapshot`, `screenBufferTargetMs` is the viewer’s request. `null` leaves timing to the browser and `0` requests its minimum. `screen-buffer-target-changed` records changes. `screenBufferStatus` summarizes support and assignment across remote screen receivers. For the actual mean time in the [jitter buffer](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-jitterbufferdelay), divide the change in `jitterBufferDelay` by the change in `jitterBufferEmittedCount` and multiply by 1,000 for milliseconds. Compare the same inbound RTP row over an interval with no counter reset and a positive emitted count delta. This measures only the buffering stage.
+- **Sync watching.** Match `activityId`, the full playback anchor and event order
+  across pages. Two updates can share the same millisecond.
+  `buffer-wait` describes a local wait. The sharer's `clock-acknowledged`
+  records a successful update reply and whether the sharer was waiting when
+  sending it. A viewer can see `room-clock-changed` before that reply.
+  `alignment-requested` records the instruction to the player. A position
+  requests a seek. Check subsequent samples for the actual result.
+  `estimatedServerTime` uses that player's clock calibration in milliseconds.
+  Allow for the calibration round trip (`clockRoundTripMs`) when ordering events.
+  `player-retained` links activity IDs across readmission. A continued wait
+  measures only the part under the new ID.
+  `participation-changed` counts sessions added and removed between consecutive
+  room snapshots seen by an active player. Room participation and viewing
+  subscriptions are separate. A null entry means that set was unchanged.
+  A reconnect or a change of room writer starts a new comparison. These are
+  observation times. They cannot establish why someone left or a player stalled.
 - **Signaling.** Check address acquisition, page requests and WebSocket connection events separately before attributing a media failure to a network path.
 
 ## References

@@ -22,7 +22,7 @@ it.each(["zh", "en"] as const)("keeps %s waiting copy secondary to the actual op
   expect(html).toContain(locales[lang].playful.waiting[0]);
 });
 
-it.each(["common.loading", "gate.checking"] as const)("keeps routine %s feedback literal", label => {
+it.each(["common.loading", "channel.siteEntry.connecting"] as const)("keeps routine %s feedback literal", label => {
   setCopy({ lang: "en" });
   const html = renderToStaticMarkup(createElement(LoadingStatus, { label }));
   expect(html).toContain('class="lr-brand-loader"');
@@ -31,10 +31,10 @@ it.each(["common.loading", "gate.checking"] as const)("keeps routine %s feedback
   expect(html).not.toContain('data-comic-motion="progress"');
 });
 
-it("keeps the full-page caption out of access checks", () => {
-  const page = (label: "common.loading" | "gate.checking") => renderToStaticMarkup(createElement(PageLoading, { label }));
+it("keeps the full-page caption out of the channel connection", () => {
+  const page = (label: "common.loading" | "channel.siteEntry.connecting") => renderToStaticMarkup(createElement(PageLoading, { label }));
   expect(page("common.loading")).toContain('class="lr-waiting-caption" aria-hidden="true"');
-  expect(page("gate.checking")).not.toContain("lr-waiting-caption");
+  expect(page("channel.siteEntry.connecting")).not.toContain("lr-waiting-caption");
 });
 
 it("keeps an informative static mascot in the reduced-motion preview", () => {

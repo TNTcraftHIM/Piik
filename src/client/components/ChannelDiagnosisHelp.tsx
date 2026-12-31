@@ -1,7 +1,7 @@
 import { DisclosureSummary } from "./living/primitives";
 import { GuideLink } from "./GuideLink";
 import { ReportProblemButton } from "./living/ReportProblem";
-import { useCopy, type CopyKey } from "../ui/copy";
+import { useCopy } from "../ui/copy";
 import type { ChannelDiagnosis } from "../ui/diagnosis";
 import "./channel-diagnosis-help.css";
 
@@ -11,7 +11,7 @@ import "./channel-diagnosis-help.css";
  */
 export function ChannelDiagnosisHelp({ diagnosis, details, report = false }: {
   diagnosis: Pick<ChannelDiagnosis, "topic">;
-  details?: readonly CopyKey[];
+  details?: readonly string[];
   report?: boolean;
 }) {
   const { t } = useCopy();
@@ -19,7 +19,7 @@ export function ChannelDiagnosisHelp({ diagnosis, details, report = false }: {
     <GuideLink topic={diagnosis.topic} />
     {!!details?.length && <details>
       <DisclosureSummary>{t("diagnosis.details")}</DisclosureSummary>
-      <ul>{details.map(key => <li key={key}>{t(key)}</li>)}</ul>
+      <ul>{details.map(detail => <li key={detail}>{detail}</li>)}</ul>
     </details>}
     {report && <ReportProblemButton topic={diagnosis.topic} size="dense" quiet />}
   </div>;

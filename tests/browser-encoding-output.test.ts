@@ -28,16 +28,24 @@ function liveOutput() {
   });
   const carrier = new TransformStream<RTCEncodedVideoFrame>();
   const write = vi.fn<(_frame: RTCEncodedVideoFrame) => void | Promise<void>>(() => undefined), failure = vi.fn();
+  let stream!: WritableStreamDefaultController;
   const output = new BrowserEncodingOutput({ createEncodedStreams: () => ({
-    readable: carrier.readable, writable: new WritableStream({ write }),
+    readable: carrier.readable, writable: new WritableStream({ start: controller => { stream = controller; }, write }),
   }) } as unknown as RTCRtpSender, failure, {});
   outputs.push(output);
   const writer = carrier.writable.getWriter();
-  return { output, write, failure, receive: async (value: RTCEncodedVideoFrame) => {
+  return { output, write, failure, stream, receive: async (value: RTCEncodedVideoFrame) => {
     await writer.write(value);
     await new Promise((resolve) => setTimeout(resolve, 0));
   } };
 }
+
+it("leaves the sender's stream no error that would keep the retired output", () => {
+  const { output, stream } = liveOutput();
+  output.dispose();
+  expect(stream.signal.aborted).toBe(true);
+  expect(stream.signal.reason).not.toBeInstanceOf(Error);
+});
 
 it.each(["candidate", "current"] as const)("returns an incompatible %s to ordinary sending on the same writer", async (state) => {
   const { output, write, receive, failure } = liveOutput();
@@ -90,6 +98,48 @@ it("rejects a regressed recovery frame before writing or replacing the healthy o
   expect(failure).not.toHaveBeenCalled();
 });
 
+it.each([false, true])("keeps an in-flight ordinary key when selection starts (cancel=%s)", async (cancel) => {
+  const { output, write, receive, failure } = liveOutput();
+  let complete!: () => void;
+  write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
+  output.passthrough(async () => undefined);
+  await receive(frame(1920, 1080));
+  output.select("warm", async () => undefined, vi.fn(), () => true, vi.fn());
+  if (cancel) expect(output.cancelSelection("warm")).toBe(true);
+  complete();
+  await receive(frame(1920, 1080, "delta"));
+  expect(write.mock.calls.map(([value]) => value.type)).toEqual(["key", "delta"]);
+  expect(failure).not.toHaveBeenCalled();
+});
+
+it.each([false, true])("only fails a rejected ordinary request while still waiting for its key (writing=%s)", async (writing) => {
+  const { output, write, receive, failure } = liveOutput();
+  let reject!: (error: Error) => void, complete!: () => void;
+  write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
+  output.passthrough(() => new Promise<void>((_, fail) => { reject = fail; }));
+  if (writing) await receive(frame(1920, 1080));
+  output.select("warm", async () => undefined, vi.fn(), () => true, vi.fn());
+  reject(new Error("key request failed"));
+  await Promise.resolve();
+  if (!writing) {
+    expect(failure).toHaveBeenCalledOnce();
+    return;
+  }
+  complete();
+  await receive(frame(1920, 1080, "delta"));
+  expect(write).toHaveBeenCalledTimes(2);
+  expect(failure).not.toHaveBeenCalled();
+});
+
+it("waits for a fresh clock when selecting after an idle carrier", async () => {
+  const { output, write, receive } = liveOutput();
+  await receive(frame(16, 16, "delta"));
+  output.select("warm", async () => undefined, vi.fn(), () => true, vi.fn());
+  output.push("warm", frame(1920, 1080));
+  await receive({ ...frame(16, 16, "delta"), timestamp: 456 });
+  expect(write.mock.calls.map(([value]) => value.timestamp)).toEqual([456]);
+});
+
 it("keeps writing ordinary frames until the warm selection supplies a usable key", async () => {
   const { output, write, receive } = liveOutput();
   const requestKey = vi.fn(async () => undefined), committed = vi.fn();
@@ -109,6 +159,26 @@ it("keeps writing ordinary frames until the warm selection supplies a usable key
   expect(output.snapshot().lastProducerId).toBe("warm");
   expect(committed).toHaveBeenCalledOnce();
   expect(requestKey).toHaveBeenCalledOnce();
+});
+
+it.each([
+  [false, "key"], [false, "delta"], [true, "key"], [true, "delta"],
+] as const)("preserves an ordinary stream across a payload mismatch (started=%s, frame=%s)", async (started, type) => {
+  const { output, write, receive, failure } = liveOutput();
+  const ordinary = (kind: RTCEncodedVideoFrame["type"]) => frame(1280, 720, kind, 124);
+  const incompatible = vi.fn(), selected = vi.fn();
+  output.passthrough(async () => undefined);
+  if (started) await receive(ordinary("key"));
+  write.mockClear();
+  output.select("candidate", async () => undefined, selected, () => true, incompatible);
+  output.push("candidate", frame(1280, 720, "key", 96));
+  const own = ordinary(type), next = ordinary("delta");
+  await receive(own);
+  await receive(next);
+  expect(incompatible).toHaveBeenCalledOnce();
+  expect(selected).not.toHaveBeenCalled();
+  expect(write.mock.calls.map(([value]) => value)).toEqual(started || type === "key" ? [own, next] : []);
+  expect(failure).not.toHaveBeenCalled();
 });
 
 it.each([false, true])("preserves the ordinary stream's recovery boundary after rejection (started=%s)", async (started) => {
@@ -159,10 +229,10 @@ it.each([false, true])("retains the newest clock and recovery across a pending w
   write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
   output.push("current", frame(1280, 720, "delta"));
   await receive(frame(16, 16, "delta"));
+  await receive(frame(16, 16));
   output.select("candidate", async () => undefined, () => undefined, () => accepted, () => undefined);
   output.push("candidate", frame(960, 540));
   output.push("current", frame(1280, 720, "delta"));
-  await receive(frame(16, 16));
   await receive({ ...frame(16, 16, "delta"), timestamp: 456 });
   complete();
   await new Promise((resolve) => setTimeout(resolve, 0));
@@ -197,13 +267,16 @@ it.each(["streams", "writer"])("releases its carrier when %s initialization fail
   expect(onFailure).not.toHaveBeenCalled();
 });
 
-it("finishes an accepted selection after pause without rejecting its ownership again", async () => {
+it.each([false, true])("a key written across pause still owns the selection on resume (mismatch=%s)", async mismatch => {
   const { output, write, receive, failure } = liveOutput();
   const requestKey = vi.fn(async () => undefined), selected = vi.fn();
   const accept = vi.fn().mockReturnValueOnce(true).mockReturnValue(false);
   let complete!: () => void;
   write.mockImplementationOnce(() => new Promise<void>((resolve) => { complete = resolve; }));
-  output.select("candidate", requestKey, selected, accept, () => undefined);
+  let cancelled: boolean | undefined;
+  output.select("candidate", requestKey, selected, accept, () => {
+    cancelled = output.cancelSelection("candidate");
+  });
   output.push("candidate", frame(1280, 720));
   await receive(frame(16, 16));
   output.setPaused(true);
@@ -211,10 +284,11 @@ it("finishes an accepted selection after pause without rejecting its ownership a
   await new Promise((resolve) => setTimeout(resolve, 0));
   expect(selected).not.toHaveBeenCalled();
   output.setPaused(false);
-  output.push("candidate", frame(1280, 720));
+  output.push("candidate", frame(1280, 720, "key", mismatch ? 124 : 96));
   await receive(frame(16, 16));
   expect(accept).toHaveBeenCalledOnce();
-  expect(selected).toHaveBeenCalledOnce();
+  expect(cancelled).toBe(mismatch ? false : undefined);
+  expect(selected).toHaveBeenCalledTimes(mismatch ? 0 : 1);
   expect(output.snapshot().lastProducerId).toBe("candidate");
   expect(failure).not.toHaveBeenCalled();
 });
@@ -267,62 +341,67 @@ it("coalesced canvas requests do not strand an encoded frame after completion", 
   expect(write.mock.lastCall![0].timestamp).toBe(456);
 });
 
-it("absorbs only the single 16x16 resize keyframe on ordinary-to-carrier adoption while keeping real PLIs active", async () => {
-  const { output, write, receive, failure } = liveOutput();
-  const requestKey = vi.fn(async () => undefined), selected = vi.fn();
-  output.passthrough(vi.fn(async () => undefined));
-  await receive(frame(1904, 1048, "key"));
-  output.select("shared", requestKey, selected, () => true, () => undefined);
-  output.push("shared", frame(1904, 1048, "key"));
-  await receive(frame(1904, 1048, "delta"));
-  expect(selected).toHaveBeenCalledOnce();
-  expect(requestKey).toHaveBeenCalledOnce();
-  requestKey.mockClear();
-  write.mockClear();
+it.each([[16, 16], [960, 540], [undefined, undefined]] as const)(
+  "a %s × %s carrier key consumes a queued key or waits for one", async (width, height) => {
+    const { output, write, receive, failure } = liveOutput();
+    const requestKey = vi.fn(async () => undefined);
+    output.select("shared", requestKey, vi.fn(), () => true, vi.fn());
+    output.push("shared", frame(960, 540));
+    await receive(frame(960, 540, "delta"));
+    requestKey.mockClear();
+    write.mockClear();
 
-  // Track swap armed: a pre-swap full-size keyframe is a real PLI and MUST trigger recovery without disarming the resize wait.
-  output.beginCarrierSwitch();
-  output.push("shared", frame(1904, 1048, "delta"));
-  await receive(frame(1904, 1048, "key"));
-  expect(requestKey).toHaveBeenCalledOnce();
-  expect(write).not.toHaveBeenCalled();
+    output.push("shared", frame(960, 540));
+    await receive(frame(width, height));
+    expect(requestKey).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledOnce();
 
-  // Producer recovers onto the pending carrier clock; a dimensionless (unknown width) keyframe also keeps normal
-  // recovery active and MUST NOT disarm the 16x16 resize-key latch.
-  requestKey.mockClear();
-  output.push("shared", frame(1904, 1048, "key"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(write).toHaveBeenCalledOnce();
-  output.push("shared", frame(1904, 1048, "delta"));
-  await receive(frame(undefined, undefined, "key"));
-  expect(requestKey).toHaveBeenCalledOnce();
-  expect(write).toHaveBeenCalledOnce();
+    output.push("shared", frame(960, 540, "delta"));
+    await receive(frame(width, height));
+    await receive({ ...frame(width, height, "delta"), timestamp: 456 });
+    expect(requestKey).toHaveBeenCalledOnce();
+    expect(write).toHaveBeenCalledOnce();
+    output.push("shared", frame(960, 540));
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(write.mock.calls.map(([f]) => [f.type, f.timestamp])).toEqual([["key", 123], ["key", 456]]);
+    expect(failure).not.toHaveBeenCalled();
+  },
+);
 
-  // Producer recovers again; the subsequent known 16x16 carrier resize keyframe IS absorbed without invoking requestKey.
-  requestKey.mockClear();
-  output.push("shared", frame(1904, 1048, "key"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  expect(write).toHaveBeenCalledTimes(2);
-  output.push("shared", frame(1904, 1048, "delta"));
-  await receive(frame(16, 16, "key"));
-  expect(requestKey).not.toHaveBeenCalled();
-  expect(write).toHaveBeenCalledTimes(3);
-  expect(write.mock.lastCall?.[0].type).toBe("delta");
+it("coalesces recovery until a key arrives without stalling the other viewer", async () => {
+  const a = liveOutput(), b = liveOutput();
+  const request = vi.fn(async (): Promise<void> => undefined);
+  const push = (type: RTCEncodedVideoFrame["type"]) => {
+    const picture = frame(1280, 720, type);
+    for (const { output } of [a, b]) output.push("shared", picture);
+  };
+  for (const { output } of [a, b]) output.select("shared", request, vi.fn(), () => true, vi.fn());
+  push("key");
+  await Promise.all([a.receive(frame(16, 16)), b.receive(frame(16, 16))]);
+  request.mockClear();
+  vi.mocked(a.output.track.requestFrame).mockClear();
 
-  // A subsequent 16x16 keyframe on the carrier track is a real remote PLI and MUST invoke requestKey immediately.
-  output.push("shared", frame(1904, 1048, "delta"));
-  await receive(frame(16, 16, "key"));
-  expect(requestKey).toHaveBeenCalledOnce();
-  expect(write).toHaveBeenCalledTimes(3);
+  await a.receive(frame(16, 16));
+  expect(request).toHaveBeenCalledOnce();
+  await request.mock.results[0]!.value;
+  // The producer accepted the request, but so far supplied only dependent frames.
+  for (let i = 0; i < 2; i++) {
+    push("delta");
+    await b.receive(frame(16, 16, "delta"));
+  }
+  expect(a.output.track.requestFrame).not.toHaveBeenCalled();
+  expect(a.write).toHaveBeenCalledOnce();
+  expect(b.write).toHaveBeenCalledTimes(3);
+  expect(request).toHaveBeenCalledOnce();
 
-  // Cancelling a rolled-back carrier switch also leaves real 16x16 PLIs active.
-  requestKey.mockClear();
-  output.push("shared", frame(1904, 1048, "key"));
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  output.beginCarrierSwitch();
-  output.cancelCarrierSwitch();
-  output.push("shared", frame(1904, 1048, "delta"));
-  await receive(frame(16, 16, "key"));
-  expect(requestKey).toHaveBeenCalledOnce();
-  expect(failure).not.toHaveBeenCalled();
+  await a.receive({ ...frame(16, 16, "key"), timestamp: 456 });
+  expect(request).toHaveBeenCalledOnce();
+  push("key");
+  await b.receive(frame(16, 16, "delta"));
+  expect(a.write.mock.lastCall?.[0]).toMatchObject({ type: "key", timestamp: 456 });
+  expect(b.write.mock.calls.map(([f]) => f.type)).toEqual(["key", "delta", "delta", "key"]);
+  await a.receive({ ...frame(16, 16, "key"), timestamp: 789 });
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(a.failure).not.toHaveBeenCalled();
+  expect(b.failure).not.toHaveBeenCalled();
 });

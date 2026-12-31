@@ -68,8 +68,18 @@ impl EncoderReading {
 }
 
 impl LimitedReadings {
-    pub(super) fn read(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>) {
+    /// An output can become local and return between reporting ticks, retaining its flow ID.
+    pub(super) fn refresh(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>, reports: &mut LimitedCopies) {
+        for &(pair, flow) in self.0.keys().filter(|key| !copies.contains_key(*key)) {
+            reports.forget(pair, flow);
+        }
+        self.read(now, copies);
+    }
+
+    fn read(&mut self, now: u64, copies: &BTreeMap<(Uuid, Uuid), Option<bool>>) {
         self.0.retain(|key, _| copies.contains_key(key));
+        #[cfg(feature = "capture")]
+        self.1.retain(|key, _| copies.contains_key(key));
         for (key, reading) in copies {
             self.0
                 .entry(*key)
@@ -251,7 +261,10 @@ impl Driver {
                                 let rate = picture.bitrate(now);
                                 (rate, rate)
                             } else if source.video().is_some() {
-                                let (supply, needs_encoding) = source.encoding_supply(accepts, encodable, pair.plan.can_receive_large_h264);
+                                let (supply, needs_encoding) = source.encoding_supply(
+                                    accepts, encodable, pair.plan.can_receive_large_h264,
+                                    (!pair.plan.can_receive_video_layers).then_some(now),
+                                );
                                 requires_conversion = producer && needs_encoding;
                                 let (highest, aggregate) = supply.rates(now);
                                 let rate = if pair.plan.can_receive_video_layers {
@@ -289,7 +302,7 @@ impl Driver {
                             if requires_conversion
                                 && encodable
                                 && source_desired.is_none()
-                                && pair.rejected_outputs.get(&(flow.id, source.kind)) != Some(&source.id)
+                                && pair.rejected_source(&(flow.id, source.kind)) != Some(&source.id)
                             {
                                 unspecified_conversions.push(flow.id);
                             }
@@ -469,17 +482,17 @@ impl Driver {
         Some(())
     }
 
-    /// One reading of every selected screen copy under these plans, for the route owner. A copy
-    /// an encoder feeds stays untold: its limit is the encoder's own reduction, not its grant.
+    pub(super) fn external_screen_copy(&self, flow: &FlowBinding) -> bool {
+        flow.selected && !flow.presentation && !self.local_media.contains(&flow.id)
+            && self.publications.get(&flow.publication_id).is_some_and(|p| p.kind == Kind::Screen && !p.paused)
+    }
+
+    /// An encoder's own reduction, not its grant, measures an encoded copy.
     pub(super) fn screen_copy_limits(&self, plans: &HashMap<Uuid, BandwidthPlan>) -> BTreeMap<(Uuid, Uuid), Option<bool>> {
         let mut copies = BTreeMap::new();
         for (id, pair) in &self.pairs {
-            for flow in pair.plan.outgoing.iter().filter(|flow| flow.selected) {
-                let publication = &self.publications[&flow.publication_id];
-                if publication.kind == Kind::Screen && !publication.paused {
-                    let limited = plans[id].limited.get(&flow.id).copied();
-                    copies.insert((*id, flow.id), limited);
-                }
+            for flow in pair.plan.outgoing.iter().filter(|flow| self.external_screen_copy(flow)) {
+                copies.insert((*id, flow.id), plans[id].limited.get(&flow.id).copied());
             }
         }
         copies
@@ -612,8 +625,8 @@ impl Driver {
                         let grant = plans[id].video.get(&key.0).map_or(EncodingDemand::Paused, |grant| grant.forwarding);
                         let now = Instant::now();
                         let selected = if input.returning_ordinary() {
-                            if let Some(layers) = self.sources.get(&output.source).and_then(|source| source.layers.as_ref()) {
-                                output.select_layers(layers, grant, now)
+                            if let Some(source) = self.sources.get(&output.source).filter(|source| source.layers.is_some()) {
+                                output.select_layers(source, grant, now)
                             } else {
                                 input.set_active(!matches!(grant, EncodingDemand::Paused | EncodingDemand::Limited(0)));
                                 Ok(())
@@ -638,8 +651,8 @@ impl Driver {
                 let Some(demand) = plans[id].video.get(&key.0) else {
                     continue;
                 };
-                let selected = if let Some(layers) = &source.layers {
-                    output.select_layers(layers, demand.forwarding, Instant::now())
+                let selected = if source.layers.is_some() {
+                    output.select_layers(source, demand.forwarding, Instant::now())
                 } else if let Some(video) = source.video() {
                     let Some(input) = output.video_input().and_then(|input| input.upgrade()) else {
                         continue;
@@ -669,12 +682,15 @@ impl Driver {
     pub(super) async fn reconcile_producers(&mut self, plans: &HashMap<Uuid, BandwidthPlan>) {
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         {
-            let retired: Vec<_> = self
-                .derived
-                .keys()
-                .filter(|id| !self.sources.contains_key(id))
-                .copied()
-                .collect();
+            // Signal every lost source first. Keep each join in the driver until
+            // it completes: shutdown can cancel this turn at any await.
+            let mut retired = Vec::new();
+            for (id, producer) in &mut self.derived {
+                if !self.sources.contains_key(id) {
+                    producer.request_stop();
+                    retired.push(*id);
+                }
+            }
             for id in retired {
                 self.derived.get_mut(&id).unwrap().stop().await;
                 self.derived.remove(&id);
@@ -724,6 +740,8 @@ impl Driver {
             producer.set_demands(next);
         }
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        let mut failures = Vec::new();
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         for (source, producer) in &self.derived {
             let Some(preference) = self
                 .sources
@@ -740,7 +758,23 @@ impl Driver {
             };
             let mut next = demands.remove(source).unwrap_or_default();
             next.sort_unstable_by(|a, b| (&a.output, &a.rid).cmp(&(&b.output, &b.rid)));
-            producer.set_demands(next, preference);
+            for video in producer.set_demands(next, preference) {
+                failures.push(Event::EncodingFailed {
+                    publication_id: self.sources[source].publication_id,
+                    source: *source,
+                    video,
+                    retired_supply: None,
+                    startup_codec: None,
+                });
+            }
+        }
+        // We own the event queue. Apply local failures without waiting on
+        // a send that would need this same driver to free space.
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        for event in failures {
+            if let Err(error) = self.event(event).await {
+                log::warn!("Native relay failure report failed: {error}");
+            }
         }
     }
 }
@@ -1029,6 +1063,60 @@ mod tests {
         any(target_os = "windows", target_os = "linux", target_os = "macos")
     ))]
     #[tokio::test]
+    async fn lost_sources_stop_together_and_shutdown_joins_only_remaining_workers() -> anyhow::Result<()> {
+        use tokio::sync::oneshot;
+        for finish_first in [false, true] {
+            let (mut driver, _events, _commands, _stop) = crate::peer::tests::driver();
+            let mut gates = std::collections::HashMap::new();
+            for _ in 0..2 {
+                let id = uuid::Uuid::new_v4();
+                let (started, stopping) = oneshot::channel();
+                let (release, blocked) = std::sync::mpsc::channel();
+                let (finished, completed) = oneshot::channel();
+                let producer = crate::media::derived::tests::controlled_retirement(started, blocked, finished);
+                driver.derived.insert(id, producer);
+                gates.insert(id, (stopping, release, completed));
+            }
+            // Use the driver's traversal order, independent of the random map seed.
+            let first = *driver.derived.keys().next().unwrap();
+            let (stopping, release, mut completed) = gates.remove(&first).unwrap();
+            let (other_stopping, other_release, other_completed) = gates.into_values().next().unwrap();
+            let plans = Default::default();
+            {
+                let retiring = driver.reconcile_producers(&plans);
+                tokio::pin!(retiring);
+                assert!(futures_util::poll!(&mut retiring).is_pending());
+                if finish_first {
+                    stopping.await?;
+                    release.send(())?;
+                    (&mut completed).await?;
+                    assert!(futures_util::poll!(&mut retiring).is_pending());
+                }
+                // The driver's stop select cancels the current turn here.
+            }
+            let retained = driver.derived.len();
+            let notified = driver.derived.values()
+                .all(|producer| producer.with_diagnostic_demands(|_| ()).is_none());
+            let closing = driver.close();
+            tokio::pin!(closing);
+            assert!(futures_util::poll!(&mut closing).is_pending());
+            if !finish_first { release.send(())?; }
+            other_release.send(())?;
+            closing.await?;
+            other_stopping.await?;
+            other_completed.await?;
+            if !finish_first { completed.await?; }
+            assert_eq!(retained, if finish_first { 1 } else { 2 });
+            assert!(notified, "both workers must receive stop before the first join");
+        }
+        Ok(())
+    }
+
+    #[cfg(all(
+        feature = "capture",
+        any(target_os = "windows", target_os = "linux", target_os = "macos")
+    ))]
+    #[tokio::test]
     async fn cancelled_derived_retirement_keeps_the_worker_join_owned() -> anyhow::Result<()> {
         use tokio::sync::oneshot;
         let (mut driver, _events, _commands, _stop) = crate::peer::tests::driver();
@@ -1084,6 +1172,172 @@ mod tests {
         video::{Layers, Video},
     };
     use rtc_shared::time::SystemInstant;
+
+    #[cfg(all(feature = "capture", any(windows, target_os = "linux", target_os = "macos")))]
+    #[tokio::test]
+    async fn a_limited_viewer_cannot_downgrade_the_shared_decoder_by_output_id() -> Result<()> {
+        use crate::capture::VideoCodec;
+        use crate::media::{derived::Producer, encodings::EncodingRequest, RtpCodecParameters};
+        use crate::peer::tests::support::Fixture;
+        use piik_core::wire::DegradationPreference::Balanced;
+
+        let codec = VideoCodec::H264.matching_format();
+        let mut f = Fixture::new(codec.clone()).await?;
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let q = Video::new(time.clone(), Default::default());
+        let h = Video::new(time, Default::default());
+        let layers = Layers::new(vec!["small".into(), "large".into()]);
+        for (rid, video) in [("small", &q), ("large", &h)] {
+            video.set_codec(codec.clone())?;
+            layers.insert(rid.into(), video.clone());
+        }
+        let mut bytes = vec![1; 2_500_000];
+        bytes[..5].copy_from_slice(&[0, 0, 0, 1, 0x65]);
+        h.observe_initial_h264(&crate::EncodedFrame {
+            bytes, presentation_time: epoch, keyframe: true, vp8: None,
+        });
+        assert!(!h.fits_receiver(false));
+        let source = Source {
+            id: Uuid::new_v4(), publication_id: f.publication.id, kind: MediaKind::Video,
+            feed: SourceFeed::Video(q.clone()), layers: Some(layers),
+            origin: SourceOrigin::Incoming {
+                pair: Uuid::new_v4(), flow_id: Uuid::new_v4(), stream: "test".into(), reader: Uuid::new_v4(),
+            },
+        };
+        f.driver.sources.insert(source.id, source.clone());
+        let mut outputs = Vec::new();
+        for _ in 0..2 {
+            let flow = Uuid::new_v4();
+            let pair = &f.driver.pairs[&f.sink];
+            let output = Output::new(
+                &pair.pc, &source, flow.to_string(), f.sink, (flow, MediaKind::Video),
+                f.driver.events.clone(), pair.reports.clone(), false, false, false,
+            ).await?;
+            assert!(output.confirm(Some(vec![RtpCodecParameters {
+                payload_type: 102, rtp_codec: codec.clone(),
+            }]), None));
+            outputs.push((output.id, flow));
+            f.driver.pairs.get_mut(&f.sink).unwrap().outputs.insert((flow, MediaKind::Video), output);
+        }
+        outputs.sort_unstable();
+        let mut plans: HashMap<_, _> = f.driver.pairs.keys().map(|id| (*id, BandwidthPlan::default())).collect();
+        // Keep the producer unpolled. Inspect the actual requests delivered by the driver.
+        f.driver.derived.insert(source.id, Producer::start(
+            f.publication.id, source.id, q.clone(), source.layers.clone(),
+            VideoCodec::H264, Balanced, f.driver.events.clone(),
+        ));
+        for old in [1, 0] {
+            let (old_id, old_flow) = outputs[old];
+            let (_, slow_flow) = outputs[1 - old];
+            for (_, flow) in &outputs {
+                f.driver.pairs[&f.sink].outputs[&(*flow, MediaKind::Video)]
+                    .set_large_h264_capability(*flow == old_flow);
+            }
+            for (step, keep_old, keep_slow, high) in [
+                ("old alone", true, false, true),
+                ("slow joins", true, true, true),
+                ("slow leaves", true, false, true),
+                ("slow returns", true, true, true),
+                ("h silent", true, true, false),
+                ("h resumes", true, true, true),
+                ("slow alone", false, true, true),
+                ("old returns", true, true, true),
+                ("empty", false, false, true),
+            ] {
+                q.set_test_rate_window(epoch, 125_000);
+                h.set_test_rate_window(epoch, if high { 500_000 } else { 0 });
+                let grants = &mut plans.get_mut(&f.sink).unwrap().video;
+                grants.clear();
+                for (flow, bps, active) in [(old_flow, 400_000, keep_old), (slow_flow, 200_000, keep_slow)] {
+                    if active {
+                        grants.insert(flow, VideoAllocation {
+                            forwarding: EncodingDemand::Limited(bps), encoder_bps: bps,
+                        });
+                    }
+                }
+                f.driver.reconcile_producers(&plans).await;
+                f.driver.derived[&source.id].with_diagnostic_demands(|next| {
+                    assert_eq!(next.len(), usize::from(keep_old) + usize::from(keep_slow));
+                    for d in next {
+                        let bps: u32 = if d.output == old_id { 400_000 } else { 200_000 };
+                        assert_eq!(d.encoding, EncodingRequest::Encode(VideoCodec::H264, bps.try_into().unwrap()));
+                        let expected = if d.output == old_id && high { &h } else { &q };
+                        assert!(d.source.as_ref().unwrap().same(expected), "{step}, old={old}");
+                    }
+                    let chosen = crate::media::derived::decoder_source(next, source.layers.as_ref());
+                    if keep_old || keep_slow {
+                        let expected = if keep_old && high { &h } else { &q };
+                        assert!(chosen.as_ref().is_some_and(|v| v.same(expected)), "{step}, old={old}");
+                    } else {
+                        assert!(chosen.is_none());
+                    }
+                }).unwrap();
+            }
+        }
+        // Lose the worker, not the source. The driver cannot drain its own queue this turn.
+        crate::media::derived::tests::abort_worker(&f.driver.derived[&source.id]).await;
+        let [direct, limited] = [outputs[0].1, outputs[1].1];
+        let input = f.driver.pairs[&f.sink].outputs[&(direct, MediaKind::Video)]
+            .video_input().unwrap().upgrade().unwrap();
+        input.set_active(false);
+        let grants = &mut plans.get_mut(&f.sink).unwrap().video;
+        grants.insert(direct, VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 0 });
+        grants.insert(limited, VideoAllocation { forwarding: EncodingDemand::Limited(200_000), encoder_bps: 200_000 });
+        let events = f.driver.events.clone();
+        let reserved = events.try_reserve_many(events.capacity()).unwrap();
+        assert_eq!(events.capacity(), 0);
+        tokio::time::timeout(std::time::Duration::from_secs(2), f.driver.reconcile_producers(&plans)).await?;
+        drop(reserved);
+        let remaining = &f.driver.pairs[&f.sink].outputs;
+        assert_eq!(remaining[&(direct, MediaKind::Video)].id, outputs[0].0);
+        assert!(input.is_active() && !input.is_closed());
+        assert!(!remaining.contains_key(&(limited, MediaKind::Video)));
+        f.close().await;
+        Ok(())
+    }
+
+    #[cfg(all(feature = "capture", any(windows, target_os = "linux", target_os = "macos")))]
+    #[tokio::test]
+    async fn driver_coalesces_refreshes_and_identifies_the_upstream_already_requested() -> anyhow::Result<()> {
+        use crate::{capture::VideoCodec, media::derived::Producer};
+        use piik_core::wire::DegradationPreference;
+        let (mut driver, _events, _commands, _stop) = crate::peer::tests::driver();
+        let now = Instant::now();
+        let source = Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default());
+        source.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
+        let id = Uuid::new_v4();
+        let publication_id = Uuid::new_v4();
+        let mut producer = Producer::start(
+            publication_id, id, source.clone(), None, VideoCodec::H264, DegradationPreference::Balanced, driver.events.clone(),
+        );
+        let mut ticks = producer.observe_refresh();
+        driver.derived.insert(id, producer);
+        driver.sources.insert(id, Source {
+            id, publication_id, kind: MediaKind::Video, layers: None,
+            feed: SourceFeed::Video(source.clone()),
+            origin: SourceOrigin::Incoming {
+                pair: Uuid::new_v4(), flow_id: Uuid::new_v4(), stream: "incoming".into(), reader: Uuid::new_v4(),
+            },
+        });
+        let reader = source.subscribe();
+        let requests = source.requests();
+        let before = *requests.borrow();
+        driver.request_pending_keyframes();
+        assert_eq!(*requests.borrow(), before + 1);
+        reader.close();
+        driver.request_pending_keyframes();
+        let batch = ticks.try_recv()?;
+        assert_eq!(batch.len(), 1);
+        assert!(batch[0].points_to(&source));
+        assert!(ticks.try_recv().is_err());
+        driver.sources.get_mut(&id).unwrap().origin = SourceOrigin::Local;
+        driver.request_pending_keyframes();
+        assert!(ticks.try_recv()?.is_empty());
+        assert_eq!(*requests.borrow(), before + 1);
+        driver.close().await?;
+        Ok(())
+    }
 
     #[test]
     fn a_window_is_vouched_for_only_where_every_reading_in_it_agreed() {
@@ -1319,7 +1573,7 @@ mod tests {
         use crate::media::encodings::EncodingRequest;
         use crate::peer::tests::support::{endpoint, Fixture, h264};
         let mut f = Fixture::new(h264()).await?;
-        let receiver = transport::Runtime::new(None).with_codecs(crate::media::h264_codecs().clone());
+        let receiver = transport::Runtime::ipv4_loopback().with_codecs(crate::media::h264_codecs().clone());
         let (remote, _events) = endpoint(&receiver, Uuid::new_v4()).await?;
         let result = async {
             let scope = CaptureScope { room_id: f.publication.room_id.clone(), publication_id: f.publication.id, binding_id: Uuid::new_v4() };
@@ -1371,13 +1625,53 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn linked_candidate_waits_for_its_assigned_input_to_supply_the_copy_cost() -> Result<()> {
+    async fn a_later_simulcast_layer_can_use_its_own_negotiated_h264_profile() -> Result<()> {
+        use crate::media::{RtpCodec, RtpCodecParameters};
+        let parameters = |payload_type, profile| RtpCodecParameters {
+            payload_type, rtp_codec: RtpCodec::h264(profile),
+        };
+        let constrained = parameters(108, [0x42, 0xe0, 0x1f]);
+        let baseline = parameters(127, [0x42, 0x00, 0x1f]);
+        let low = RtpCodec::h264([0x42, 0xc0, 0x0d]);
+        let high = RtpCodec::h264([0x42, 0x00, 0x1e]);
+        let f = crate::peer::tests::support::Fixture::new(low.clone()).await?;
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let q = Video::new(time.clone(), Default::default());
+        q.set_codec(low)?;
+        let layers = Layers::new(vec!["q".into(), "h".into()]);
+        layers.insert("q".into(), q.clone());
+        let source = Source {
+            id: Uuid::new_v4(), publication_id: f.publication.id, kind: MediaKind::Video,
+            feed: SourceFeed::Video(q.clone()), layers: Some(layers.clone()),
+            origin: SourceOrigin::Incoming {
+                pair: Uuid::new_v4(), flow_id: Uuid::new_v4(), stream: "fixture".into(), reader: Uuid::new_v4(),
+            },
+        };
+        let pair = &f.driver.pairs[&f.sink];
+        let output = Output::new(
+            &pair.pc, &source, "layers".into(), f.sink, (Uuid::new_v4(), MediaKind::Video),
+            f.driver.events.clone(), pair.reports.clone(), false, false, false,
+        ).await?;
+        assert!(output.confirm(Some(vec![baseline, constrained.clone()]), None));
+        let h = Video::new(time, Default::default());
+        h.set_codec(high)?;
+        layers.insert("h".into(), h.clone());
+        assert!(output.can_forward_video(&q));
+        assert!(output.can_forward_video(&h));
+        assert!(!output.can_forward(&RtpCodec::h264([0x64, 0x00, 0x1f])));
+
+        assert!(output.confirm(Some(vec![constrained]), None));
+        assert!(output.can_forward_video(&q));
+        assert!(!output.can_forward_video(&h));
+        output.close(&pair.pc).await;
+        f.close().await;
+        Ok(())
+    }
+
+    fn fixture_snapshot(f: &crate::peer::tests::support::Fixture) -> Snapshot {
         use piik_core::wire::{ChannelInfo, HostingMode, RoomCreationPolicy};
-        let mut f = crate::peer::tests::support::Fixture::new(crate::peer::tests::support::vp8()).await?;
-        let flow = f.plans.iter().find(|p| p.id == f.sink).unwrap().outgoing[0];
-        let input = flow.input_flow_id.unwrap();
-        let upstream = f.plans.iter().find(|p| p.incoming.iter().any(|flow| flow.id == input)).unwrap().id;
-        let snapshot = Snapshot {
+        Snapshot {
             recipient_owners: Default::default(),
             linked_outputs: Default::default(),
             linked_forwarding: None,
@@ -1388,41 +1682,216 @@ mod tests {
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
                 room_invite_codes: true,
+                conversation_fanout: false,
                 hosting_mode_change: None,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
+                removable_room_count: None,
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
                 icon: String::new(), owner_id: None, rooms: vec![],
             },
-        };
-        let (_owner, snapshot) = watch::channel(Some(snapshot));
+        }
+    }
+
+    #[tokio::test]
+    async fn local_delivery_retires_only_its_own_limit_before_resync() -> Result<()> {
+        use crate::peer::tests::support::{Fixture, vp8};
+        let mut f = Fixture::new(vp8()).await?;
+        let pair = f.sink;
+        let mut state = fixture_snapshot(&f);
+        let mut sibling = f.publication.clone();
+        sibling.id = Uuid::new_v4();
+        sibling.session_id = f.driver.session;
+        let outputs = &mut state.pairs.iter_mut().find(|p| p.id == pair).unwrap().outgoing;
+        let a = outputs.iter().find(|flow| flow.selected).unwrap().id;
+        let b = Uuid::new_v4();
+        outputs.push(FlowBinding { id: b, publication_id: sibling.id, input_flow_id: None, selected: true, presentation: false });
+        state.publications.push(sibling);
+        let (authority, snapshot) = watch::channel(Some(state.clone()));
         f.driver.snapshot = snapshot;
-        for check_id in [None, Some(Uuid::new_v4())] {
+        let apply = async |driver: &mut Driver, state: &Snapshot| {
+            authority.send_replace(Some(state.clone()));
+            driver.update(state.pairs.clone(), state.publications.clone(), vec![], vec![]).await;
+        };
+        apply(&mut f.driver, &state).await;
+        let mut plans = f.driver.bandwidth_plans(Instant::now());
+        plans.get_mut(&pair).unwrap().limited = [(a, true), (b, true)].into();
+        let both = f.driver.screen_copy_limits(&plans);
+        assert_eq!(both, BTreeMap::from([((pair, a), Some(true)), ((pair, b), Some(true))]));
+        for presentation in [false, true] {
+            // The same pair carries two publications. Only A becomes local between reports.
+            let windows = [a, b].map(|flow| ((pair, flow), Some(Window { from: 0, to: 6_000, limited: true }))).into();
+            let _ = f.driver.limited_copies.observe(&windows);
+            assert!(f.driver.limited_copies.reported(pair, a));
+            #[cfg(feature = "capture")]
+            let encoder = {
+                use crate::capture::{LimitationDurations, LimitationObservation, LimitationReading};
+                let epoch = Instant::now();
+                let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Default::default());
+                move |previous, bandwidth| EncoderReading::following(previous, video.clone(), LimitationReading {
+                    encoder: 1, observation: LimitationObservation {
+                        durations: LimitationDurations { bandwidth, ..Default::default() }, processing_since: None,
+                    },
+                }, Some(true))
+            };
+            #[cfg(feature = "capture")]
+            for flow in [a, b] {
+                f.driver.limited_readings.1.insert((pair, flow), encoder(None, 0));
+            }
+            let mut local = state.clone();
+            if presentation {
+                local.pairs.iter_mut().find(|p| p.id == pair).unwrap().outgoing.iter_mut()
+                    .find(|flow| flow.id == a).unwrap().presentation = true;
+            } else {
+                local.linked_outputs.local_media.insert(a);
+            }
+            apply(&mut f.driver, &local).await;
+            assert_eq!(f.driver.screen_copy_limits(&plans), BTreeMap::from([((pair, b), Some(true))]));
+            assert!(!f.driver.limited_readings.0.contains_key(&(pair, a)));
+            assert!(f.driver.limited_readings.0.contains_key(&(pair, b)));
+            authority.send_replace(None);
+            assert_eq!(f.driver.screen_copy_limits(&plans), BTreeMap::from([((pair, b), Some(true))]));
+            apply(&mut f.driver, &state).await;
+            f.driver.resync().await;
+            let mut reports = BTreeMap::new();
+            while let Ok(event) = f.commands.try_recv() {
+                if let NativeEvent::Command(Command::FlowState { pair_id, flow_id, state }) = event {
+                    if matches!(state, FlowState::Limited | FlowState::Clear) {
+                        reports.insert((pair_id, flow_id), state);
+                    }
+                }
+            }
+            assert_eq!(reports, BTreeMap::from([((pair, a), FlowState::Clear), ((pair, b), FlowState::Limited)]));
+            let readings = &mut f.driver.limited_readings;
+            let first = readings.window(8_000, both.clone());
+            assert_eq!(first[&(pair, a)], None);
+            assert_eq!(readings.window(9_000, both.clone())[&(pair, a)], Some(Window { from: 8_000, to: 9_000, limited: true }));
+            #[cfg(feature = "capture")]
+            {
+                assert_eq!(encoder(readings.1.remove(&(pair, a)), 8_000).window, None);
+                assert_eq!(encoder(readings.1.remove(&(pair, b)), 8_000).window, Some(Window { from: 0, to: 8_000, limited: true }));
+            }
+        }
+        f.close().await;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn linked_candidate_waits_for_its_assigned_input_to_supply_the_copy_cost() -> Result<()> {
+        let mut f = crate::peer::tests::support::Fixture::new(crate::peer::tests::support::vp8()).await?;
+        let snapshot = fixture_snapshot(&f);
+        let (owner, snapshot) = watch::channel(Some(snapshot));
+        f.driver.snapshot = snapshot;
+        // The downstream copy can depend on the pending parent before the branch switches.
+        let outputs = &f.plans.iter().find(|p| p.id == f.sink).unwrap().outgoing;
+        let epoch = f.epoch;
+        let publication = f.publication.id;
+        let video_source = |upstream, input| -> Result<Source> {
+            let source_id = Uuid::new_v4();
+            let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+            video.set_codec(crate::peer::tests::support::vp8())?;
+            Ok(Source {
+                id: source_id, publication_id: publication,
+                origin: SourceOrigin::Incoming { pair: upstream, flow_id: input, stream: "fixture".into(), reader: Uuid::new_v4() },
+                kind: MediaKind::Video, feed: SourceFeed::Video(video), layers: None,
+            })
+        };
+        let selected = outputs.iter().find(|flow| flow.selected).unwrap();
+        let trial = outputs.iter().find(|flow| !flow.selected).unwrap();
+        let parent = |input| f.plans.iter().find(|p| p.incoming.iter().any(|flow| flow.id == input)).unwrap().id;
+        for (flow, check_id) in [selected, trial].into_iter().flat_map(|flow| [(flow, None), (flow, Some(Uuid::new_v4()))]) {
+            let input = flow.input_flow_id.unwrap();
+            let upstream = parent(input);
+            // Another input for the same publication must not supply this copy's cost.
+            let other = if flow.selected { trial } else { selected }.input_flow_id.unwrap();
+            let sibling = video_source(parent(other), other)?;
+            let sibling_id = sibling.id;
+            f.driver.sources.insert(sibling_id, sibling);
             let (result, _reply) = oneshot::channel();
             f.driver.screen_copy = Some(ScreenCopyCheck {
                 pending: ScreenCheck::Candidate(PendingScreenCopy {
                     pair_id: f.sink, flow_id: flow.id, publication_id: flow.publication_id,
                     previous_flow_id: None, check_id,
                 }),
-                result, reference: None,
+                result, reference: None, sample_by: None,
             });
             assert_eq!(f.driver.check_screen_copy().await, None);
-            let source_id = Uuid::new_v4();
-            let video = Video::new(SourceTime::local(f.epoch, SystemInstant::now(f.epoch)), Arc::new(Notify::new()));
-            video.set_codec(crate::peer::tests::support::vp8())?;
-            f.driver.sources.insert(source_id, Source {
-                id: source_id, publication_id: flow.publication_id,
-                origin: SourceOrigin::Incoming { pair: upstream, flow_id: input, stream: "fixture".into(), reader: Uuid::new_v4() },
-                kind: MediaKind::Video, feed: SourceFeed::Video(video), layers: None,
-            });
+            let source = video_source(upstream, input)?;
+            let source_id = source.id;
+            let feed = source.video().unwrap().clone();
+            f.driver.sources.insert(source_id, source);
             let configured = u64::from(f.publication.video_settings.unwrap().ceiling.max_bitrate);
+            if !flow.selected && check_id.is_some() {
+                // A receiver with no decoded picture should not wait for the trial window.
+                let peer = f.driver.pairs[&f.sink].plan.peer_id;
+                owner.send_modify(|state| state.as_mut().unwrap().publications[0].audience.push(
+                    piik_core::wire::PublicationAudience {
+                        session_id: peer, helper_session_id: None, controlling: false,
+                        state: piik_core::wire::AudienceState::Preparing, waiting_reason: None,
+                    }));
+                assert_eq!(f.driver.check_screen_copy().await, Some(ScreenAnswer::NeedsReference(configured)));
+                assert!(f.driver.screen_copy.as_ref().unwrap().sample_by.is_none());
+                owner.send_modify(|state| state.as_mut().unwrap().publications[0].audience.clear());
+                tokio::time::pause();
+                assert_eq!(f.driver.check_screen_copy().await, None);
+                let deadline = f.driver.screen_copy.as_ref().unwrap().sample_by.unwrap();
+                let last_ms = Duration::from_millis(1);
+                tokio::time::advance(crate::media::RATE_WINDOW - last_ms).await;
+                assert_eq!(f.driver.check_screen_copy().await, None);
+                assert_eq!(f.driver.screen_copy.as_ref().unwrap().sample_by, Some(deadline));
+                feed.set_test_rate_window(Instant::now(), 75_000);
+                assert_eq!(f.driver.check_screen_copy().await, Some(ScreenAnswer::NeedsReference(600_000)));
+                f.driver.sources.insert(source_id, Source {
+                    id: source_id,
+                    ..video_source(upstream, input)?
+                });
+                // A replacement or incomplete layer cannot extend the same check forever.
+                tokio::time::advance(last_ms).await;
+                assert_eq!(f.driver.check_screen_copy().await, Some(ScreenAnswer::NeedsReference(configured)));
+                tokio::time::resume();
+            }
             assert_eq!(f.driver.check_screen_copy().await, Some(if check_id.is_some() { ScreenAnswer::NeedsReference(configured) } else { ScreenAnswer::Unavailable }));
             f.driver.sources.remove(&source_id);
             let inputs = std::mem::take(&mut f.driver.pairs.get_mut(&upstream).unwrap().plan.incoming);
             assert_eq!(f.driver.check_screen_copy().await, Some(ScreenAnswer::Unavailable));
             f.driver.pairs.get_mut(&upstream).unwrap().plan.incoming = inputs;
+            f.driver.sources.remove(&sibling_id);
         }
+        f.close().await;
         Ok(())
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn a_pause_between_reports_discards_only_the_paused_copy_encoder_window() {
+        use crate::capture::{LimitationDurations, LimitationObservation, LimitationReading};
+        let epoch = Instant::now();
+        let video = Video::new(SourceTime::local(epoch, SystemInstant::now(epoch)), Arc::new(Notify::new()));
+        let record = |bandwidth| LimitationReading {
+            encoder: 1,
+            observation: LimitationObservation {
+                durations: LimitationDurations { bandwidth, ..Default::default() },
+                processing_since: None,
+            },
+        };
+        let paused = (Uuid::from_u128(1), Uuid::from_u128(2));
+        let live = (Uuid::from_u128(3), Uuid::from_u128(4));
+        let mut readings = LimitedReadings::default();
+        let both = BTreeMap::from([(paused, None), (live, None)]);
+        readings.read(0, &both);
+        for key in [paused, live] {
+            let first = EncoderReading::following(None, video.clone(), record(0), Some(true));
+            readings.1.insert(key, EncoderReading::following(Some(first), video.clone(), record(6_000), Some(true)));
+        }
+        // The publication resumed before the next report. Its encoder has not ticked again.
+        readings.read(6_100, &BTreeMap::from([(live, None)]));
+        readings.read(6_200, &both);
+        let mut resume = |key| EncoderReading::following(readings.1.remove(&key), video.clone(), record(6_000), Some(true));
+        assert_eq!(resume(live).window, Some(Window { from: 0, to: 6_000, limited: true }));
+        let fresh = resume(paused);
+        assert_eq!(fresh.window, None);
+        assert_eq!(EncoderReading::following(Some(fresh), video, record(7_000), Some(true)).window,
+            Some(Window { from: 6_000, to: 7_000, limited: true }));
     }
 
     #[cfg(feature = "capture")]
@@ -1592,9 +2061,11 @@ mod tests {
             invitation_origin: None, invitation_status: None,
             channel: ChannelInfo {
                 room_invite_codes: true,
+                conversation_fanout: false,
                 hosting_mode_change: None,
                 hosting_mode: HostingMode::Lightweight, room_creation_policy: RoomCreationPolicy::Ordinary,
                 ask_unnamed_member_name: false, managed_room_ids: vec![], can: vec![], removable_rooms: vec![],
+                removable_room_count: None,
                 user_count: 0, directory_version: 0, history_window: 0, id: Uuid::new_v4(), name: "fixture".into(),
                 icon: String::new(), owner_id: None, rooms: vec![],
             },
@@ -1603,7 +2074,7 @@ mod tests {
         let active_path = PathRate { available_bps: Some(original_bps * 2), sent_bps: Some(0) };
         let mut rates = SenderRates {
             paths: [(f.sink, active_path)].into(),
-            outputs: Default::default(),
+            sent_outputs: [flow_id].into(),
             ..Default::default()
         };
         let mut samples = [(f.sink, metrics::TransportSendRates {
@@ -1647,6 +2118,7 @@ mod tests {
             pending,
             result,
             reference: Some(reference),
+            sample_by: None,
         });
         let mut observed = f.driver.pairs[&f.sink].demand.subscribe();
         f.driver.bandwidth_plans(measured);
@@ -1767,6 +2239,7 @@ mod tests {
                 f.publication.id,
                 source.id,
                 video.clone(),
+                source.layers.clone(),
                 VideoCodec::H264,
                 piik_core::wire::DegradationPreference::Balanced,
                 f.driver.events.clone(),
@@ -1859,7 +2332,7 @@ mod tests {
         assert_eq!(demand(&f.driver, measured), sibling_only);
         let pair = f.driver.pairs.get_mut(&sink).unwrap();
         pair.outputs.get_mut(&key).unwrap().network_muted = false;
-        pair.rejected_outputs.insert(key, source.id);
+        pair.rejected_outputs.insert(key, RejectedOutput { source: source.id, report: None });
         assert_eq!(demand(&f.driver, measured), sibling_only);
         f.driver.pairs.get_mut(&sink).unwrap().rejected_outputs.remove(&key);
         assert_eq!(demand(&f.driver, measured), mixed);
@@ -1926,7 +2399,6 @@ mod tests {
                     channels: 2,
                     ..Default::default()
                 },
-                keyframes: watch::channel(0).0,
                 report: Default::default(),
             },
             layers: None,

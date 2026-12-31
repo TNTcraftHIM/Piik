@@ -1,9 +1,11 @@
 import { afterEach, expect, test, vi } from "vitest";
 import * as measurements from "../src/client/lib/use-element-size";
-import { createElement } from "react";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { ChannelActivityIndicators, ChannelUser, RoomMemberCard } from "../src/client/channel/components/ChannelUser";
+import { ChannelActivityIndicators, ChannelUser } from "../src/client/channel/components/ChannelUser";
 import { ChannelCouch } from "../src/client/channel/components/ChannelCouch";
+import { ReactionPalette } from "../src/client/channel/components/ReactionPalette";
 import { Glyph, type GlyphName } from "../src/client/ui/icons";
 import { say, setCopy, type Lang } from "../src/client/ui/copy";
 
@@ -88,20 +90,70 @@ test("an offline person's row retains simultaneous activities and local playback
   expect(renderToStaticMarkup(createElement(ChannelUser, { ...person, self: true }))).not.toContain('type="range"');
 });
 
+test("an open couch card follows its recipient offline and back without bypassing the sender's readiness", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const onSend = vi.fn();
+  const renderCard = (online: boolean, canSend = true) => act(() => {
+    root.render(createElement(ReactionPalette, {
+      person: { userId: "friend", name: "Bo", online }, self: false,
+      reactionIds: ["heart", "tomato"], canSend, onSend, onPreviewAvatar() {},
+    }));
+  });
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const reactions = () => buttons().filter(button => button.getAttribute("class")?.includes("lr-reaction-option"));
+  try {
+    await renderCard(true);
+    const quick = reactions()[0]!;
+    await renderCard(false);
+    expect(reactions()[0]).toBe(quick);
+    await act(async () => { dispatch("click", quick); });
+    expect(onSend).not.toHaveBeenCalled();
+    expect(container.textContent).toContain(say("channel.people.offline"));
+    const more = buttons().find(button => button.getAttribute("aria-label") === say("interaction.moreReactions"))!;
+    await act(async () => { dispatch("click", more); });
+    expect(reactions()).toHaveLength(2);
+    for (const button of reactions()) {
+      expect(button.getAttribute("aria-disabled")).toBe("true");
+      await act(async () => { dispatch("click", button); });
+    }
+    await renderCard(true, false);
+    await act(async () => { dispatch("click", reactions()[0]); });
+    expect(onSend).not.toHaveBeenCalled();
+    await renderCard(true);
+    expect(container.textContent).not.toContain(say("channel.people.offline"));
+    await act(async () => { dispatch("click", reactions()[0]); });
+    expect(onSend).toHaveBeenCalledExactlyOnceWith("heart");
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 test("a seated person whose voice is heard carries mute and its slider on their card", () => {
   setCopy({ lang: "en" });
-  const session = { subscribe: () => () => {}, getReactionSnapshot: () => ({ reactionIds: [], canSend: false, reactions: [] }) } as never;
   const voicePlayback = { voicePlaybackByUser: new Map([["friend", { volume: 0.6, muted: true }]]), setVoiceVolume() {}, setVoiceMuted() {} };
-  const card = (userId: string, playback?: typeof voicePlayback) => renderToStaticMarkup(createElement(RoomMemberCard, {
-    id: "card", trigger: {} as HTMLButtonElement, person: { userId, name: "Bo" }, selfUserId: "self", session,
-    voicePlayback: playback, onPreviewAvatar() {}, onClose() {},
+  const card = (userId: string, playback?: typeof voicePlayback, online?: boolean) => renderToStaticMarkup(createElement(ReactionPalette, {
+    person: { userId, name: "Bo", online }, self: userId === "self", voicePlayback: playback,
+    reactionIds: [], canSend: false, onSend() {}, onPreviewAvatar() {},
   }));
   const heard = card("friend", voicePlayback);
   expect(heard).toContain(`aria-label="${say("voice.personVolume")}"`);
   expect(heard).toContain('aria-valuetext="60%"');
   expect(heard).toContain('aria-pressed="false"');
+  const offline = card("friend", voicePlayback, false);
+  expect(offline).toContain("c3-user is-offline");
+  expect(offline).toContain('aria-valuetext="60%"');
   expect(card("friend")).not.toContain('type="range"');
   expect(card("self", voicePlayback)).not.toContain('type="range"');
+});
+
+test("a seat says that this viewer has paused listening to a person, only while their voice reaches them", () => {
+  setCopy({ lang: "en" });
+  const controls = { voicePlaybackByUser: new Map([["friend", { volume: 1, muted: true }]]), setVoiceVolume() {}, setVoiceMuted() {} };
+  const couch = (users: string[]) => renderToStaticMarkup(createElement(ChannelCouch, {
+    people: [{ userId: "friend", name: "Bo", voice: { microphone: true, deafened: false } }],
+    selfUserId: "self", session: null, listening: { users: new Set(users), controls },
+  }));
+  expect(couch(["friend"])).toContain('aria-description="Joined voice; Microphone on; You paused listening to this person"');
+  expect(couch([])).toContain('aria-description="Joined voice; Microphone on"');
 });
 
 test.each([
@@ -133,7 +185,7 @@ test.each([
   expect(html).toContain('class="lr-person-headset"');
   expect(html).toContain('data-voice="" data-deafened="true" data-microphone="true"');
   expect(html.match(/<button\b/g)).toHaveLength(1);
-  expect(html).toContain('aria-label="A friend"');
+  expect(html).toContain(`aria-label="${say("interaction.express")}"`);
   expect(html).toContain("--voice-level:");
   const description = ["Joined voice", "Microphone on", "Listening paused",
     ...(collaboration ? ["Participating in remote control"] : []),

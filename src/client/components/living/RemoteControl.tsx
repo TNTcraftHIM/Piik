@@ -2,16 +2,16 @@ import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, 
 import { createPortal } from "react-dom";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { onDocumentInactive } from "../../ui/document-active";
-import { Glyph } from "../../ui/icons";
+import { Glyph, type GlyphName } from "../../ui/icons";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 import type { InputTransport } from "../../remote-control/input-route";
-import { RemoteInputSession, type RemoteInputState, type RemoteInputEvent, type RemoteInputInterruption } from "../../remote-control/input-session";
+import { RemoteInputSession, type RemoteInputState, type RemoteInputEvent } from "../../remote-control/input-session";
 import { RemoteTouchpad } from "../../remote-control/touchpad";
 import { RemoteViewport } from "../../remote-control/viewport";
 import { RemoteGamepad } from "../../remote-control/gamepad";
 import { StickMouse } from "../../remote-control/stick-mouse";
-import { controlPasswordFits, matchesRemoteShortcut, remoteTextAvailable, remoteGamepadAvailable } from "../../remote-control/protocol";
+import { controlPasswordFits, matchesRemoteShortcut, remoteControlSupported, remoteTextAvailable, remoteGamepadAvailable } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "../../lib/room-preferences";
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
@@ -20,7 +20,63 @@ import { isPictureInPicture } from "./use-picture-in-picture";
 import { videoFullscreenState } from "./video-fullscreen";
 import { picturePoint, pictureRect, rotatePicturePoint, rotatePictureDelta, videoRotation, type VideoFit, type VideoRotation } from "../../media/video-geometry";
 import { PlaybackControlsAttention } from "./use-playback-controls-visibility";
+import type { ComicTone } from "./comic-presentation";
 import "./remote-control.css";
+
+type Said = { icon: GlyphName; copy: CopyKey; tone?: ComicTone };
+/** What came of a request or of control. One is shown at a time, until it is closed, replaced or no longer true. */
+const NOTICES = {
+  "control-ended": { icon: "mouse", copy: "remote.ended" },
+  "request-not-approved": { icon: "mouse", copy: "remote.notApproved" },
+  "request-ended": { icon: "mouse", copy: "remote.requestEnded" },
+  busy: { icon: "users", copy: "remote.reason.busy" },
+  retry: { icon: "clock", copy: "common.retryLater" },
+  password: { icon: "alert", copy: "remote.reason.password", tone: "bad" },
+  gamepad: { icon: "alert", copy: "remote.reason.gamepad" },
+  failed: { icon: "alert", copy: "remote.failed", tone: "bad" },
+  "input-failed": { icon: "alert", copy: "remote.inputFailed", tone: "bad" },
+  "lock-failed": { icon: "alert", copy: "remote.lockFailed" },
+  "gamepad-connected": { icon: "gamepad", copy: "remote.gamepadConnected", tone: "live" },
+} satisfies Record<string, Said>;
+type RemoteNotice = keyof typeof NOTICES;
+
+function problemOf(state: RemoteInputState | null): RemoteNotice | null {
+  if (state?.reason && state.reason !== "route") return state.reason;
+  return state?.state === "failed" ? "failed" : state?.inputFailed ? "input-failed" : null;
+}
+
+/** What control waits for, for as long as it waits. */
+function waitOf(state: RemoteInputState | null): Said | null {
+  if (state?.state === "pending") return { icon: "clock", tone: "busy", copy: state.mode === "ask" ? "remote.pending" : "remote.connecting" };
+  if (state?.state !== "suspended") return null;
+  return state.reason === "route" ? { icon: "clock", copy: "remote.restoring" } : { icon: "pause", copy: "remote.suspended" };
+}
+
+/** The player owns the viewer's choice. Only an explicitly retired route can carry it to another transport. */
+function useRemoteSession(channel: InputTransport | null) {
+  const session = useRef<RemoteInputSession | null>(null);
+  const [state, setState] = useState<RemoteInputState | null>(null);
+  const [notice, setNotice] = useState<RemoteNotice | null>(null);
+  useLayoutEffect(() => {
+    const current = session.current;
+    if (current?.waitingForRoute && (!channel || current.attachRoute(channel))) return;
+    current?.dispose();
+    setState(null);
+    session.current = channel ? new RemoteInputSession(channel, setState, setNotice) : null;
+  }, [channel]);
+  useLayoutEffect(() => () => {
+    session.current?.dispose();
+    session.current = null;
+  }, []);
+  const retireNotice = useCallback((past: RemoteNotice) => setNotice(current => current === past ? null : current), []);
+  const problem = problemOf(state);
+  useEffect(() => {
+    if (!problem) return;
+    setNotice(problem);
+    return () => retireNotice(problem);
+  }, [problem, retireNotice]);
+  return { session, state, notice, setNotice, retireNotice };
+}
 
 // The video keeps its existing media owner. This temporary surface handles
 // input only while its current routed endpoint holds a local App grant.
@@ -35,10 +91,8 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   onAvailableChange?(enabled: boolean): void;
 }) {
   const { t } = useCopy();
-  const [state, setState] = useState<RemoteInputState | null>(null);
-  const [interruption, setInterruption] = useState<RemoteInputInterruption | null>(null);
+  const { session, state, notice, setNotice, retireNotice } = useRemoteSession(channel);
   const [locked, setLocked] = useState(false);
-  const [lockFailed, setLockFailed] = useState(false);
   const [presentation, setPresentation] = useState<"playing" | "paused" | "external">("paused");
   const [passwordOpen, setPasswordOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -58,10 +112,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const keyboardDetached = Boolean(keyboardDocument && keyboardDocument !== document);
   const [touchSeen, setTouchSeen] = useState(false);
   const [pointer, setPointer] = useState<RemoteTouchpad | null>(null);
-  const touchControls = touchSeen || navigator.maxTouchPoints > 0 || globalThis.matchMedia?.("(any-pointer: coarse)").matches;
+  // A touchscreen laptop is mainly used with its mouse, so there the tools wait for a finger.
+  const touchControls = touchSeen || globalThis.matchMedia?.("(pointer: coarse)").matches;
   const touchPointer = touchControls ? pointer : null;
   const [releaseKey, setReleaseKey] = useState(() => readRoomPreferences("remoteReleaseKey"));
-  const session = useRef<RemoteInputSession | null>(null);
   const surface = useRef<HTMLDivElement | null>(null);
   const cursor = useRef<HTMLDivElement | null>(null);
   const touchpad = useRef<RemoteTouchpad | null>(null);
@@ -69,14 +123,16 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const viewport = useRef<RemoteViewport | null>(null);
   const canControl = available && presentation === "playing";
   const active = state?.state === "active" && canControl && channel?.readyState === "open";
-  const controlled = (state?.state === "active" || state?.state === "suspended") && canControl && channel?.readyState === "open";
+  // The picture is changing its route. Control waits without a grant, and can still be ended.
+  const restoring = state?.state === "suspended" && state.reason === "route";
+  const controlled = !restoring && (state?.state === "active" || state?.state === "suspended") && canControl && channel?.readyState === "open";
   const gamepadAvailable = state !== null && remoteGamepadAvailable(state);
-  const input = useCallback((event: RemoteInputEvent) => session.current?.input(event), []);
+  const input = useCallback((event: RemoteInputEvent) => session.current?.input(event), [session]);
   const reset = useCallback(() => {
     gamepad.current?.clearVirtualSticks();
     stickMouse.current?.stop();
     mouseButtons.current.clear(); touchpad.current?.reset(); session.current?.input({ type: "reset" });
-  }, []);
+  }, [session]);
   useEffect(() => {
     if (!active || !touchPointer || !virtualSticksEnabled) return;
     const current = new StickMouse((dx, dy) => {
@@ -96,7 +152,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     reset();
     if (document.pointerLockElement === surface.current && surface.current) document.exitPointerLock();
     session.current?.release();
-  }, [reset]);
+  }, [reset, session]);
   const closePassword = () => {
     const form = passwordForm.current;
     if (form?.contains(form.ownerDocument.activeElement)) requestButton.current?.focus({ preventScroll: true });
@@ -105,24 +161,19 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const parent = videoRef.current?.parentElement;
   useLayer(passwordOpen && !!parent && channel?.readyState === "open" && state?.mode === "password", closePassword);
 
-  useEffect(() => {
-    setState(null);
-    setPasswordOpen(false); setPassword("");
-    if (!channel) return;
-    const current = new RemoteInputSession(channel, setState, setInterruption);
-    session.current = current;
-    return () => {
-      current.dispose(); session.current = null;
-    };
-  }, [channel]);
+  useEffect(() => { setPasswordOpen(false); setPassword(""); }, [channel]);
+  useLayoutEffect(() => {
+    const current = session.current;
+    if (current?.waitingForRoute) {
+      const video = videoRef.current;
+      current.setRouteReady(canControl && !document.hidden && !!video && !video.paused && !video.ended);
+    } else if (!available) release();
+  }, [session, channel, available, canControl, release, videoRef, restoring]);
   useEffect(() => {
     if (controlled || state?.mode !== "password" || !canControl) {
       setPasswordOpen(false); setPassword("");
     }
   }, [controlled, state?.mode, canControl]);
-  useEffect(() => {
-    if (!available) release();
-  }, [available, channel, release]);
   useEffect(() => {
     if (!active) {
       if (surface.current && document.pointerLockElement === surface.current) document.exitPointerLock();
@@ -132,10 +183,16 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useEffect(() => {
     setGamepadConnected(false);
     if (!controlled || !gamepadAvailable) return;
-    const current = new RemoteGamepad(input, setGamepadConnected);
+    // Leaving the page or opening the keyboard disconnects it for a while, which is no news when it returns.
+    let announced = false;
+    const current = new RemoteGamepad(input, connected => {
+      setGamepadConnected(connected);
+      if (!connected) retireNotice("gamepad-connected");
+      else if (!announced) { announced = true; setNotice("gamepad-connected"); }
+    });
     gamepad.current = current;
     return () => { gamepad.current = null; current.dispose(); };
-  }, [controlled, gamepadAvailable, state?.grant, channel, input]);
+  }, [controlled, gamepadAvailable, state?.grant, channel, input, setNotice, retireNotice]);
   useEffect(() => {
     gamepad.current?.setCapture(active, !keyboardOpen);
   }, [active, keyboardOpen, controlled, gamepadAvailable, state?.grant, channel, input]);
@@ -196,15 +253,19 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     const syncPresentation = () => {
       const external = isPictureInPicture(video) || videoFullscreenState(video).nativeActive;
       const current = external ? "external" : video.paused || video.ended ? "paused" : "playing";
-      // Invalidate the request as well as its grant before a late approval arrives.
-      if (current !== "playing") release();
       setPresentation(current);
+      return current;
+    };
+    const changed = (event: Event) => {
+      // Invalidate the request as well as its grant before a late approval arrives.
+      // A picture emptied for its next route has not been stopped by its viewer.
+      if (syncPresentation() !== "playing" && event.type !== "emptied") release();
     };
     const events = ["play", "pause", "ended", "emptied", "enterpictureinpicture", "leavepictureinpicture", "webkitpresentationmodechanged", "webkitbeginfullscreen", "webkitendfullscreen"];
     syncPresentation();
-    events.forEach(event => video.addEventListener(event, syncPresentation));
+    events.forEach(event => video.addEventListener(event, changed));
     return () => {
-      events.forEach(event => video.removeEventListener(event, syncPresentation));
+      events.forEach(event => video.removeEventListener(event, changed));
     };
   }, [release, videoRef]);
   useEffect(() => {
@@ -225,7 +286,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         return;
       }
       reset(); setLocked(document.pointerLockElement === element);
-      if (document.pointerLockElement === element) { setLockFailed(false); element?.focus({ preventScroll: true }); }
+      if (document.pointerLockElement === element) { retireNotice("lock-failed"); element?.focus({ preventScroll: true }); }
     };
     document.addEventListener("pointerlockchange", lockChanged);
     return () => {
@@ -234,11 +295,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
       window.removeEventListener("mouseup", mouseUp, true);
       document.removeEventListener("pointerlockchange", lockChanged);
       if (document.pointerLockElement === element) document.exitPointerLock();
-      setLocked(false); setLockFailed(false);
+      setLocked(false); retireNotice("lock-failed");
     };
-  }, [controlled, channel, release, reset]);
+  }, [controlled, channel, release, reset, retireNotice]);
   useEffect(() => {
-    if (!controlled) return;
+    if (!controlled && !restoring) return;
     const owners = [...new Set([document, ...(keyboardDocument ? [keyboardDocument] : [])])];
     const inactive = () => {
       // A visible detached keyboard is still an attended input surface.
@@ -248,9 +309,9 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     const stops = owners.map(owner => onDocumentInactive(owner, inactive));
     inactive();
     return () => stops.forEach(stop => stop());
-  }, [controlled, keyboardDocument, release, reset]);
+  }, [controlled, restoring, keyboardDocument, release, reset]);
   useEffect(() => {
-    if (!controlled) return;
+    if (!controlled && !restoring) return;
     const owners = [...new Set([document, ...(keyboardDocument ? [keyboardDocument] : [])])];
     const stop = (event: KeyboardEvent) => {
       if (!matchesRemoteShortcut(event, releaseKey)) return;
@@ -258,63 +319,55 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     };
     owners.forEach(owner => owner.addEventListener("keydown", stop, true));
     return () => owners.forEach(owner => owner.removeEventListener("keydown", stop, true));
-  }, [controlled, keyboardDocument, release, releaseKey]);
+  }, [controlled, restoring, keyboardDocument, release, releaseKey]);
 
   const setAttention = useContext(PlaybackControlsAttention);
-  const attention = passwordOpen || state?.state === "pending" ? "decision"
-    : interruption || state?.reason || state?.inputFailed || state?.state === "failed" || state?.state === "suspended" ? "feedback" : null;
+  const wait = waitOf(state), result: Said | null = notice && NOTICES[notice], said = wait ?? result;
+  const hold = passwordOpen || state?.state === "pending", news = passwordOpen ? "password" : said?.copy;
   useEffect(() => {
-    setAttention?.(attention);
+    if (!news) return;
+    setAttention?.({ hold });
     return () => setAttention?.(null);
-  }, [attention, setAttention]);
+  }, [hold, news, setAttention]);
 
-  const remoteEnabled = Boolean(channel && channel.readyState === "open" && state && state.mode !== "off");
+  const remoteOpen = Boolean(state && (restoring || channel?.readyState === "open"));
+  const remoteEnabled = Boolean(remoteOpen && state && state.mode !== "off");
+  const remoteDisabledBySharer = Boolean(remoteOpen && state && state.mode === "off" && remoteControlSupported(state));
   useEffect(() => {
     onAvailableChange?.(remoteEnabled);
     return () => onAvailableChange?.(false);
   }, [remoteEnabled, onAvailableChange]);
 
-  const endedNotice = interruption && <Pill icon="mouse"
-    label={t(interruption === "control-ended" ? "remote.ended" :
-      interruption === "request-not-approved" ? "remote.notApproved" : "remote.requestEnded")}
-    onDismiss={() => setInterruption(null)} />;
-  if (!remoteEnabled || !state) return endedNotice;
+  // The password form says it in its own place.
+  const message = said && !passwordOpen && <Pill icon={said.icon} tone={said.tone} label={t(said.copy)}
+    onDismiss={wait ? undefined : () => setNotice(null)} />;
+  if (remoteDisabledBySharer) {
+    return <span className="lr-remote-controls" role="group" aria-label={t("remote.title")}>
+      {message}
+      <Btn icon="mouse" title="remote.disabledBySharer" textTooltip disabled />
+    </span>;
+  }
+  if (!remoteEnabled || !state) return message;
   const point = (clientX: number, clientY: number) => {
     const video = videoRef.current;
     return video ? picturePoint(video, clientX, clientY) : null;
   };
   const requesting = state.state === "pending";
-  const holding = controlled || requesting;
-  const buttonTitle = holding ? controlled ? "remote.stop" : "remote.cancel" : "remote.request";
+  const holding = controlled || restoring || requesting;
+  const buttonTitle = holding ? requesting ? "remote.cancel" : "remote.stop" : "remote.request";
   const requestControl = () => {
-    setInterruption(null);
+    setNotice(null);
     if (holding) { release(); return; }
     if (state.mode === "password") {
       release(); setPasswordOpen(true);
     } else session.current?.request();
   };
-  const statusIcon = state.reason === "busy" ? "users" : state.reason === "password" || state.reason === "gamepad" || state.state === "failed" || state.inputFailed ? "alert"
-    : state.state === "suspended" ? "pause" : gamepadConnected && controlled ? "gamepad" : "clock";
-  const feedback: CopyKey | undefined = state.reason ? `remote.reason.${state.reason}`
-    : state.state === "suspended" ? "remote.suspended" : state.state === "failed" ? "remote.failed"
-    : state.state === "pending" ? state.mode === "ask" ? "remote.pending" : "remote.connecting"
-    : state.inputFailed ? "remote.inputFailed"
-    : gamepadConnected && controlled ? "remote.gamepadHelp"
-    : undefined;
   return <>
     <span className="lr-remote-controls" role="group" aria-label={t("remote.title")}>
-      {endedNotice}
-      <span className="lr-remote-viewer-control">
-        <Btn icon="mouse" title={presentation === "external" ? "remote.inlineRequired" : presentation === "paused" ? "remote.playbackRequired" : state.state === "unavailable" ? "remote.unavailable" : buttonTitle}
-          textTooltip
-          hintText={feedback} hintTone={state.state === "failed" || state.inputFailed ? "warn" : undefined}
-          busy={requesting} pressed={controlled} disabled={!canControl || state.state === "unavailable"}
-          onClick={event => { requestButton.current = event?.currentTarget ?? null; requestControl(); }} />
-        {feedback && !passwordOpen && <span className="lr-remote-feedback" role="status">
-          <Glyph name={statusIcon} size={15} />
-          <span>{t(feedback)}</span>
-        </span>}
-      </span>
+      {message}
+      <Btn icon="mouse" title={restoring ? buttonTitle : presentation === "external" ? "remote.inlineRequired" : presentation === "paused" ? "remote.playbackRequired" : state.state === "unavailable" ? "remote.unavailable" : buttonTitle}
+        textTooltip busy={requesting} pressed={controlled || restoring} disabled={!restoring && (!canControl || state.state === "unavailable")}
+        onClick={event => { requestButton.current = event?.currentTarget ?? null; requestControl(); }} />
       <Btn icon="keyboard" title={keyboardDetached ? "floating.focus" : "remote.keyboard"} textTooltip
         hintText={!active ? "remote.keyboardRequiresControl" : touchControls ? "remote.touchHelp" : undefined} expanded={keyboardOpen} disabled={!active}
         onClick={() => {
@@ -322,6 +375,13 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           else if (keyboardOpen) closeKeyboard();
           else { reset(); setKeyboardOpen(true); }
         }} />
+      {globalThis.matchMedia?.("(any-pointer: fine)").matches && "requestPointerLock" in HTMLElement.prototype && <Btn icon="mouseLock"
+        title={locked ? "remote.releaseMouse" : "remote.gameMouse"} pressed={locked} disabled={!active}
+        textTooltip hintText={locked ? "remote.unlockMouse" : "remote.gameMouseHelp"}
+        onClick={() => void (async () => {
+          if (locked) document.exitPointerLock();
+          else try { await surface.current?.requestPointerLock(); closeKeyboard(); } catch { setNotice("lock-failed"); }
+        })()} />}
     </span>
     {parent && (controlled || state.state === "pending" || state.state === "failed" || state.reason || passwordOpen) && createPortal(<>
       {passwordOpen && <form ref={passwordForm} className="lr-remote-password" onSubmit={event => {
@@ -345,8 +405,8 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           </label>
           <Btn icon="check" title="remote.request" size="compact" textTooltip type="submit" disabled={!password || state.state === "pending"} />
         </div>
-        {state.reason && <p role="status" className={state.reason === "password" ? "is-bad" : undefined}><Glyph name={statusIcon} size={16} />
-          <span>{t(`remote.reason.${state.reason}`)}</span></p>}
+        {result && <p role="status" className={result.tone === "bad" ? "c3-settings-error" : undefined}><Glyph name={result.icon} size={16} />
+          <span>{t(result.copy)}</span></p>}
       </form>}
       {controlled && <div ref={surface} className={`lr-remote-input-surface${active ? "" : " is-suspended"}${locked ? " is-locked" : ""}`} tabIndex={0}
         aria-label={t("remote.surface")} role="application"
@@ -372,8 +432,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         onPointerDown={event => {
           if (document.pointerLockElement !== surface.current) event.currentTarget.setPointerCapture(event.pointerId);
           if (event.pointerType === "touch") {
-            event.preventDefault(); event.stopPropagation(); setTouchSeen(true);
+            event.preventDefault(); event.stopPropagation();
             surface.current?.focus({ preventScroll: true });
+            // The tools this touch shows set the same mode; changing it then would end the gesture.
+            if (!touchControls) touchpad.current?.setMode(touchMode);
+            setTouchSeen(true);
             touchpad.current?.down(event.pointerId, event.clientX, event.clientY, point);
           }
         }}
@@ -427,16 +490,6 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
         allowText={remoteTextAvailable(state)}
         releaseKey={releaseKey} onReleaseKeyChange={key => { setReleaseKey(key); saveRoomPreferences({ remoteReleaseKey: key }); }}
         onSurfaceChange={keyboardSurfaceChanged}
-        mouseControl={"requestPointerLock" in HTMLElement.prototype && matchMedia("(any-pointer: fine)").matches && <span className="lr-remote-game-mouse"><Btn icon="gamepad" size="compact"
-          title={lockFailed ? "remote.lockFailed" : locked ? "remote.releaseMouse" : "remote.gameMouse"}
-          cap={locked ? "remote.releaseMouse" : "remote.gameMouse"} pressed={locked}
-          textTooltip
-          hintText={lockFailed ? "remote.lockFailed" : locked ? "remote.unlockMouse" : "remote.gameMouseHelp"}
-          hintTone={lockFailed ? "warn" : undefined}
-          onClick={() => void (async () => {
-            if (locked) document.exitPointerLock();
-            else try { await surface.current?.requestPointerLock(); setKeyboardOpen(false); } catch { setLockFailed(true); }
-          })()} /></span>}
         close={closeKeyboard} />}
     </>, parent)}
   </>;

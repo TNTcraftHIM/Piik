@@ -1,3 +1,4 @@
+use super::super::linux_rates::Rates;
 use super::{frames, message_error, Encoding, Frames, Pipeline, RawFrame};
 use crate::capture::{EncodingExecution, FrameTiming, FramerateRequest, Settings, Target, TargetKind, VideoCodec};
 use crate::input::{linux::Connection as Eis, Source as InputSource};
@@ -48,17 +49,14 @@ pub fn targets() -> Result<Vec<Target>> {
 pub struct Capture {
     frames: Frames,
     control: Control,
+    rates: mpsc::Sender<FramerateRequest>,
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 
 #[derive(Clone)]
 pub struct Control {
     frames: frames::Control,
-    requests: mpsc::Sender<SourceCommand>,
-}
-enum SourceCommand {
-    Authorize(Authorization),
-    Framerate(FramerateRequest),
+    requests: mpsc::Sender<Authorization>,
 }
 struct Authorization {
     source: InputSource,
@@ -84,11 +82,11 @@ impl Control {
         }
         let (reply, completed) = oneshot::channel();
         self.requests
-            .try_send(SourceCommand::Authorize(Authorization {
+            .try_send(Authorization {
                 source,
                 request,
                 reply,
-            }))
+            })
             .map_err(|_| anyhow!("input_authorization_unavailable"))?;
         completed
             .await
@@ -114,6 +112,7 @@ impl Capture {
         ensure!(fps <= i32::MAX as u32, "invalid capture FPS");
         let frames = Frames::new(FrameTiming::Capture)?;
         let (requests, receiver) = mpsc::channel(1);
+        let (rates, inbox) = mpsc::channel(1);
         let control = Control {
             frames: frames.control(),
             requests,
@@ -124,13 +123,14 @@ impl Capture {
             .name("piik-linux-capture".into())
             .spawn(move || {
                 crate::capture::source_thread::run(
-                    || runtime.block_on(run(&worker, fps, receiver)),
+                    || runtime.block_on(run(&worker, Rates { fps, inbox }, receiver)),
                     |error| { worker.finish(error); Ok(()) },
                 )
             })?;
         Ok(Self {
             frames,
             control,
+            rates,
             thread: Some(thread),
         })
     }
@@ -149,9 +149,8 @@ impl Capture {
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
         ensure!(fps <= i32::MAX as u32, "invalid source FPS");
         let (result, applied) = oneshot::channel();
-        self.control
-            .requests
-            .send(SourceCommand::Framerate(FramerateRequest { fps, result }))
+        self.rates
+            .send(FramerateRequest { fps, result })
             .await
             .map_err(|_| anyhow!("capture unavailable"))?;
         applied
@@ -256,18 +255,17 @@ impl Video {
             _fd: fd,
         })
     }
-    fn set_fps(&self, fps: u32) -> Result<()> {
+    fn set_fps(sink: &gst_app::AppSink, fps: u32) -> Result<()> {
         let caps = gst::Caps::builder("video/x-raw")
             .field("max-framerate", gst::Fraction::new(fps as i32, 1))
             .build();
-        let previous = self.sink.caps();
-        self.sink.set_caps(Some(&caps));
-        let pad = self
-            .sink
+        let previous = sink.caps();
+        let pad = sink
             .static_pad("sink")
             .context("missing capture sink pad")?;
+        sink.set_caps(Some(&caps));
         if !pad.push_event(gst::event::Reconfigure::new()) {
-            self.sink.set_caps(previous.as_ref());
+            sink.set_caps(previous.as_ref());
             pad.push_event(gst::event::Reconfigure::new());
             anyhow::bail!("capture frame-rate update rejected");
         }
@@ -296,6 +294,36 @@ struct Active {
     closed: Pin<Box<dyn Future<Output = Result<()>>>>,
 }
 impl Active {
+    // Keep the live source moving through both Portal preparation and session cleanup.
+    // On source failure, finish the outstanding Portal operation before returning its result.
+    async fn during<T>(
+        &mut self,
+        frames: &Frames,
+        rates: &mut Rates,
+        operation: impl Future<Output = T>,
+    ) -> (T, Result<()>) {
+        let sink = self.video.sink.clone();
+        let control = frames.control();
+        let pending = rates.during(operation, |fps| {
+            ensure!(!control.is_stopped(), "capture unavailable");
+            Video::set_fps(&sink, fps)
+        });
+        tokio::pin!(pending);
+        loop {
+            tokio::select! {
+                biased;
+                ready = &mut pending => return (ready, Ok(())),
+                _ = control.stopped() => return (pending.await, Ok(())),
+                raw = self.next(frames) => match raw {
+                    Ok(raw) => frames.publish_frame(raw),
+                    Err(error) => {
+                        frames.finish(Some(format!("{error:#}")));
+                        return (pending.await, Err(error));
+                    }
+                }
+            }
+        }
+    }
     async fn next(&mut self, frames: &Frames) -> Result<RawFrame> {
         tokio::select! {
             biased;
@@ -523,7 +551,7 @@ async fn prepare(
 async fn authorize(
     active: &mut Active,
     frames: &Frames,
-    fps: u32,
+    rates: &mut Rates,
     mut request: Authorization,
 ) -> Result<()> {
     if request.reply.is_closed() {
@@ -534,25 +562,15 @@ async fn authorize(
         return Ok(());
     }
     let control = frames.control();
-    let candidate = {
-        let preparing = prepare(frames, fps, Some(&mut request.reply));
-        tokio::pin!(preparing);
-        loop {
-            tokio::select! {
-                biased;
-                candidate = &mut preparing => break candidate,
-                raw = active.next(frames) => match raw {
-                    Ok(raw) => frames.publish_frame(raw),
-                    Err(error) => {
-                        frames.finish(Some(format!("{error:#}")));
-                        // Do not drop preparation: it must close any created session.
-                        if let Ok(Some((candidate, _))) = preparing.await { candidate.close().await?; }
-                        return Err(error);
-                    }
-                }
-            }
+    let initial = rates.fps;
+    let preparing = prepare(frames, initial, Some(&mut request.reply));
+    let (candidate, live) = active.during(frames, rates, preparing).await;
+    if let Err(error) = live {
+        if let Ok(Some((candidate, _))) = candidate {
+            candidate.close().await?;
         }
-    };
+        return Err(error);
+    }
     let (candidate, raw) = match candidate {
         Ok(Some(candidate)) => candidate,
         result => {
@@ -565,18 +583,21 @@ async fn authorize(
     let committed = if request.reply.is_closed() || control.is_stopped() {
         Err(anyhow!("input_authorization_cancelled"))
     } else {
-        frames.present_now(raw).and_then(|raw| {
-            request.source.bind_endpoint(
-                candidate.input.as_ref().unwrap().endpoint(),
-                &request.request,
-            )?;
-            Ok(raw)
-        })
+        rates.align_candidate(initial, |fps| Video::set_fps(&candidate.video.sink, fps))
+            .and_then(|()| frames.present_now(raw))
+            .and_then(|raw| {
+                request.source.bind_endpoint(
+                    candidate.input.as_ref().unwrap().endpoint(),
+                    &request.request,
+                )?;
+                Ok(raw)
+            })
     };
     let raw = match committed {
         Ok(raw) => raw,
         Err(error) => {
-            let cleanup = candidate.close().await;
+            let (cleanup, live) = active.during(frames, rates, candidate.close()).await;
+            live?;
             let error = match cleanup {
                 Ok(()) => error,
                 Err(cleanup) => {
@@ -594,8 +615,10 @@ async fn authorize(
     };
     // No await between binding input authority and committing the new media.
     let previous = std::mem::replace(active, candidate);
-    frames.publish_frame(raw);
-    if let Err(error) = previous.close().await {
+    frames.publish_handoff(raw);
+    let (cleanup, live) = active.during(frames, rates, previous.close()).await;
+    live?;
+    if let Err(error) = cleanup {
         log::warn!("Previous Linux capture cleanup: {error:#}");
     }
     let _ = request.reply.send(Ok(()));
@@ -604,10 +627,10 @@ async fn authorize(
 
 async fn run(
     frames: &Frames,
-    mut fps: u32,
-    mut requests: mpsc::Receiver<SourceCommand>,
+    mut rates: Rates,
+    mut requests: mpsc::Receiver<Authorization>,
 ) -> Result<()> {
-    let Some((mut active, first)) = prepare(frames, fps, None).await? else {
+    let Some((mut active, first)) = prepare(frames, rates.fps, None).await? else {
         return Ok(());
     };
     frames.publish_frame(first);
@@ -617,21 +640,21 @@ async fn run(
             tokio::select! {
                 biased;
                 _ = control.stopped() => return Ok(()),
-                request = requests.recv() => match request {
-                    Some(SourceCommand::Authorize(request)) => authorize(&mut active, frames, fps, request).await?,
-                    Some(SourceCommand::Framerate(request)) => {
-                        if request.result.is_closed() { continue; }
-                        let applied = active.video.set_fps(request.fps);
-                        if applied.is_ok() { fps = request.fps; }
-                        let _ = request.result.send(applied);
-                    },
-                    None => return Ok(()),
-                },
+                request = rates.inbox.recv() => {
+                    let Some(request) = request else { return Ok(()) };
+                    rates.apply(request, |fps| Video::set_fps(&active.video.sink, fps));
+                }
+                request = requests.recv() => {
+                    let Some(request) = request else { return Ok(()) };
+                    authorize(&mut active, frames, &mut rates, request).await?;
+                }
                 raw = active.next(frames) => frames.publish_frame(raw?),
             }
         }
     }
     .await;
+    drop(rates);
+    drop(requests);
     let closed = active.close().await;
     result.and(closed)
 }
@@ -651,7 +674,7 @@ mod tests {
             .context("no system picker")?;
         let capture = Capture::start(target.clone(), 30)?;
         eprintln!("Portal check: select a source for the first capture");
-        let frame = tokio::time::timeout(Duration::from_secs(90), capture.frames.recv_after(None))
+        let (generation, frame) = tokio::time::timeout(Duration::from_secs(90), capture.frames.recv_after(None))
             .await??
             .context("capture ended before its first image")?;
         ensure!(
@@ -682,7 +705,11 @@ mod tests {
             tokio::pin!(pending);
             tokio::select! {
                 result = &mut pending => { result?; anyhow::bail!("control permission was unexpectedly approved"); }
-                _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                edit = async {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    tokio::time::timeout(Duration::from_secs(5), capture.set_fps(24))
+                        .await.context("frame-rate edit waited for the permission dialog")?
+                } => edit?,
             }
         }
         ensure!(
@@ -693,13 +720,17 @@ mod tests {
         // from the original stream rather than merely checking its local handle.
         let after_cancel = Instant::now() + Duration::from_secs(1);
         eprintln!("Portal check: animate the selected source after cancellation");
-        tokio::time::timeout(
+        let (seen, raw) = tokio::time::timeout(
             Duration::from_secs(10),
-            capture.frames.recv_after(Some(after_cancel)),
+            capture.frames.recv_after(Some((generation, after_cancel))),
         )
         .await
         .context("existing capture stopped producing images after cancellation")??
         .context("cancelling control permission ended the existing capture")?;
+        ensure!(
+            seen == generation && raw.time > after_cancel,
+            "cancelled authorization replaced the original capture"
+        );
         source.close();
         eprintln!("Portal check: control permission cancelled; stopping the capture");
         tokio::time::timeout(

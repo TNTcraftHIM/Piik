@@ -83,7 +83,11 @@ Environment variables:
   PIIK_ROOM_CREATION_POLICY    New channel policy: ordinary | invite_only | owner_only
   PIIK_STANDBY_SCOPE           Peer preconnection: channel (default) | room | activity
   PIIK_ROOM_SCOPED_PRESENCE    Limit member visibility in lightweight invite-only channels (default: false)
-  PIIK_SERVICE_TRANSIT         Server forwarding: off | auto | required
+  PIIK_SERVICE_TRANSIT         Server forwarding: off (default) | auto | required
+  PIIK_SERVICE_TRANSIT_SCREEN  Screen, window and camera shares
+  PIIK_SERVICE_TRANSIT_VOICE   Room voice
+  PIIK_SERVICE_TRANSIT_FILES   Attachments and forwarded video bytes
+                               Each override defaults to PIIK_SERVICE_TRANSIT.
   PIIK_UDP_PORT                Direct media UDP port (default: TCP port)
   PIIK_UDP_BIND_ADDRESS        Direct media UDP bind IP or hostname
   PIIK_UDP_PUBLIC_ADDRESS      Advertised media UDP IP:port
@@ -95,7 +99,7 @@ Environment variables:
   PIIK_TUNNEL_JOIN_KEY         Optional admission key for new tunnel registrations
   PIIK_TUNNEL_TRUSTED_PROXIES  Optional comma-separated reverse-proxy IPs trusted for X-Forwarded-For
   PIIK_TUNNEL_MAX_TUNNELS      Optional max concurrent active tunnels (default: unlimited)
-  PIIK_TUNNEL_REGISTER_RATE    Per-IP registration limit per minute (default: 10)
+  PIIK_TUNNEL_REGISTER_RATE    Attempts/min per IPv4 address or IPv6 /64 (default: 10, 4x per IPv6 /48)
   PIIK_TUNNEL_WEB_DIR          Optional static Web directory served directly by `piik-server tunnel`
   PIIK_TUNNEL_URLS             Optional JSON array of operator pages [{\"title\":\"...\",\"url\":\"...\"},{\"kind\":\"404\",\"url\":\"...\"}]";
 
@@ -324,7 +328,7 @@ fn main() -> anyhow::Result<std::process::ExitCode> {
     }
 }
 
-fn listen(address: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
+fn listen(address: SocketAddr) -> anyhow::Result<tokio::net::TcpListener> {
     let socket = match address {
         SocketAddr::V4(_) => tokio::net::TcpSocket::new_v4()?,
         SocketAddr::V6(_) => tokio::net::TcpSocket::new_v6()?,
@@ -332,9 +336,10 @@ fn listen(address: SocketAddr) -> std::io::Result<tokio::net::TcpListener> {
     // Preserve Mio's bind semantics, especially exclusive use on Windows.
     #[cfg(not(windows))]
     socket.set_reuseaddr(true)?;
-    socket.bind(address)?;
     // Let the OS size the accept queue for simultaneous reconnects after a restart.
-    socket.listen(i32::MAX as u32)
+    socket.bind(address)
+        .and_then(|()| socket.listen(i32::MAX as u32))
+        .with_context(|| format!("Bind Server TCP {address}"))
 }
 
 fn listen_address() -> anyhow::Result<SocketAddr> {
@@ -453,7 +458,7 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
         .with_context(|| format!("Load Server frontend from {}", frontend.display()))?;
     let listener = listen(address)?;
     let bound = listener.local_addr()?;
-    let origin = origin.unwrap_or_else(|| format!("http://{}", listener_client_address(bound)));
+    let origin = origin.unwrap_or_else(|| web::listener_origin(listener_client_address(bound), false));
     let udp_port = udp_port.unwrap_or(bound.port());
     ensure!(
         udp_port != 0,
@@ -525,27 +530,15 @@ async fn run_server(command: ServerCommand) -> anyhow::Result<std::process::Exit
     warn_ignored_seed("PIIK_HOSTING_MODE", hosting_mode, saved_mode);
     state.set_standby_scope(standby);
     state.set_room_scoped_presence(room_presence);
-    let operator = owner_link::Listener::bind(&directory)?;
+    let operator = owner_link::Listener::bind(&directory, &state)?;
     println!("Piik Server: http://{bound}");
     println!("Web interface: {origin}/");
     release::startup_notice();
     let operator_domain = state.clone();
-    let (stop_server, operator_stopped) = tokio::sync::oneshot::channel();
-    let server = serve_server(listener, state, directory, routes, udp, transit, async {
-        tokio::select! {
-            _ = stop => {},
-            _ = operator_stopped => {},
-        }
-    });
-    tokio::pin!(server);
+    // Keep accepting owner requests while serve_server awaits a restore or shutdown.
     tokio::select! {
-        result = owner_link::serve(operator, &operator_domain) => {
-            let _ = stop_server.send(());
-            let shutdown = server.await;
-            result.context("Serve the local owner link")?;
-            shutdown?;
-        }
-        result = &mut server => result?,
+        result = serve_server(listener, state, directory, routes, udp, transit, stop) => result?,
+        never = owner_link::serve(operator, &operator_domain) => never,
     }
     Ok(std::process::ExitCode::SUCCESS)
 }
@@ -564,7 +557,9 @@ mod cli_tests {
         let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
         let bound = listener.local_addr().unwrap();
         assert_ne!(bound.port(), 0);
-        assert!(listen(bound).is_err());
+        let error = listen(bound).unwrap_err();
+        assert_eq!(error.to_string(), format!("Bind Server TCP {bound}"));
+        assert!(error.downcast_ref::<std::io::Error>().is_some());
         let client = tokio::net::TcpStream::connect(bound).await.unwrap();
         let (_, peer) = listener.accept().await.unwrap();
         assert_eq!(client.local_addr().unwrap(), peer);

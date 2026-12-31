@@ -176,6 +176,7 @@ fn run(
         let mut samples = vec![0.0f32; 960 * channels];
         let mut filled = 0usize;
         let mut position = 0i64;
+        let mut blocks = crate::capture::audio_clock::BlockClock::default();
         while !control.is_stopped() {
             // Java uses this direct view only during the synchronous read call.
             let count = env.with_local_frame(8, |env| -> Result<i32> {
@@ -218,30 +219,33 @@ fn run(
                     &[(&timestamp).into(), 0.into()],
                 )?
                 .i()?;
-            if status == 0 {
+            let stamp = if status == 0 {
                 let capture_position = env
                     .get_field(&timestamp, jni_str!("framePosition"), jni_sig!(long))?
                     .j()?;
                 let nanos = env
                     .get_field(&timestamp, jni_str!("nanoTime"), jni_sig!(long))?
                     .j()?;
-                let first = nanos + (position - 960 - capture_position) * 1_000_000_000 / 48_000;
-                // Source timestamps advance even when the existing bounded PCM queue is full.
-                let frame = AudioFrame {
-                    segment: 0,
-                    sample_position: (position - 960) as u64,
-                    samples: if channels == 1 {
-                        samples
-                            .iter()
-                            .flat_map(|sample| [*sample, *sample])
-                            .collect()
-                    } else {
-                        samples.clone()
-                    },
-                    presentation_time: clock.project(first),
-                };
-                let _ = frames.try_send(frame);
-            }
+                Some((capture_position, nanos))
+            } else {
+                None
+            };
+            let first = blocks.first(Clock::now(), position, stamp);
+            // Source timestamps advance even when the existing bounded PCM queue is full.
+            let frame = AudioFrame {
+                segment: 0,
+                sample_position: (position - 960) as u64,
+                samples: if channels == 1 {
+                    samples
+                        .iter()
+                        .flat_map(|sample| [*sample, *sample])
+                        .collect()
+                } else {
+                    samples.clone()
+                },
+                presentation_time: clock.project(first),
+            };
+            let _ = frames.try_send(frame);
             filled = 0;
         }
         Ok(())

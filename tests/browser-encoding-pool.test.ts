@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserEncodingPool } from "../src/client/media/browser-encoding-pool";
 import { BrowserEncodingProducer } from "../src/client/media/browser-encoding-producer";
 import type { BrowserEncodingOutput } from "../src/client/media/browser-encoding-output";
-import { negotiatedCodec, videoOutbound } from "../src/client/media/browser-encoding-stats";
+import { lowStartupTarget, negotiatedCodec, observeVideo, videoOutbound } from "../src/client/media/browser-encoding-stats";
 import { QUALITY_PROFILES } from "../src/client/media/quality";
 import { EMPTY_METRICS } from "../src/client/types";
 
@@ -92,8 +92,11 @@ beforeEach(() => {
     output.frames += output.fps / 2;
     const durations = output.durations ??= { none: 0, bandwidth: 0, cpu: 0, other: 0 };
     durations[output.reason] += .5;
-    return stats({ bytesSent: output.bytes, framesEncoded: output.frames, frameWidth: output.width, frameHeight: output.height,
-      targetBitrate: output.budget, qualityLimitationReason: output.reason, qualityLimitationDurations: { ...durations } });
+    const report = new Map(stats({ mediaSourceId: "private-input", bytesSent: output.bytes, framesEncoded: output.frames,
+      frameWidth: output.width, frameHeight: output.height,
+      targetBitrate: output.budget, qualityLimitationReason: output.reason, qualityLimitationDurations: { ...durations } }));
+    report.set("private-input", { type: "media-source", kind: "video", width: 2560, height: 1440 });
+    return report;
   });
   vi.spyOn(BrowserEncodingProducer.prototype, "update").mockImplementation(async function (this: BrowserEncodingProducer, _profile, budget) {
     producers.get(this)!.budget = budget!;
@@ -108,6 +111,76 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
+});
+
+describe("single-layer startup target", () => {
+  it.each([
+    [320, 240, 100_000, false],
+    [640, 360, 299_999, true],
+    [640, 480, 300_000, false],
+    [720, 1280, 499_999, true],
+    [1920, 1080, 500_000, false],
+  ] as const)("compares %ix%i at %i bps by pixel count", (frameWidth, frameHeight, targetBitrate, low) => {
+    expect(lowStartupTarget(stats({ frameWidth, frameHeight, targetBitrate }), 5_000_000)).toBe(low);
+  });
+
+  it("leaves absent, inactive and unmeasured allocations alone", () => {
+    const row = { frameWidth: 640, frameHeight: 360, targetBitrate: 228_333 };
+    for (const missing of [{ active: false }, { targetBitrate: 0 }, { targetBitrate: undefined }, { frameWidth: undefined },
+      { frameHeight: undefined }, { codecId: undefined }]) {
+      expect(lowStartupTarget(stats({ ...row, ...missing }), 5_000_000)).toBe(false);
+    }
+    expect(lowStartupTarget(stats(row), 300_000)).toBe(false);
+    expect(lowStartupTarget(stats(row, { ...codec, mimeType: "video/AV1" }), 5_000_000)).toBe(false);
+  });
+});
+
+describe("shared encoder observation windows", () => {
+  const row = (timestamp: number, fields: Record<string, unknown> = {}) =>
+    videoOutbound(stats({ timestamp, ssrc: 1, framesEncoded: 250, bytesSent: 100_000, ...fields }));
+
+  it.each(["framesEncoded", "bytesSent"])("requires both %s counters and restarts after a reset", field => {
+    const missing = { [field]: undefined };
+    expect(observeVideo(row(1500), row(1000, missing))).toBeUndefined();
+    expect(observeVideo(row(1500, missing), row(1000))).toBeUndefined();
+    expect(observeVideo(row(1500, { [field]: 0 }), row(1000))).toBeUndefined();
+    expect(observeVideo(row(1500, { [field]: NaN }), row(1000))).toBeUndefined();
+    expect(observeVideo(row(2000, { framesEncoded: 15, bytesSent: 50_000 }),
+      row(1500, { framesEncoded: 0, bytesSent: 0 }))).toMatchObject({ fps: 30, bitrate: 800_000 });
+  });
+
+  it("distinguishes a quiet window from a different RTP stream or a repeated sample", () => {
+    expect(observeVideo(row(1500), row(1000))).toMatchObject({ fps: 0, bitrate: 0 });
+    expect(observeVideo(row(1500, { ssrc: 2 }), row(1000))).toBeUndefined();
+    expect(observeVideo(row(1500, { id: "other" }), row(1000))).toBeUndefined();
+    expect(observeVideo(row(1000), row(1000))).toBeUndefined();
+  });
+
+  it("keeps the frame and byte deltas when the key count alone is unavailable or resets", () => {
+    const before = row(1000, { keyFramesEncoded: 2 });
+    const keys = (keyFramesEncoded?: number) => observeVideo(row(1500, { keyFramesEncoded }), before);
+    expect(keys()).toMatchObject({ key: undefined, fps: 0, bitrate: 0 });
+    expect(keys(1)).toMatchObject({ key: undefined, fps: 0, bitrate: 0 });
+    expect(keys(2)?.key).toBe(false);
+  });
+
+  it("keeps a playing sender through a missing baseline while a first picture can start", async () => {
+    const playing = member(2_000_000, undefined, undefined, { frames: 30 });
+    const fresh = member();
+    const report = vi.mocked(BrowserEncodingProducer.prototype.report);
+    const sampleAt = (fields: Record<string, unknown>) => report.mockImplementationOnce(async () =>
+      stats({ frameWidth: 1920, frameHeight: 1080, ...fields }));
+    sampleAt({});
+    sampleAt({ framesEncoded: 250, bytesSent: 100_000 });
+    sampleAt({ framesEncoded: 265, bytesSent: 150_000 });
+    await sample(3);
+    expect(fresh.producerId()).toBeTruthy();
+    expect(playing.select).not.toHaveBeenCalled();
+    expect(playing.producerId()).toBeNull();
+    await sample();
+    expect(playing.producerId()).toBe(fresh.producerId());
+    expect(fresh.select).toHaveBeenCalledOnce();
+  });
 });
 
 describe("Browser encoding pool ownership", () => {
@@ -416,19 +489,101 @@ describe("Browser encoding pool ownership", () => {
     expect([...producers.values()].map(output => output.reason)).toEqual(["bandwidth"]);
   });
 
-  it("hides startup clock picture metrics while preserving network, ordinary and paused sender metrics", async () => {
+  it("reports each viewer's written frames, never the carrier picture, while sharing", async () => {
     const fresh = member(), sibling = member();
-    const metrics = { ...EMPTY_METRICS, frameWidth: 16, frameHeight: 16, resolution: "16x16",
-      framesPerSecond: 10, codec: "video/VP8", qualityLimitationReason: "none",
-      bitrateKbps: 143, availableOutgoingKbps: 250, rttMs: 12 };
-    // Before joining a shared producer, an unpooled ordinary sender returns transport metrics directly.
+    const network = { bitrateKbps: 143, availableOutgoingKbps: 250, rttMs: 12, codec: "video/VP8" };
+    const metrics = { ...EMPTY_METRICS, ...network, frameWidth: 16, frameHeight: 16, resolution: "16x16",
+      framesPerSecond: 10, qualityLimitationReason: "none" };
     expect(fresh.handle.metrics(metrics)).toBe(metrics);
 
     await sample(4);
-    expect(fresh.producerId()).not.toBeNull();
-    expect(sibling.producerId()).toBe(fresh.producerId());
+    const [producer] = producers.keys();
+    expect(fresh.producerId()).toBe(producer.id);
+    expect(sibling.producerId()).toBe(producer.id);
+    vi.spyOn(producer, "track", "get").mockReturnValue({ ...source,
+      getSettings: () => ({ width: 2560, height: 1440 }),
+    });
+    const noPicture = { ...network, captureWidth: null, captureHeight: null, frameWidth: null, frameHeight: null, resolution: null,
+      framesPerSecond: null, intervalFramesSent: null, qualityLimitationReason: null };
+    expect(fresh.handle.metrics(metrics)).toMatchObject(noPicture);
+
+    // This output wrote 12 frames in half a second. The producer reports 1080p at 30 fps.
+    const written = fresh.encoded.snapshot();
+    vi.spyOn(fresh.encoded, "snapshot").mockImplementation(() => ({
+      ...written, frames: written.frames + 12, timestamp: Date.now(), width: 1280, height: 720,
+    }));
+    await sample();
+    expect(fresh.handle.metrics(metrics)).toMatchObject({
+      ...network, captureWidth: 2560, captureHeight: 1440, frameWidth: 1280, frameHeight: 720,
+      resolution: "1280x720", framesPerSecond: 24, intervalFramesSent: 12,
+    });
     fresh.handle.setPaused(true);
-    expect(fresh.handle.metrics(metrics).codec).toBe("video/VP8");
+    await sample();
+    expect(fresh.handle.metrics(metrics)).toMatchObject(noPicture);
+  });
+
+  it("a late key of a cancelled join cannot claim the new membership or disturb the incumbent grant", async () => {
+    const a = member(), b = member();
+    await sample(4);
+    const [warm, output] = [...producers][0];
+    const configure = vi.fn(async () => true);
+    const joining = member(2_000_000, configure, undefined, {frames: 40});
+    joining.select.mockImplementationOnce(() => undefined);
+    await sample(3);
+    const [, , late, accept] = joining.select.mock.calls[0];
+    await joining.handle.updateProfile({...profile,maxFramerate:60});
+    await sample();
+    expect(joining.cancelSelection).toHaveBeenCalledWith(warm.id);
+    await joining.handle.updateProfile(profile);
+    joining.select.mockImplementationOnce(() => undefined);
+    await sample(3);
+    expect(joining.select).toHaveBeenCalledTimes(2);
+    expect(accept({width:1920,height:1080})).toBe(false);
+    late();
+    expect(configure).not.toHaveBeenCalled();
+    expect(joining.handle.carrierScale()).toBeUndefined();
+    const own = {...EMPTY_METRICS,frameWidth:1920,frameHeight:1080,framesPerSecond:30};
+    expect(joining.handle.metrics(own)).toBe(own);
+    const [, , stale, retry] = joining.select.mock.calls[1];
+    joining.handle.dispose();
+    expect(retry({width:1920,height:1080})).toBe(false);
+    stale();
+    await sample(3);
+    expect(configure).not.toHaveBeenCalled();
+    expect([a.producerId(),b.producerId()]).toEqual([warm.id,warm.id]);
+    expect(output.budget).toBe(2_000_000);
+    expect(producers.size).toBe(1);
+    expect(warm.dispose).not.toHaveBeenCalled();
+  });
+
+  it("keeps a viewer's own picture details while it waits to share, and hides the clock's until its own picture returns", async () => {
+    member(2_000_000, undefined, undefined, { frames: 30 });
+    member(2_000_000, undefined, undefined, { frames: 30 });
+    await sample(4);
+    const viewer = member(2_000_000, undefined, undefined, { frames: 30 });
+    const own = { ...EMPTY_METRICS, frameWidth: 1920, frameHeight: 1080, resolution: "1920x1080",
+      framesPerSecond: 30, qualityLimitationReason: "cpu" };
+    let deliverKey!: () => void;
+    const select = viewer.select.getMockImplementation()!;
+    viewer.select.mockImplementationOnce((...args) => {
+      expect(args[3]({ width: 1280, height: 720 })).toBe("wait");
+      deliverKey = () => select(...args);
+    });
+    await sample(10);
+    expect(viewer.select).toHaveBeenCalledOnce();
+    expect(viewer.handle.metrics(own)).toBe(own);
+
+    deliverKey();
+    await sample();
+    expect(viewer.producerId()).not.toBeNull();
+    // The sender encodes for itself again, but its first key has not been written yet.
+    vi.mocked(viewer.encoded.passthrough).mockImplementationOnce(() => undefined);
+    viewer.demand.codec = { mimeType: "video/VP9", clockRate: 90_000 };
+    await sample(2);
+    expect(viewer.handle.carrierScale()).toBeUndefined();
+    expect(viewer.handle.metrics(own)).toMatchObject({ frameWidth: null, framesPerSecond: null, qualityLimitationReason: null });
+    viewer.encoded.passthrough(async () => undefined);
+    expect(viewer.handle.metrics(own)).toBe(own);
   });
 
   it("reads a paused sender's codec without borrowing inactive history or allocation", () => {
@@ -620,6 +775,18 @@ describe("Browser encoding pool ownership", () => {
     expect(later.producerId()).toBe(shared);
   });
 
+  it("keeps sharing between healthy members when another sender never reports", async () => {
+    const silent = member(), healthy = member(), peer = member();
+    vi.mocked(silent.sender.getStats).mockImplementation(() => new Promise(() => {}));
+    await sample(12);
+    expect(healthy.producerId()).not.toBeNull();
+    expect(peer.producerId()).toBe(healthy.producerId());
+    expect(vi.mocked(healthy.sender.getStats).mock.calls.length).toBeGreaterThan(4);
+    expect(silent.sender.getStats).toHaveBeenCalledTimes(2);
+    expect(silent.producerId()).toBeNull();
+    expect(silent.fatal).not.toHaveBeenCalled();
+  });
+
   it("keeps sampling healthy members after retiring a pending sender stats wait", async () => {
     const retired = member(), healthy = member(), healthyPeer = member();
     vi.mocked(retired.sender.getStats).mockReturnValueOnce(new Promise(() => {}));
@@ -687,9 +854,11 @@ describe("Browser encoding pool ownership", () => {
     expect(later.producerId()).toBe(producer.id);
   });
 
-  it.each(["joining", "active", "changed"])("isolates codec fallback for a %s member from healthy siblings", async (state) => {
+  it.each(["joining", "pending", "active", "changed"])("isolates codec fallback for a %s member from healthy siblings", async (state) => {
     const healthy = member(), healthyPeer = member();
-    let limited = state === "joining" ? null : member();
+    const configure = vi.fn(async () => true);
+    let limited = state === "joining" ? null : member(2_000_000, configure);
+    if (state === "pending") limited!.select.mockImplementationOnce(() => {});
     await sample(4);
     const producer = [...producers.keys()][0]!;
     limited ??= member();
@@ -700,7 +869,11 @@ describe("Browser encoding pool ownership", () => {
     } else limited.demand.codec = { ...codec, sdpFmtpLine: "max-fr=15;max-fs=1200" };
     await sample(3);
 
-    expect(limited.encoded.passthrough).toHaveBeenCalledTimes(state === "joining" ? 1 : 2);
+    if (state === "pending") {
+      expect(limited.select).toHaveBeenCalledOnce();
+      expect(configure).not.toHaveBeenCalled();
+    }
+    expect(limited.encoded.passthrough).toHaveBeenCalledTimes(state === "joining" || state === "pending" ? 1 : 2);
     expect(limited.fatal).not.toHaveBeenCalled();
     expect(healthy.producerId()).toBe(producer.id);
     expect(healthyPeer.producerId()).toBe(producer.id);
@@ -913,6 +1086,191 @@ describe("Browser encoding pool ownership", () => {
     expect(producer.dispose).not.toHaveBeenCalled();
     expect(first.select).toHaveBeenCalledTimes(1);
     expect(second.select).toHaveBeenCalledTimes(1);
+  });
+
+  describe("ordinary viewer joining a warm producer", () => {
+    const high = 4_000_000, low = 3_333_333;
+
+    type Overlap = "sender" | "producer" | "lost producer" | "repeated report" | "key reset";
+    async function join(options: { carrier?: Promise<void>; countKeys?: boolean; otherKeys?: number; overlap?: Overlap } = {}) {
+      const { carrier, countKeys = true, otherKeys, overlap } = options;
+      const a = member(high), b = member(high);
+      await sample(4);
+      const [warm, output] = [...producers][0];
+      const counters = { keys: 1, missing: false };
+      const read = vi.mocked(warm.report).getMockImplementation()!;
+      vi.mocked(warm.report).mockImplementation(async function (this: BrowserEncodingProducer) {
+        const report = await read.call(this);
+        // Production continues even when this report is lost.
+        if (this === warm && counters.missing) throw new Error("missing producer report");
+        if (this === warm && countKeys) report.get("video").keyFramesEncoded = counters.keys;
+        if (this !== warm && otherKeys !== undefined) report.get("video").keyFramesEncoded = otherKeys;
+        return report;
+      });
+      const child = member(high, async () => {
+        if (carrier) await carrier;
+        return true;
+      }, undefined, { frames: 30 });
+      if (overlap) {
+        const select = child.select.getMockImplementation()!;
+        let commit!: () => void;
+        child.select.mockImplementationOnce((...args) => { commit = () => select(...args); });
+        for (let i = 0; i < 4 && !commit; i++) await sample();
+        expect(commit).toBeDefined();
+        const last = vi.mocked(warm.report).mock.results.at(-1)!.value;
+        const sampleInFlight = overlap === "sender" ? vi.mocked(child.sender.getStats) : vi.mocked(warm.report);
+        const read = sampleInFlight.getMockImplementation()!;
+        let release!: () => void;
+        sampleInFlight.mockImplementationOnce(async function (this: BrowserEncodingProducer) {
+          const saved = await read.call(this);
+          await new Promise<void>(resolve => { release = resolve; });
+          if (overlap === "lost producer") throw new Error("missing producer report");
+          if (overlap === "repeated report") return last;
+          if (overlap === "key reset") saved.get("video").keyFramesEncoded = 0;
+          return saved;
+        });
+        if (overlap !== "sender") counters.keys++;
+        await sample();
+        commit();
+        await vi.advanceTimersByTimeAsync(0);
+        release();
+        await vi.advanceTimersByTimeAsync(0);
+      } else {
+        for (let i = 0; i < 4 && !child.producerId(); i++) await sample();
+      }
+      expect(child.producerId()).toBe(warm.id);
+
+      async function loseGrant(rate: number, keys: number, ticks = 6) {
+        counters.keys += keys;
+        child.demand.budget = low;
+        output.bitrate = rate;
+        await sample();
+        expect(child.producerId()).toBeNull();
+        child.demand.budget = high;
+        output.bitrate = 270_000;
+        await sample(ticks);
+      }
+      function incumbents(budget = high) {
+        expect(a.producerId()).toBe(warm.id);
+        expect(b.producerId()).toBe(warm.id);
+        expect(output.budget).toBe(budget);
+        expect(child.fatal).not.toHaveBeenCalled();
+      }
+      return { a, b, warm, output, child, counters, loseGrant, incumbents };
+    }
+
+    it.each(["producer", "lost producer", "repeated report", "key reset"] as const)("does not charge a pre-handoff key to a later delta window (%s)", async overlap => {
+      const { child, warm, loseGrant, incumbents } = await join({ overlap });
+      await loseGrant(8_000_000, 0);
+      expect(child.producerId()).toBe(warm.id);
+      incumbents();
+    });
+
+    async function failedJoin() {
+      const setup = await join();
+      await setup.loseGrant(6_080_000, 2);
+      expect(setup.child.producerId()).toBeNull();
+      expect(setup.child.select).toHaveBeenCalledOnce();
+      return setup;
+    }
+
+    it.each(["sender", "producer"] as const)("ignores the %s poll already underway at handoff", async overlap => {
+      const { child, loseGrant, incumbents } = await join({ overlap });
+      await loseGrant(6_080_000, 2);
+      expect(child.producerId()).toBeNull();
+      expect(child.select).toHaveBeenCalledOnce();
+      incumbents();
+    });
+
+    it.each(["no count", "later loss", "smaller burst"])("allows the original grant after %s", async mode => {
+      const { child, warm, loseGrant, incumbents } = await join({ countKeys: mode !== "no count" });
+      if (mode === "later loss") await sample();
+      await loseGrant(mode === "smaller burst" ? 3_975_370 : 6_080_000, 2);
+      expect(child.producerId()).toBe(warm.id);
+      incumbents();
+    });
+
+    it.each(["affordable key", "ordinary loss", "pause", "changed tier"])("reopens the same producer on %s", async mode => {
+      const { a, b, warm, child, counters, incumbents } = await failedJoin();
+      switch (mode) {
+        case "affordable key": counters.keys++; break;
+        case "ordinary loss": child.demand.width = 1280; child.demand.height = 720; break;
+        case "pause": child.handle.setPaused(true); child.handle.setPaused(false); break;
+        case "changed tier": child.demand.budget = a.demand.budget = b.demand.budget = 3_900_000; break;
+      }
+      await sample(4);
+      expect(child.producerId()).toBe(warm.id);
+      incumbents(mode === "changed tier" ? 3_900_000 : high);
+    });
+
+    it.each(["new producer", "different pool"])("allows a %s to take over", async mode => {
+      const { a, b, warm, child, incumbents } = await failedJoin();
+      if (mode === "new producer") {
+        a.handle.dispose();
+        b.handle.dispose();
+      } else child.demand.budget = low;
+      const peer = member(child.demand.budget);
+      await sample(5);
+      expect(child.producerId()).toBeTruthy();
+      expect(child.producerId()).toBe(peer.producerId());
+      expect(child.producerId()).not.toBe(warm.id);
+      if (mode === "new producer") expect(warm.dispose).toHaveBeenCalledOnce();
+      else incumbents();
+    });
+
+    it.each(["demand rebounds", "other pending", "other silent"])(
+      "keeps the failed handoff until another group actually takes over (%s)", async mode => {
+        const { a, b, child, warm, output, loseGrant } = await join({ otherKeys: 1 });
+        await loseGrant(6_080_000, 1, 5);
+        expect(child.producerId()).toBeNull();
+        if (mode === "demand rebounds") {
+          a.demand.budget = b.demand.budget = low;
+          await sample(4);
+          a.demand.budget = b.demand.budget = high;
+        } else {
+          const c = member(low), d = member(low);
+          await sample(5);
+          const [other, alternate] = [...producers][1];
+          output.reason = alternate.reason = "bandwidth";
+          c.demand.budget = d.demand.budget = high;
+          if (mode === "other pending") child.select.mockImplementation(() => {});
+          else alternate.fps = 0;
+          await sample(5);
+          if (mode === "other pending") expect(child.select.mock.calls[1]?.[0]).toBe(other.id);
+          expect(child.producerId()).toBeNull();
+          c.handle.dispose();
+          d.handle.dispose();
+          child.demand.budget = low;
+          await sample(3);
+          child.demand.budget = high;
+        }
+        await sample(6);
+        expect(child.select.mock.calls.filter(([id]) => id === warm.id)).toHaveLength(1);
+        expect(child.producerId()).toBeNull();
+      });
+
+    it.each([
+      ["producer report missing", true],
+      ["producer report missing", false],
+      ["sender report missing", true],
+      ["carrier pending", true],
+    ] as const)("does not charge later loss to an unobserved first window (%s, later key: %s)", async (gap, laterKey) => {
+      let release!: () => void;
+      const carrier = new Promise<void>(resolve => { release = resolve; });
+      const { child, warm, counters, output, loseGrant, incumbents } = await join({ carrier: gap === "carrier pending" ? carrier : undefined });
+      counters.keys++;
+      output.bitrate = 2_000_000;
+      counters.missing = gap === "producer report missing";
+      if (gap === "sender report missing") vi.mocked(child.sender.getStats).mockRejectedValueOnce(new Error("missing sender report"));
+      await sample();
+      expect(child.producerId()).toBe(warm.id);
+      counters.missing = false;
+      release();
+      await vi.advanceTimersByTimeAsync(0);
+      await loseGrant(8_000_000, laterKey ? 1 : 0);
+      incumbents();
+      expect(child.producerId()).toBe(warm.id);
+    });
   });
 
   it("returns a lone diverged pooled viewer to ordinary and rejoins the retained warm singleton on recovery", async () => {
@@ -1407,6 +1765,21 @@ describe("Browser encoding pool ownership", () => {
     expect(second.producerId()).toBe(prepared.id);
   });
 
+  it.each([-1, 1])("expires an unconsumed selection after 5s when the wall clock jumps %i hour", async hours => {
+    const first = member(), second = member();
+    first.select.mockImplementation(() => {});
+    second.select.mockImplementation(() => {});
+    await sample();
+    const [candidate] = producers.keys();
+    expect(first.select).toHaveBeenCalledOnce();
+    expect(second.select).toHaveBeenCalledOnce();
+    vi.setSystemTime(Date.now() + hours * 3_600_000);
+    await sample(9);
+    expect(candidate.dispose).not.toHaveBeenCalled();
+    await sample();
+    expect(candidate.dispose).toHaveBeenCalledOnce();
+  });
+
   it("bounds unconsumed selection with a fresh 5s window while preserving in-flight writer commits", async () => {
     const first = member(2_000_000, async () => true, undefined, { frames: 30 });
     const second = member(2_000_000, async () => true, undefined, { frames: 30 });
@@ -1801,4 +2174,155 @@ it("a paused pool viewer does not inherit its active sibling's bandwidth limitat
   await sample(2);
   expect(active.handle.limited()).toEqual([expect.any(Number), expect.any(Number), true]);
   expect(paused.handle.limited()).toBeNull();
+});
+
+it.each(["member", "producer"] as const)("breaks the limitation run on a missed %s poll between route readings", async owner => {
+  const a = member();
+  member();
+  await sample(4);
+  for (const output of producers.values()) output.reason = "bandwidth";
+  await sample(2);
+  expect(a.handle.limited()).toBeNull();
+  await sample(2);
+  expect(a.handle.limited()?.[2]).toBe(true);
+  const report = owner === "member" ? a.sender.getStats : BrowserEncodingProducer.prototype.report;
+  vi.mocked(report).mockRejectedValueOnce(new Error("missing stats"));
+  await sample(2);
+  expect(a.handle.limited()).toBeNull();
+  await sample(2);
+  expect(a.handle.limited()?.[2]).toBe(true);
+});
+
+it("does not combine an updated member ceiling with the previous producer report", async () => {
+  const a = member(), b = member();
+  await sample(4);
+  for (const output of producers.values()) output.reason = "bandwidth";
+  await sample(2);
+  expect(a.handle.limited()).toBeNull();
+  await sample(2);
+  expect(a.handle.limited()?.[2]).toBe(true);
+  a.demand.budget = b.demand.budget = profile.maxBitrate;
+  const report = vi.mocked(BrowserEncodingProducer.prototype.report);
+  const original = report.getMockImplementation()!;
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  report.mockImplementationOnce(async function (this: BrowserEncodingProducer) {
+    await gate;
+    return original.call(this);
+  });
+  await sample();
+  const result = a.handle.limited();
+  release();
+  expect(result).toBeNull();
+  await sample(2);
+  expect(a.handle.limited()).toBeNull();
+  await sample(2);
+  expect(a.handle.limited()?.[2]).toBe(false);
+});
+
+it("restarting external measurements leaves the shared producer and sibling's interval intact", async () => {
+  const viewer = member(), sibling = member();
+  await sample(4);
+  for (const output of producers.values()) output.reason = "bandwidth";
+  await sample(2);
+  expect(viewer.handle.limited()).toBeNull();
+  expect(sibling.handle.limited()).toBeNull();
+  await sample(2);
+  expect(viewer.handle.limited()?.[2]).toBe(true);
+  viewer.handle.forgetLimitation();
+  await sample(2);
+  expect(viewer.handle.limited()).toBeNull();
+  expect(sibling.handle.limited()?.[2]).toBe(true);
+  await sample(2);
+  expect(viewer.handle.limited()?.[2]).toBe(true);
+});
+
+it("a warm producer does not bridge a member's zero budget exit and return", async () => {
+  const strong = member(), weak = member();
+  await sample(4);
+  const [producer, output] = [...producers][0];
+  output.reason = "bandwidth";
+  await sample(2);
+  expect(weak.handle.limited()).toBeNull();
+  await sample(2);
+  expect(weak.handle.limited()?.[2]).toBe(true);
+  weak.demand.budget = 0;
+  await sample(3);
+  expect(weak.producerId()).toBeNull();
+  expect(strong.producerId()).toBe(producer.id);
+  weak.demand.budget = strong.demand.budget;
+  await sample(4);
+  expect(weak.producerId()).toBe(producer.id);
+  expect(weak.handle.limited()).toBeNull();
+  await sample(2);
+  expect(weak.handle.limited()?.[2]).toBe(true);
+});
+
+it.each([
+  { pauseTicks: 1, siblingLimited: true },
+  { pauseTicks: 4, siblingLimited: undefined },
+])("does not seed a resumed member from a poll opened before a $pauseTicks-tick pause", async ({ pauseTicks, siblingLimited }) => {
+  const viewer = member(), sibling = member();
+  await sample(4);
+  for (const output of producers.values()) output.reason = "bandwidth";
+  await sample(2);
+  expect(viewer.handle.limited()).toBeNull();
+  expect(sibling.handle.limited()).toBeNull();
+  await sample(2);
+  expect(viewer.handle.limited()?.[2]).toBe(true);
+  expect(sibling.handle.limited()?.[2]).toBe(true);
+
+  const read = vi.mocked(sibling.sender.getStats);
+  const report = await read();
+  let release!: () => void;
+  read.mockReturnValueOnce(new Promise(resolve => { release = () => resolve(report); }));
+  await sample();
+  viewer.handle.setPaused(true);
+  await sample(pauseTicks);
+  viewer.handle.setPaused(false);
+  release();
+  await vi.advanceTimersByTimeAsync(0);
+  expect(viewer.handle.limited()).toBeNull();
+  // A missed poll breaks the sibling's interval. A late report cannot repair it.
+  expect(sibling.handle.limited()?.[2]).toBe(siblingLimited);
+  await sample(2);
+  expect(viewer.handle.limited()).toBeNull();
+  expect(sibling.handle.limited()?.[2]).toBe(true);
+  await sample(2);
+  expect(viewer.handle.limited()?.[2]).toBe(true);
+});
+
+it("reports a pooled picture's producer and writer without counting its timing carrier as sent video", async () => {
+  const viewer = member();
+  member();
+  await sample(4);
+  expect(viewer.producerId()).toBeTruthy();
+  Object.assign(viewer.sender, { track: { getSettings: () => ({ width: 16, height: 16 }) } });
+  viewer.handle.limited();
+  const { exportBrowserDebug } = await import("../src/client/lib/debug");
+  const report = JSON.parse(await exportBrowserDebug());
+  const last = report.state.find((e: { event: string }) => e.event === "screen-progress")?.details.samples.at(-1);
+  expect(last).toMatchObject({ pooled: true, captureEnabled: true, captureDelivered: null, framesSent: null, framesEncoded: expect.any(Number), framesWritten: 30 });
+  expect(last).toMatchObject({ sourceWidth: 2560, sourceHeight: 1440, width: 1920, height: 1080 });
+  expect(JSON.stringify(last)).not.toContain("private-input");
+  expect(JSON.stringify(last)).not.toContain(viewer.producerId());
+});
+
+it("consumes a completed producer report only once per route reading", async () => {
+  const viewer = member(), sibling = member();
+  await sample(4);
+  expect(viewer.producerId()).toBe(sibling.producerId());
+  const report = vi.mocked(BrowserEncodingProducer.prototype.report);
+  const current = await report.mock.results.at(-1)!.value;
+  const scans = vi.spyOn(current, "forEach");
+  expect(viewer.handle.limited()).toBeNull();
+  expect(viewer.handle.limited()).toBeNull();
+  expect(scans).toHaveBeenCalledTimes(1);
+  await sample(2);
+  const next = await report.mock.results.at(-1)!.value;
+  const nextScans = vi.spyOn(next, "forEach");
+  const answer = viewer.handle.limited();
+  expect(answer?.[2]).toBe(false);
+  expect(viewer.handle.limited()).toEqual(answer);
+  expect(nextScans).toHaveBeenCalledTimes(1);
 });

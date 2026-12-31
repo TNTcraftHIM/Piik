@@ -34,7 +34,10 @@ import (
 func init() {
 	// A/AAAA via libc alone is insufficient: Go's SRV/TXT lookups use its DNS
 	// client. Route that client's raw messages through Android's system resolver.
-	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dialAndroidDNS}
+	// Edge discovery saved the resolver's method values before main.init.
+	// Configure that receiver before starting any lookups.
+	net.DefaultResolver.PreferGo = true
+	net.DefaultResolver.Dial = dialAndroidDNS
 }
 
 type androidDNSConn struct {

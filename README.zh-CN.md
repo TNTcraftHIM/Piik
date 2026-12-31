@@ -34,7 +34,7 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 - **浏览器加入。** 朋友用支持的电脑或手机浏览器即可加入，无需安装或注册。**Piik App** 还支持本机托管频道、原生采集和远程控制。
 - **多人同时分享。** 可分享窗口、屏幕、浏览器标签页、摄像头或 **OBS WHIP** 推流，每路分享都可单独暂停和恢复。Piik 优先使用 P2P，也支持可选的服务器转发。
 - **随时加入的房间语音。** 没人分享时也能加入语音，支持单人音量、降噪与回声消除、按键说话、快捷键，以及置顶的弹出房间小窗。
-- **聊天、互动和文件分享。** 可回复消息、用 `@` 提及朋友、发送图片和文件，也可回看 Markdown 聊天记录。在房间侧栏可查看聊天、成员和连接详情。
+- **聊天、互动和文件分享。** 可回复消息、用 `@` 提及朋友、发送图片和文件，也可回看 Markdown 聊天记录。在房间侧栏查看聊天和成员，在频道菜单中点**连接详情**查看房间网络。
 - **同步观看网页视频。** 同步播放、暂停、进度与倍速，支持各端直连播放或由分享者的 App 转发。[一起看网页视频](./docs/guide/sharing.zh-CN.md#一起看网页视频)
 - **[远程控制与多人同乐](./docs/guide/remote-control.zh-CN.md)。** 用 Piik App 分享窗口或屏幕，允许朋友帮忙操作，也可以让多位朋友同时控制，一起玩本地多人游戏。控制权随时可以收回。
 - **自托管。** 用 **Piik App** 在本机托管频道，或用发布包或 Docker Compose 部署常驻的 **Piik Server**。
@@ -58,16 +58,16 @@ Piik 是属于你的线上客厅，免费开源，支持自托管。用 **Piik A
 
 | 从这里开始 | 需要做什么 |
 | --- | --- |
-| [下载 Piik App](https://piik.tv/?lang=zh-CN#download) | 电脑解压程序包（`piik-app.exe` / `Piik App.app` / `./piik-app`）或安装 Android APK，点击**启动**，再点击**创建第一间房间**。 |
+| [下载 Piik App](https://piik.tv/?lang=zh-CN#download) | 电脑解压程序包（`piik-app.exe` / `Piik App.app` / `./piik-app`）或安装 Android APK，打开 Piik App，点击**在本机启动 Piik**。 |
 | [使用在线版](https://demo.piik.tv) | 在电脑或手机浏览器中打开，直接用**浏览器**或**摄像头**分享（仅 P2P）。 |
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="选择画面，发送邀请，一起观看。"></p>
 
-1. 在房间邀请中点链接旁的**复制**把链接发给朋友，或展开**更多邀请方式**扫描二维码、输入同频道的**房间码**。
-2. 在房间里点击**开始分享**，选择窗口、屏幕、浏览器来源、摄像头、网页视频或 OBS。
+1. 点击电视里的**开始分享**，首次分享时 Piik 会自动创建房间。选择窗口、屏幕、浏览器来源、摄像头、网页视频或 OBS。
+2. 点击房间名旁的**邀请**，再点链接旁的**复制**，把链接发给朋友。也可以展开**更多邀请方式**，请朋友扫码，或显示**房间码**发给同一频道的朋友。
 3. 随时点击**加入语音**一起说话——每个人各自加入，开不开画面都能聊。
 
-Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在左下角**个人设置 → 界面**或启动页 **App 设置**中切换；左上角频道菜单支持在**完整**与**极简**布局间切换。
+Piik 默认跟随系统语言（支持简中、繁中、English、日本語、한국어），可在**个人设置 → 界面**或启动页 **App 设置**中切换。左上角频道菜单支持在**完整**与**极简**布局间切换。
 本机托管期间请保持 App 运行（启动页**修改设置**可切换**公网访问**或**局域网访问**）；也可在已有频道右上角点**连接 App** 联动使用。
 
 [开始使用](./docs/guide/getting-started.zh-CN.md) · [分享与观看](./docs/guide/sharing.zh-CN.md) · [聊天与语音](./docs/guide/room-tools.zh-CN.md) · [远程控制](./docs/guide/remote-control.zh-CN.md) · [疑难解答](./docs/guide/troubleshooting.zh-CN.md) · [进阶网络排查](./docs/guide/network.zh-CN.md)
@@ -84,7 +84,7 @@ Piik 默认跟随系统语言（支持简中、繁中、English、日本語、�
 本机快速试用可按[程序包启动步骤](./crates/server/README.md#packaged-server)操作。
 正式部署可参考[公网源站与 UDP](./crates/server/README.md#public-origin-and-udp)和[服务端部署与恢复](./docs/deployment.zh-CN.md)，
 涵盖 HTTPS、固定媒体 UDP 端口、备份与升级。`piik-server` 直接读取进程环境变量，不会自动加载 `.env`。
-服务器转发默认关闭；服务端启用后，房主可在**房间设置 → 网络**中开启**使用服务器转发**。[服务器转发设置](./crates/server/README.md#server-forwarding)
+服务端默认关闭转发。服务可用后，房主可在**房间设置 → 连接设置**中勾选**允许服务器转发**。[服务器转发设置](./crates/server/README.md#server-forwarding)
 
 [**服务端部署指南 →**](./docs/deployment.zh-CN.md) · [Server 参考](./crates/server/README.md#run) · [环境变量模板](./deploy/container/.env.example) · [从源码运行](./docs/README.md#run-from-source)
 

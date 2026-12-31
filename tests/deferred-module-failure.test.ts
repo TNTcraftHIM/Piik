@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, test, vi } from "vitest";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { AppReleaseNotice } from "../src/client/components/living/AppReleaseNotice";
-import { settingsActionFailure } from "../src/client/ui/use-settings-action";
+import { actionFailureCode } from "../src/client/lib/action-failure";
 import { installDeferredModuleFailureTracking, isDeferredModuleFailure } from "../src/client/lib/deferred-module-failure";
 import { say, setCopy } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
@@ -36,10 +36,10 @@ test("deferred module failures show a user-triggered refresh in the shared resul
 });
 
 test("an action owner keeps the failure code the banner would show and ignores cancellation", () => {
-  expect(settingsActionFailure(new DOMException("Cancelled", "AbortError"))).toBeNull();
-  expect(settingsActionFailure(new DOMException("Declined", "NotAllowedError"))).toBe("NotAllowedError");
-  expect(settingsActionFailure(new Error("room_host_offline"))).toBe("room_host_offline");
-  expect(settingsActionFailure("unknown")).toBe("operation_failed");
+  expect(actionFailureCode(new DOMException("Cancelled", "AbortError"))).toBeNull();
+  expect(actionFailureCode(new DOMException("Declined", "NotAllowedError"))).toBe("NotAllowedError");
+  expect(actionFailureCode(new Error("room_host_offline"))).toBe("room_host_offline");
+  expect(actionFailureCode("unknown")).toBe("operation_failed");
 });
 
 test("release notes chunk failure stays inside the dialog and keeps the release page link", async () => {
@@ -74,4 +74,8 @@ test("release notes chunk failure stays inside the dialog and keeps the release 
     expect(Array.from(body.getElementsByTagName("button")).some(button => button.getAttribute("aria-label") === say("common.refresh"))).toBe(true);
     expect(Array.from(body.getElementsByTagName("a")).some(link => link.getAttribute("href") === releaseURL)).toBe(true);
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test("an empty failure still gives its owner a message", () => {
+  expect(actionFailureCode(new Error())).toBe("operation_failed");
 });

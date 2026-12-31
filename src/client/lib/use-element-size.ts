@@ -2,7 +2,7 @@ import { useCallback, useRef, useState } from "react";
 import { useSurfaceDocument } from "../ui/panel-window";
 
 /** Observe the panel's border box in local CSS pixels, before zoom or transforms. */
-function useSizeObserver(onSize: (width: number, height: number) => void) {
+export function useSizeObserver(onSize: (width: number, height: number) => void) {
   const view = useSurfaceDocument()?.defaultView;
   return useCallback((element: HTMLElement | null) => {
     if (!element || !view) return;

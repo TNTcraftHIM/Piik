@@ -305,8 +305,11 @@ impl Prompt {
     ) -> Result<Self> {
         let size = LogicalSize::new(440.0, 280.0);
         let physical = size.to_physical::<i32>(owner.scale_factor());
-        let position = owner.outer_position()?;
-        let parent_size = owner.outer_size();
+        // A minimized HWND is parked off-screen. Its monitor still follows its restore rect.
+        let (position, parent_size) = match owner.current_monitor() {
+            Some(monitor) if owner.is_minimized() => (monitor.position(), monitor.size()),
+            _ => (owner.outer_position()?, owner.outer_size()),
+        };
         let window = window_builder()?
             .with_owner_window(owner.hwnd())
             .with_skip_taskbar(true)
@@ -416,6 +419,10 @@ impl Prompt {
         self.window.set_visible(true);
         self.window.set_focus();
         let _ = self.webview.focus();
+    }
+
+    pub(super) fn hide(&self) {
+        self.window.set_visible(false);
     }
 
     pub(super) fn update_appearance(&self, theme: &Theme, language: Language) {

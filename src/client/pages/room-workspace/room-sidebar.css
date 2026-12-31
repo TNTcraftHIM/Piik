@@ -1,35 +1,59 @@
 .c3-room-list-surface { display: contents; }
-.c3-sidebar { grid-column: 1; grid-row: 2 / 4; display: flex; flex-direction: column; padding-block-end: var(--room-list-padding-end); }
+.c3-sidebar { grid-area: rooms; display: flex; flex-direction: column; padding-block-end: var(--room-list-padding-end); }
 .c3-sidebar-browse { min-width: 0; min-height: 0; flex: 1; display: flex; flex-direction: column; gap: 20px; overflow-y: auto; overscroll-behavior: contain; }
-.c3-room-navigation { padding-inline: 12px; }
+/* The inset includes the row's disclosure target and the bar marking selection. */
+.c3-room-navigation { --room-list-inset: 8px; padding-inline: var(--room-list-inset); }
+.c3-sidebar-browse[data-refreshing] .c3-rooms { min-height: calc(var(--directory-height, 0px) - var(--room-list-gap)); align-content: start; }
+.c3-sidebar-browse[data-refreshing] .c3-room-directory-status { position: sticky; top: 0; }
 .c3-room-list-heading { flex: none; }
 .c3-sidebar[hidden] { display: none; }
-.c3-room-list-actions { display: flex; align-items: center; gap: 2px; }
-.c3-room-list-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
+.c3-room-list-title-group { display: flex; align-items: center; gap: 4px; flex: 1; min-width: 0; }
+.c3-room-list-title-group > .lr-sidebar-heading-title { flex: 0 1 auto; }
+.c3-room-list-heading .c3-room-order-toggle { margin-inline-end: calc(-1 * var(--button-edge)); }
+/* The heading stands over the names and keeps its row in the rail, where the marks column holds Create room. */
+.c3-shell:not([data-sidebars="phone"]) .c3-room-list-title-group:has(> .lr-sidebar-heading-title) { padding-inline-start: calc(var(--workspace-heading-label-start) - var(--workspace-rail-inset)); }
 .c3-rooms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; margin-block-start: var(--room-list-gap); }
-.c3-room-group-heading { justify-content: flex-start; align-items: baseline; min-height: 0; margin: 0; }
+.c3-shell .c3-room-group-heading {
+  justify-content: flex-start; align-items: baseline; min-height: 0; margin: 0;
+  color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular);
+}
 .c3-room-group-heading:not(:first-child) { margin-top: 12px; }
 .c3-room-group-heading > span { font-weight: var(--type-weight-regular); }
-.c3-room-list-empty { padding: 16px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-shell .c3-sidebar { grid-area: rooms; }
+.c3-room-directory-heading, .c3-room-directory-page { display: flex; justify-content: center; min-width: 0; margin: 0; }
+.c3-room-directory-heading:not(:first-child) { margin-top: 12px; }
+.c3-sidebar-browse:has(.c3-room-directory-heading) { scrollbar-gutter: stable; }
+#c3-removable-rooms:not([hidden]) { display: contents; }
+.c3-room-directory-heading:has(.lr-cap) { justify-content: flex-start; }
+.c3-room-directory-heading .lr-btn { min-width: 0; }
+.c3-room-directory-heading .lr-cap { white-space: normal; overflow-wrap: anywhere; text-align: start; }
+.c3-room-directory-heading [aria-expanded="false"] .lr-glyph { transform: rotate(-90deg); }
+.c3-room-directory-status:empty { display: none; }
+.c3-room-directory-status, .c3-room-list-empty { padding: 16px 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-shell:not([data-sidebars="phone"], [data-minimal]) .c3-sidebar { flex: 1; }
-/* The inset includes the row's disclosure target and the bar marking selection. */
-.c3-shell .c3-room-navigation { --room-list-inset: 8px; padding-inline: var(--room-list-inset); }
+.c3-shell:not([data-sidebars="phone"]) .c3-room-list-surface > * { width: calc(var(--workspace-sidebar-form) - 1px); }
+/* What the rail has no place for fades as the edge comes in, and the rail's own controls fade in once it has come to
+   rest. The rooms' marks and the face stay where they are. A bar at the bottom takes no part. */
+:is(.c3-room-list-heading > *, .c3-room-lead, .c3-room-link > :not(.c3-identity-mark), .c3-living-actions) { transition: opacity var(--motion-feedback) ease; }
+.c3-shell[data-sidebar-rail="folding"] :is(.c3-room-list-heading > *, .c3-room-lead, .c3-room-link > :not(.c3-identity-mark)),
+.c3-shell[data-sidebar-rail="folding"]:not([data-personal-bar]) :is(.c3-living-actions, .c3-profile-label) { opacity: 0; }
+@starting-style { .c3-room-item[data-compact] .c3-room-link > :not(.c3-identity-mark) { opacity: 0; } }
 .c3-shell :is(.c3-rooms > .c3-room-group-heading, .c3-room-list-empty) { padding-inline-start: var(--room-text-start); }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]):has(.c3-sidebar .c3-room-list-item) {
-  --rail-room-space: calc(var(--room-list-gap) + var(--rail-room-max-height));
+.c3-shell[data-sidebar-rail="folded"] > .c3-room-sidebar:has(.c3-sidebar :is(.c3-room-list-item, .c3-room-directory-heading)) {
+  --rail-room-space: calc(var(--workspace-rail-heading-height) + var(--room-list-gap) + var(--room-row-height));
 }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-sidebar { min-height: calc(var(--workspace-rail-heading-height) + var(--rail-room-space, 0px) + var(--room-list-padding-end)); }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open]) .c3-sidebar-browse { scrollbar-width: none; }
+.c3-shell[data-sidebar-rail="folded"] .c3-sidebar { min-height: calc(var(--rail-room-space, 0px) + var(--room-list-padding-end)); }
+.c3-shell[data-sidebar-rail="folded"] .c3-sidebar-browse { scrollbar-width: none; }
 .c3-shell[data-sidebars="phone"] .c3-sidebar {
   grid-area: 2 / 1 / -2 / -1;
+  /* The drawer fills the available room. Its rows scroll inside it. */
+  contain: size;
   z-index: 3;
   /* It covers the room edge to edge, so there is no pane beside it to divide from. */
   border-inline-end: 0;
 }
 .c3-shell[data-sidebars="phone"] .c3-room-list-heading { padding-inline-start: var(--room-inset); }
 [data-minimal]:not([data-sidebars="phone"]) .c3-sidebar {
-  width: var(--workspace-sidebar-edge);
+  width: var(--room-list);
   z-index: 3;
   position: relative;
   overflow: visible;
@@ -38,16 +62,16 @@
   padding: 0;
   pointer-events: none;
 }
-[data-minimal][data-room-list-peek] .c3-sidebar { pointer-events: auto; }
-.c3-minimal-nav-entry {
+.c3-minimal-edge-reveal {
   position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  width: 8px;
   z-index: 1;
-  inset: 0 auto auto 0;
-  display: grid;
-  place-items: center;
-  width: var(--workspace-rail);
-  height: var(--workspace-rail-heading-height);
-  pointer-events: auto;
+  pointer-events: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .c3-minimal-edge-reveal { pointer-events: auto; }
 }
 [data-minimal]:not([data-sidebars="phone"]) .c3-room-list-surface {
   box-sizing: border-box;
@@ -55,16 +79,27 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
-  width: var(--workspace-sidebar-edge);
+  width: var(--room-list);
   padding-block-end: var(--room-list-padding-end);
   border-inline-end: 1px solid var(--line);
   background: var(--surface-frame);
   pointer-events: auto;
   translate: 0;
-  transition: translate var(--workspace-pane-motion), visibility var(--motion-surface);
+  transition: translate var(--workspace-pane-motion), box-shadow var(--workspace-pane-motion);
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--workspace-heading-label-start); }
+/* Minimal peeks the rail, and pinning grows it into the list. It leaves in the form it had. */
+[data-minimal][data-sidebar-rail] .c3-room-list-surface { width: var(--workspace-rail); overflow-x: clip; }
+[data-minimal][data-room-list-open]:not([data-sidebars="phone"]) .c3-room-list-surface {
+  overflow-x: clip;
+  transition: translate var(--workspace-pane-motion), box-shadow var(--workspace-pane-motion), width var(--workspace-pane-motion);
+}
+[data-minimal]:not([data-sidebars="phone"]) .c3-room-list-heading { padding-inline-start: var(--room-inset); }
 [data-minimal][data-sidebars="rail"]:not([data-room-list-open], [data-room-list-peek]) {
-  & .c3-room-list-surface { translate: -100% 0; visibility: hidden; pointer-events: none; }
+  /* Hide after sliding out. An opening drawer must accept focus immediately. */
+  & .c3-room-list-surface {
+    translate: -100% 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition-property: translate, visibility;
+  }
 }
-.c3-shell .c3-room-group-heading { color: var(--muted); font-size: var(--type-caption-size); font-weight: var(--type-weight-regular); }

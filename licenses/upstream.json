@@ -19,10 +19,10 @@
     "source": "https://github.com/webmproject/libvpx/tree/v1.16.0",
     "sha256": "d3888db3e8e65d971a6f41c199591ca9d43b2744013e61ea1a8d4653d7b9faf8"
   },
-  "cloudflared@2026.12.0": {
-    "file": "cloudflared-2026.12.0.txt",
-    "source": "https://github.com/cloudflare/cloudflared/tree/735442ba3f83806cb7e9c350d94b1b3904de1638",
-    "sha256": "56fd4b13a7b146f0a32228cdc0819c18229d85f4b5389b828634164e69af9093"
+  "cloudflared@2026.12.2": {
+    "file": "cloudflared-2026.12.2.txt",
+    "source": "https://github.com/cloudflare/cloudflared/tree/73fc76dfd2d2af8e9714d0b31fbb81b95e4f40df",
+    "sha256": "081a3f09178af75e27fb0903c38cf2d53bfad6c801c21f9617d8b3af1f70f688"
   },
   "kotlin-stdlib@2.2.10": {
     "file": "kotlin-stdlib-2.2.10.txt",
@@ -33,6 +33,11 @@
     "file": "jetbrains-annotations-13.0.txt",
     "source": "https://repo.maven.apache.org/maven2/org/jetbrains/annotations/13.0/annotations-13.0-sources.jar",
     "sha256": "87d9969aec44fb1ae09b0cca9586ceec329ff12a99342de28037cb648f792881"
+  },
+  "dlopen2@0.8.2": {
+    "file": "dlopen2-0.8.2.txt",
+    "source": "https://github.com/OpenByteDev/dlopen2/blob/cc80e4a0a90d499b677fdf7743699b4b3a43a989/LICENSE",
+    "sha256": "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2"
   },
   "rquickjs@0.15.0": {
     "source": "https://github.com/DelSkayn/rquickjs/blob/65683b3eb73a1818287357ddf2c3fddd23d281d4/LICENSE",

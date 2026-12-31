@@ -30,7 +30,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub(crate) use str0m::media::MediaKind;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::mpsc;
 use uuid::Uuid;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
@@ -104,6 +104,16 @@ impl crate::capture::VideoCodec {
         #[cfg(feature = "capture")]
         if matches!(self, Self::Av1 | Self::Hevc { .. }) { return true; }
         false
+    }
+
+    /// Match the encoder family before binding the actual worker to a receiver level.
+    /// A HEVC capture ceiling is not a minimum requirement for derived outputs.
+    pub(crate) fn encoder_format(self) -> RtpCodec {
+        #[cfg(feature = "capture")]
+        if matches!(self, Self::Hevc { .. }) {
+            return hevc::format(0, 1, 0, 30);
+        }
+        self.matching_format()
     }
 
     /// Representative family/profile for matching the existing adapters. The first AU owns the actual format and H264 level.
@@ -370,7 +380,6 @@ pub(crate) enum SourceOrigin {
 pub(crate) enum SourceFeed {
     Rtp {
         codec: RtpCodec,
-        keyframes: watch::Sender<u64>,
         report: SourceReport,
     },
     Video(video::Video),
@@ -415,32 +424,49 @@ impl Source {
     }
 
     pub(crate) fn picture_candidates(&self) -> impl Iterator<Item = crate::capture::VideoCodec> + '_ {
-        self.encoder_candidates().iter().copied().filter(|codec| codec.is_picture_candidate())
+        // AV1/HEVC can be the ordinary source itself. Only a compatible primary
+        // can supply an additional picture for a trial or linked page.
+        let ordinary = !self.codec().is_picture_family();
+        self.encoder_candidates().iter().copied().filter(move |codec| ordinary && codec.is_picture_candidate())
     }
 
     pub(crate) fn encoder_target(&self, accepts: impl Fn(&RtpCodec) -> bool) -> Option<crate::capture::VideoCodec> {
-        self.encoder_candidates().iter().copied().find(|codec| accepts(&codec.matching_format()))
+        self.encoder_candidates().iter().copied().find(|codec| accepts(&codec.encoder_format()))
     }
 
-    pub(crate) fn encoding_supply(&self, accepts: impl Fn(&RtpCodec) -> bool, encodable: bool, can_receive_large_h264: bool) -> (video::Supply, bool) {
+    pub(crate) fn encoding_supply(
+        &self,
+        accepts: impl Fn(&RtpCodec) -> bool,
+        encodable: bool,
+        can_receive_large_h264: bool,
+        single_output_at: Option<Instant>,
+    ) -> (video::Supply, bool) {
         let supply = self.filtered_video_supply(|video| {
             video.fits_receiver(can_receive_large_h264) && accepts(video.codec().unwrap_or(self.codec()))
-        });
+        }, single_output_at);
         let missing = supply.0.iter().all(|(_, video)| video.is_none());
-        if missing && encodable { (self.video_supply(|_| true), true) } else { (supply, missing) }
+        if missing && encodable {
+            (self.filtered_video_supply(|_| true, single_output_at), true)
+        } else {
+            (supply, missing)
+        }
     }
 
     pub fn video_supply(&self, accepts: impl Fn(&RtpCodec) -> bool) -> video::Supply {
-        self.filtered_video_supply(|video| accepts(video.codec().unwrap_or(self.codec())))
+        self.filtered_video_supply(|video| accepts(video.codec().unwrap_or(self.codec())), None)
     }
 
-    fn filtered_video_supply(&self, accepts: impl Fn(&video::Video) -> bool) -> video::Supply {
+    fn filtered_video_supply(&self, accepts: impl Fn(&video::Video) -> bool, single_output_at: Option<Instant>) -> video::Supply {
         let layers = self
             .layers
             .as_ref()
             .map(video::Layers::snapshot)
             .unwrap_or_else(|| vec![(String::new(), self.video().cloned())]);
-        video::Supply::new(layers, accepts)
+        let mut supply = video::Supply::new(layers, accepts);
+        if let Some(now) = single_output_at.filter(|_| matches!(self.origin, SourceOrigin::Incoming { .. })) {
+            supply.retain_flowing_layers(now);
+        }
+        supply
     }
     pub fn codec(&self) -> &RtpCodec {
         match &self.feed {
@@ -471,16 +497,6 @@ impl Source {
                 SourceOrigin::Local | SourceOrigin::Capture(_) => flow.input_flow_id.is_none(),
             }
     }
-    pub fn request_keyframe(&self) {
-        if self.kind == MediaKind::Video {
-            match &self.feed {
-                SourceFeed::Rtp { keyframes, .. } => {
-                    keyframes.send_modify(|n| *n = n.wrapping_add(1));
-                }
-                SourceFeed::Video(video) | SourceFeed::Carrier { floor: video, .. } => video.request_keyframe(),
-            }
-        }
-    }
 }
 
 // A transport projection, not a route planner. The control owner installs its
@@ -493,8 +509,13 @@ struct RelaySource {
     targets: Vec<mpsc::Sender<rtp::Packet>>,
     rate: Rate,
 }
+pub(crate) const RATE_WINDOW: Duration = Duration::from_secs(1);
+
+#[derive(Clone)]
 struct Rate<const N: usize = 1> {
     start: Option<Instant>,
+    last_arrival: Option<Instant>,
+    stall_checked: bool,
     bytes: [Option<RateBin>; N],
     bps: Option<[Option<RateBin>; N]>,
 }
@@ -508,6 +529,8 @@ impl<const N: usize> Default for Rate<N> {
     fn default() -> Self {
         Self {
             start: None,
+            last_arrival: None,
+            stall_checked: false,
             bytes: [None; N],
             bps: None,
         }
@@ -522,6 +545,7 @@ impl<const N: usize> Rate<N> {
             // not a sustainable rate. Preserve the last complete sample.
             self.sample_bins(now);
             self.start = None;
+            self.last_arrival = None;
             self.bytes = self.bytes.map(|bytes| bytes.map(|_| RateBin::default()));
         }
     }
@@ -534,16 +558,29 @@ impl<const N: usize> Rate<N> {
             self.bps = None;
         }
         self.start.get_or_insert(now);
+        self.last_arrival = Some(now);
+        self.stall_checked = false;
         let observed = self.bytes[bin].get_or_insert_with(RateBin::default);
         observed.with_headers += (payload + headers) as u64;
         observed.payload += payload as u64;
     }
+    fn is_behind(&self, latest: Instant) -> bool {
+        self.last_arrival.is_some_and(|last| latest.saturating_duration_since(last) > RATE_WINDOW)
+    }
+
+    fn flowing_arrival(&mut self, now: Instant) -> Option<Instant> {
+        let sample = self.sample_bins(now)?;
+        let last = self.last_arrival?;
+        (!self.is_behind(now) && sample.iter().flatten().any(|bin| bin.with_headers > 0))
+            .then_some(last)
+    }
+
     fn sample_bins(&mut self, now: Instant) -> Option<[Option<RateBin>; N]> {
         let Some(start) = self.start else {
             return self.bps;
         };
         let elapsed = now.duration_since(start);
-        if elapsed >= Duration::from_secs(1) {
+        if elapsed >= RATE_WINDOW {
             self.bps = Some(self.bytes.map(|bytes| {
                 bytes.map(|bytes| {
                     let per_second = |bytes| (bytes as f64 * 8.0 / elapsed.as_secs_f64()) as u64;

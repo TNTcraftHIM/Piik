@@ -127,7 +127,7 @@ export function homesScene(film, L) {
       line.el.setAttribute('d', `M${PANEL.x0 - 10} ${y}H${PANEL.x0 + 4 * PANEL.w + 3 * PANEL.gap + 10}`);
       line.draw(tS, T.same, 0.05, T.homesOut);
     };
-  }, 20);
+  }, 20, [T.homesIn - 0.02, T.homesOut]);
 }
 
 // ====================================================================================== 12 · the list: every function round the page
@@ -512,7 +512,7 @@ export function endScene(film, L) {
     const WALL = { x: 918, y: 56, s: 0.43, rot: 2.2 };
     const wallHost = h('div', { class: 'abs' }, last);
     Object.assign(wallHost.style, { left: '0px', top: '0px', width: UIW + 'px', height: UIH + 'px', transformOrigin: '0 0', pointerEvents: 'none' });
-    box(wallHost, 26, 24, UIW, UIH, { borderRadius: '30px', background: PINK, opacity: '0.9', mixBlendMode: 'multiply' });
+    box(wallHost, 26, 24, UIW, UIH, { borderRadius: '30px', background: PINK, opacity: '0.9' });
     const wallPg = makePage(wallHost, F, L, { live: [-1, 0] });
     box(wallHost, -38, -26, 200, 56, { background: YEL, opacity: '0.82', transform: 'rotate(-10deg)', zIndex: 6, mixBlendMode: 'multiply' });
     box(wallHost, UIW - 154, -28, 200, 56, { background: YEL, opacity: '0.82', transform: 'rotate(8deg)', zIndex: 6, mixBlendMode: 'multiply' });

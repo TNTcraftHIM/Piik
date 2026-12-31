@@ -46,7 +46,7 @@ function page({ hostname = "room.example", pathname = "/r/abc", storage = new Ma
   vi.stubGlobal("window", view);
   const tags = () => added.filter(node => !node.removed).map(node =>
     `${node.tag}:${String(node.rel ?? node.type)}:${String(node.href ?? node.src)}${node.integrity ? ":verified" : ""}`);
-  return { added, tags, view, reload, storage, arrive: (...names: string[]) => deliver?.({ getEntries: () => names.map(name => ({ name })) }) };
+  return { added, tags, view, reload, storage, watching: () => !!deliver, arrive: (...names: string[]) => deliver?.({ getEntries: () => names.map(name => ({ name })) }) };
 }
 
 const own = ["link:modulepreload:/assets/react-c.js", "script:module:/assets/index-a.js"];
@@ -58,14 +58,20 @@ describe("the external shell's asset loader", () => {
     vi.unstubAllGlobals();
   });
 
-  it("loads the mirror's verified files once the browser enforces integrity and the stylesheet arrives", async () => {
-    const { added, tags, view } = page();
+  it("waits for verified CSS to select the mirror before fetching the entry", async () => {
+    const { added, tags, view, watching } = page();
     loadAssets(config, Promise.resolve(true), STALL_MS);
     expect(view.__piikBooting).toBe(true);
+    expect(tags()).toEqual([]);
     await Promise.resolve();
     expect(tags()).toEqual([`link:stylesheet:${MIRROR}/assets/index-b.css:verified`]);
     expect(added[0]).toMatchObject({ crossOrigin: "anonymous", referrerPolicy: "no-referrer", integrity: "sha384-b" });
+    const verified = { crossOrigin: "anonymous", referrerPolicy: "no-referrer", integrity: "sha384-a" };
+    expect(view.__PIIK_ASSETS__).toBeUndefined();
+    expect(watching()).toBe(false);
     added[0]!.onload!();
+    expect(added.at(-1)).toMatchObject({ ...verified, src: MIRROR + config.entryScript });
+    expect(watching()).toBe(true);
     expect(view.__PIIK_ASSETS__).toEqual({ base: MIRROR, integrity: config.integrity, wasmSizes: config.wasmSizes });
     expect(tags().slice(1)).toEqual(mirrored);
     view.__piikBootReady!();
@@ -86,11 +92,25 @@ describe("the external shell's asset loader", () => {
     }
   });
 
+  it("fetches only the local entry after a mirror stylesheet error", async () => {
+    const { added, tags, view, watching } = page();
+    loadAssets(config, Promise.resolve(true), STALL_MS);
+    await Promise.resolve();
+    added[0]!.onerror!();
+    expect(tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    added[0]!.onload?.();
+    added.at(-1)!.onload!();
+    expect(tags().slice(1)).toEqual(own);
+    expect(view.__PIIK_ASSETS__).toBeUndefined();
+    expect(watching()).toBe(false);
+  });
+
   it("gives way in place to the page's own copy when the mirror misses the stylesheet or refuses the entry", async () => {
     vi.useFakeTimers();
     const unreachable = page();
     loadAssets(config, Promise.resolve(true), STALL_MS);
     await vi.advanceTimersByTimeAsync(MIRROR_REACH_MS);
+    expect(unreachable.added).toHaveLength(2);
     expect(unreachable.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
     unreachable.added[0]!.onload?.();
     expect(unreachable.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
@@ -169,6 +189,9 @@ describe("the external shell", () => {
       // The inline loader reads the configuration element by its id.
       expect(shell.split("piik-asset-config")).toHaveLength(3);
       expect(shell.indexOf("piik-asset-config")).toBeLessThan(shell.indexOf("</head>"));
+      // Cached modules can execute before the rest of a streamed document arrives.
+      expect(shell.lastIndexOf("piik-asset-config")).toBeGreaterThan(shell.indexOf('<div id="root">'));
+      expect(shell.lastIndexOf("piik-asset-config")).toBeLessThan(shell.indexOf("</body>"));
 
       expect(() => writeExternalShell(output, { ...config, preloads: ["/assets/missing.js"] })).toThrow(/0 tags loading/);
     } finally {

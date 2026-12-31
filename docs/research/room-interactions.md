@@ -34,12 +34,13 @@ its overlay presentation.
   releases the send control and keeps its request identity, so a late result
   can still settle it and a retry keeps its nonce instead of committing a
   duplicate.
-- Text and attachments go through the room's message owner instead. Retrying
-  the same text and files on the same room binding resends the earlier command
-  with its nonce.
-- The page keeps the latest 1,000 messages and at most eight simultaneous
-  reaction effects, each lasting 2.4 seconds. Reconnection clears pending
-  effects and never replays them.
+- Text and attachments go through the room's message owner instead. Each
+  message keeps its own identity until it is confirmed or discarded, so
+  retrying it resends its command with its nonce.
+- The session keeps no messages: a new one starts its effects and is
+  forgotten when they are over. At most eight reaction effects run at once,
+  each lasting 2.4 seconds. Reconnection clears pending effects and never
+  replays them.
 - Danmaku is a projection of newly received chat, not another message kind,
   and is off by default. Text is cut to 280 code points. Three lanes each show
   the newest comment for 6 seconds at normal speed; settings scale text to
@@ -64,8 +65,9 @@ without lockstep waiting.
 ### Detached Interaction Window
 
 [Document Picture-in-Picture](https://developer.chrome.com/docs/web-platform/document-picture-in-picture)
-places the interaction panel in an always-on-top window through one stable
-React portal, keeping the same session, draft and reading position. The
+places the interaction panel in an always-on-top window through a React
+portal. The room stays on the page. The two views share the session and
+draft, and each keeps its own reading position. The
 [specification](https://wicg.github.io/document-picture-in-picture/) requires a
 secure context and user activation, and closing the opener closes the window.
 Placement above exclusive fullscreen is not guaranteed. Transparent backgrounds
@@ -134,12 +136,15 @@ off, it restores the rooms whose microphones were last on, or else the current
 member room most recently chosen. A join still waiting for microphone
 permission ends when its room binding is lost. Ctrl+Shift+D applies the same
 rule to listening. Both keys can be reassigned or cleared; text entry, IME
-composition, shortcut recording and remote keyboard control take priority, and
-a held key toggles once. Voice bindings exclude Ctrl+Alt+F1–F11 with any Shift
-or Win modifiers, because that family stops remote control. On Windows the App
-can also register the keys as background shortcuts while the user is in voice,
-sending each action to one user-selected approved App connection; page
-shortcuts stay usable without it.
+composition, shortcut recording, open menus and remote keyboard control take
+priority, and a held key toggles once. Voice bindings exclude Ctrl+Alt+F1–F11
+with any Shift or Win modifiers, because that family stops remote control. On
+Windows the App can also register the keys as background shortcuts while the
+user is in voice, sending each action to one user-selected approved App
+connection; page shortcuts stay usable without it. A binding may be a single
+key. The registration would take such a key from every other program, so a
+binding without Ctrl, Alt or Command stays in the page, and the page holds no
+registration when neither toggle has one to send.
 
 The speaking overlay and compact voice row follow the selected joined voice
 room; leaving it selects a remaining joined room, and leaving the last closes
@@ -183,12 +188,16 @@ in voice rooms the user is already joined to, never replaying on initial
 snapshots, reconnects, or failed or aborted joins. The interaction owner
 deduplicates events before notifying the page's audio owner, so history and
 retries replay nothing. One page holds one AudioContext and plays one cue at a
-time; disabling feedback or zero volume releases it. Cues play to the local
-output, separate from voice and share mixers, so OS or tab capture can still
-include them.
+time. The page checks for silence 30 seconds after a cue starts or the
+context resumes. If a cue is active or a preview is pending, it checks
+again after another 30 seconds. Otherwise it suspends the running context.
+The next unmuted cue requests a resume and plays only if the context is ready within a
+second. Disabling feedback or setting the volume to zero releases the
+context. Cues play to the local output, separate from voice and share
+mixers, so OS or tab capture can still include them.
 
-Choose a short local audio file for any of the four cue groups (message,
-reaction, throw, or voice) to override that group's built-in sounds. The
+Choose a short local audio file for any of the five cue groups (message,
+reaction, throw, voice, or remote control) to override that group's built-in sounds. The
 browser decodes the file to validate it and saves it in the origin's
 preferences. A failed decode or save keeps the previous choice.
 

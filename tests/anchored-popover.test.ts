@@ -37,13 +37,14 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
     getClientRects: () => visible ? [{}] : [],
     closest: () => null,
   };
-  const style: Record<string, string> = {};
+  const style = Object.defineProperty({} as Record<string, string>, "setProperty",
+    { value(this: Record<string, string>, name: string, value: string) { this[name] = value; } });
   const hidePopover = vi.fn(() => { open = false; });
   const menu = Object.assign(new EventTarget(), {
     ownerDocument: owner, style, classList: { toggle: vi.fn() }, scrollHeight: 700, offsetWidth: 300,
     closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 49 }) }) }),
-    contains: (element: unknown) => element === field,
-    matches: () => open, hidePopover,
+    contains: (element: unknown) => element === field, toggleAttribute: vi.fn(),
+    matches: (selector: string) => selector !== ":dir(rtl)" && open, hidePopover,
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
   useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
@@ -78,11 +79,11 @@ describe("Anchored popover input ownership", () => {
     expect(current.style).toMatchObject({ maxHeight: "351px", top: "49px" });
   });
 
-  it("centers a selection surface in the available viewport below the native caption", () => {
+  it("gives a task's surface the task dialogs' place below the native caption", () => {
     const current = surface({ native: true, anchorTop: 5, centered: true });
-    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "8px", marginBlock: "auto", maxHeight: "560px" });
+    expect(current.style).toMatchObject({ insetBlock: "58px 0px", "--dialog-available-height": "786px" });
     current.resize(400);
-    expect(current.style).toMatchObject({ left: "45px", top: "66px", bottom: "452px", marginBlock: "auto", maxHeight: "326px" });
+    expect(current.style).toMatchObject({ insetBlock: "58px 444px", "--dialog-available-height": "342px" });
   });
 
   it("tracks viewport movement only while open and cancels pending placement on close", () => {

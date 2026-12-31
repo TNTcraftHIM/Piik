@@ -1,0 +1,5 @@
+.c3-room-member-action { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.c3-room-member-action > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.c3-room-member-action:has(.c3-inline-confirm-panel) { flex-wrap: wrap; }
+.c3-room-member-action > .c3-inline-confirm:has(.c3-inline-confirm-panel) { flex-basis: 100%; }
+.c3-room-member { padding-block: 6px; }

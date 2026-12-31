@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { BrowserRoomSnapshot, BrowserRoomStage } from "../../../crates/browser/src/hosting-contract";
 import { PROFILE_PAGE_SIZE } from "../../shared/core-limits";
 import { anySignal } from "../lib/abort-signal";
+import { debugError, debugOperation } from "../lib/debug";
 import type { ChannelApp } from "./app-link";
 import type { ChannelAttachments } from "./attachments";
 import { prepareHostedRoomArchive, readBackup, roomBackupSignsIn, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
@@ -11,7 +12,7 @@ import type { ChannelConversation } from "./conversation";
 import type { RetainedFile } from "./file-store";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
-import { can, createRoomCommand, roomSummarySchema, userSchema, type ChannelCommand, type ChannelUser, type RoomSettings, type RoomSummary } from "./protocol";
+import { can, createRoomCommand, readableRoom, roomSummarySchema, userSchema, type ChannelRequest, type ChannelUser, type RoomSettings, type RoomSummary } from "./protocol";
 import { RoomCreationInterrupted } from "./room-creation";
 import type { ChannelAccount, ChannelActions, ChannelView, HostMediaTarget } from "./types";
 
@@ -44,8 +45,8 @@ export interface RoomArchivesPort {
   /** A signal that aborts with the check's error once a view change makes the check throw. */
   stale(check: () => void): { signal: AbortSignal; dispose: () => void };
   until(ready: () => boolean): Promise<void>;
-  action<T>(key: string, work: () => Promise<T>, reportError?: boolean): Promise<T>;
-  request(command: ChannelCommand): Promise<void>;
+  action<T>(key: string, work: () => Promise<T>): Promise<T>;
+  request: ChannelRequest;
   hosting(): Pick<BrowserHosting, "host" | "hasBoundRooms" | "clearMedia" | "replace" | "register">;
   attachments(): Pick<ChannelAttachments, "retained" | "clearRetainedFor" | "restoreRetained">;
   conversation(): Pick<ChannelConversation, "sendHostReplies">;
@@ -59,9 +60,40 @@ export interface RoomArchivesPort {
   lifetime(): AbortSignal;
 }
 
+/** Records one export or restore for the report, with the cause that the person's short message leaves out. */
+export async function recordArchive<T>(kind: "room-export" | "room-copy-export" | "room-copy-import" | "room-restore" | "channel-export" | "channel-restore",
+  roomId: string | undefined, work: () => Promise<T>): Promise<T> {
+  const finish = debugOperation("storage", "archive", { kind, ...(roomId && { roomId }) });
+  try {
+    const value = await work();
+    finish("completed");
+    return value;
+  } catch (error) {
+    finish(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
+    throw error;
+  }
+}
+
+/** A holder that did not answer leaves the question to the next, and its error to the report. */
+function unanswered(holder: "app" | "site") {
+  return (error: unknown): undefined => { debugError("storage", "room-holder-unanswered", error, { holder }); };
+}
+
 /** The site's room service, with this identity's sign-in. */
 function nativeRoomHosting(credential: string): NativeRoomHosting {
   return new NativeRoomHosting("/channel/rooms", { Authorization: `Bearer ${credential}` }, "/channel/hosting");
+}
+
+/** Who holds a closed room and tells this person why it did not open: their own App, for a room they made, and the
+ *  site, for its operator and for the creator of a room it hosts. */
+export function roomHolders({ state, self, appConnected }: Pick<ChannelView, "state" | "self" | "appConnected">, roomId: string): ("app" | "site")[] {
+  const site = state?.channel, hosted = site?.hostingMode === "hosted";
+  const room = readableRoom(site?.rooms, roomId);
+  if (!room || room.available || !self) return [];
+  const creator = room.creatorId === self.id, holders: ("app" | "site")[] = [];
+  if (creator && !hosted && appConnected) holders.push("app");
+  if (can(site, "manage_site") || creator && hosted) holders.push("site");
+  return holders;
 }
 
 /**
@@ -105,7 +137,7 @@ export class RoomArchives {
     if (host && delivery.hostSessionId === this.session.view().sessionId) return { current, snapshot: (signal?: AbortSignal) => host.snapshot(signal) };
     const app = this.session.app()?.connected ? this.session.app() : undefined;
     if (app) {
-      const description = await app.describeHosting().catch(() => undefined); current();
+      const description = await app.describeHosting().catch(unanswered("app")); current();
       if (description && this.session.app() === app && app.connected && description.sessionId === delivery.hostSessionId && description.roomIds.includes(roomId)) {
         return { current: () => { current(); if (this.session.app() !== app || !app.connected) throw new Error("app_disconnected"); },
           native: { snapshot: (signal?: AbortSignal) => app.snapshotRoom(roomId, signal), restore: (blob: Blob) => app.restoreRoom(blob) } };
@@ -113,7 +145,7 @@ export class RoomArchives {
     }
     if (can(state.channel, "manage_site") && this.session.credential()) {
       const native = nativeRoomHosting(this.session.credential()!);
-      const description = await native.describe().catch(() => undefined); current();
+      const description = await native.describe().catch(unanswered("site")); current();
       if (description && description.sessionId === delivery.hostSessionId && description.roomIds.includes(roomId)) {
         return { current, native: { snapshot: (signal?: AbortSignal) => native.snapshot(roomId, signal), restore: (blob: Blob) => native.restore(blob) } };
       }
@@ -121,26 +153,20 @@ export class RoomArchives {
     throw new Error("room_host_unavailable");
   }
 
-  nativeRoomOpenFailure: ChannelActions["nativeRoomOpenFailure"] = async (roomId, operator, signal) => {
+  nativeRoomOpenFailure: ChannelActions["nativeRoomOpenFailure"] = async (roomId, signal) => {
     const current = this.session.context();
-    const { self, state } = this.session.view();
-    // The site answers its operator, and the creator of a room it hosts.
-    const eligible = () => {
-      const channel = this.session.view().state?.channel;
-      return channel?.rooms.some(room => room.id === roomId && can(room, "read") && !room.available
-        && (operator === "app" ? room.creatorId === self?.id
-          : can(channel, "manage_site") || channel.hostingMode === "hosted" && room.creatorId === self?.id));
-    };
-    if (!eligible() || (operator === "app" && state?.channel.hostingMode === "hosted")) return;
-    const app = this.session.app();
-    const credential = this.session.credential();
-    const native = operator === "domain" && credential ? nativeRoomHosting(credential) : undefined;
-    const description = operator === "app" && app?.connected ? await app.describeHosting(signal)
-      : await native?.describe(signal, roomId);
-    current();
-    if (signal.aborted || !eligible() || (operator === "app" && (app !== this.session.app() || !app?.connected))
-      || (operator === "domain" && credential !== this.session.credential())) return;
-    return description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
+    for (const holder of roomHolders(this.session.view(), roomId)) {
+      const app = this.session.app(), credential = this.session.credential();
+      const description = await (holder === "app" ? app?.describeHosting(signal)
+        : credential === undefined ? undefined : nativeRoomHosting(credential).describe(signal, roomId))
+        // A holder that cannot answer leaves the question to the next.
+        ?.catch(() => undefined);
+      current();
+      signal.throwIfAborted();
+      const reason = description?.unavailable?.find(entry => entry.roomId === roomId)?.reason;
+      if (reason && roomHolders(this.session.view(), roomId).includes(holder)
+        && (holder === "app" ? app === this.session.app() : credential === this.session.credential())) return { holder, reason };
+    }
   };
 
   roomBackupAvailable = async (roomId: string): Promise<boolean> => {
@@ -180,12 +206,13 @@ export class RoomArchives {
   }
 
   roomArchiveAction = <T>(roomId: string | undefined, work: () => Promise<T>): Promise<T> =>
-    this.session.action("room-backup", () => this.session.action(roomId ? `room:${roomId}` : "create-room", work, false), false);
+    this.session.action("room-backup", () => this.session.action(roomId ? `room:${roomId}` : "create-room", work));
 
-  exportRoomBackup = (roomId: string, includeFiles = true, signal?: AbortSignal): Promise<Blob> => this.roomArchiveAction(roomId, () => this.exportRoomArchive(roomId, includeFiles, signal));
+  exportRoomBackup = (roomId: string, includeFiles = true, signal?: AbortSignal): Promise<Blob> =>
+    this.roomArchiveAction(roomId, () => recordArchive("room-export", roomId, () => this.exportRoomArchive(roomId, includeFiles, signal)));
 
   exportRoomCopy = (roomId: string, includeRoomInfo: boolean, includeFiles = true, signal?: AbortSignal): Promise<Blob> =>
-    this.roomArchiveAction(roomId, () => this.exportRoomArchive(roomId, includeFiles, signal, { includeRoomInfo }));
+    this.roomArchiveAction(roomId, () => recordArchive("room-copy-export", roomId, () => this.exportRoomArchive(roomId, includeFiles, signal, { includeRoomInfo })));
 
   private async exportRoomArchive(roomId: string, includeFiles: boolean, surface?: AbortSignal, copy?: { includeRoomInfo: boolean }): Promise<Blob> {
     const owner = await this.backupOwner(roomId);
@@ -287,21 +314,22 @@ export class RoomArchives {
       const hosts = await this.nativeMediaHosts(target);
       if (target === "domain" && hosts.domain) return hosts.domain.clearMedia();
       if (target === "app" && hosts.app) return hosts.app.clearHostMedia();
-      throw new Error("room_host_unavailable");
+      throw new Error("host_media_unavailable");
     }
-    if (!this.session.hosting().hasBoundRooms()) throw new Error("room_host_unavailable");
-    return this.session.hosting().clearMedia((host, replies) => this.session.conversation().sendHostReplies(host, replies),
+    if (!this.session.hosting().hasBoundRooms()) throw new Error("host_media_unavailable");
+    return this.session.hosting().clearMedia(
+      async (host, replies) => { current(); await this.session.conversation().sendHostReplies(host, replies); },
       async (id, lineage, through) => { current(); await this.session.attachments().clearRetainedFor(id, lineage, through); });
-  }, false);
+  });
 
-  exportDomainBackup = (surface?: AbortSignal): Promise<Blob> => this.session.action("domain-backup", async () => {
+  exportDomainBackup = (surface?: AbortSignal): Promise<Blob> => this.session.action("domain-backup", () => recordArchive("channel-export", undefined, async () => {
     const owner = this.domainBackupOwner(), lifetime = this.session.lifetime();
     const signal = surface ? anySignal([surface, lifetime]) : lifetime;
     const archive = await owner.native.snapshot(signal); signal.throwIfAborted(); owner.current();
     return archive;
-  }, false);
+  }));
 
-  withDomainBackup = <T>(work: () => Promise<T>): Promise<T> => this.session.action("domain-backup", work, false);
+  withDomainBackup = <T>(work: () => Promise<T>): Promise<T> => this.session.action("domain-backup", work);
 
   prepareDomainRestore = async (archive: Blob) => {
     const owner = this.domainBackupOwner();
@@ -320,13 +348,10 @@ export class RoomArchives {
     } };
   };
 
-  inspectRoomCopy = async (archive: Blob) => {
-    const metadata = await readBackup(archive);
-    if (metadata.kind !== "room_copy") throw new Error("expected_room_copy");
-    return { settings: metadata.roomInfo ?? {}, retainedFileCount: metadata.retainedFiles.length };
-  };
+  importRoomCopy = (archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }> =>
+    this.roomArchiveAction(undefined, () => recordArchive("room-copy-import", undefined, () => this.importCopy(archive, settings)));
 
-  importRoomCopy = (archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }> => this.roomArchiveAction(undefined, async () => {
+  private async importCopy(archive: Blob, settings: RoomSettings): Promise<{ roomId: string; cached: boolean }> {
     const current = this.session.context(), state = this.session.view().state!, self = this.session.view().self!;
     if (state.channel.hostingMode === "hosted") return this.importHostedRoomCopy(archive, settings, current);
     const app = this.session.app()?.admittedEndpoint ? this.session.app() : undefined;
@@ -360,7 +385,7 @@ export class RoomArchives {
     } finally {
       await stage?.close().catch(() => {});
     }
-  });
+  }
 
   private async importHostedRoomCopy(archive: Blob, settings: RoomSettings, current: () => void): Promise<{ roomId: string; cached: boolean }> {
     const credential = this.session.credential(), sessionId = this.session.view().sessionId;
@@ -372,8 +397,10 @@ export class RoomArchives {
     const room = await hosted.importCopy(writerArchive, creatorId, sessionId);
     try {
       current();
-      await this.session.until(() => this.session.view().state?.channel.rooms.some(candidate =>
-        candidate.id === room.id && can(candidate, "read") && candidate.available && !!candidate.delivery) ?? false);
+      await this.session.until(() => {
+        const restored = readableRoom(this.session.view().state?.channel.rooms, room.id);
+        return !!restored?.available && !!restored.delivery;
+      });
       current();
       this.session.browse(room.id);
       await this.session.reading(room.id);
@@ -381,8 +408,8 @@ export class RoomArchives {
       const cached = await this.cacheRoomBackupFiles(room.id, metadata.retainedFiles, contents);
       current();
       return { roomId: room.id, cached };
-    } catch {
-      throw new RoomCreationInterrupted(room.id, true);
+    } catch (cause) {
+      throw new RoomCreationInterrupted(room.id, true, { cause });
     }
   }
 

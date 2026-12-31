@@ -1,14 +1,15 @@
 import { afterEach, expect, test, vi } from "vitest";
-import { CHAT_HISTORY_LIMIT, CHAT_OVERLAY_DURATION_MS, RoomInteractionSession, type RoomInteraction } from "../src/client/lib/room-interactions";
-import { REACTION_IDS } from "../src/shared/room-interactions";
+import { CHAT_OVERLAY_DURATION_MS, contentReactionKey, RoomInteractionSession, type RoomInteraction } from "../src/client/lib/room-interactions";
+import { setChatOverlay } from "../src/client/lib/chat-overlay";
+import { REACTION_DURATION_MS, REACTION_IDS } from "../src/shared/room-interactions";
 import { formatChatTranscript } from "../src/client/lib/room-chat-export";
 
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); setChatOverlay({ speed: 1 }); });
 function setup() {
   vi.useFakeTimers();
   const send = vi.fn<ConstructorParameters<typeof RoomInteractionSession>[0]>(() => true);
   const feedback = vi.fn<(event: RoomInteraction) => void>();
-  const session = new RoomInteractionSession(send, Date.now, undefined, feedback);
+  const session = new RoomInteractionSession(send, Date.now, feedback);
   session.authenticated("self_peer_1234");
   expect(send).toHaveBeenLastCalledWith({ type: "subscribe-room-interactions" });
   return { session, send, feedback };
@@ -59,17 +60,17 @@ test("an unconfirmed content retry keeps its nonce and a replay acknowledgement 
   const session = new RoomInteractionSession(command => {
     commands.push(command);
     return command.type === "send-room-interaction" ? { nonce: command.nonce ?? ++nonce } : true;
-  }, Date.now, undefined, feedback);
+  }, Date.now, feedback);
   session.authenticated("self_peer_1234");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   expect(session.send({ kind: "reaction", reaction: "poop" }, { source: { kind: "screen", id: "one" } })).toBe(true);
   const first = session.getSnapshot().pending!;
   vi.advanceTimersByTime(5000);
-  expect(session.getSnapshot().error).toBe("unconfirmed");
+  expect(session.getSnapshot().pending).toBeNull();
   expect(session.send({ kind: "reaction", reaction: "poop" }, { source: { kind: "screen", id: "one" } })).toBe(true);
   expect(session.getSnapshot().pending).toMatchObject({ nonce: 1, requestId: first.requestId });
   session.confirm(first.requestId, 1);
-  expect(session.getSnapshot()).toMatchObject({ pending: null, error: null, reactions: [] });
+  expect(session.getSnapshot()).toMatchObject({ pending: null, reactions: [] });
   expect(feedback).not.toHaveBeenCalled();
   vi.advanceTimersByTime(800);
   expect(session.send({ kind: "reaction", reaction: "poop" }, { source: { kind: "screen", id: "two" } })).toBe(true);
@@ -91,27 +92,28 @@ test("an undelivered reply is unconfirmed at once and its retry keeps the reques
   session.undelivered("another_request");
   expect(session.getSnapshot().pending).toBe(first);
   session.undelivered(first.requestId);
-  expect(session.getSnapshot()).toMatchObject({ pending: null, error: "unconfirmed" });
+  expect(session.getSnapshot().pending).toBeNull();
   vi.advanceTimersByTime(800);
   expect(session.send({ kind: "reaction", reaction: "heart" })).toBe(true);
   expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ requestId: first.requestId, nonce: 1 }));
   session.confirm(first.requestId, 1);
-  expect(session.getSnapshot()).toMatchObject({ pending: null, error: null });
+  expect(session.getSnapshot().pending).toBeNull();
   vi.advanceTimersByTime(800);
   expect(session.send({ kind: "reaction", reaction: "heart" })).toBe(true);
   const next = session.getSnapshot().pending!;
   session.close();
   session.undelivered(next.requestId);
-  expect(session.getSnapshot()).toMatchObject({ pending: null, error: null });
+  expect(session.getSnapshot().pending).toBeNull();
 });
 
 test.each([
-  { advertised: undefined, expected: [...REACTION_IDS] },
+  { advertised: REACTION_IDS, expected: [...REACTION_IDS] },
   { advertised: ["heart", "thumbsup", "future-effect"], expected: ["thumbsup", "heart"] },
   { advertised: [], expected: [] },
 ])("sends only known Server-supported reactions: $advertised", ({ advertised, expected }) => {
   const send = vi.fn(() => true);
-  const session = new RoomInteractionSession(send, Date.now, advertised);
+  const session = new RoomInteractionSession(send);
+  session.setSupportedReactions(advertised);
   session.authenticated("self_peer_1234");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   expect(session.getSnapshot().reactionIds).toEqual(expected);
@@ -123,37 +125,12 @@ test.each([
   session.close();
 });
 
-test("appearance is local, preserves a running flight, survives re-admission and resets with the room", () => {
-  const { session, send } = setup();
-  session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
-  session.showOverlay();
-  session.receive(message("event_1234"));
-  const flights = session.getSnapshot().overlayMessages;
-  const sent = send.mock.calls.length;
-  session.setOverlayAppearance({ scale: 1.3, opacity: .4 });
-  expect(session.getSnapshot().overlayMessages).toBe(flights);
-  expect(send).toHaveBeenCalledTimes(sent);
-  vi.advanceTimersByTime(CHAT_OVERLAY_DURATION_MS);
-  expect(session.getSnapshot().overlayMessages).toEqual([]);
-  session.disconnected();
-  session.authenticated("replacement_peer");
-  expect(session.getSnapshot().overlayAppearance).toMatchObject({ scale: 1.3, opacity: .4 });
-  session.close();
-  expect(session.getSnapshot().overlayAppearance).toMatchObject({ scale: 1, opacity: 1 });
-  session.setOverlayAppearance({ scale: 1.2, opacity: .5 });
-  expect(session.getSnapshot().overlayAppearance).toMatchObject({ scale: 1, opacity: 1 });
-});
-
 test("new overlay speed owns animation expiry without restarting an active flight", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
   session.showOverlay();
   session.receive(message("original_speed"));
-  const flights = session.getSnapshot().overlayMessages;
-  session.setOverlayAppearance({ speed: .5, colorBySender: true });
-  expect(session.getSnapshot().overlayMessages).toBe(flights);
+  setChatOverlay({ speed: .5 });
   vi.advanceTimersByTime(CHAT_OVERLAY_DURATION_MS);
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.receive(message("slower_speed"));
@@ -165,23 +142,12 @@ test("new overlay speed owns animation expiry without restarting an active fligh
   session.close();
 });
 
-test("explicit chat export keeps received text in order without identities or reactions", () => {
-  const { session } = setup();
-  session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  const first = { ...message("first_1234"), occurredAt: 0, payload: { kind: "chat" as const, text: "中文 👋 <b>text</b>" } };
-  const second = { ...message("second_1234"), occurredAt: 1_000 };
-  session.receive(first);
-  session.receive(second);
-  const text = formatChatTranscript(session.getSnapshot().messages);
-  expect(text).toBe("\uFEFFPiik chat\r\n\r\n[1970-01-01T00:00:00.000Z] 朋友\r\n中文 👋 <b>text</b>\r\n\r\n[1970-01-01T00:00:01.000Z] 朋友\r\nHello\r\n");
-  expect(text).not.toMatch(/other_peer|request_1234/);
-  expect(formatChatTranscript([{ ...first, payload: { kind: "reaction", reaction: "heart" } }])).toBe("\uFEFFPiik chat\r\n\r\n");
-  session.close();
+test("explicit chat export keeps received text in order", () => {
+  expect(formatChatTranscript([{ time: 0, author: "朋友", text: "中文 👋 <b>text</b>" }, { time: 1_000, author: "朋友", text: "Hello" }]))
+    .toBe("\uFEFFPiik chat\r\n\r\n[1970-01-01T00:00:00.000Z] 朋友\r\n中文 👋 <b>text</b>\r\n\r\n[1970-01-01T00:00:01.000Z] 朋友\r\nHello\r\n");
 });
 
 test("data needs explicit readiness, waits for server echo, and has no offline replay", () => {
-  // LAN HTTP viewing does not expose secure-context-only crypto.randomUUID.
-  vi.stubGlobal("crypto", { getRandomValues: crypto.getRandomValues.bind(crypto) });
   const { session, send } = setup();
   expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(false);
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
@@ -196,15 +162,14 @@ test("data needs explicit readiness, waits for server echo, and has no offline r
   expect(session.send({ kind: "reaction", reaction: "tomato", targetPeerId: "other_peer_1234" })).toBe(true);
   const retired = session.getSnapshot().pending!;
   session.disconnected();
-  expect(session.getSnapshot()).toMatchObject({ ready: false, pending: null, error: "unconfirmed", reactions: [] });
+  expect(session.getSnapshot()).toMatchObject({ ready: false, pending: null, reactions: [] });
   const count = send.mock.calls.length;
   session.authenticated("self_peer_1234");
   expect(send.mock.calls.slice(count)).toEqual([[{ type: "subscribe-room-interactions" }]]);
-  expect(session.getSnapshot().error).toBe("unconfirmed");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   session.receive({ ...message("retired_echo"), requestId: retired.requestId, payload: retired.payload,
     sender: { peerId: "self_peer_1234", displayName: "Host" } });
-  expect(session.getSnapshot()).toMatchObject({ pending: null, error: "unconfirmed" });
+  expect(session.getSnapshot()).toMatchObject({ pending: null, coolingDown: false });
   session.close();
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -233,75 +198,63 @@ test("a delayed own confirmation restarts cooldown before the next interaction",
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("history and animations are bounded, deduplicated and retired with the room", () => {
+test("reaction effects are bounded and retired with the room", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  for (let i = 0; i < CHAT_HISTORY_LIMIT + 20; i++) session.receive(message(`event_${i}`));
-  session.receive(message(`event_${CHAT_HISTORY_LIMIT + 19}`));
-  expect(session.getSnapshot().messages).toHaveLength(CHAT_HISTORY_LIMIT);
-  expect(session.getSnapshot().messages[0].id).toBe("event_20");
-  expect(formatChatTranscript(session.getSnapshot().messages).match(/Hello/g)).toHaveLength(CHAT_HISTORY_LIMIT);
   for (let i = 0; i < 21; i++) session.receive({ ...message(`reaction_${i}`), payload: { kind: "reaction", reaction: "clap" } });
   expect(session.getSnapshot().reactions).toHaveLength(8);
   vi.advanceTimersByTime(2400);
   expect(session.getSnapshot().reactions).toHaveLength(0);
-  session.authenticated("different_peer_1234");
-  expect(session.getSnapshot().messages).toHaveLength(CHAT_HISTORY_LIMIT);
   session.close();
-  expect(session.getSnapshot().messages).toHaveLength(0);
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   expect(session.getSnapshot().ready).toBe(false);
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("rejection and timeout leave delivery unconfirmed without automatic retries", () => {
+test("rejection and timeout release the reaction without automatic retries", () => {
   const { session, send } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   session.send({ kind: "reaction", reaction: "clap" });
-  session.receive({ type: "room-interaction-rejected", requestId: session.getSnapshot().pending!.requestId, reason: "rate-limited" });
-  expect(session.getSnapshot()).toMatchObject({ error: "rate-limited", pending: null });
+  session.receive({ type: "room-interaction-rejected", requestId: session.getSnapshot().pending!.requestId });
+  expect(session.getSnapshot().pending).toBeNull();
   vi.advanceTimersByTime(800);
   session.send({ kind: "reaction", reaction: "clap" });
   const pending = session.getSnapshot().pending!;
   const count = send.mock.calls.length;
   vi.advanceTimersByTime(6000);
-  expect(session.getSnapshot()).toMatchObject({ error: "unconfirmed", pending: null });
+  expect(session.getSnapshot().pending).toBeNull();
   expect(send).toHaveBeenCalledTimes(count);
   const echoed = { ...message("late_confirmed"), requestId: pending.requestId, payload: pending.payload,
     sender: { peerId: "self_peer_1234", displayName: "Me" } };
   session.receive(echoed);
-  expect(session.getSnapshot()).toMatchObject({ error: null, pending: null, coolingDown: true });
+  expect(session.getSnapshot()).toMatchObject({ pending: null, coolingDown: true });
   expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(false);
   vi.advanceTimersByTime(800);
   expect(session.send({ kind: "reaction", reaction: "clap" })).toBe(true);
   const rejected = session.getSnapshot().pending!;
   vi.advanceTimersByTime(5000);
-  session.receive({ type: "room-interaction-rejected", requestId: rejected.requestId, reason: "busy" });
-  expect(session.getSnapshot()).toMatchObject({ error: "busy", pending: null });
+  session.receive({ type: "room-interaction-rejected", requestId: rejected.requestId });
+  expect(session.getSnapshot().pending).toBeNull();
   session.close();
 });
 
-test("same-room re-admission retains bounded history and its original self attribution", () => {
+test("same-room re-admission keeps the session and another room starts its own", () => {
   const { session, send } = setup();
   const key = session.key;
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.receive({ ...message("self_event_1234"), sender: { peerId: "self_peer_1234", displayName: "Me" } });
-  session.receive(message("other_event_1234"));
   session.disconnected();
   const sendCount = send.mock.calls.length;
   session.authenticated("new_self_peer_1234");
   expect(session.key).toBe(key);
-  expect(session.getSnapshot().messages.map(item => item.isSelf)).toEqual([true, false]);
   expect(session.getSnapshot()).toMatchObject({ pending: null, ready: false });
   expect(send.mock.calls.slice(sendCount)).toEqual([[{ type: "subscribe-room-interactions" }]]);
   session.close();
   const replacement = new RoomInteractionSession(send);
   expect(replacement.key).not.toBe(key);
-  expect(replacement.getSnapshot().messages).toEqual([]);
   replacement.close();
 });
 
-test("late echoes do not confirm a newer request for the same reaction or erase its rejection", () => {
+test("late echoes do not confirm a newer request for the same reaction", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   const payload = { kind: "reaction", reaction: "clap" } as const;
@@ -314,10 +267,10 @@ test("late echoes do not confirm a newer request for the same reaction or erase 
     sender: { peerId: "self_peer_1234", displayName: "Me" } };
   session.receive(echo);
   expect(session.getSnapshot().pending?.requestId).toBe(next.requestId);
-  session.receive({ type: "room-interaction-rejected", requestId: next.requestId, reason: "busy" });
+  session.receive({ type: "room-interaction-rejected", requestId: next.requestId });
   vi.advanceTimersByTime(800);
   session.receive({ ...echo, id: "late_event_5678" });
-  expect(session.getSnapshot()).toMatchObject({ error: "busy", coolingDown: false });
+  expect(session.getSnapshot()).toMatchObject({ pending: null, coolingDown: false });
   expect(session.getSnapshot().reactions).toHaveLength(2);
   session.close();
 });
@@ -325,10 +278,8 @@ test("late echoes do not confirm a newer request for the same reaction or erase 
 test("chat overlay keeps the newest message on each fixed lane, with no playback queue", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
+  session.receive(message("before_shown"));
   session.showOverlay();
-  session.receive(message("before_enabled"));
-  expect(session.getSnapshot().overlayMessages).toEqual([]);
-  session.setOverlayEnabled(true);
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.receive(message("flight_1"));
   vi.advanceTimersByTime(1000);
@@ -337,7 +288,6 @@ test("chat overlay keeps the newest message on each fixed lane, with no playback
   session.receive(message("overflow"));
   const flights = session.getSnapshot().overlayMessages;
   expect(flights.map(item => [item.id, item.lane])).toEqual([["flight_3", 2], ["overflow", 0]]);
-  expect(session.getSnapshot().messages.at(-1)?.id).toBe("overflow");
   session.receive(message("flight_1"));
   expect(session.getSnapshot().overlayMessages).toBe(flights);
   vi.advanceTimersByTime(CHAT_OVERLAY_DURATION_MS - 1000);
@@ -347,7 +297,6 @@ test("chat overlay keeps the newest message on each fixed lane, with no playback
   expect(new Set(session.getSnapshot().overlayMessages.map(item => item.lane)).size).toBe(session.getSnapshot().overlayMessages.length);
   vi.advanceTimersByTime(CHAT_OVERLAY_DURATION_MS);
   expect(session.getSnapshot().overlayMessages).toEqual([]);
-  expect(session.getSnapshot().messages).toHaveLength(6);
   session.close();
   expect(vi.getTimerCount()).toBe(0);
 });
@@ -358,7 +307,6 @@ test("clock offsets, delivery delay and missing events do not shift a common eff
   const second = new RoomInteractionSession(() => true, () => Date.now() - 720_000);
   for (const session of [first, second]) {
     session.authenticated("self_peer_1234");
-    session.setOverlayEnabled(true);
     session.showOverlay();
   }
   // Symmetric 20ms / 200ms subscription round trips to the same server clock.
@@ -390,17 +338,15 @@ test("clock offsets, delivery delay and missing events do not shift a common eff
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("expired events still record chat, but never replay effects; reconnect replaces the time anchor", () => {
+test("expired events never replay effects; reconnect replaces the time anchor", () => {
   const { session, feedback } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
   session.showOverlay();
   const occurredAt = Date.now() - 7000;
   session.receive({ ...message("expired_chat"), occurredAt,
     sender: { peerId: "self_peer_1234", displayName: "Me" } });
   session.receive({ ...message("expired_reaction"), occurredAt, payload: { kind: "reaction", reaction: "clap" } });
   expect(session.getSnapshot()).toMatchObject({ pending: null, overlayMessages: [], reactions: [] });
-  expect(session.getSnapshot().messages).toHaveLength(1);
   expect(feedback).not.toHaveBeenCalled();
   session.authenticated("new_self_peer_1234");
   session.receive({ type: "room-interactions-ready", serverTime: 2_000_000 });
@@ -419,22 +365,20 @@ test("confirmed attachment messages share feedback deduplication without empty o
   session.receiveConfirmedChat(attachment);
   expect(feedback).not.toHaveBeenCalled();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
   session.showOverlay();
   session.receiveConfirmedChat(attachment);
   session.receiveConfirmedChat(attachment);
   expect(feedback).toHaveBeenCalledExactlyOnceWith(attachment);
-  expect(session.getSnapshot().messages).toHaveLength(1);
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.authenticated("self_peer_1234");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   session.receiveConfirmedChat(attachment);
   expect(feedback).toHaveBeenCalledTimes(1);
-  session.setOverlayAppearance({ speed: 1.5 });
+  setChatOverlay({ speed: 1.5 });
   session.receive({ ...message("fresh-fast-overlay"), occurredAt: Date.now() - 5000 });
   expect(session.getSnapshot().overlayMessages).toEqual([]);
   expect(feedback).toHaveBeenCalledTimes(2); // Sound freshness is independent of overlay speed.
-  session.setOverlayAppearance({ speed: .5 });
+  setChatOverlay({ speed: .5 });
   session.receive({ ...message("stale-slow-overlay"), occurredAt: Date.now() - 6500 });
   expect(session.getSnapshot().overlayMessages).toHaveLength(1);
   expect(feedback).toHaveBeenCalledTimes(2);
@@ -443,9 +387,25 @@ test("confirmed attachment messages share feedback deduplication without empty o
   expect(feedback).toHaveBeenCalledTimes(2);
 });
 
+test("a message delivered twice flies and sounds once, whatever speed is chosen meanwhile", () => {
+  const { session, feedback } = setup();
+  session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
+  session.showOverlay();
+  setChatOverlay({ speed: 1.5 });
+  const chat = message("twice");
+  session.receive(chat);
+  vi.advanceTimersByTime(4500); // The fast flight is over while its sound window is still open.
+  expect(session.getSnapshot().overlayMessages).toEqual([]);
+  session.receive(message("next"));
+  setChatOverlay({ speed: .5 });
+  session.receive(chat);
+  expect(session.getSnapshot().overlayMessages.map(item => item.id)).toEqual(["next"]);
+  expect(feedback.mock.calls.map(([{ id }]) => id)).toEqual(["twice", "next"]);
+  session.close();
+});
+
 test("asymmetric subscription delay stays approximate and cannot extend a fresh effect", () => {
   const { session } = setup();
-  session.setOverlayEnabled(true);
   session.showOverlay();
   // 190ms outbound and 10ms inbound: midpoint overestimates server time by 90ms.
   vi.advanceTimersByTime(200);
@@ -465,7 +425,6 @@ test("asymmetric subscription delay stays approximate and cannot extend a fresh 
 test("one picture leaving does not clear a sibling's live flights or replay hidden chat", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
   const first = session.showOverlay(), second = session.showOverlay();
   session.receive(message("shared_picture"));
   const flights = session.getSnapshot().overlayMessages;
@@ -484,10 +443,9 @@ test("one picture leaving does not clear a sibling's live flights or replay hidd
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("hidden, disabled and reconnecting overlays discard flights without replaying room history", () => {
+test("hidden and reconnecting overlays discard flights without replaying room history", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  session.setOverlayEnabled(true);
   session.receive(message("no_picture"));
   const hide = session.showOverlay();
   expect(session.getSnapshot().overlayMessages).toEqual([]);
@@ -497,10 +455,6 @@ test("hidden, disabled and reconnecting overlays discard flights without replayi
   session.receive(message("background"));
   session.showOverlay();
   expect(session.getSnapshot().overlayMessages).toEqual([]);
-  session.receive(message("visible_again"));
-  session.setOverlayEnabled(false);
-  session.setOverlayEnabled(true);
-  expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.receive(message("before_disconnect"));
   session.disconnected();
   expect(session.getSnapshot().overlayMessages).toEqual([]);
@@ -508,26 +462,73 @@ test("hidden, disabled and reconnecting overlays discard flights without replayi
   session.receive(message("stale_event"));
   session.authenticated("readmitted_peer_1234");
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
-  expect(session.getSnapshot()).toMatchObject({ overlayEnabled: true, overlayMessages: [] });
-  expect(session.getSnapshot().messages).toHaveLength(5);
+  expect(session.getSnapshot().overlayMessages).toEqual([]);
   session.receive(message("after_reconnect"));
   expect(session.getSnapshot().overlayMessages.map(item => item.id)).toEqual(["after_reconnect"]);
   session.close();
-  expect(session.getSnapshot()).toMatchObject({ overlayEnabled: false, overlayMessages: [], messages: [] });
+  expect(session.getSnapshot().overlayMessages).toEqual([]);
   expect(vi.getTimerCount()).toBe(0);
 });
 
-test("reaction subscribers retain their snapshot across overlay edits and observe live sends", () => {
+test("a reaction changes the list of its own target alone", () => {
+  const { session } = setup();
+  session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
+  const first = { messageSeq: 1, messageId: "first" }, other = contentReactionKey({ messageSeq: 2, messageId: "second" });
+  const before = session.getReactionsTo(other);
+  session.receive({ ...message("incoming"), payload: { kind: "reaction", reaction: "wave" }, contentTarget: first });
+  expect(session.getReactionsTo(contentReactionKey(first)).map(event => event.id)).toEqual(["incoming"]);
+  expect(session.getReactionsTo(other)).toBe(before);
+  session.close();
+  expect(session.getReactionsTo(contentReactionKey(first))).toEqual([]);
+});
+
+test("live target lists retain only the same events within one session", () => {
+  const { session } = setup();
+  const other = new RoomInteractionSession(() => true);
+  other.authenticated("self_peer_1234");
+  for (const room of [session, other]) room.receive({ type: "room-interactions-ready", serverTime: Date.now() });
+  const a = { messageSeq: 1, messageId: "first" }, b = { messageSeq: 2, messageId: "second" };
+  const events = (target: typeof a, room = session) => room.getReactionsTo(contentReactionKey(target));
+  const react = (id: string, contentTarget: typeof a, room = session) =>
+    room.receive({ ...message(id), payload: { kind: "reaction", reaction: "wave" }, contentTarget });
+  try {
+    react("first", a);
+    const first = events(a);
+    vi.advanceTimersByTime(100);
+    react("second", b);
+    const second = events(b);
+    expect.soft(events(a)).toBe(first);
+    react("third", a);
+    expect(events(a).map(event => event.id)).toEqual(["first", "third"]);
+    expect.soft(events(b)).toBe(second);
+    react("first", a, other);
+    const independent = events(a, other);
+    expect(independent[0]).not.toBe(first[0]);
+    vi.advanceTimersByTime(REACTION_DURATION_MS - 100);
+    expect(events(a).map(event => event.id)).toEqual(["third"]);
+    expect.soft(events(b)).toBe(second);
+    session.removeMessages(seq => seq === 1);
+    expect(events(a)).toHaveLength(0);
+    expect.soft(events(b)).toBe(second);
+    expect(events(a, other)).toBe(independent);
+    vi.advanceTimersByTime(100);
+    expect(events(b)).toHaveLength(0);
+    expect(events(a, other)).toHaveLength(0);
+  } finally { session.close(); other.close(); }
+});
+
+test("reaction subscribers retain their snapshot across chat and observe live sends", () => {
   const { session } = setup();
   session.receive({ type: "room-interactions-ready", serverTime: Date.now() });
   const ready = session.getReactionSnapshot();
   const observed: (typeof ready)[] = [];
   const unsubscribe = session.subscribe(() => observed.push(session.getReactionSnapshot()));
-  for (const opacity of [.4, .5, .6, .7, .8, .9, 1, .9, .8, .7]) {
-    session.setOverlayAppearance({ opacity });
-    expect(session.getSnapshot().overlayAppearance.opacity).toBe(opacity);
-  }
-  expect(observed).toHaveLength(10);
+  session.receive(message("hidden_chat"));
+  expect(observed).toEqual([]);
+  session.showOverlay();
+  session.receive(message("first_chat"));
+  session.receive(message("second_chat"));
+  expect(observed).toHaveLength(2);
   expect(observed.every(snapshot => snapshot === ready)).toBe(true);
   expect(ready.canSend).toBe(true);
   expect(session.send({ kind: "reaction", reaction: "wave" })).toBe(true);

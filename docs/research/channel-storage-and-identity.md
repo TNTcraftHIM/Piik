@@ -163,6 +163,22 @@ confirmed history remain intact. Public entry alone creates no grant for a later
 switch to private. A returning creator can reopen a saved room while its channel
 binding exists. The channel owner can remove that binding. Reading messages or files requires room admission.
 
+The Browser offers `canPageRoomRemovals` on a full join. For a channel
+owner with a full view, a supporting Server sends `channel.removableRoomCount`
+in place of inline `removableRooms` on join, resume and state updates.
+Zero means an empty list. An absent count keeps the inline list.
+
+Expanding the list requests `removable_rooms`. Each reply gives up to 32
+entries in ascending room ID order. Pass `nextCursor` as `after` to request
+IDs strictly above that bound, even if the entry has disappeared. A null
+cursor ends the list. Reopening the list reads it from the beginning.
+
+On a lightweight channel with this capability, `revoke_room_restore`
+withdraws a former creator’s restore grant. The Domain checks the grant
+at the time of removal. If the room has returned, the request fails and
+the Browser refreshes the list. Removing a live room requires a separate
+confirmation. The inline list retains the full `delete_room` confirmation.
+
 Copy and QR export use the same complete invitation URL, including its grant.
 The page generates the QR code locally.
 
@@ -300,11 +316,30 @@ loading is neither missed nor rendered twice. The
 [Matrix sync model](https://spec.matrix.org/latest/client-server-api/#syncing)
 illustrates separating recent history, older pagination and subsequent events.
 
-Refresh the latest reading window when its domain connection or room-host binding recovers or changes,
-including when the room-host binding stays the same. A reader browsing older
-history keeps that selected window. Refresh from the room writer's current result,
-including removals. Participants keep a bounded reading window in page memory;
-reloading or re-entering retrieves it from the room writer. Browser room authority
+For history, the Browser requests both `inlineImageInfo` and `inlineImages`.
+A supporting writer returns the former, giving each thumbnail's media type
+and dimensions without its bytes. An older writer returns the latter with
+bytes, as a new writer does for an older reader requesting only that part.
+The reply lists the supplied form in `parts`. An omitted part gives
+[no evidence of deletion](../standards/versioning.md#extending-interfaces).
+
+As pictures approach the viewport, the Browser requests `inlineImages`
+alone through the current room binding. This ordinary history read fills
+missing thumbnails without moving the reading window. A pending or failed
+read leaves the picture unresolved. An `inlineImages` reply that answers
+the request without that thumbnail leaves the attachment card available.
+
+The page reuses thumbnail bytes across writer changes within the same
+history lineage while read access lasts. Revocation or a new lineage
+discards them. Late replies cannot restore deleted messages or cleared
+thumbnails. Live messages and attachment originals keep their existing paths.
+
+On reconnection or a change of room writer, refresh the latest messages and
+the older ranges still open on the page or in the room window. The reader
+keeps one latest range per room. Each view can hold a separate older range
+under the same limits. Apply confirmed changes and removals to overlapping
+rows in every view. Closing a view releases its older range. Reloading or
+re-entering retrieves history from the room writer. Browser room authority
 and retained attachments use their existing IndexedDB stores. localStorage holds
 origin-scoped admission credentials and personal reading/display preferences.
 Original author departure does not erase confirmed messages.
@@ -400,11 +435,33 @@ the physical control and bulk channels.
 
 A Pull from a known current peer can arrive before its room grant or byte assignment.
 File and forwarded webpage delivery retain bounded request metadata. Reading
-or sending bytes requires both the matching grant and plan. Cancellation, peer
-retirement or revocation retires the corresponding pending request.
+or sending bytes requires both the matching grant and plan. Pulls admitted by
+the same update open in arrival order after previously admitted ranges. A
+matching range keeps its place and serves all its remaining consumers.
+Cancellation, peer retirement or revocation retires the corresponding request.
 
 Range responses and cancellation are accepted only for their matching active
-request. Retrying establishes a new request.
+request. If only the bulk lane closes, the requester queues a cancellation
+on the surviving control lane for each outstanding pull. The local demand
+waits for the replacement lane and retries with a new request ID. Closing
+both lanes retires the old requests at each endpoint.
+
+If an established bulk lane closes during a temporary disconnect, its
+initiator keeps the pending reopen until the connection and control lane
+are both ready. A new room snapshot is unnecessary. Removing the room
+lease retires the pending reopen.
+
+The receiver can see a replacement before the old bulk lane's close
+notification. It retires the old binding once before installing the new one.
+A live lane still rejects duplicates. On Native, control messages following
+the new lane's announcement wait for that binding decision. This keeps the
+old lane's cleanup from cancelling a new pull on the surviving control lane.
+
+The [control queue](../../crates/core/src/byte_delivery.rs) reserves space
+for one cancellation per outstanding pull. Admission counts all queued
+frames, including earlier cancellations. Pulls refused before admission
+report pressure locally and consume no cancellation space. Admitted frames
+keep their order, so a cancellation cannot overtake its pull.
 
 For S-R with R-D1, R-D2 and R-D3, aligned concurrent downloads can share one copy
 of each range over S-R; R forwards to the three branches. Independent downloads
@@ -419,9 +476,25 @@ forcing other branches to wait or retain unlimited data. File traffic still cons
 
 An admitted download keeps its written offset while its source or upstream
 changes. When a route from the sender becomes reachable again, it resumes from
-that offset. Cancelling or withdrawing the receiving plan releases the
-temporary file. Final digest failure discards the temporary
-copy and reports failure; whole-file verification cannot identify a good prefix or
+that offset. If a remote room writer disconnects or its page reloads, the
+receiving Browser can keep its open file, digest and confirmed offset for the
+remainder of the room's recovery window. The old plan cannot authorize further reads.
+The same participant session needs the original creator, history lineage,
+read access and a new receiving plan for the same file size and digest.
+The writer must confirm that plan within the original 20-second window.
+Once confirmed, the download can keep waiting for a holder beyond the
+deadline. The writer matches the returning offer to the waiting receiver
+without a page watching the attachment or polling for availability.
+An older writer may refuse the request immediately if no holder is online.
+
+The writer registers one request per receiving session and attachment.
+While a file has no holder, its requests do not contribute participants
+to forwarding or trigger path discovery.
+
+A pending write can finish once. A different room copy, the end of the room's wait,
+revocation, message deletion, cancellation, expiry before confirmation or
+withdrawal of the receiving plan releases the temporary file. Final digest
+failure discards the temporary copy. Whole-file verification cannot identify a good prefix or
 the particular source/relay responsible for corruption. Retrying starts a new
 download, without a second automatic source-recovery policy. An end-to-end
 mismatch alone cannot identify which endpoint to penalize.
@@ -553,8 +626,9 @@ The [network model](./channel-network-design.md#activity-and-lifecycle) owns
 hosting availability, signaling recovery and participant lifetimes. When the
 hosting runtime ends, the room pauses and retains its data. Restarting with the
 same data restores that room's identity and history while its directory entry
-remains admitted, without resuming captures or calls. Recreating a same-named
-room without its data creates a new room.
+remains admitted. An open page can seek fresh admission for its own activities
+under the [room recovery rules](./channel-network-design.md#activity-and-lifecycle).
+Recreating a same-named room without its data creates a new room.
 
 The channel retains a recovery registration while withdrawing an offline
 room from public discovery. The creator can manage that registration, and a

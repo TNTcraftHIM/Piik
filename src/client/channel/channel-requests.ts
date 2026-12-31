@@ -1,15 +1,24 @@
+import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { debugError, debugEvent } from "../lib/debug";
 import type { ChannelConversation } from "./conversation";
-import { can, type ChannelCommand, type ChannelEvent, type ChannelReply, type ChannelSnapshot, type ConversationReply } from "./protocol";
+import { readableRoom, refusesReading, replyType, type ChannelCommand, type ChannelEvent, type ChannelRequest, type ChannelSnapshot, type ConversationReply, type DomainReplyResult, type WriterReply } from "./protocol";
 import type { RoomReading } from "./room-reading";
 import type { ChannelView } from "./types";
 
 export const roomRequestTimeout = 10_000;
-export const canRetryRoomRequest = (error: unknown) => error instanceof Error && [
-  "request_timeout", "unknown_outcome", "room_busy", "room_host_offline", "room_control_busy", "room_path_unavailable", "room_delivery_unavailable",
-].includes(error.message);
+/** A full reply can wait behind a large channel snapshot. The liveness read has the same budget. */
+export const channelReplyTimeout = 30_000;
+const retryable = ["request_timeout", "unknown_outcome", "room_busy", "room_host_offline"] as const;
+export const canRetryRoomRequest = (error: unknown): error is Error & { message: typeof retryable[number] } =>
+  error instanceof Error && retryable.some(reason => reason === error.message);
 
 export class ChannelCommandRejected extends Error {}
+
+/** Why a request lost its room's writer: the writer went away, or the room has ended for this person. */
+function writerLost(state: ChannelSnapshot | null, roomId: string | undefined): Error {
+  const room = state?.channel.rooms.find(({ id }) => id === roomId);
+  return new Error(room && !refusesReading(room) ? "room_host_offline" : "room_unavailable");
+}
 
 function conversationRequest(command: ChannelCommand) {
   switch (command.type) {
@@ -21,23 +30,6 @@ function conversationRequest(command: ChannelCommand) {
     case "delete_message": return { command, result: "message_deleted" } as const;
     case "clear_history": return { command, result: "history_cleared" } as const;
   }
-}
-
-function acceptsChannelReply(command: ChannelCommand, event: ChannelReply): boolean {
-  switch (command.type) {
-    case "create_room": return event.type === "room_created";
-    case "profiles": return event.type === "profiles";
-    case "issue_room_code": return event.type === "room_code";
-    case "room_invite": return event.type === "invite";
-    case "get_room_invite": return event.type === "invite_state";
-    case "room_topology": return event.type === "topology";
-    case "delete_room": return event.type === "deleted";
-    case "start_watch":
-    case "join_watch":
-      if (command.type === "join_watch" && command.mode === null) break;
-      return event.type === "watch_ready";
-  }
-  return event.type === "done";
 }
 
 /** What request correlation uses from the session, which keeps the connection, room reading, the conversation engine and the view. */
@@ -59,32 +51,34 @@ export interface ChannelRequestsPort {
  */
 export class ChannelRequests {
   private requests = new Map<string, {
-    kind: ChannelCommand["type"]; roomId?: string; bindingId?: string;
+    kind: ChannelCommand["type"]; expected: DomainReplyResult["type"]; roomId?: string; bindingId?: string;
     writerResult?: ConversationReply["record"]["type"]; seekAfter?: number;
-    resolve(): void; reject(error: Error): void; result?: (event: ChannelReply, replyRoomId?: string) => void;
+    resolve(reply?: DomainReplyResult & { roomId?: string }): void; reject(error: Error): void; receive(record: WriterReply): void;
   }>();
 
   constructor(private readonly session: ChannelRequestsPort) {}
 
   /** The room's writer binding while this page can read it. */
   binding(roomId: string | undefined): string | undefined {
-    return this.session.view().state?.channel.rooms.find(room => room.id === roomId && can(room, "read") && room.available)?.delivery?.bindingId;
+    const room = readableRoom(this.session.view().state?.channel.rooms, roomId);
+    return room?.available ? room.delivery?.bindingId : undefined;
   }
 
-  async request(command: ChannelCommand, result?: (event: ChannelReply, replyRoomId?: string) => void, roomId = this.commandRoom(command), options: {
-    signal?: AbortSignal; bindingId?: string; begin?: () => void; liveness?: boolean;
-  } = {}): Promise<void> {
-    const { signal, bindingId } = options;
+  // Each settled reply is checked against its command, which the compiler cannot follow through the waiting map.
+  request = ((command, options) => this.send(command, options)) as ChannelRequest;
+  private async send(command: ChannelCommand, { roomId = this.commandRoom(command), signal, bindingId, begin, liveness, receive }: Parameters<ChannelRequest>[1] = {}) {
     const reading = roomId ? this.session.reading().get(roomId) : undefined, socket = this.session.socket();
     const conversation = conversationRequest(command);
     const expectedBinding = conversation ? bindingId ?? this.binding(roomId) : undefined;
-    if (conversation && reading) await reading.ready;
+    if (conversation && reading) await (signal ? waitForConnectionOperation(signal, () => reading.ready) : reading.ready);
     signal?.throwIfAborted();
     if (bindingId && command.type !== "chat" && reading !== this.session.reading().get(roomId!)) throw new DOMException("Read cancelled", "AbortError");
     if (this.session.view().connection !== "connected" || this.session.socket() !== socket) throw new Error("disconnected");
     if (!conversation && socket?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
-    if (conversation && (!expectedBinding || this.binding(roomId) !== expectedBinding)) throw new Error("room_unavailable");
-    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish" || command.type === "voice" || command.type === "set_paused" || command.type === "set_title" || command.type === "set_screen_direct_limit" || command.type === "start_watch";
+    if (conversation && (!expectedBinding || this.binding(roomId) !== expectedBinding)) throw writerLost(this.session.view().state, roomId);
+    const tracksRoomBinding = command.type === "browse" || command.type === "room_topology" || command.type === "publish"
+      || command.type === "reconcile_screen" || command.type === "voice" || command.type === "set_paused"
+      || command.type === "set_title" || command.type === "set_screen_direct_limit" || command.type === "start_watch";
     const replyBinding = expectedBinding ?? (tracksRoomBinding
       ? this.session.view().state?.channel.rooms.find(room => room.id === roomId)?.delivery?.bindingId : undefined);
     const requestId = crypto.randomUUID();
@@ -95,19 +89,17 @@ export class ChannelRequests {
       request.reject(signal?.reason instanceof Error ? signal.reason : new DOMException("Read cancelled", "AbortError"));
     };
     let timer: ReturnType<typeof setTimeout> | undefined;
-    return new Promise<void>((resolve, reject) => {
+    return new Promise<(DomainReplyResult & { roomId?: string }) | undefined>((resolve, reject) => {
       // A server that answers every request settles each Domain request itself. Conversation commands, which its room's
       // writer answers, and the liveness read keep a deadline. Room allocation can wait behind directory updates
       // before the writer can register.
-      const timeout = this.session.answersEveryRequest() && !conversation && !options.liveness ? undefined
-        : conversation || command.type === "profiles" || command.type === "create_room" ? 30_000 : roomRequestTimeout;
-      if (timeout !== undefined) timer = setTimeout(() => { this.retire(requestId); reject(new Error("request_timeout")); }, timeout);
-      this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, writerResult: conversation?.result,
-        result: (event, replyRoomId) => {
-          try {
-            if (!conversation && !acceptsChannelReply(command, event)) throw new Error("invalid_response");
-            result?.(event, replyRoomId);
-          }
+      const timeout = this.session.answersEveryRequest() && !conversation && !liveness ? undefined
+        : conversation || command.type === "removable_rooms" || command.type === "profiles" || command.type === "create_room" ? channelReplyTimeout : roomRequestTimeout;
+      const expire = () => { timer = setTimeout(() => { this.retire(requestId); reject(new Error("request_timeout")); }, timeout); };
+      if (timeout !== undefined && !conversation) expire();
+      this.requests.set(requestId, { resolve, reject, roomId, kind: command.type, expected: replyType(command), writerResult: conversation?.result,
+        receive: record => {
+          try { receive?.(record); }
           catch (error) {
             this.retire(requestId);
             reject(error instanceof Error ? error : new Error("invalid_response"));
@@ -115,9 +107,12 @@ export class ChannelRequests {
         },
         ...(replyBinding ? { bindingId: replyBinding } : {}),
         ...(command.type === "history_seek" ? { seekAfter: command.after } : {}) });
-      options.begin?.();
+      begin?.(requestId);
       signal?.addEventListener("abort", abort, { once: true });
-      if (conversation) void this.session.conversation().send(conversation.command, requestId, expectedBinding).catch(error => {
+      // A conversation command leaves once the room runtime has loaded, and only then does its writer have to answer.
+      if (conversation) void this.session.conversation().send(conversation.command, requestId, expectedBinding).then(() => {
+        if (this.requests.has(requestId)) expire();
+      }, error => {
         if (!this.retire(requestId)) return;
         reject(error instanceof Error ? error : new Error(String(error)));
       });
@@ -148,7 +143,9 @@ export class ChannelRequests {
     this.retire(requestId);
     if (result.type === "error") request.reject(new ChannelCommandRejected(result.code));
     else if (result.type === "unknown_outcome") request.reject(new Error("unknown_outcome"));
-    else { request.result?.(result, roomId); request.resolve(); }
+    else if (result.type !== request.expected) request.reject(new Error("invalid_response"));
+    else if (result.type === "done" && request.kind !== "enter_room_code") request.resolve();
+    else request.resolve({ ...result, ...(roomId !== undefined && { roomId }) });
     return true;
   }
 
@@ -165,10 +162,7 @@ export class ChannelRequests {
 
   /** Stops waiting for the request's reply; false when it no longer waited. */
   retire(requestId: string): boolean {
-    const request = this.requests.get(requestId);
-    if (!request) return false;
-    this.requests.delete(requestId);
-    return true;
+    return this.requests.delete(requestId);
   }
 
   /** Fails every request still waiting with this message. */
@@ -178,11 +172,11 @@ export class ChannelRequests {
 
   /** Fails the requests sent on a room binding this snapshot no longer offers the page. */
   update(state: ChannelSnapshot): void {
-    for (const [id, request] of this.requests) if (request.bindingId
-      && !state.channel.rooms.some(room => room.id === request.roomId && can(room, "read")
-        && room.available && room.delivery?.bindingId === request.bindingId)) {
+    for (const [id, request] of this.requests) {
+      const room = readableRoom(state.channel.rooms, request.roomId);
+      if (!request.bindingId || room?.available && room.delivery?.bindingId === request.bindingId) continue;
       this.retire(id);
-      request.reject(new Error("room_unavailable"));
+      request.reject(writerLost(state, request.roomId));
     }
   }
 

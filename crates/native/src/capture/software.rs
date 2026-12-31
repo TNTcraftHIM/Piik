@@ -158,7 +158,7 @@ pub(super) fn run(
                     break Work::Frame(frame, force);
                 }
                 shared.request_frame(&mut state);
-                state = shared.changed.wait(state).unwrap();
+                state = shared.wait_for_frame(state);
             }
         };
         let (frame, mut force) = match work {
@@ -210,8 +210,12 @@ pub(super) fn run(
                 }
             }
         }
-        if (next.width, next.height, next.fps) != (current.width, current.height, current.fps) {
-            current = next;
+        // VP8 and AV1 use per-frame durations. The software H.264 MFT takes
+        // its frame rate from the negotiated media type.
+        let rebuild = (next.width, next.height) != (current.width, current.height)
+            || (next.fps != current.fps && !matches!(codec, VideoCodec::Vp8 | VideoCodec::Av1));
+        current = next;
+        if rebuild {
             encoder = Encoder::new(codec, current)?;
             implementation = encoder.implementation();
             converter = Converter::new(&device, current)?;
@@ -577,6 +581,7 @@ mod tests {
                         tokio::time::sleep(Duration::from_secs(2)).await;
                     }
                     let qpc = time(index);
+                    let submitted = Instant::now();
                     let texture = if index == 61 { &changed } else { &flat };
                     encoding.shared.input(
                         Some(RawFrame {
@@ -586,18 +591,27 @@ mod tests {
                         }),
                         index == 0 || (index == 60 && force),
                     )?;
-                    // The synchronous worker publishes output before requesting more input.
+                    // Admitted inputs publish before the next request.
                     assert_eq!(pending.recv().await, Some(Some(qpc)));
-                    let output = encoding.recv().now_or_never().flatten().transpose()?
-                        .map(|(frame, _)| frame);
+                    // A request for newer input can precede the final deferred output.
+                    // Balanced at 640x360 limits ordinary input to 15 fps here.
+                    let output = if index == 61 && !force {
+                        let output = encoding.recv().await;
+                        assert!(submitted.elapsed() >= Duration::from_nanos(10_000_000 / 15 * 100));
+                        output
+                    } else {
+                        encoding.recv().now_or_never().flatten()
+                    }
+                    .transpose()?
+                    .map(|(frame, _)| frame);
                     match index {
-                        60 => assert!(output.expect("FPS change restarts the encoder").keyframe),
+                        60 => assert_eq!(output.expect("FPS transition frame").keyframe, force),
                         61 => assert_eq!(
                             output.map(|frame| (
                                 clock.presentation_qpc(frame.presentation_time),
                                 frame.keyframe
                             )),
-                            force.then_some((qpc, false)),
+                            Some((qpc, false)),
                             "forced transition = {force}"
                         ),
                         _ => {}

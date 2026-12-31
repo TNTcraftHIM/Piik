@@ -90,19 +90,21 @@ export class FileStore {
     });
   }
 
-  async list(roomIds: readonly string[]): Promise<RetainedFile[]> {
+  /** The files of these rooms, or of every room this store holds. */
+  async list(roomIds?: readonly string[]): Promise<RetainedFile[]> {
     const entries = await this.roomEntries<StoredFile>("files", roomIds);
     return entries.map(({ key, attachment, file, authorId }) => ({ key, attachment, file, authorId }));
   }
 
-  private roomEntries<T>(table: "files" | "receipts", roomIds: readonly string[]): Promise<T[]> {
-    if (!roomIds.length) return Promise.resolve([]);
+  private roomEntries<T>(table: "files" | "receipts", roomIds?: readonly string[]): Promise<T[]> {
+    const ranges = roomIds ? roomIds.map(roomKeys) : [undefined];
+    if (!ranges.length) return Promise.resolve([]);
     return this.transaction(table, "readonly", (transaction, done) => {
       const index = roomIndex(transaction.objectStore(table));
       const entries: T[] = [];
-      let pending = roomIds.length;
-      for (const roomId of roomIds) {
-        const request = index.getAll(roomKeys(roomId));
+      let pending = ranges.length;
+      for (const range of ranges) {
+        const request = index.getAll(range);
         request.onsuccess = () => {
           for (const entry of request.result as T[]) entries.push(entry);
           if (--pending === 0) done(entries);

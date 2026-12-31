@@ -481,7 +481,6 @@ async fn linked_app_restore_completes_reserved_room_copy_against_real_authority(
                 },
                 result,
             },
-            &mut socket,
         )
         .await?;
 
@@ -571,7 +570,6 @@ async fn linked_app_restore_completes_reserved_room_copy_against_real_authority(
                 },
                 result,
             },
-            &mut socket,
         )
         .await?;
     session.flush_tests(&mut socket).await?;

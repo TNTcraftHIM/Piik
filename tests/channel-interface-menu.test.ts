@@ -20,10 +20,11 @@ test("the place menu offers both layouts with their description and short access
   expect(html.match(/aria-checked="true"/g)).toHaveLength(1);
 });
 
-test("a brief trigger leaves the channel's name to the menu", () => {
-  expect(placeMenu(false)).not.toContain("c3-channel-menu-heading");
-  const brief = placeMenu(true);
-  expect(brief).toContain('class="c3-channel-menu-heading"');
-  expect(brief).not.toContain('class="c3-site-name"');
-  expect(brief).toContain('aria-label="Garden"');
+test.each([true, false])("the menu always names the channel when the trigger is brief=%s", brief => {
+  const html = placeMenu(brief);
+  expect(html.includes('class="c3-site-name"')).toBe(!brief);
+  expect(html).toContain('aria-label="Garden"');
+  const menu = html.slice(html.indexOf('role="menu"'));
+  expect(menu.match(/class="c3-channel-menu-heading"/g)).toHaveLength(1);
+  expect(menu.slice(0, menu.indexOf('role="menuitem"'))).toContain("<strong>Garden</strong>");
 });

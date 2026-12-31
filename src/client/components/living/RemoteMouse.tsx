@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from "react";
-import { RemoteDirectionPad } from "./RemoteDirectionPad";
+import { arrowKeyStep, RemoteDirectionPad } from "./RemoteDirectionPad";
 import { REMOTE_TOUCH_HOLD_MS, type RemoteTouchpad } from "../../remote-control/touchpad";
 import type { PicturePoint } from "../../media/video-geometry";
 import type { RoomPreferences } from "../../lib/room-preferences";
@@ -9,7 +9,7 @@ import { Glyph } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
-import { PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
+import { DRAG_ACTIVATION_DISTANCE_PX, PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
 
 export function placeRemotePointer(layer: HTMLDivElement, x: number, y: number): void {
   layer.style.setProperty("--remote-x", `${x}px`);
@@ -192,7 +192,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
       const current = contacts.current.get(event.pointerId);
       if (current) {
         const dx = event.clientX - current.x, dy = event.clientY - current.y;
-        if (!current.moved && Math.hypot(dx, dy) <= 4) return;
+        if (!current.moved && Math.hypot(dx, dy) < DRAG_ACTIVATION_DISTANCE_PX) return;
         current.moved = true; current.x = event.clientX; current.y = event.clientY;
         if (current.kind === "widget") {
           moveWidget(dx, dy); setMode("mini");
@@ -200,7 +200,7 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
       } else if (wheel.current?.id === event.pointerId) {
         const current = wheel.current;
         const dx = event.clientX - current.x, dy = event.clientY - current.y;
-        if (current.phase === "pending" && Math.hypot(dx, dy) <= 4) return;
+        if (current.phase === "pending" && Math.hypot(dx, dy) < DRAG_ACTIVATION_DISTANCE_PX) return;
         if (current.phase === "pending") current.phase = "scroll";
         current.x = event.clientX; current.y = event.clientY;
         if (current.timer !== null) { clearTimeout(current.timer); current.timer = null; }
@@ -255,9 +255,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
           if (event.detail === 0) expand();
         }}
         onKeyDown={event => {
-          const dx = event.key === "ArrowLeft" ? -10 : event.key === "ArrowRight" ? 10 : 0;
-          const dy = event.key === "ArrowUp" ? -10 : event.key === "ArrowDown" ? 10 : 0;
-          if (dx || dy) { event.preventDefault(); clearIdle(); setMode("mini"); moveWidget(dx, dy); }
+          const step = arrowKeyStep(event.key);
+          if (step) { event.preventDefault(); clearIdle(); setMode("mini"); moveWidget(step.dx, step.dy); }
         }} />
       <div id={id} className="lr-remote-mouse-shell" inert={!expanded} aria-hidden={!expanded}>
         {button(0, "lr-remote-mouse-left")}{button(2, "lr-remote-mouse-right")}
@@ -286,9 +285,8 @@ export function RemoteMouse({ pointer, positionRef, pointAt, touchMode, mapping 
             }
           }}
           onKeyDown={event => {
-            const movement = event.key === "ArrowLeft" ? [-10, 0] : event.key === "ArrowRight" ? [10, 0]
-              : event.key === "ArrowUp" ? [0, -10] : event.key === "ArrowDown" ? [0, 10] : null;
-            if (movement) { event.preventDefault(); pointer.moveBy(movement[0], movement[1]); }
+            const step = arrowKeyStep(event.key);
+            if (step) { event.preventDefault(); pointer.moveBy(step.dx, step.dy); }
           }}>
           <Glyph name="grip" size={18} />
         </div>

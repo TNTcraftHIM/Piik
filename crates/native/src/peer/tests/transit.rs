@@ -3,6 +3,90 @@ use super::*;
 use support::{vp8, Fixture};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn returning_voice_reuses_the_pair_and_mid_after_the_old_grant_is_gone() -> Result<()> {
+    let mut f = Fixture::new(vp8()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        let pair = f.parents[0].pair;
+        let stream = f.parents[0].stream.clone();
+        let audio = f.parents[0].audio;
+        let remote = f.remote[&pair].clone();
+        f.parents[0].video_enabled = false;
+        let mut voice = f.publication.clone();
+        voice.kind = piik_core::wire::Kind::Voice;
+        voice.id = Uuid::new_v4();
+        voice.screen = None;
+        voice.video_settings = None;
+        let old = f.plans[0].incoming[0].id;
+        f.plans[0].incoming[0].publication_id = voice.id;
+        f.plans.last_mut().unwrap().outgoing.retain(|flow| flow.input_flow_id != Some(old));
+        let source = |f: &Fixture, flow| f.driver.sources.values().find(|s| {
+            s.kind == MediaKind::Audio && f.driver.incoming_source_flow(s) == Some((pair, flow))
+        }).map(|s| s.id);
+        f.driver.update(f.plans.clone(), vec![f.publication.clone(), voice.clone()], vec![], vec![]).await;
+        f.until(|f| source(f, old).is_some()).await?;
+        let pc = &f.driver.pairs[&pair];
+        let instance = pc.pc.instance;
+        let reader = pc.latest[&(old, MediaKind::Audio)];
+        let mid = pc.tasks[&reader].mid;
+
+        // The host withdraws the flow but the two endpoints retain the physical pair.
+        f.tick.reset_after(Duration::from_secs(30));
+        let mut gap = f.plans.clone();
+        gap[0].incoming.clear();
+        f.driver.update(gap, vec![f.publication.clone()], vec![], vec![]).await;
+        ensure!(source(&f, old).is_none() && !f.driver.pairs[&pair].tasks.contains_key(&reader));
+        let next = Uuid::new_v4();
+        voice.id = Uuid::new_v4();
+        f.plans[0].incoming[0].id = next;
+        f.plans[0].incoming[0].publication_id = voice.id;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone(), voice.clone()], vec![], vec![]).await;
+        ensure!(source(&f, next).is_none());
+
+        // Force a new SDP exchange on str0m without replacing the original audio sender.
+        let _extra = remote.add_output(Uuid::new_v4(), vp8(), MediaKind::Video,
+            Uuid::new_v4().to_string(), vec![String::new()]).await?;
+        f.driver.signal(pair, Signal {
+            description: Some(remote.offer().await?.context("new offer")?),
+            tracks: Some(vec![WireTrack { flow_id: next, stream_id: stream.clone(), family: None }]),
+            exchange_id: Some(Uuid::new_v4()), picture: None, candidate: None, udp: None, resync: None,
+        }).await?;
+        f.tick.reset();
+        f.until(|f| source(f, next).is_some()).await?;
+        f.tick.reset_after(Duration::from_secs(30));
+        let pc = &f.driver.pairs[&pair];
+        let current = pc.latest[&(next, MediaKind::Audio)];
+        ensure!(pc.pc.instance == instance && reader != current && pc.tasks[&current].mid == mid);
+        ensure!(pc.tasks[&current].stream == stream && source(&f, old).is_none());
+        let active = source(&f, next).context("new voice source")?;
+        ensure!(f.driver.sources[&active].publication_id == voice.id);
+
+        // A stale terminal event can be dequeued after the new reader is already forwarding.
+        f.driver.event(Event::SourceEnded {
+            pair, key: (old, MediaKind::Audio), reader, failure: None,
+        }).await?;
+        ensure!(source(&f, next) == Some(active));
+        let (audit, mut arrived) = mpsc::channel(16);
+        f.driver.relay.set(active, vec![audit]);
+        for step in 1..=2 {
+            let frame = f.frame + step;
+            let timestamp = f.parents[0].base.wrapping_add(frame * 960);
+            let packet = rtp::Packet {
+                header: rtp::header::Header {
+                    version: 2, marker: true, timestamp, sequence_number: frame as u16, ..Default::default()
+                },
+                payload: vec![0xf8, 0xff, 0xfe].into(),
+            };
+            support::send(&remote, audio, vec![packet],
+                f.epoch + Duration::from_millis(u64::from(frame - 1) * 20), &f.writable[&audio]).await?;
+            while arrived.recv().await.context("voice reader retired")?.header.timestamp != timestamp {}
+        }
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    f.close().await;
+    result?
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reused_browser_stream_binds_fresh_audio_and_video_readers_to_the_new_flow() -> Result<()> {
     let mut f = Fixture::new(vp8()).await?;
     let result = async {

@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useState } from "react";
 
 const retainedPictures = new WeakSet<HTMLVideoElement>();
 
@@ -13,6 +13,10 @@ type PictureVideo = HTMLVideoElement & {
   webkitSetPresentationMode?: (mode: string) => void;
 };
 
+export function canEnterPictureInPicture(video: HTMLVideoElement, presented: boolean): boolean {
+  return presented && video.readyState >= 2 && video.videoWidth > 0 && video.videoHeight > 0;
+}
+
 export function isPictureInPicture(video: PictureVideo): boolean {
   return video.ownerDocument.pictureInPictureElement === video || video.webkitPresentationMode === "picture-in-picture";
 }
@@ -26,13 +30,12 @@ export async function leavePictureInPicture(video: PictureVideo): Promise<void> 
 }
 
 // The browser owns the window and its lifecycle, including its close button.
-export function usePictureInPicture(videoRef: RefObject<HTMLVideoElement | null>) {
+export function usePictureInPicture(video: PictureVideo | null) {
   const [supported, setSupported] = useState(false);
   const [active, setActive] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    const video = videoRef.current as PictureVideo | null;
     if (!video) return;
     const sync = () => {
       setSupported(Boolean(
@@ -49,10 +52,9 @@ export function usePictureInPicture(videoRef: RefObject<HTMLVideoElement | null>
       events.forEach((event) => video.removeEventListener(event, sync));
       if (!retainedPictures.has(video)) void leavePictureInPicture(video).catch(() => undefined);
     };
-  }, [videoRef]);
+  }, [video]);
 
   const toggle = async () => {
-    const video = videoRef.current as PictureVideo | null;
     if (!video) return;
     setFailed(false);
     try {

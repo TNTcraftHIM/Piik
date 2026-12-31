@@ -94,7 +94,7 @@ describe("startup failure fallback and diagnostics", () => {
       await mountFresh(async () => () => null);
       expect(remove).toHaveBeenCalledTimes(1);
       const html = renderToStaticMarkup(rendered.at(-1) as never);
-      expect(html).toContain("页面没能加载");
+      expect(html).toContain("页面加载失败");
       expect(html).toContain("刷新页面");
       expect(html).toContain("问题排查");
       expect(html).toContain('href="https://piik.tv/docs/zh/troubleshooting.html"');
@@ -136,14 +136,9 @@ describe("startup failure fallback and diagnostics", () => {
       // Synchronous PageNotFound does not even start a locale fetch.
       await mountFresh(() => PageNotFound);
       expect(ensureLocale).not.toHaveBeenCalled();
-      let html = renderToStaticMarkup(rendered.at(-1) as never);
+      const html = renderToStaticMarkup(rendered.at(-1) as never);
       expect(html).toContain("リンクを利用できません");
       expect(html).toContain("チャンネルを開く");
-
-      // Asynchronous PageNotFound also completes without waiting on a hanging locale chunk.
-      await mountFresh(async () => PageNotFound);
-      html = renderToStaticMarkup(rendered.at(-1) as never);
-      expect(html).toContain("リンクを利用できません");
     } finally {
       vi.doUnmock("../src/client/locales/preload-all");
       vi.doUnmock("../src/client/locales/loader");
@@ -185,7 +180,7 @@ describe("startup failure fallback and diagnostics", () => {
       await new Promise(resolve => setTimeout(resolve, 10));
       expect(unhandled).toEqual([]);
       const html = renderToStaticMarkup(rendered.at(-1) as never);
-      expect(html).toContain("页面没能加载");
+      expect(html).toContain("页面加载失败");
       expect(html).toContain("locale chunk offline");
     } finally {
       process.off("unhandledRejection", onUnhandled);

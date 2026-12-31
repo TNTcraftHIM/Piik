@@ -13,6 +13,7 @@ describe("theme preference", () => {
     expect(composeDocumentTitle("Friday")).toBe("Friday - Piik");
     expect(composeDocumentTitle("Piik")).toBe("Piik");
     expect(composeDocumentTitle()).toBe("Piik");
+    expect(composeDocumentTitle("Friday", true)).toBe("• Friday - Piik");
   });
 
   it("follows the system until the user chooses explicitly", async () => {

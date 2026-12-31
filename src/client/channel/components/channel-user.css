@@ -17,7 +17,7 @@
 .c3-person small { display: block; margin-top: var(--person-role-gap); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-you { flex: none; font-weight: var(--type-weight-regular); color: var(--muted); }
 .c3-user.is-offline .c3-person-identity > svg, .c3-user.is-offline .c3-avatar-preview > svg { opacity: .5; }
-@media (any-pointer: coarse) {
+@media (pointer: coarse) {
   .c3-person-actions .lr-btn { --button-size: var(--control-compact-size); }
   :is(.c3-people-panel, .c3-room-people) .c3-participant-status {
     min-width: var(--control-compact-size);

@@ -4,15 +4,33 @@ import { compileVerifiedWasm } from "../../../src/client/lib/verified-asset";
 export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, InputRouting, LimitedCopies, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation } from "../pkg/piik_browser.js";
 const browserWasmURL = new URL("../pkg/piik_browser_bg.wasm", import.meta.url).href;
 let initialization: Promise<void> | undefined;
+let download: AbortController | undefined;
+
+/** A manual reconnect replaces the download, keeping all callers on one initialization. */
+export function retryRuntimeDownload(): void {
+  download?.abort();
+}
+
 export function initializeRuntime(): Promise<void> {
   return initialization ??= (async () => {
-    // A mirrored wrapper resolves init() relative to itself. Always use the
-    // verified loader there, including when this file has no mirror entry.
-    if (typeof window !== "undefined" && window.__PIIK_ASSETS__) {
-      const compiled = await compileVerifiedWasm(browserWasmURL);
-      await init({ module_or_path: compiled });
-    } else {
-      await init();
+    for (;;) {
+      download = new AbortController();
+      const { signal } = download;
+      try {
+        const module = typeof window !== "undefined" && window.__PIIK_ASSETS__
+          ? await compileVerifiedWasm(browserWasmURL, signal)
+          : new Request(browserWasmURL, { signal });
+        const core = await init({ module_or_path: module });
+        // Instantiation can succeed even if the file lacks the room exports the page needs.
+        if (typeof core.verify_conversation !== "function" || typeof core.roomhost_new !== "function") {
+          throw new Error("room_runtime_unavailable");
+        }
+        return;
+      } catch (error) {
+        if (!signal.aborted) throw error;
+      } finally {
+        download = undefined;
+      }
     }
   })().catch(error => {
     initialization = undefined;
@@ -48,8 +66,9 @@ function storedMessage(row: StoredRow | undefined): RetainedMessage | null {
   return fields;
 }
 export interface SentResult { type: "sent"; message: ProjectedMessage; inserted: boolean }
+type InlineImages = "omit" | "info" | "full";
 export interface PageResult {
-  type: "page"; inlineImages: boolean; messages: ProjectedMessage[]; hasMore: boolean; oldestSeq: number | null; before: number | null;
+  type: "page"; inlineImages: InlineImages; messages: ProjectedMessage[]; hasMore: boolean; oldestSeq: number | null; before: number | null;
 }
 interface AttachmentResult { type: "attachment"; messageSeq: number; attachment: ChannelMessage["attachments"][number] }
 interface ReactionResult { type: "reacted"; nonce: number; snapshot: MessageReactions & { messageId: string; messageSeq: number }; event: ReactionEvent | null }
@@ -58,7 +77,7 @@ type HistoryResult = EditedResult | SentResult | PageResult | AttachmentResult |
   | { type: "media_cleared"; throughSeq: number }
   | { type: "seek"; after: number; seq: number | null };
 interface SendRequest { type: "send"; roomId: string; draft: ChatOptions & { userId: string; nonce: string; text: string; time: number; attachments: ChannelMessage["attachments"]; inlineImages?: ChannelMessage["inlineImages"] } }
-interface ReadRequest { type: "read"; roomId: string; before: number | null; inlineImages: boolean }
+interface ReadRequest { type: "read"; roomId: string; before: number | null; inlineImages: InlineImages }
 interface AttachmentRequest { type: "attachment"; roomId: string; messageSeq: number; attachmentId: string }
 interface ReactionRequest { type: "react"; roomId: string; messageSeq: number; nonce: number; event: ReactionEvent | null }
 type HistoryRequest = SendRequest | ReadRequest | AttachmentRequest | ReactionRequest
@@ -119,11 +138,11 @@ function openDatabase(name: string): Promise<IDBDatabase> {
   });
 }
 
-interface RoomTransactionOptions extends IDBTransactionOptions { signal?: AbortSignal; roomId?: string }
+interface RoomTransactionOptions extends IDBTransactionOptions { signal?: AbortSignal; roomId?: string; invalidated?: () => void }
 
 function transaction<T>(db: IDBDatabase, stores: string[], mode: IDBTransactionMode,
   start: (tx: IDBTransaction, abort: (error: Error) => void) => void,
-  complete: () => T, { signal, durability, roomId }: RoomTransactionOptions = {}): Promise<T> {
+  complete: () => T, { signal, durability, roomId, invalidated }: RoomTransactionOptions = {}): Promise<T> {
   const outcome = debugOperation("storage", "room-transaction", { backend: "indexeddb", roomId, stores, mode, schemaVersion: db.version });
   let phase = "begin";
   const release = registerDebugCollector("room-transaction", () => {
@@ -133,7 +152,11 @@ function transaction<T>(db: IDBDatabase, stores: string[], mode: IDBTransactionM
     if (signal?.aborted) { outcome("cancelled"); reject(new DOMException("Cancelled", "AbortError")); return; }
     let tx: IDBTransaction;
     try { tx = db.transaction(stores, mode, { durability }); }
-    catch (error) { outcome("failed", { phase: "begin" }, error); reject(error); return; }
+    catch (error) {
+      // Only a closed connection at transaction creation withdraws the writer. A turn can abort independently.
+      if (error instanceof DOMException && error.name === "InvalidStateError") invalidated?.();
+      outcome("failed", { phase: "begin" }, error); reject(error); return;
+    }
     let reason: Error | undefined;
     phase = "transaction";
     const abort = (error: Error) => { reason = error; tx.abort(); };
@@ -271,13 +294,19 @@ export async function createRoomPolicy(input: NewRoomPolicy): Promise<string> {
 /** One room's serialized authority/storage turn; DOM and network delivery stay with the caller. */
 export class BrowserRoomHost implements HostedRoom {
   onInvalidated?: () => void;
+  private readonly invalidate = () => {
+    const notify = this.onInvalidated;
+    this.onInvalidated = undefined;
+    notify?.();
+  };
   private tail: Promise<void> = Promise.resolve();
   private closing = false;
   private bindingId: string | undefined;
   private storedBindingId: string | undefined;
   private readonly releaseDebug: () => void;
-  private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string) {
-    db.addEventListener("versionchange", () => this.onInvalidated?.(), { once: true });
+  private constructor(private db: IDBDatabase, private room: RoomHost, readonly installation: string, readonly roomId: string) {
+    db.addEventListener("versionchange", this.invalidate, { once: true });
+    db.addEventListener("close", this.invalidate, { once: true });
     this.releaseDebug = registerDebugCollector("browser-room-store", () => {
       debugSample("storage", "room-store", () => this.diagnosticState());
     });
@@ -332,14 +361,13 @@ export class BrowserRoomHost implements HostedRoom {
       if (saved) { const previous = room; room = savedRoom(saved, id); previous?.free(); }
       if (!room) throw new Error("room_not_found");
       if (!installation) throw new Error("invalid_room_installation");
-      const host = new BrowserRoomHost(db, room, installation);
+      const host = new BrowserRoomHost(db, room, installation, id);
       host.storedBindingId = saved?.bindingId;
       complete("completed", { schemaVersion: db.version });
       return host;
     } catch (error) { complete("failed", {}, error); room?.free(); db?.close(); throw error; }
   }
 
-  get roomId(): string { return this.room.room_id(); }
   summary(): Promise<RoomSummary> { return this.enqueue(() => JSON.parse(this.room.summary())); }
   invitationKey(bindingId: string, userId: string): Promise<string | undefined> {
     // The queue waits for the preceding commit. The transaction fences a different tab's claim.
@@ -354,28 +382,49 @@ export class BrowserRoomHost implements HostedRoom {
     return this.enqueue(() => JSON.parse(this.room.broadcast_recipients(requester)));
   }
 
-  /** Capture persisted policy and complete history at one IndexedDB commit. */
+  /** The host queue holds this room still while other rooms can write between pages. */
   snapshot(signal?: AbortSignal): Promise<BrowserRoomSnapshot> {
     const complete = debugOperation("storage", "room-snapshot", { backend: "indexeddb", roomId: this.roomId });
     return this.enqueue(async () => {
       const db = await openDatabase(this.db.name);
       let snapshot: RoomBackup | undefined;
       try {
-        await transaction(db, ["rooms", "messages", "backup"], "readwrite", (tx, abort) => {
-          read<RoomRecord | undefined>(tx.objectStore("rooms").get(this.roomId), record => {
-            if (!record) throw new Error("storage_failed");
-            snapshot = new RoomBackup(db, record.policy, this.roomId);
-            snapshot.initialize(tx);
-            read(tx.objectStore("messages").openCursor(IDBKeyRange.bound([this.roomId], [this.roomId, Infinity])), cursor => {
-              if (!cursor) return;
-              const { roomId: _roomId, ...row } = cursor.value as StoredRow;
-              tx.objectStore("backup").add(row);
-              cursor.continue();
+        const size = history_page_size();
+        let after: number | undefined;
+        do {
+          let next: number | undefined;
+          await transaction(db, ["rooms", "messages", "backup"], "readwrite", (tx, abort) => {
+            read<RoomRecord | undefined>(tx.objectStore("rooms").get(this.roomId), record => {
+              if (!record) throw new Error("storage_failed");
+              if (record.historyLineage !== this.installation || record.bindingId !== this.storedBindingId) throw new Error("stale_room_host");
+              const owner = snapshot ??= new RoomBackup(db, record.policy, this.roomId);
+              if (record.policy !== owner.policy) throw new Error("stale_room_host");
+              if (after === undefined) owner.initialize(tx);
+              const backup = tx.objectStore("backup");
+              read<BackupMarker | undefined>(backup.get(0), marker => {
+                if (marker?.stageId !== owner.stageId || marker.roomId !== this.roomId) throw new Error("stale_backup");
+                const lower = after === undefined ? [this.roomId] : [this.roomId, after];
+                const range = IDBKeyRange.bound(lower, [this.roomId, Infinity], true);
+                read<StoredRow[]>(tx.objectStore("messages").getAll(range, size), rows => {
+                  for (const { roomId: _roomId, ...row } of rows) {
+                    if (signal?.aborted) return;
+                    backup.add(row);
+                  }
+                  if (rows.length === size) next = rows.at(-1)!.seq;
+                }, abort);
+              }, abort);
             }, abort);
-          }, abort);
-        }, () => {}, { signal, roomId: this.roomId });
+          }, () => {}, { signal, roomId: this.roomId });
+          after = next;
+        } while (after !== undefined);
+        signal?.throwIfAborted();
         return snapshot!;
-      } catch (error) { db.close(); throw error; }
+      } catch (error) {
+        // The slot may already belong to another tab. close checks the marker before clearing it.
+        if (snapshot) await snapshot.close().catch(() => {});
+        else db.close();
+        throw error;
+      }
     }).then(result => { complete("completed"); return result; }, error => {
       complete(error instanceof DOMException && error.name === "AbortError" ? "cancelled" : "failed", {}, error);
       throw error;
@@ -413,7 +462,7 @@ export class BrowserRoomHost implements HostedRoom {
           const rooms = tx.objectStore("rooms");
           read<RoomRecord | undefined>(rooms.get(this.roomId), record => {
             if (!record) throw new Error("storage_failed");
-            if (record.bindingId !== this.storedBindingId) throw new Error("room_host_conflict");
+            if (record.historyLineage !== this.installation || record.bindingId !== this.storedBindingId) throw new Error("room_host_conflict");
             if (this.bindingId !== bindingId) {
               replacement = savedRoom(record, this.roomId);
               read(tx.objectStore("messages").openCursor(IDBKeyRange.bound([this.roomId], [this.roomId, Infinity]), "prev"), cursor => {
@@ -450,7 +499,7 @@ export class BrowserRoomHost implements HostedRoom {
   private transaction<T>(stores: string[], mode: IDBTransactionMode,
     start: (tx: IDBTransaction, abort: (error: Error) => void) => void,
     complete: () => T, signal?: AbortSignal): Promise<T> {
-    return transaction(this.db, stores, mode, start, complete, { signal, roomId: this.roomId, durability: mode === "readwrite" ? "strict" : undefined });
+    return transaction(this.db, stores, mode, start, complete, { signal, roomId: this.roomId, invalidated: this.invalidate, durability: mode === "readwrite" ? "strict" : undefined });
   }
 
   /** Read the owner and execute all work in one transaction with a competing claim. */
@@ -536,7 +585,7 @@ export class BrowserRoomHost implements HostedRoom {
   }
 
   private executeHistory(request: HistoryRequest, policy: object | null, signal?: AbortSignal): Promise<HistoryResult> {
-    let page = request.type === "read" ? new HistoryPage(request.inlineImages) : undefined;
+    let page = request.type === "read" ? new HistoryPage(JSON.stringify(request.inlineImages)) : undefined;
     let oldest: number | undefined, result: HistoryResult;
     return this.roomTransaction(["rooms", "messages"], request.type === "send" || request.type === "edit_message" || request.type === "delete_message" || request.type === "clear_history" || request.type === "clear_media" || request.type === "react" && request.event !== null || policy ? "readwrite" : "readonly", (tx, abort, record) => {
       const clearedThrough = record.clearedThrough ?? 0;
@@ -641,7 +690,12 @@ export class BrowserRoomHost implements HostedRoom {
             if (!value) return;
             const message = storedMessage(value.value);
             if (!message) return value.continue();
-            if (!request.inlineImages) delete message.inlineImages;
+            if (request.inlineImages === "omit") delete message.inlineImages;
+            else for (const image of Object.values(message.inlineImages ?? {})) {
+              // Only a projected page may name an image without its stored bytes.
+              if (typeof image?.data !== "string" || !image.data) throw new Error("storage_failed");
+              if (request.inlineImages === "info") delete image.data;
+            }
             withTarget(message, target => {
               if (page!.push(JSON.stringify(message), target)) value.continue();
             });

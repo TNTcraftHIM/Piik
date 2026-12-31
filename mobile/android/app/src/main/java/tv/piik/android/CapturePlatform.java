@@ -20,6 +20,7 @@ public final class CapturePlatform implements CaptureRequest {
   private VirtualDisplay display;
   private boolean closed, frame, audioRequested, audioDenied, foreground;
   private int width, height, density;
+  private boolean sizeChanged, rateChanged;
   private String error;
   private AudioRecord audio;
   private AppRuntimeService service;
@@ -95,6 +96,8 @@ public final class CapturePlatform implements CaptureRequest {
   private synchronized void size(int w, int h) {
     if (closed || w <= 0 || h <= 0 || (width == w && height == h)) return;
     android.util.Log.i("PiikCapture", "size=" + w + "x" + h);
+    sizeChanged = true;
+    notifyAll();
     width = w; height = h;
     texture.setDefaultBufferSize(w, h);
     if (display != null) display.resize(w, h, density);
@@ -113,21 +116,39 @@ public final class CapturePlatform implements CaptureRequest {
     if (display == null) throw new IllegalStateException("VirtualDisplay unavailable");
     projectionEvent("virtual display started");
   }
-  /** One coalesced OS notification; Rust owns the latest immutable image. */
-  public synchronized long nextFrame() throws InterruptedException {
-    while (!closed && !frame) wait();
+  public synchronized void rateChanged() {
+    rateChanged = true;
+    notifyAll();
+  }
+  /** Positive: latch one coalesced update. Zero: stopped. -1: recheck the
+   * current texture. -2: invalidate it before consuming any new frame. */
+  public synchronized long nextFrame(long waitNanos) throws InterruptedException {
+    // Rust owns the absolute deadline. A spurious or audio wake only
+    // asks it to recheck the remaining time, never to latch another image.
+    if (!closed && !frame && !sizeChanged && !rateChanged && waitNanos != 0) {
+      if (waitNanos < 0) wait();
+      else wait(waitNanos / 1_000_000L, (int) (waitNanos % 1_000_000L));
+    }
     check();
     if (closed) return 0;
+    rateChanged = false;
+    if (sizeChanged) {
+      sizeChanged = false;
+      return -2;
+    }
+    if (!frame) return -1;
     frame = false;
     return ((long) width << 32) | (height & 0xffffffffL);
   }
   /** AudioRecord is constructed here because PlaybackCaptureConfiguration is Java-only.
    * Rust owns reads, timestamps, PCM framing and the audio worker lifetime. */
   public synchronized AudioRecord audio() throws InterruptedException {
-    while (!closed && !audioDenied && (projection == null || needsAudioPermission())) wait();
+    // MainActivity settles the audio prompt before opening the projection chooser.
+    // Permission lost during the chooser has no further callback to wake this worker.
+    while (!closed && !audioDenied && projection == null) wait();
     check();
     if (closed) throw new IllegalStateException("capture stopped");
-    if (audioDenied) throw new IllegalStateException("audio_authorization_cancelled");
+    if (audioDenied || needsAudioPermission()) throw new IllegalStateException("audio_authorization_cancelled");
     AudioFormat format = new AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
         .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_IN_STEREO).build();
     AudioPlaybackCaptureConfiguration capture = new AudioPlaybackCaptureConfiguration.Builder(projection)
@@ -138,6 +159,9 @@ public final class CapturePlatform implements CaptureRequest {
     audio = new AudioRecord.Builder().setAudioFormat(format).setBufferSizeInBytes(buffer)
         .setAudioPlaybackCaptureConfig(capture).build();
     audio.startRecording();
+    if (audio.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+      throw new IllegalStateException("Playback capture did not start");
+    }
     return audio;
   }
   public synchronized void stopAudio() {

@@ -2,33 +2,32 @@
 
 English · [简体中文](./code-signing-policy.zh-CN.md) · [Documentation](./README.md)
 
-**Production signing has not started.** Piik has completed a [test signing run](https://github.com/TNTcraftHIM/Piik/actions/runs/51891961948/attempts/2) for its Windows App and Server. This test used a separate test certificate. The release notes will identify the first signed release.
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-## What Piik signs
-
-This policy covers `piik-app.exe` and `piik-server.exe` in the official `windows-amd64` downloads. Third-party tools such as `cloudflared` and packages for other platforms are outside its scope.
-
-GitHub Actions builds the two programs from the public [Piik repository](https://github.com/TNTcraftHIM/Piik) under the [MIT License](https://github.com/TNTcraftHIM/Piik/blob/main/LICENSE). Each release identifies the source commit. Once production signing begins, the release process will verify the signatures before creating the final archives and checksums.
-
-## Who reviews and approves releases
-
-- **Committer and reviewer** — TNTcraft ([@TNTcraftHIM](https://github.com/TNTcraftHIM)) maintains the repository and reviews changes from outside contributors.
-- **Approver** — TNTcraft ([@TNTcraftHIM](https://github.com/TNTcraftHIM)) must review and manually approve each production signing request in SignPath.
-
-Team members must use multi-factor authentication for both GitHub and SignPath. Piik follows the [SignPath Foundation requirements](https://signpath.org/terms) for open-source projects.
+**The current Windows release is unsigned.** We'll announce the first signed version in the [release notes](https://github.com/TNTcraftHIM/Piik/releases).
 
 ## How to check a signature
 
-In Windows, open the executable’s **Properties → Digital Signatures**. You can also check the extracted App in PowerShell.
+If the release notes mark your version as signed, check it in Windows.
 
-```powershell
-Get-AuthenticodeSignature .\piik-app.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
-```
+1. Extract the ZIP and right-click `piik-app.exe` or `piik-server.exe`.
+2. Open **Properties → Digital Signatures** and select **SignPath Foundation**.
+3. Open **Details** and check that Windows reports a valid signature.
 
-For the Server, use `piik-server.exe` instead. For a release marked as signed, look for `Valid` and the signer **SignPath Foundation**. If the signature is missing or unexpected, stop before running the program and [report it privately](https://github.com/TNTcraftHIM/Piik/security/advisories/new).
+If the signature is missing or invalid, don't run the program. You can [report the issue privately](https://github.com/TNTcraftHIM/Piik/security/advisories/new).
+
+## What Piik signs
+
+This policy covers `piik-app.exe` and `piik-server.exe` in the official Windows x64 downloads. GitHub Actions builds both programs from the [source code](https://github.com/TNTcraftHIM/Piik) at the commit listed in each release.
+
+The App ZIP also includes `cloudflared.exe`, a third-party tunnel tool outside Piik's signing scope.
+
+Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+## Who reviews and approves releases
+
+TNTcraft ([@TNTcraftHIM](https://github.com/TNTcraftHIM)) is Piik's committer, reviewer and approver. TNTcraft reviews external contributions and manually approves each release signing request in SignPath.
+
+Team members must use multi-factor authentication for GitHub and SignPath.
 
 ## Privacy and removal
 
-Read the [privacy policy](./privacy.md) for details about room data, network connections and updates. See [Uninstall Piik App on Windows](./getting-started.md#uninstall-piik-app-on-windows) to remove the programs and keep your data.
+[Privacy policy](./privacy.md) · [Uninstall Piik App on Windows](./getting-started.md#uninstall-piik-app-on-windows)

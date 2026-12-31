@@ -21,14 +21,14 @@ function CodeBlock({ text }: { text: string }) {
       label={copied ?? t("channel.messageContent.copyCode")}
       quiet disabled={!text} onClick={clipboard.copy} /></div>
     <pre tabIndex={0}><code>{text}</code></pre>
-    <small role="status" aria-atomic="true" className={error ? undefined : "visually-hidden"}>{error ?? copied}</small>
+    <small role="status" aria-atomic="true" className={error ? "c3-settings-error" : "visually-hidden"}>{error ?? copied}</small>
   </div>;
 }
 
 /** Raw messages stay unchanged. Only confirmed identity ranges become mention marks; a known person's opens their card. */
 export function ChannelMessageContent({ message, users, selfUserId, onOpenMember }: {
   message: Pick<ChannelMessage, "text" | "mentions">; users: ReadonlyMap<string, ChannelUserSummary>; selfUserId?: string | null;
-  onOpenMember?(id: string, trigger: HTMLElement): void;
+  onOpenMember?(id: string, trigger: HTMLButtonElement): void;
 }) {
   const { marker, references, tokens } = useMemo(() => {
     // Markdown also decodes entities; neither raw nor decoded text may forge a reference.
@@ -57,7 +57,7 @@ export function ChannelMessageContent({ message, users, selfUserId, onOpenMember
     const mark = { className: `c3-message-mention${reference.mention.userId === selfUserId ? " is-self" : ""}`, title: user && memberName(user.id, user.name) };
     // A link holds no other control, so a mention in its label stays a mark.
     return user && onOpenMember && !link
-      ? <button key={index} type="button" aria-haspopup="dialog" {...mark} onClick={event => onOpenMember(user.id, event.currentTarget)}>{reference.text}</button>
+      ? <button key={`${index}:${user.id}`} type="button" aria-haspopup="dialog" {...mark} onClick={event => onOpenMember(user.id, event.currentTarget)}>{reference.text}</button>
       : <mark key={index} {...mark}>{reference.text}</mark>;
   });
   function render(tokens: Token[]): ReactNode[] {

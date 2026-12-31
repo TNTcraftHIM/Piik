@@ -87,17 +87,19 @@ separate from foreground activity.
 
 ## Public Invitation Startup
 
-The App starts cloudflared Quick Tunnel for a public invitation
+When the host selects Cloudflare Tunnel, the App starts a Quick Tunnel
 ([`app_cloudflared.rs`](../../crates/server/src/app_cloudflared.rs)). The
 upstream source below was reviewed at cloudflared 2026.8.3.
 
 Quick Tunnel defaults to explicit QUIC, which disables its HTTP/2 fallback.
-Piik requests `--protocol auto` and `--max-edge-addr-retries 0` on all platforms:
-try QUIC once, then let cloudflared fall back while the local site is available.
+Piik requests `--protocol auto` and `--max-edge-addr-retries 0` on all platforms.
+With the pinned 2026.12.2 helper, a local supervisor test replayed a QUIC
+handshake timeout before first registration. Desktop selected HTTP/2 after
+the fifth failed attempt. Android selected it after the first. An idle
+timeout followed a separate path and switched on the first failure.
 The App waits for the first registration until the provider exits or the user stops
-waiting. On a network with UDP sunk, the previous arguments timed out at 30 seconds
-without trying TCP, and these connected in about 11 seconds. This affects HTTP/WebSocket
-control only; media routes keep their owners. DNS failures, API rejection and
+waiting. The test measures protocol choice. Actual connection time depends
+on the network. This affects HTTP/WebSocket control only. DNS failures, API rejection and
 networks blocking both transports can still fail. The preceding Quick Tunnel
 allocation is a single HTTPS request with a 15-second dependency timeout;
 failure exits before transport fallback applies, and the exit code alone does
@@ -108,10 +110,10 @@ own the dependency behavior.
 
 Forcing `--protocol http2` on Desktop would regress networks where TCP/7844 is
 blocked while UDP/7844 works, because upstream `HTTP2.fallback()` has no reverse
-fallback to QUIC. Desktop and Android keep `--protocol auto`. Their
-[shared source build](../../mobile/cloudflared/README.md) makes the supervisor
-fall back to HTTP/2 after edge retries run out, including when the QUIC
-handshake times out. This cannot resolve HTTP 429 during address allocation.
+fallback to QUIC. Desktop uses the official binary's fallback behavior. The
+[Android overlay](../../mobile/cloudflared/README.md) also handles QUIC
+handshake timeouts when edge retries run out. Transport fallback cannot
+resolve HTTP 429 during address allocation.
 
 App diagnostics record each acquisition's start, success, failure and cancellation,
 its attempt number, observed allocation or edge-registration stage, bounded
@@ -124,7 +126,7 @@ first-attempt success is also recorded. The packaged cloudflared can exit
 with code 1 for an unsuccessful allocation request, an invalid response or an
 HTTP rejection; its final CLI error may be plain stderr even in JSON log mode.
 The recorder extracts these fixed facts without copying provider text or URLs.
-[Pinned allocation implementation](https://github.com/cloudflare/cloudflared/blob/735442ba3f83806cb7e9c350d94b1b3904de1638/cmd/cloudflared/tunnel/quick_tunnel.go)
+[Pinned allocation implementation](https://github.com/cloudflare/cloudflared/blob/73fc76dfd2d2af8e9714d0b31fbb81b95e4f40df/cmd/cloudflared/tunnel/quick_tunnel.go)
 
 [HTTP 1033](https://developers.cloudflare.com/support/troubleshooting/http-status-codes/cloudflare-1xxx-errors/error-1033/)
 means Cloudflare cannot find a healthy tunnel connector. A temporary public
@@ -144,11 +146,15 @@ exits and retries beyond that initial window use randomized backoff from
 Cloudflare's own
 [Quick Tunnel creation tests](https://github.com/cloudflare/cloudflared/commit/11136385a2).
 The intervals are 5–10, 10–20, 20–40, then 30–60 seconds.
-For HTTP 429 the packaged helper reports the provider's
+For HTTP 429 the Android overlay reports the provider's
 [Retry-After](https://www.rfc-editor.org/rfc/rfc6585#section-4) when present.
+The desktop helper omits this header from its output. Its final status
+usually identifies a 429 even for an empty or HTML response. If reading
+the body fails or the 1 MiB limit is exceeded, the helper reports an invalid
+response without an HTTP status. The App cannot infer a rate limit from it.
 The initial sequence covers four attempts, including the first request.
 After a 429 in the first three attempts the App waits at least one second
-and respects a longer `Retry-After`. Each child exits before its successor
+and respects any longer delay it receives. Each child exits before its successor
 starts. For a 429 on the fourth or later attempt,
 the longer of the provider delay and the App’s bounded exponential backoff
 determines the automatic retry time. The same profile retains the remaining

@@ -1,57 +1,28 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { BrandMark } from "./BrandMark";
 import { AppHeader } from "./Header";
+import { LauncherFigure, LauncherPlug, type LauncherStage } from "./LauncherFigure";
 import { participantColor } from "./participant-color";
 import { SidebarHeading, SidebarHome, SidebarToggle, WorkspaceSidebar } from "./SidebarHeading";
+import { useSidebarRail } from "./use-sidebar-rail";
 import { Btn } from "./primitives";
 import { WelcomeLine } from "./WelcomeLine";
 import { ChannelProfileEditor } from "../../channel/components/ChannelProfileEditor";
 import type { ProfileUpdate } from "../../channel/protocol";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { useElementLayout } from "../../lib/use-element-size";
-import { PHONE_WIDTH } from "../../lib/workspace-metrics";
+import { useElementLayout, useSizeObserver } from "../../lib/use-element-size";
+import { onPhone, PHONE_WIDTH } from "../../lib/workspace-metrics";
+import { observeTitleFit, WHOLE_TITLE } from "../../ui/title-fit";
 import { useLayer } from "../../ui/layer-history";
 import "./launcher-workspace.css";
 
-function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH }; }
+/** The channel list opens over the page on a phone, upright or on its side, as in the room. */
+function launcherLayout(width: number) { return { narrow: width <= PHONE_WIDTH || onPhone(window) }; }
 
-/**
- * The page keeps to the window while it can. Past that, the welcome gives up its decoration first, then an update its
- * summary, which the update's notes keep; a window too small even for that scrolls. Content only adds steps: an address
- * that comes and goes never makes the welcome come and go with it, and a window that changes size starts again from the
- * whole page. A step changes only the welcome and the update, never the parts watched, so it never calls for another.
- * A phone keeps its own composition and scrolls, as a phone's pages do.
- */
-const FIT_STEPS = ["quiet", "compact", "tight"] as const;
-function useFitToWindow(main: RefObject<HTMLDivElement | null>) {
-  const fit = useCallback((afresh: boolean) => {
-    const element = main.current, view = element?.ownerDocument.defaultView;
-    if (!element || !view) return;
-    // The stylesheet lays a phone out by the window's width; the narrow shell only makes the sidebar a drawer.
-    const phone = view.innerWidth <= PHONE_WIDTH;
-    if (afresh || phone) element.removeAttribute("data-fit");
-    if (phone) return;
-    // The App's frame scrolls the content or the page beneath its caption; a browser scrolls the document.
-    const scrollers = [element, element.closest<HTMLElement>("main"), element.ownerDocument.documentElement];
-    const taken = FIT_STEPS.indexOf(element.getAttribute("data-fit") as typeof FIT_STEPS[number]);
-    for (const step of FIT_STEPS.slice(taken + 1)) {
-      if (!scrollers.some(box => box && box.scrollHeight > box.clientHeight)) return;
-      element.setAttribute("data-fit", step);
-    }
-  }, [main]);
-  // An update or a failure arrives with a render; an address that changes on its own resizes its part.
-  useLayoutEffect(() => fit(false));
-  useLayoutEffect(() => {
-    const view = main.current?.ownerDocument.defaultView;
-    if (!view) return;
-    const changed = () => fit(false), resized = () => fit(true);
-    const observer = new view.ResizeObserver(changed);
-    for (const part of main.current!.querySelectorAll(".lr-launcher-host, .lr-launcher-join")) observer.observe(part);
-    view.addEventListener("resize", resized);
-    return () => { observer.disconnect(); view.removeEventListener("resize", resized); };
-  }, [main, fit]);
+/** About how many ems a line of the headline takes, so its size can follow the language as well as the window. */
+function lineEms(line: string) {
+  return [...line].reduce((ems, letter) => ems + (letter > "\u2e80" ? 1 : .55), 0);
 }
 
 type LauncherProfile = {
@@ -60,46 +31,72 @@ type LauncherProfile = {
   ready: boolean;
   busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
+  /** The settings asked to edit the profile. */
+  editRequested?: boolean;
+  onEditRequestHandled?(): void;
 };
 
 export function LauncherProfileBar({ profile, compact = false, onSettings }: {
   profile?: LauncherProfile; compact?: boolean; onSettings(): void;
 }) {
-  const { t } = useCopy();
-  return <div className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
+  const { t, lang } = useCopy();
+  const bar = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const row = bar.current, view = row?.ownerDocument.defaultView;
+    const name = row?.querySelector<HTMLElement>(".c3-profile-label strong");
+    if (view && name) return observeTitleFit(view, [[row, [name]]], [["settingsIcon", WHOLE_TITLE]]);
+  }, [compact, profile?.name, lang]);
+  return <div ref={bar} className="lr-launcher-profile" data-unnamed={profile && !profile.name || undefined}>
     {profile && <ChannelProfileEditor userId="app-default" askUnnamedMemberName={false}
-      triggerStyle={compact ? "pawn" : "name"}
+      settings={compact ? { label: t("client.appSettings"), onOpen: onSettings } : undefined}
       displayName={profile.name || t("client.launcher.guest")}
       editLabel={t("client.launcher.defaultProfile")}
       dialogTitle={t("client.launcher.defaultProfile")}
       hint={t("client.launcher.defaultProfileHint")}
       name={profile.name} avatar={profile.avatar} color={participantColor("app-default")}
       connection="connected" profileReady={profile.ready} busy={profile.busy}
-      onSave={profile.onSave} />}
-    <Btn icon="sliders" title="client.appSettings" textTooltip quiet size="dense" hasPopup="dialog" onClick={onSettings} />
+      onSave={profile.onSave} openRequested={profile.editRequested} onOpenRequestHandled={profile.onEditRequestHandled} />}
+    {!(compact && profile) && <Btn icon="settings" title="client.appSettings" cap={profile ? "personal.settings.short" : undefined} textTooltip
+      quiet size="dense" hasPopup="dialog" onClick={onSettings} />}
   </div>;
 }
 
+/** Starts this device's channel, and says how far that is. */
+export function LauncherStart({ stage, onStart }: { stage: Exclude<LauncherStage, "ready">; onStart(button: HTMLButtonElement | null): void }) {
+  const label = stage === "off" ? "client.launcher.start" : stage === "starting" ? "client.launch.starting" : "client.launcher.started";
+  return <Btn icon={stage === "done" ? "check" : "arrowRight"} iconOverlay={<LauncherPlug />} tone="primary" title={label} cap={label}
+    busy={stage === "starting"} disabled={stage === "starting"} onClick={event => onStart(event?.currentTarget ?? null)} />;
+}
+
+/** The channel being opened from here, and whether its own page is already on the way. */
+export type LauncherOpening = { name: string; arriving: boolean };
+
 /** Composition only: the launcher retains all navigation, approval and start owners. */
-export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmark,
-  profile, ready, starting = false, onSettings, invitationForm, localSiteAction, published, footer, children }: {
+export function LauncherWorkspace({ header, directory, visited, addDisabled, onAddBookmark,
+  profile, stage, onSettings, invitationForm, startAction, siteActions, published, opening, footer, children }: {
   header: Pick<ComponentProps<typeof AppHeader>, "appVersion" | "diagnostics" | "appControl">;
   directory(compact: boolean): ReactNode;
+  /** The channels opened from this device that are not saved. A phone keeps every channel in its drawer. */
+  visited?: ReactNode;
   addDisabled?: boolean;
   onAddBookmark(): void;
   profile?: LauncherProfile;
-  ready: boolean;
-  starting?: boolean;
+  /** Where this device's channel is; the page's drawing follows it. */
+  stage: LauncherStage;
   onSettings(): void;
   invitationForm: ReactNode;
-  localSiteAction: ReactNode;
-  /** How this device's site was last published, said in place of the first-run hint. */
+  /** The page's one filled action: starting this device's channel, or entering it. */
+  startAction: ReactNode;
+  /** What else can be done with this device's channel. */
+  siteActions: ReactNode;
+  /** How the saved channel will start, in place of the first-run hint. */
   published?: string;
+  opening?: LauncherOpening;
   footer?: ReactNode;
   children?: ReactNode;
 }) {
   const { t } = useCopy();
-  const main = useRef<HTMLDivElement>(null);
+  const main = useRef<HTMLDivElement>(null), start = useRef<HTMLDivElement>(null), hint = useRef<HTMLParagraphElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
   const drawerHeading = useRef<HTMLHeadingElement>(null);
   const sidebarId = useId();
@@ -107,9 +104,11 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
   const [workspace, { narrow }] = useElementLayout(() => [window.innerWidth, window.innerHeight] as const, launcherLayout);
   const [sidebarExpanded, setSidebarExpanded] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
-  if (!narrow && drawerOpen) setDrawerOpen(false);
+  // A channel picked in the drawer opens in the page behind it.
+  if (drawerOpen && (!narrow || opening)) setDrawerOpen(false);
   const sidebarOpen = narrow ? drawerOpen : sidebarExpanded;
-  useFitToWindow(main);
+  const rail = useSidebarRail(!narrow && !sidebarExpanded, sidebar);
+  const compact = rail === "folded";
   useEffect(() => {
     if (narrow && drawerOpen) drawerHeading.current?.focus({ preventScroll: true });
   }, [narrow, drawerOpen]);
@@ -117,54 +116,65 @@ export function LauncherWorkspace({ header, directory, addDisabled, onAddBookmar
     setDrawerOpen(false);
     sidebar.current?.ownerDocument.getElementById(toggleId)?.focus({ preventScroll: true });
   });
+  // An address or a failure takes its room from the place at the foot of the page, so the hero and its buttons keep theirs.
+  const news = useSizeObserver(useCallback((_width: number, height: number) =>
+    main.current?.style.setProperty("--launcher-news", `${height}px`), []));
   function goHome() {
     if (drawerOpen) flushSync(() => setDrawerOpen(false));
     main.current?.scrollTo({ top: 0 });
     main.current?.scrollIntoView({ block: "start" });
     heading.current?.focus({ preventScroll: true });
   }
-  const toggle = <SidebarToggle id={toggleId} size={narrow ? "compact" : "dense"} title="client.sites.title" controls={sidebarId} expanded={sidebarOpen}
-          onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
+  // While a channel opens, the hero says so in its own lines: nothing on the page moves for it.
+  const headline = opening ? [t("client.launcher.opening"), opening.name] : [t("client.launcher.headlineFirst"), t("client.launcher.headlineLast")];
+  const headlineId = useId();
+  const step = opening && t(opening.arriving ? "client.launcher.arriving" : "channel.siteEntry.checkingSite");
+  const running = stage === "done" || stage === "ready";
+  const toggle = <SidebarToggle id={toggleId} size={narrow ? "compact" : "dense"}
+    title={!sidebarOpen ? "client.sites.openList" : narrow ? "client.sites.closeList" : "client.sites.collapseList"}
+    controls={sidebarId} expanded={sidebarOpen}
+    onClick={() => narrow ? setDrawerOpen(open => !open) : setSidebarExpanded(open => !open)} />;
   return <div ref={workspace} className="lr-launcher-shell lr-workspace-shell" data-app-shell
-    data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined}>
-    <AppHeader {...header} homeHref="/app" leadingControl={<div className="lr-launcher-identity lr-embedded-actions">
+    data-sidebar-drawer={narrow || undefined} data-sidebar-collapsed={!sidebarOpen || undefined} data-sidebar-rail={rail}>
+    <AppHeader {...header} leadingControl={<>
       {narrow && toggle}
       <SidebarHome compact={narrow} label={t("brand.home")} onClick={goHome} />
-      <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>
-    </div>} />
+    </>} />
     <WorkspaceSidebar inert={narrow && !drawerOpen || undefined} ref={sidebar} id={sidebarId} className="lr-launcher-sidebar" aria-label={t("client.sites.title")}>
       <SidebarHeading className="is-rail-heading lr-launcher-saved-heading lr-embedded-actions">
         {!narrow && toggle}
-        <h2 ref={drawerHeading} tabIndex={-1} className={sidebarOpen ? "lr-sidebar-heading-title" : "visually-hidden"}>{t("client.sites.title")}</h2>
-        {sidebarOpen && <Btn icon="plus" quiet size={narrow ? "compact" : "dense"} title="client.bookmarks.add" disabled={addDisabled}
+        <h2 ref={drawerHeading} tabIndex={-1} className={compact ? "visually-hidden" : "lr-sidebar-heading-title"}>{t("client.sites.title")}</h2>
+        {!compact && <Btn icon="plus" quiet size={narrow ? "compact" : "dense"} title="client.bookmarks.add" disabled={addDisabled}
           onClick={onAddBookmark} />}
       </SidebarHeading>
       <nav className="lr-launcher-sites" aria-label={t("client.sites.title")}>
-        {directory(!sidebarOpen)}
+        {directory(compact)}
+        {narrow && visited}
       </nav>
-      <LauncherProfileBar profile={profile} compact={!sidebarOpen} onSettings={onSettings} />
+      <LauncherProfileBar profile={profile} compact={compact} onSettings={onSettings} />
     </WorkspaceSidebar>
     {/* The content's place is where a settings sheet docks: below the header, at the frame's end edge. */}
     <div ref={main} className="lr-launcher-main" data-sheet-slot inert={narrow && drawerOpen || undefined}>
-      <header className="lr-launcher-welcome">
-        <div className="lr-launcher-welcome-mark"><BrandMark size={80} motion="once" /></div>
-        <p className="lr-launcher-eyebrow">{t("client.launcher.eyebrow")}</p>
-        <h1 ref={heading} tabIndex={-1}>{t("client.launcher.headlineFirst")}<br />{t("client.launcher.headlineLast")}</h1>
-        <p className="lr-launcher-description">{t("client.launcher.description")}</p>
-        <WelcomeLine />
-      </header>
-      <section className="lr-launcher-host">
-        <div className="lr-launcher-host-summary" aria-live="polite"><h2>
-          {t(starting ? "client.launch.starting" : ready ? "client.launcher.siteReady" : "client.launch.room")}
-          {ready && <Glyph name="check" size={20} />}
-        </h2><p>{ready ? t("client.launcher.siteReadyHint") : published ?? t("client.launcher.hostHint")}</p></div>
-        {localSiteAction}
-        {children && <div className="lr-launcher-results">{children}</div>}
+      <section className="lr-launcher-hero" data-stage={stage} aria-labelledby={headlineId}
+        style={{ "--headline-ems": Math.min(9, Math.max(...headline.map(lineEms))) } as CSSProperties}>
+        <header className="lr-launcher-welcome" data-opening={opening ? "" : undefined}>
+          <WelcomeLine />
+          <h1 ref={heading} id={headlineId} tabIndex={-1}>{headline[0]}<span dir="auto">{headline[1]}</span></h1>
+          <p ref={hint} className="lr-launcher-hint" aria-hidden={opening ? true : undefined}>{opening ? <><Glyph name="loader" size={16} className="lr-spin" />{step}</>
+            : stage === "ready" ? t("client.launcher.siteReady") : published ?? t("client.launcher.hostHint")}</p>
+          <p className="visually-hidden" role="status">{step ?? (stage === "starting" ? t("client.launch.starting") : running ? t("client.launcher.siteReady") : null)}</p>
+        </header>
+        {/* The start keeps the width of its longest label, so neither it nor the cable moves while it changes. */}
+        <div ref={start} className="lr-launcher-start" data-widest={t("client.launcher.start")}>{startAction}</div>
+        <div className="lr-launcher-host-actions">{siteActions}</div>
+        <LauncherFigure stage={stage} start={start} words={hint} />
       </section>
-      <section className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>
-        {invitationForm}
-      </section>
-      {footer && <footer className="lr-launcher-footer">{footer}</footer>}
+      <div className="lr-launcher-lower">
+        <div ref={news} className="lr-launcher-results">{children}</div>
+        <section className="lr-launcher-join" aria-label={t("client.bookmarks.openInvitation")}>{invitationForm}</section>
+        {!narrow && visited && <div className="lr-launcher-visited">{visited}</div>}
+      </div>
+      <footer className="lr-launcher-footer">{footer}</footer>
     </div>
   </div>;
 }

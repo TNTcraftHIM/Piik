@@ -6,9 +6,12 @@ import { applyWindowCopy } from "./copy";
 import { isLang } from "../locales/meta";
 import "./native-window.css";
 
+type PageBounds = { x: number; y: number; width: number; height: number };
+
 declare global {
   interface Window {
     piikNativeWindow?: "integrated" | "system";
+    piikMountWatchPage?: (pageId: string, bounds: PageBounds | null) => Promise<boolean>;
     ipc?: { postMessage(message: string): void };
   }
 }
@@ -61,8 +64,9 @@ if (window.piikNativeWindow && window.ipc) {
   let scheduled = false;
   const resize = integrated ? new ResizeObserver(schedule) : null;
 
+  /** What holds the page: a modal, or a settings sheet that cannot be left yet and so dims the room beside it. */
   function topModal(): Element | undefined {
-    return [...document.querySelectorAll("dialog:modal")].at(-1);
+    return [...document.querySelectorAll("dialog:modal, dialog[data-modal-material]:popover-open")].at(-1);
   }
 
   function captionMetric(property: "--native-caption-width" | "--native-caption-height", fallback: number): number {
@@ -83,7 +87,9 @@ if (window.piikNativeWindow && window.ipc) {
   }
 
   function modalBarPoint(event: Pick<MouseEvent, "target" | "clientX" | "clientY">, modal = topModal()): boolean {
-    if (!modal || document.fullscreenElement || event.target !== modal) return false;
+    // A press beside a modal reaches its backdrop; one beside a sheet that holds the page reaches only the page itself.
+    const target = event.target as Element | null;
+    if (!modal || document.fullscreenElement || target !== modal && target !== document.body && target !== root) return false;
     if (containsPoint(modal.getBoundingClientRect(), event.clientX, event.clientY)) return false;
     const header = activeHeader();
     if (!header) return false;
@@ -131,7 +137,7 @@ if (window.piikNativeWindow && window.ipc) {
 
   new MutationObserver(schedule).observe(root, { subtree: true, childList: true,
     attributes: true, attributeFilter: integrated
-      ? ["class", "hidden", "data-layout", "data-theme", "lang", "open", "data-modal-material"]
+      ? ["class", "hidden", "data-theme", "lang", "open", "data-modal-material"]
       : ["data-theme", "lang", "open", "data-modal-material"] });
   if (integrated) {
     // The host moves the window. WebView2 recomputes a CSS drag region on the App's window

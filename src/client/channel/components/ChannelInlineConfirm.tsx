@@ -42,15 +42,15 @@ export function ChannelInlineConfirm({ label, accessibleLabel = label, confirmLa
     {open ? <div className="c3-inline-confirm-panel" role="group" aria-labelledby={panelId} aria-describedby={describedBy}>
       <p id={panelId}>{question}</p>
       <div className="c3-form-actions">
-        <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
-        <Btn icon={icon} size="compact" tone="danger" title={{ text: confirmLabel ?? accessibleLabel }} cap={{ text: confirmLabel ?? label }}
+        <Btn movesAway icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />
+        <Btn movesAway icon={icon} size="compact" tone="danger" title={{ text: confirmLabel ?? accessibleLabel }} cap={{ text: confirmLabel ?? label }}
           disabled={disabled || busy} onClick={() => {
             container.current?.focus({ preventScroll: true });
             setPrompt(false);
             onConfirm();
           }} />
       </div>
-    </div> : <Btn icon={icon} size={size} tone={form ? "primary" : quiet ? undefined : "danger"} quiet={quiet} title={{ text: accessibleLabel }}
+    </div> : <Btn movesAway icon={icon} size={size} tone={form ? "primary" : quiet ? undefined : "danger"} quiet={quiet} title={{ text: accessibleLabel }}
       cap={{ text: label }} busy={busy} disabled={disabled || busy} type={form ? "submit" : "button"} form={form?.id} onClick={form ? undefined : () => setPrompt(true)} />}
   </div>;
 }

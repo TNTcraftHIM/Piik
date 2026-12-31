@@ -9,14 +9,35 @@ backend rationale and measurements. Published 2.x follows its
 
 ## Authorization
 
-Remote input belongs to one active App-owned window or screen share. The sharer
-explicitly enables it for that source using Ask each time, Room Viewers or a
-separate control password. Viewer identity and requests reuse authenticated room
-membership; grants and encrypted input stay bound to the current route and source.
-Changing the source, stopping sharing, authorization loss or route retirement
-releases the corresponding grants and held input. Reconnection requires a new grant.
+Remote input belongs to one active App-owned window or screen share. On Windows
+and macOS, new shares default to **Ask each time**. Viewers can request
+control immediately, and the sharer decides each request. On Linux, the
+sharer first enables control and completes the desktop portal prompt. Input
+requires the applicable system permissions on every platform. Only the sharer
+can choose **All viewers** or set a separate control password for the current
+source. Neither choice takes effect automatically on a new source.
+
+The App advertises `askBeforePermission` on the sharer's local input state
+when it checks permission and registers the stop shortcut on approval.
+When the field is absent, the page keeps the earlier flow and registers
+a configurable stop shortcut before enabling requests.
+
+Pending requests appear only to the sharer, including while viewing another
+room. The sharer can opt to hear a cue. When the built-in Windows App window
+is in the background, the system can also notify the sharer. Opening a
+notification brings Piik forward to check whether the request is still
+pending. It never grants control.
+
+Viewer identity and requests use authenticated room membership. The
+sharer's App binds each grant to the approved Viewer and the current share.
+Encrypted input can travel only on the current authorized route. Replacing the
+source clears pending requests, grants, held input and the control password.
+The new source follows the platform's initial policy unless the sharer turned
+control off during this share, in which case it stays off. Stopping the share,
+revoking control or losing authorization immediately ends the affected grants
+and releases held input, even during a route change.
 Pausing the share releases held input and clears grants and pending requests.
-Resuming accepts fresh requests under the same authorization mode.
+Resuming preserves the authorization mode, including an explicit choice to keep control off.
 Preparing a source replacement preserves the current source's authorization;
 failed preparation or cancellation does not retire a still-active source.
 
@@ -39,6 +60,23 @@ two or more grants coexist; physical key input remains available. Input belongs
 to one process-wide source owner, not to several simultaneous shares.
 
 ## Release And Failure
+
+When the selected route changes, retire the old grant, release held input,
+neutralize gamepads and discard queued actions immediately. The channel
+reports a continuous subscription to the source privately. For up to 30 seconds
+from the first switch, the App can reuse the sharer's decision for that Viewer
+on the same publication, capture and sessions. Further switches do not extend
+the deadline. Once the new picture is displayed, the viewer may resume the same
+intent on the registered route. The App checks consent and issues a new grant.
+Neither a pending request nor a new viewer session inherits consent. Cancellation,
+revocation, pause, source replacement and expiry end the wait.
+
+Loss of signaling at the source App ends its grants, pending requests and
+route waits while preserving the configured authorization mode. On reconnect,
+the App retires any remaining grants before reporting participation.
+Loss of signaling at the viewer also ends a pending route transfer. A relay
+retains its forwarding bindings across a signaling interruption so it can
+notify the surviving hop of a subsequent input lane closure after recovery.
 
 An unavailable update retires local input and pending requests.
 The input session validates control state and correlation with the current

@@ -187,7 +187,7 @@ const KO_Y = 57;
 const LIFE = { his: 0.07, theirs: 0.42, clock: 31 };
 
 export function fightPic(svg, w, hh, L) {
-  const u = hh / 100, W = w / u, cx = W / 2, small = w < 420, P = printer(svg, small ? 0.8 : 0.5);
+  const u = hh / 100, W = w / u, cx = W / 2, small = w < 420, P = printer(svg, small ? 0.8 : 0.5, small);
   const root = s('g', { transform: `scale(${u.toFixed(5)})` }, svg);
   const grad = (stops, radial = false) => {
     const id = P.uid(), g = s(radial ? 'radialGradient' : 'linearGradient', radial ? { id } : { id, x1: 0, y1: 0, x2: 0, y2: 1 }, P.defs);
@@ -221,7 +221,7 @@ export function fightPic(svg, w, hh, L) {
 
   // ---- the fight on the stage: shadows, the light's push, the two, the light, what flies off a hit
   const kw = Math.min(1, W / 150), stage = s('g', {}, cam);
-  const inkL = P.layer(stage, true).l;
+  const inkL = P.layer(stage).l;
   const shadows = [0, 1].map(() => s('ellipse', { cy: FEET + 1.6, rx: 22, ry: 3, fill: '#7A3F6B', opacity: 0.42 }, inkL));
   const push = s('g', {}, inkL);
   const streaks = line('', '#CFF6FF', 1.5, push), wake = s('path', { d: '', fill: '#46B4FF', opacity: 0.9 }, push), core = s('path', { d: '', fill: '#D9FAFF' }, push);

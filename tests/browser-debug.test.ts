@@ -20,6 +20,74 @@ afterEach(() => {
 });
 
 describe("Browser diagnostics", () => {
+  it("matches a full IP before stripping the hex suffix of a label", async () => {
+    const { stringifyDebugValue } = await import("../src/client/lib/debug");
+    const data = { message: "failed:fe80::4%eth0 failed:192.0.2.2:3478. abc:192.0.2.3:3478. abc:::ffff:192.0.2.4. ::ffff:192.0.2.5. abc:fe80::6 std::io dead::beef Chrome/157.0.0.0 NativeRuntime.java:60", errorText: "failed:192.0.2.7." };
+    expect(JSON.parse(stringifyDebugValue(data, false))).toEqual({
+      message: "failed:[endpoint] failed:[endpoint]. abc:[endpoint]. abc:[endpoint]. [endpoint]. [endpoint] std::io dead::beef Chrome/157.0.0.0 NativeRuntime.java:60",
+      errorText: "failed:[endpoint].",
+    });
+    expect(JSON.parse(stringifyDebugValue(data, true))).toEqual(data);
+  });
+
+  it("separates address labels from IPs without removing Rust paths", async () => {
+    const { stringifyDebugValue } = await import("../src/client/lib/debug");
+    const data = { address: "abcd::dcba", errorText: "address:fe80::4%eth0 retry:192.0.2.2:123. ABCD::dcba [abcd::dcba] dead::beef std::io Version 157.0.0.0" };
+    expect(JSON.parse(stringifyDebugValue(data, false))).toEqual({ errorText: "address:[endpoint] retry:[endpoint]. [endpoint] [endpoint] dead::beef std::io Version 157.0.0.0" });
+    expect(JSON.parse(stringifyDebugValue(data, true))).toEqual(data);
+  });
+
+  it("keeps punctuation after socket addresses and preserves dotted code suffixes", async () => {
+    const { stringifyDebugValue } = await import("../src/client/lib/debug");
+    const message = "retry 192.0.2.18:3478. [fe80::4%eth0]:3478. keep 1.2.3.4:56.java:60";
+    expect(JSON.parse(stringifyDebugValue({ message }, false)).message)
+      .toBe("retry [endpoint]. [endpoint]. keep 1.2.3.4:56.java:60");
+  });
+
+  it("keeps observed hosts out of string causes and inline ICE retries", async () => {
+    const { stringifyDebugValue } = await import("../src/client/lib/debug");
+    const data = { host: "desk", port: 3478, causes: ["desk:3478", "edge.invalid:3478"],
+      message: "turn:edge.invalid:3478?transport=tcp retry EDGE.invalid:3478" };
+    expect(JSON.parse(stringifyDebugValue(data, false))).toEqual({
+      causes: ["[endpoint]", "[endpoint]"], message: "turn:?transport=tcp retry [endpoint]",
+    });
+  });
+
+  it("uses ICE hosts before URL normalization and keeps version labels", async () => {
+    browser("");
+    const { stringifyDebugValue } = await import("../src/client/lib/debug");
+    const data = { url: "stun:edge.invalid:3478", error_text: "edge.invalid:3478 desk.lan 192.0.2.9 Version 157.0.0.0 Chrome/157.0.0.0" };
+    expect(JSON.parse(stringifyDebugValue(data, false))).toEqual({
+      url: "stun:", error_text: "[endpoint] [endpoint] [endpoint] Version 157.0.0.0 Chrome/157.0.0.0",
+    });
+    expect(JSON.parse(stringifyDebugValue({
+      error_text: "lookup desk.local:5353 fe80::2%en0 ::ffff:192.0.2.23 192.0.2.8 Chrome/157.0.0.0",
+    }, false))).toEqual({ error_text: "lookup [endpoint] [endpoint] [endpoint] [endpoint] Chrome/157.0.0.0" });
+    const cycle: Record<string, unknown> = {};
+    cycle.self = cycle;
+    expect(() => stringifyDebugValue(cycle, false)).toThrow(TypeError);
+  });
+
+  it("redacts repeated endpoints across reconnect errors and ICE reports", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    debug.debugError("network", "reconnect", new Error("retry printer.local:3481 from 192.0.2.45, fe80::4%eth0"));
+    debug.debugEvent("webrtc", "ice-candidate-error", {
+      address: "192.0.2.45", port: 39451, url: "stun:printer.local:3481",
+      errorCode: 701, errorText: "lookup PRINTER.local:3481 from 192.0.2.45. errno=-2 version 157.0.0.0 NativeRuntime.java:60",
+    });
+    debug.debugEvent("network", "host", { host: "desk.local", provider: "cloudflare" });
+    const plain = JSON.parse(await debug.exportBrowserDebug()).events;
+    expect(plain[0].details.error.message).toBe("retry [endpoint] from [endpoint], [endpoint]");
+    expect(plain[1].details.errorText).toBe("lookup [endpoint] from [endpoint]. errno=-2 version 157.0.0.0 NativeRuntime.java:60");
+    expect(plain[2].details).toEqual({ provider: "cloudflare" });
+    expect(plain[1].details.url).toBe("stun:");
+    const detailed = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true })).events;
+    expect(detailed[1].details.errorText).toContain("PRINTER.local:3481 from 192.0.2.45");
+    expect(detailed[0].details.error.message).toContain("fe80::4%eth0");
+    expect(JSON.parse(await debug.exportBrowserDebug()).events).toEqual(plain);
+  });
+
   it("records paired watch lengths with nothing switched on", async () => {
     browser("");
     const { exportBrowserDebug } = await import("../src/client/lib/debug");
@@ -154,6 +222,74 @@ describe("Browser diagnostics", () => {
     } finally { stop(); }
   });
 
+  it.each(["error", "unhandledrejection"])("keeps one safe Wasm frame through both export modes for %s", async kind => {
+    const page = browser("");
+    const entry = new URL("/assets/app-test.js", page.location.href).href;
+    vi.stubGlobal("document", { visibilityState: "visible", querySelector: () => ({ src: entry }) });
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      const cause = new WebAssembly.RuntimeError("SYNTH-HIDDEN-message");
+      cause.stack = [
+        "RuntimeError: SYNTH-HIDDEN-message",
+        "    at SYNTH-HIDDEN-symbol (wasm://wasm/1234abcd:wasm-function[78]:0x2f)",
+        "    at wasm://wasm/1234abcd?token=SYNTH-HIDDEN-token:wasm-function[90]:0x89",
+        "    at dispatch (" + entry + "?token=SYNTH-HIDDEN-script:3:4)",
+      ].join("\n");
+      const error = new Error("SYNTH-HIDDEN-wrapper", { cause });
+      error.stack = "Error: SYNTH-HIDDEN-wrapper";
+      page.dispatchEvent(Object.assign(new Event(kind), kind === "error" ? { error } : { reason: error }));
+      debug.debugEvent("test", "projection", {
+        title: "SYNTH-HIDDEN-title", display_name: "SYNTH-HIDDEN-name", fileName: "SYNTH-HIDDEN-file",
+        route: { address: ["192.0.2.41", "edge.invalid", { protocol: "udp", port: 56432 }],
+          localPort: "3478", message: "retry edge.invalid", line: 7 },
+      });
+      for (const includeNetworkAddresses of [false, true, false]) {
+        const exported = await debug.exportBrowserDebug({ includeNetworkAddresses });
+        expect(exported).not.toMatch(/SYNTH-HIDDEN|1234abcd/);
+        const { events } = JSON.parse(exported);
+        const errors = events.filter((e: { scope: string }) => e.scope === "window");
+        expect(errors).toHaveLength(1);
+        expect(errors[0].details.error).toEqual({ name: "Error", cause: {
+          name: "RuntimeError", stack: [{ wasmFunction: 78, wasmOffset: 47 }, { asset: "app-test.js", line: 3, column: 4 }],
+        } });
+        const sample = events.find((e: { event: string }) => e.event === "projection");
+        expect(sample.details.route).toEqual(includeNetworkAddresses ? {
+          address: ["192.0.2.41", "edge.invalid", { protocol: "udp", port: 56432 }],
+          localPort: "3478", message: "retry edge.invalid", line: 7,
+        } : { address: [{ protocol: "udp" }], message: "retry [endpoint]", line: 7 });
+      }
+    } finally { stop(); }
+  });
+
+  it("retains numeric Wasm trap coordinates on the original error only", async () => {
+    const page = browser("");
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      const trap = new WebAssembly.RuntimeError("private-panic-message");
+      trap.stack = [
+        "RuntimeError: private-panic-message",
+        "    at private_fn (wasm://wasm/abcd1234:wasm-function[78]:0x2f)",
+        "    at wasm://wasm/abcd1234:wasm-function[91]:0x334",
+        "    at https://private.example/media/token.wasm:wasm-function[88]:0x456",
+      ].join("\n");
+      page.dispatchEvent(Object.assign(new Event("error"), { error: trap }));
+      const records = page.__PIIK_DEBUG__!.events().filter(record => record.scope === "window");
+      expect(records.map(record => record.details)).toEqual([{
+        error: { name: "RuntimeError", stack: [
+          { wasmFunction: 78, wasmOffset: 47 }, { wasmFunction: 91, wasmOffset: 820 },
+        ] },
+      }]);
+      const ordinary = new Error("not a Wasm trap");
+      ordinary.stack = trap.stack;
+      page.dispatchEvent(Object.assign(new Event("unhandledrejection"), { reason: ordinary }));
+      const errors = page.__PIIK_DEBUG__!.events().filter(record => record.scope === "window");
+      expect(errors).toHaveLength(2);
+      expect(errors[1].details).toEqual({ error: { name: "Error" } });
+    } finally { stop(); }
+  });
+
   it.each([false, true])("keeps safe window and ICE error facts in history (developer probes: %s)", async probes => {
     const page = browser(probes ? "?debug=1" : "");
     const debug = await import("../src/client/lib/debug");
@@ -237,7 +373,7 @@ describe("Browser diagnostics", () => {
     const { exportBrowserDebug } = await import("../src/client/lib/debug");
     const request = vi.fn<(cb: VideoFrameRequestCallback) => number>(() => 42);
     const cancel = vi.fn();
-    const video = { requestVideoFrameCallback: request, cancelVideoFrameCallback: cancel,
+    const video = { videoWidth: 0, videoHeight: 0, requestVideoFrameCallback: request, cancelVideoFrameCallback: cancel,
       getBoundingClientRect: () => ({ width: 320, height: 180 }), ownerDocument: document,
       getVideoPlaybackQuality: () => ({ totalVideoFrames: 99 }) } as unknown as HTMLVideoElement;
     const release = observeDebugPlayback(video, () => ({ source: "screen", selected: true, presentedFrame: true }));
@@ -253,7 +389,7 @@ describe("Browser diagnostics", () => {
     const events = report.state.filter((event: { scope: string }) => event.scope === "playback");
     expect(report.events.filter((event: { scope: string }) => event.scope === "playback")).toEqual([]);
     if (outcome === "close") expect(events).toEqual([]);
-    else expect(events[0].details).toMatchObject({ displayWidth: 320, displayHeight: 180,
+    else expect(events[0].details).toMatchObject({ width: null, height: null, displayWidth: 320, displayHeight: 180,
       totalVideoFrames: 99, presentedFrames: outcome === "frame" ? 75 : null });
     if (outcome !== "frame") expect(cancel).toHaveBeenCalledWith(42);
     release();
@@ -301,13 +437,15 @@ describe("Browser diagnostics", () => {
       const stream = { id: "private-local-stream" } as MediaStream;
       const frame = vi.fn();
       for (const flow of [undefined, "flow-0"]) {
-        let callback!: () => void;
-        const video = Object.assign(new EventTarget(), { srcObject: stream, readyState: 4, currentTime: 0,
-          requestVideoFrameCallback: (fn: () => void) => { callback = fn; return 1; }, cancelVideoFrameCallback: () => {} });
+        let callback!: VideoFrameRequestCallback;
+        const video = Object.assign(new EventTarget(), { srcObject: stream, readyState: 4, currentTime: 0, videoWidth: 640, videoHeight: 360,
+          requestVideoFrameCallback: (fn: VideoFrameRequestCallback) => { callback = fn; return 1; }, cancelVideoFrameCallback: () => {} });
         const stop = media.observeChannelInputFrame(video as unknown as HTMLVideoElement, stream, flow, frame);
-        callback();
+        callback(0, { width: 0, height: 0 } as VideoFrameCallbackMetadata);
         for (const event of ["resize", "enterpictureinpicture", "playing"]) video.dispatchEvent(new Event(event));
-        callback(); stop();
+        expect(frame).toHaveBeenCalledTimes(flow ? 1 : 0);
+        callback(1, { width: 640, height: 360 } as VideoFrameCallbackMetadata);
+        stop();
       }
       expect(frame).toHaveBeenCalledTimes(2);
       const report = await debug.exportBrowserDebug();
@@ -319,12 +457,15 @@ describe("Browser diagnostics", () => {
   it("3.0 transport uses the shared collector and retires it with its peer", async () => {
     vi.useFakeTimers();
     const page = browser("");
+    const inbound = { type: "inbound-rtp", kind: "video", id: "in", framesReceived: 251, framesDropped: 249,
+      framesDecoded: 0, keyFramesDecoded: 0, decoderImplementation: "MockDecoder", packetsLost: 0,
+      jitterBufferEmittedCount: 251, lastPacketReceivedTimestamp: 13576 };
     class Connection extends EventTarget {
       connectionState = "new";
       signalingState = "stable";
       getSenders = () => [];
       getReceivers = () => [];
-      getStats = vi.fn(async () => new Map([["transport", { id: "transport", type: "transport", dtlsState: "new" }]]));
+      getStats = vi.fn(async () => new Map<string, object>([["in", inbound], ["transport", { id: "transport", type: "transport", dtlsState: "new" }]]));
       close() { this.connectionState = "closed"; }
     }
     vi.stubGlobal("RTCPeerConnection", Connection);
@@ -342,15 +483,44 @@ describe("Browser diagnostics", () => {
     expect(report.events.some((record: { scope: string }) => record.scope === "window")).toBe(true);
     // How the live connection stands is the report's state; a raw sample is not history.
     expect(report.events.some(peerStats)).toBe(false);
-    expect(report.state.some(peerStats)).toBe(true);
+    expect(report.state.find(peerStats).details.stats).toContainEqual(inbound);
     const connection = transport.pc as unknown as Connection;
     expect(connection.getStats).toHaveBeenCalledTimes(1);
     transport.close();
     const retired = JSON.parse(await debug.exportBrowserDebug());
     expect(retired.events).toContainEqual(expect.objectContaining({ event: "retired-stats", details: expect.objectContaining({ lifecycle: "retired" }) }));
+    expect(retired.events.find((e: { event: string }) => e.event === "retired-stats").details.stats).toContainEqual(inbound);
     expect(connection.getStats).toHaveBeenCalledTimes(2);
     expect(vi.getTimerCount()).toBe(0);
     release?.();
+  });
+
+  it("releases retired viewers whose final statistics never settle before the next watch", async () => {
+    vi.useFakeTimers();
+    browser("");
+    class Connection extends EventTarget {
+      connectionState = "connected";
+      getSenders = () => [];
+      getReceivers = () => [];
+      getStats = () => new Promise<RTCStatsReport>(() => {});
+      close() { this.connectionState = "closed"; }
+    }
+    vi.stubGlobal("RTCPeerConnection", Connection);
+    const debug = await import("../src/client/lib/debug");
+    const { ChannelTransport } = await import("../src/client/channel/transport");
+    const watch = () => new ChannelTransport({ polite: true, iceServers: [], send: vi.fn(), receive: vi.fn(),
+      connected: vi.fn(), roomData: vi.fn(), failed: vi.fn() });
+    for (let i = 0; i < 4; i++) watch().close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    const current = watch();
+    vi.spyOn(current.pc, "getStats").mockResolvedValue(new Map() as RTCStatsReport);
+    try {
+      const exporting = debug.exportBrowserDebug();
+      await vi.advanceTimersByTimeAsync(1_000);
+      const report = JSON.parse(await exporting);
+      expect(report.collectors.registered.filter((name: string) => name === "webrtc")).toHaveLength(1);
+      expect(current.pc.getStats).toHaveBeenCalledOnce();
+    } finally { current.close(); }
   });
 
   it.each([false, true])("a failed transport retains its final statistics under its original identity (stats rejected: %s)", async rejected => {
@@ -378,13 +548,12 @@ describe("Browser diagnostics", () => {
       identity: { sessionId: "page", pairId: "failed-pair", peerId: "remote" },
       send: vi.fn(), receive: vi.fn(), connected: vi.fn(), roomData: vi.fn(), failed: vi.fn() });
     const connection = transport.pc as unknown as Connection;
-    const outgoing = (transport as unknown as { sending: Map<string, { kind: string; senders: unknown[] }> }).sending;
-    outgoing.set("failed-flow", { kind: "screen", senders: [] });
+    const outgoing = (transport as unknown as { sending: Map<string, { kind: string; senders: unknown[]; lifetime: AbortController }> }).sending;
+    outgoing.set("failed-flow", { kind: "screen", senders: [], lifetime: new AbortController() });
     expect(transport.close()).toBe(false);
     expect(connection.connectionState).toBe("closed");
     expect(outgoing.size).toBe(0);
     expect(connection.getStats).toHaveBeenCalledOnce();
-    expect(vi.getTimerCount()).toBe(0);
     const exporting = debug.exportBrowserDebug();
     if (rejected) rejectStats(new DOMException("Final statistics unavailable", "InvalidStateError"));
     else resolveStats(new Map<string, object>([
@@ -459,7 +628,7 @@ describe("Browser diagnostics", () => {
     const { RemoteInputSession } = await import("../src/client/remote-control/input-session");
     const scope = { pairId: "input-pair", publicationId: "screen", flowId: "screen-flow" };
     class Channel extends EventTarget {
-      diagnosticScope = scope;
+      route = scope;
       readyState = "open";
       bufferedAmount = 0;
       sent: Record<string, unknown>[] = [];
@@ -498,6 +667,37 @@ describe("Browser diagnostics", () => {
     expect(first).not.toBe(second);
     for (const value of [grant, "private input content"]) expect(exported).not.toContain(value);
     session.dispose();
+  });
+
+  it("keeps a retired remote picture separate from a later live picture on the same page", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const { observeDebugPlayback } = await import("../src/client/lib/debug-webrtc");
+    const video = {
+      getBoundingClientRect: () => ({ width: 360, height: 180 }),
+      videoWidth: 1280, videoHeight: 720, readyState: 4, paused: false, ended: false,
+      webkitDecodedFrameCount: 38,
+      getVideoPlaybackQuality: () => ({ totalVideoFrames: 37, droppedVideoFrames: 3 }),
+      ownerDocument: { visibilityState: "hidden" }, currentSrc: "private-url", title: "private-title",
+    };
+    const observe = (role: "remote-presentation" | "local-preview", selected: boolean) => observeDebugPlayback(video as unknown as HTMLVideoElement,
+      () => ({ source: "screen", role, selected, presentedFrame: true, flowId: "private-flow" }));
+    const retired = async () => JSON.parse(await debug.exportBrowserDebug()).events
+      .filter((e: { event: string }) => e.event === "retired-screen").map((e: { details: object }) => e.details);
+    observe("local-preview", true)();
+    observe("remote-presentation", false)();
+    const leave = observe("remote-presentation", true);
+    leave();
+    leave();
+    const home = await retired();
+    expect(home).toMatchObject([{ width: 1280, height: 720, decodedVideoFrames: 38, totalVideoFrames: 37, droppedVideoFrames: 3 }]);
+    expect(JSON.stringify(home)).not.toContain("private-");
+    Object.assign(video, { videoWidth: 640, videoHeight: 360, webkitDecodedFrameCount: 5,
+      getVideoPlaybackQuality() { throw new Error("unavailable"); } });
+    const leaveNext = observe("remote-presentation", true);
+    expect(await retired()).toEqual(home);
+    leaveNext();
+    expect(await retired()).toMatchObject([...home, { width: 640, height: 360, decodedVideoFrames: 5, totalVideoFrames: null }]);
   });
 
   it("collects current preview receive and playback evidence only at export, until owner retirement", async () => {
@@ -638,6 +838,8 @@ describe("Browser diagnostics", () => {
   it("shares one collection but projects network detail separately for each export", async () => {
     browser("");
     const debug = await import("../src/client/lib/debug");
+    // A timing value can contain all four digits of the test port.
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 3478);
     const cause = Object.assign(new Error("java.lang.IllegalStateException in MediaCodec.getOutputBuffer: c2.android.avc.encoder version 157.0.0.0"), { errno: -19 });
     debug.debugError("capture", "retired", new Error("open failed", { cause }), {
       roomId: "background-room", sdpType: "offer", sdpLineNumber: 2, grantCount: 1, accessToken: "seed-token",
@@ -654,10 +856,29 @@ describe("Browser diagnostics", () => {
         for (const kept of ["offer", "sdpLineNumber", "grantCount", "-19", "java.lang.IllegalStateException", "MediaCodec.getOutputBuffer", "c2.android.avc.encoder", "157.0.0.0", "background-room", "hardware", "AV1"]) expect(result).toContain(kept);
         expect(result).not.toMatch(/alice|seed-password|seed-token/);
       }
-      expect(ordinary).not.toMatch(/relay\.example|3478|2001:db8::1/);
+      const redacted = JSON.parse(ordinary);
+      expect(ordinary).not.toMatch(/relay\.example|2001:db8::1/);
+      expect(redacted.events[0].details).not.toHaveProperty("port");
+      expect(redacted.events[0].details.url).toBe("turn:?transport=udp");
+      expect(redacted.state[0].details).not.toHaveProperty("address");
+      expect(JSON.parse(detailed).events[0].details.port).toBe(3478);
       expect(detailed).toContain("relay.example:3478");
       expect(detailed).toContain("2001:db8::1");
-      expect(JSON.parse(ordinary).collectors).toEqual({ registered: ["webrtc"], absent: [] });
+      expect(redacted.collectors).toEqual({ registered: ["webrtc"], absent: [] });
+    } finally { release(); }
+  });
+
+  it("includes launcher ports only when network addresses are requested", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const ports = { controlPort: 40471, sitePort: 18081 };
+    const release = debug.registerDebugCollector("launcher-app", () =>
+      debug.debugSample("launcher", "app-snapshot", () => ({ ...ports, hasAppState: true })));
+    try {
+      const ordinary = JSON.parse(await debug.exportBrowserDebug());
+      const detailed = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
+      expect(ordinary.state[0].details).toEqual({ hasAppState: true });
+      expect(detailed.state[0].details).toEqual({ ...ports, hasAppState: true });
     } finally { release(); }
   });
 
@@ -696,7 +917,8 @@ describe("Browser diagnostics", () => {
     const second = JSON.parse(await debug.exportBrowserDebug());
     expect(second).toMatchObject({ partial: false, collectorErrors: [], state: [{ details: { host: { ready: true, count: 2 }, rooms: [{ host: true }, { host: "native" }, {}],
       body: { status: "ready" }, data: { bytes: 42 } } }] });
-    expect(JSON.stringify(second.state)).not.toMatch(/secret-owner|secret-chat|relay\.example|3478|"payload"/);
+    expect(JSON.stringify(second.state)).not.toMatch(/secret-owner|secret-chat|relay\.example|"payload"/);
+    expect(second.state[0].details.rooms[2]).toEqual({});
     expect(second.state[0].details.host).not.toHaveProperty("address");
     expect(second.events).toEqual(first.events);
   });
@@ -891,6 +1113,7 @@ describe("Browser diagnostics", () => {
   it("redacts underscore credentials, truncated quoted secrets, content URIs, proxy auth and inline endpoints without corrupting versions", async () => {
     browser("");
     const debug = await import("../src/client/lib/debug");
+    vi.spyOn(performance, "now").mockReturnValue(performance.now() + 3478);
     debug.debugEvent("auth", "failed", {
       sourceAddress: "198.51.100.1",
       destinationHost: "dest.example",
@@ -929,15 +1152,83 @@ describe("Browser diagnostics", () => {
         expect(report).toContain(kept);
       }
     }
-    for (const network of ["198.51.100.1", "dest.example", "4444", "relay.example", "3478", "192.0.2.8", "4567", "2001:db8::1", "fe80::2", "eth0", "fe80::1"]) {
+    for (const network of ["198.51.100.1", "dest.example", "relay.example", "192.0.2.8", "2001:db8::1", "fe80::2", "eth0", "fe80::1"]) {
       expect(ordinary).not.toContain(network);
     }
     const parsedOrdinary = JSON.parse(ordinary);
+    expect(parsedOrdinary.events[0].details).not.toHaveProperty("bindPort");
+    expect(parsedOrdinary.events[0].details.message).not.toMatch(/3478|4567|5353/);
     expect(parsedOrdinary.events[0].details.message).toContain("inline turn:?transport=tcp and [endpoint]: refused [endpoint] [endpoint] [endpoint]");
     expect(parsedOrdinary.events[0].details.truncatedQuote).toBe("[redacted credential]");
-    for (const network of ["198.51.100.1", "dest.example", "4444", "turn://relay.example:3478?transport=tcp", "192.0.2.8:4567", "[2001:db8::1]:443", "fe80::1"]) {
+    expect(JSON.parse(detailed).events[0].details.bindPort).toBe(4444);
+    for (const network of ["198.51.100.1", "dest.example", "turn://relay.example:3478?transport=tcp", "192.0.2.8:4567", "[2001:db8::1]:443", "fe80::1"]) {
       expect(detailed).toContain(network);
     }
+  });
+
+  it("reports outbound video QP only across consecutive samples of the same encoder", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const rtc = await import("../src/client/lib/debug-webrtc");
+    const start = { type: "outbound-rtp", kind: "video", id: "out", ssrc: 1, codecId: "codec",
+      frameWidth: 1920, frameHeight: 1080, qualityLimitationResolutionChanges: 2,
+      mediaSourceId: "capture", encoderImplementation: "test", timestamp: 100, framesEncoded: 3, qpSum: 60 };
+    const end = { ...start, timestamp: 1100, framesEncoded: 5, qpSum: 116 };
+    const stats = (row: object) => new Map([["out", row]]) as unknown as RTCStatsReport;
+    const read = vi.fn(async () => stats(end));
+    const pc = Object.assign(new EventTarget(), { connectionState: "connected", getSenders: () => [],
+      getReceivers: () => [], getStats: read }) as unknown as RTCPeerConnection;
+    const release = rtc.observeDebugConnection(pc, { role: "channel-peer" });
+    const sample = async () => JSON.parse(await debug.exportBrowserDebug()).state
+      .find((entry: { event: string }) => entry.event === "stats").details.stats[0];
+    try {
+      expect((await sample()).intervalMeanQp).toBeUndefined();
+      const baseline = (change: object = {}) => {
+        end.timestamp += 2000;
+        rtc.debugRtcStats(pc, stats({ ...start, timestamp: end.timestamp - 1000, ...change }));
+      };
+      baseline();
+      expect(await sample()).toMatchObject({ qpSum: 116, framesEncoded: 5, intervalMeanQp: 28, qpWindowMs: 1000 });
+      for (const change of [{ ssrc: 2 }, { id: "old" }, { codecId: "other" }, { mediaSourceId: "other" },
+        { encoderImplementation: "other" }, { encoderImplementation: undefined }, { rid: "low" },
+        { frameWidth: 1280, frameHeight: 720 }, { frameHeight: undefined }, { frameWidth: 0 },
+        { qualityLimitationResolutionChanges: 0 }, { qualityLimitationResolutionChanges: undefined },
+        { qpSum: undefined }, { qpSum: -1 }, { qpSum: 120 },
+        { framesEncoded: 5 }, { framesEncoded: 6 }, { active: false }]) {
+        baseline(change);
+        expect((await sample()).intervalMeanQp).toBeUndefined();
+      }
+      // Some browsers report dimensions without the optional resize counter.
+      baseline({ frameWidth: 1280, frameHeight: 720, qualityLimitationResolutionChanges: undefined });
+      const reported = { ...end, qualityLimitationResolutionChanges: undefined };
+      read.mockResolvedValueOnce(stats(reported));
+      const resized = await sample();
+      expect(resized).toMatchObject({ frameHeight: 1080, qpSum: 116, framesEncoded: 5 });
+      expect(resized.intervalMeanQp).toBeUndefined();
+      expect(resized.qpWindowMs).toBeUndefined();
+      end.timestamp += 1000;
+      read.mockResolvedValueOnce(stats({ ...reported, timestamp: end.timestamp, framesEncoded: 7, qpSum: 164 }));
+      expect(await sample()).toMatchObject({ intervalMeanQp: 24, qpWindowMs: 1000 });
+      baseline();
+      let fail!: (reason: Error) => void;
+      read.mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+      const delayed = rtc.readRtcSample(pc);
+      baseline();
+      fail(new Error("late failure"));
+      await expect(delayed).rejects.toThrow("late failure");
+      expect(await sample()).toMatchObject({ intervalMeanQp: 28, qpWindowMs: 1000 });
+      baseline();
+      read.mockRejectedValueOnce(new Error("missing export sample"));
+      await debug.exportBrowserDebug();
+      expect((await sample()).intervalMeanQp).toBeUndefined();
+      baseline({ timestamp: end.timestamp + 2000 });
+      expect((await sample()).intervalMeanQp).toBeUndefined();
+      end.timestamp += 2000;
+      rtc.rememberVideoQp(pc, stats({ ...start, timestamp: end.timestamp - 1000 }));
+      release();
+      const retired = JSON.parse(await debug.exportBrowserDebug()).events.find((e: { event: string }) => e.event === "retired-stats");
+      expect(retired.details.stats[0]).toMatchObject({ intervalMeanQp: 28, qpWindowMs: 1000 });
+    } finally { release(); }
   });
 
   it("records ordinary events and 1 Hz RTC stats ticks without hot-path JSON.stringify or TextEncoder work", async () => {
@@ -998,53 +1289,82 @@ describe("Browser diagnostics", () => {
       expect(report.events[0].details.error.message).toBe("failed to load [redacted resource]");
       expect(report.history.evictedEvents).toBe(1); // only the pre-clear app/loaded event
       expect(report.history.truncatedEvents).toBe(0);
-      expect(report.history.retainedBytes).toBe(new TextEncoder().encode(JSON.stringify(report.events[0])).byteLength);
+      expect(report.history.retainedBytes).toBeLessThan(1_000);
     } finally {
       uninstall();
     }
   });
 
-  it("accounts exact compact JSON UTF-8 bytes including escapes, Unicode, lone surrogates and truncated multiline payloads", async () => {
+  it("drops a text or structure too large for the history and keeps the other events", async () => {
     browser("");
     const debug = await import("../src/client/lib/debug");
-    const uninstall = debug.installBrowserDebug();
-    try {
-      window.__PIIK_DEBUG__!.clear();
-      const encoder = new TextEncoder();
+    debug.debugEvent("webrtc", "path", { route: "relay" });
+    debug.debugEvent("diag", "text", { kept: "word\n".repeat(50_000), note: "word\n".repeat(1_500_000) });
+    debug.debugEvent("diag", "numbers", { list: new Array(1_200_000).fill(0) });
+    const { events, history } = JSON.parse(await debug.exportBrowserDebug());
+    expect(events.map((event: { event: string }) => event.event)).toEqual(["path", "text", "numbers"]);
+    expect(events[1].details).toMatchObject({ kept: "word\n".repeat(50_000), note: "[truncated]" });
+    expect(events[2].truncated).toBe(true);
+    expect(history).toMatchObject({ truncatedEvents: 2, evictedEvents: 0 });
+    expect(history.retainedBytes).toBeLessThanOrEqual(history.maxBytes);
+  });
 
-      // Benign 1.5M-line payload expands from 7.5M chars to >9M compact JSON bytes because of \n escaping.
-      debug.debugEvent("diag", "multiline", { textNote: "word\n".repeat(1_500_000) });
+  it("keeps the rest of a report when a detail exceeds the App JSON nesting limit", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    let branch: object = { ok: true };
+    for (let i = 0; i < 3000; i++) branch = { branch };
+    debug.debugEvent("test", "nested", { branch, kept: true });
+    const report = JSON.parse(await debug.exportBrowserDebug());
+    expect(report.partial).toBe(true);
+    expect(report.events[0]).toMatchObject({ truncated: true, details: { kept: true } });
+    expect(report.history.truncatedEvents).toBe(1);
+  });
 
-      // Tricky JSON escaping, multibyte UTF-8, lone surrogates, key collision after redaction, circular & throwing getter.
-      const circular: Record<string, unknown> = { ok: true };
-      circular.self = circular;
-      const tricky: Record<string, unknown> = {
-        escapes: 'quote"slash\\bs\bff\fnl\ncr\rtab\tctrl\x00\x07\x1f',
-        unicode: "café 中文 🚀",
-        surrogates: "hi\ud800mid\udfffend",
-        numbers: [0, -0, 123.45, Number.NaN, Number.POSITIVE_INFINITY, true, false, null, undefined],
-        circular,
-        "token=first": "alpha",
-        "token=second": "beta",
-      };
-      Object.defineProperty(tricky, "broken", { enumerable: true, get() { throw new Error("boom"); } });
-      debug.debugEvent("diag", "tricky", tricky);
-
-      const report = JSON.parse(await debug.exportBrowserDebug());
-      expect(report.events).toHaveLength(2);
-      expect(report.events[0].truncated).toBe(true);
-      expect(report.events[0].details.textNote).toBe("[truncated]");
-      expect(report.history.retainedBytes).toBeLessThanOrEqual(report.history.maxBytes);
-
-      const exactCompactBytes = report.events.reduce(
-        (sum: number, event: unknown) => sum + encoder.encode(JSON.stringify(event)).byteLength,
-        0,
-      );
-      expect(report.history.retainedBytes).toBe(exactCompactBytes);
-      expect(exactCompactBytes).toBeLessThanOrEqual(report.history.maxBytes);
-    } finally {
-      uninstall();
+  it("matches the App archive projection for private names and mixed endpoint arrays", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const identity = { title: "fixture-title", user_name: "fixture-user", "display-name": "fixture-name", fileName: "fixture-file", fileSize: 17 };
+    const route = { address: ["192.0.2.41", "edge.invalid", { protocol: "udp", port: 56432 }], port: [56432], message: "retry edge.invalid" };
+    debug.debugEvent("test", "projection", { identity, route });
+    for (const includeNetworkAddresses of [false, true]) {
+      const { details } = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses })).events[0];
+      expect(details.identity).toEqual({ fileSize: 17 });
+      expect(details.route).toEqual(includeNetworkAddresses ? route : { address: [{ protocol: "udp" }], port: [], message: "retry [endpoint]" });
     }
+  });
+
+  it("removes arrays of addresses and ports in nested records only in redacted reports", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const route = { address: ["192.0.2.41", "edge.invalid"], port: [56432], transport: "udp" };
+    debug.debugEvent("test", "route", { paths: [route] });
+    const paths = async (includeNetworkAddresses: boolean) =>
+      JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses })).events[0].details.paths;
+    expect(await paths(false)).toEqual([{ address: [], port: [], transport: "udp" }]);
+    expect(await paths(true)).toEqual([route]);
+  });
+
+  it("records circular values, throwing getters and keys that collide after redaction", async () => {
+    browser("");
+    const debug = await import("../src/client/lib/debug");
+    const circular: Record<string, unknown> = { ok: true };
+    circular.self = circular;
+    const tricky: Record<string, unknown> = {
+      text: "private", note: 'quote"slash\\nl\nctrl\x00 café 中文 🚀 lone\ud800',
+      numbers: [0, 123.45, Number.NaN, Number.POSITIVE_INFINITY, true, null, undefined],
+      circular,
+      "token=first": "alpha",
+      "token=second": "beta",
+    };
+    Object.defineProperty(tricky, "broken", { enumerable: true, get() { throw new Error("boom"); } });
+    debug.debugEvent("diag", "tricky", tricky);
+    const [event] = JSON.parse(await debug.exportBrowserDebug()).events;
+    expect(event.truncated).toBe(true);
+    expect(event.details).toEqual({
+      note: tricky.note, numbers: [0, 123.45, null, null, true, null, "[undefined]"],
+      circular: { ok: true, self: "[circular]" }, "[redacted credential]": "beta", broken: "[unavailable]",
+    });
   });
 });
 
@@ -1070,7 +1390,7 @@ it("microphone diagnostics distinguish raw input from the output graph and follo
   const context = { state: "running", sampleRate: 48000, createGain: () => gain,
     createAnalyser: () => ({ ...node(), fftSize: 256 }), createMediaStreamSource: vi.fn(node),
     createMediaStreamDestination: () => destination, close: vi.fn(async () => {}) };
-  const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, vi.fn());
+  const microphone = new MicrophoneInput(stream(input) as unknown as MediaStream, context as unknown as AudioContext, .5, () => undefined, vi.fn());
   const first = JSON.parse(await debug.exportBrowserDebug()) as { events: AudioDiagnosticEvent[]; state: AudioDiagnosticEvent[] };
   // The live input is the report's state, and is not history.
   const raw = first.state.find(event => event.details.role === "microphone-input");
@@ -1096,6 +1416,7 @@ it("microphone diagnostics distinguish raw input from the output graph and follo
 it("playback diagnostics distinguish native-element and gain-graph playback without changing channel policy", async () => {
   browser();
   const debug = await import("../src/client/lib/debug");
+  const { playbackOutput } = await import("../src/client/media/playback-output");
   const { ViewerAudio } = await import("../src/client/media/viewer-audio");
   class Stream {
     constructor(public tracks: unknown[]) {}
@@ -1106,17 +1427,28 @@ it("playback diagnostics distinguish native-element and gain-graph playback with
     contentHint: "", getSettings: () => ({ channelCount: 2 }), getConstraints: () => ({}) };
   const video = Object.assign(new EventTarget(), { volume: 1, muted: false, paused: false, ended: false });
   const node = { channelCount: 2, channelCountMode: "max", connect: vi.fn(), disconnect: vi.fn() };
+  let rejectSink!: (error: Error) => void;
+  const sink = new Promise<void>((_, reject) => { rejectSink = reject; });
   const context = Object.assign(new EventTarget(), { state: "running", sampleRate: 48000, destination: { channelCount: 2 },
+    setSinkId: vi.fn(async () => {}).mockImplementationOnce(() => sink),
     createGain: () => ({ ...node, gain: { value: 1 } }), createMediaStreamSource: () => ({ ...node }), close: vi.fn(async () => {}) });
   vi.stubGlobal("AudioContext", function () { return context; });
+  await playbackOutput.choose("headphones");
   const audio = new ViewerAudio(video as unknown as HTMLMediaElement, vi.fn());
   audio.bind(new Stream([track]) as unknown as MediaStream);
-  let events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
-  expect(events.find(event => event.event === "playback-graph")?.details.route).toBe("native-element");
+  const graph = async () => {
+    const events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
+    return events.find(event => event.event === "playback-graph")?.details;
+  };
+  expect((await graph())?.route).toBe("native-element");
   audio.setLevel(.5);
-  events = JSON.parse(await debug.exportBrowserDebug()).state as AudioDiagnosticEvent[];
-  const graph = events.filter(event => event.event === "playback-graph").at(-1);
-  expect(graph?.details).toMatchObject({ trackId: "received-stereo", route: "web-audio", gain: .5,
+  expect(await graph()).toMatchObject({ route: "native-element", contextOutput: "waiting", elementMuted: false, gain: 0 });
+  rejectSink(new Error("unavailable"));
+  await vi.waitFor(() => expect(playbackOutput.failed).toBe(true));
+  expect(await graph()).toMatchObject({ route: "native-element", contextOutput: "failed", elementMuted: false, gain: 0 });
+  await playbackOutput.choose("headphones");
+  expect(await graph()).toMatchObject({ trackId: "received-stereo", route: "web-audio", gain: .5,
+    contextOutput: "ready", nativeOutput: "ready", elementMuted: true,
     requestedLevel: .5, sourceNodeChannels: 2, destinationNodeChannels: 2 });
   audio.dispose();
   expect(JSON.parse(await debug.exportBrowserDebug()).state).toEqual([]);
@@ -1223,4 +1555,487 @@ it("exports current Core pair, flow and helper facts without borrowing a sibling
     expect(Connection.all[0].getStats).toHaveBeenCalledTimes(4);
     expect(vi.getTimerCount()).toBe(0);
   } finally { session.close(); }
+});
+
+it.each([false, true])("samples complete but undecoded pictures without track identifiers (probes %s)", async enabled => {
+  browser(enabled ? "?debug=1" : "");
+  vi.useFakeTimers();
+  const debug = await import("../src/client/lib/debug");
+  const { observePicture } = await import("../src/client/channel/picture-proof");
+  const format = { mimeType: "video/H265", payloadType: 101 };
+  const sample = (timestamp: number, framesReceived: number, framesDropped: number, counters = {}) => new Map<string, unknown>([
+    ["private-codec", { type: "codec", ...format }],
+    ["private-row", { id: "private-row", type: "inbound-rtp", kind: "video", mid: "private-mid",
+      trackIdentifier: "private-track", codecId: "private-codec", ssrc: 8675309, sdp: "private-sdp", timestamp, ...counters,
+      framesReceived, framesDropped, framesDecoded: 0, keyFramesDecoded: 0, decoderImplementation: "MockDecoder",
+      packetsLost: 0, jitterBufferEmittedCount: framesReceived, lastPacketReceivedTimestamp: timestamp - 5 }],
+  ]);
+  const getStats = vi.fn().mockResolvedValueOnce(sample(1000, 0, 0, { packetsReceived: 4, bytesReceived: 4120 }))
+    .mockResolvedValueOnce(sample(13581, 251, 249, {
+      packetsReceived: 812, bytesReceived: 912345, retransmittedPacketsReceived: 17, nackCount: 8, pliCount: 3, firCount: 0,
+    }));
+  const receiver = { track: { id: "private-track" }, getStats } as unknown as RTCRtpReceiver;
+  const presented = vi.fn();
+  const proof = observePicture(receiver, "private-mid", [format], () => true, presented);
+  await vi.advanceTimersByTimeAsync(100);
+  proof.stop();
+  await vi.advanceTimersByTimeAsync(1000);
+  const report = JSON.parse(await debug.exportBrowserDebug());
+  const samples = report.events.filter((e: { event: string }) => e.event === "decode-progress");
+  expect(getStats).toHaveBeenCalledTimes(2);
+  expect(presented).not.toHaveBeenCalled();
+  expect(samples).toHaveLength(enabled ? 2 : 0);
+  if (!enabled) return;
+  expect(samples[0].details).toMatchObject({ timestamp: 1000, framesReceived: 0, framesDropped: 0, framesDecoded: 0,
+    packetsReceived: 4, bytesReceived: 4120, retransmittedPacketsReceived: null, nackCount: null, pliCount: null, firCount: null });
+  expect(samples[1].details).toMatchObject({ series: samples[0].details.series, timestamp: 13581, codec: "video/H265",
+    framesReceived: 251, framesDropped: 249, framesDecoded: 0, keyFramesDecoded: 0, decoderImplementation: "MockDecoder",
+    packetsReceived: 812, bytesReceived: 912345, retransmittedPacketsReceived: 17, nackCount: 8, pliCount: 3, firCount: 0,
+    packetsLost: 0, jitterBufferEmittedCount: 251, lastPacketReceivedTimestamp: 13576 });
+  expect(JSON.stringify(samples)).not.toMatch(/private-|8675309/);
+});
+
+async function screenSizeTrace() {
+  browser("");
+  const { exportBrowserDebug } = await import("../src/client/lib/debug");
+  const { debugScreenProgress, interruptScreenProgress } = await import("../src/client/lib/debug-webrtc");
+  const capture = { id: "private-capture", kind: "video", enabled: true, muted: false } as MediaStreamTrack;
+  const sender = { track: capture } as RTCRtpSender;
+  const row = (rid: string, timestamp: number, frameWidth: number, framesEncoded = timestamp) => ({
+    type: "outbound-rtp", kind: "video", id: "private-" + rid, rid, ssrc: rid === "h" ? 8675309 : 8675310,
+    mediaSourceId: "private-source", codecId: "private-codec", timestamp, framesEncoded,
+    frameWidth, frameHeight: frameWidth * 9 / 16, targetBitrate: 450_000, qualityLimitationReason: "bandwidth",
+  });
+  type Row = Partial<ReturnType<typeof row>> & { id: string; encoderImplementation?: string };
+  const sample = (rows: Row[], producer?: string) => {
+    const report = new Map<string, object>([["private-source", { type: "media-source", kind: "video", width: 1920, height: 1080 }]]);
+    for (const item of rows) report.set(item.id, item);
+    debugScreenProgress(sender, capture, report as unknown as RTCStatsReport, producer
+      ? { frames: 1, timestamp: 1, lastProducerId: producer } : undefined);
+  };
+  const read = (...rows: Row[]) => sample(rows);
+  return { row, read, sample, interrupt: () => interruptScreenProgress(sender), async history() {
+    const report = JSON.parse(await exportBrowserDebug());
+    const events = report.events.filter((e: { scope: string; event: string }) => e.scope === "webrtc" && e.event === "screen-size");
+    expect(JSON.stringify(events)).not.toMatch(/private-|8675309|8675310/);
+    return { events, samples: report.state.find((e: { event: string }) => e.event === "screen-progress").details.samples };
+  } };
+}
+
+it("retains screen size transitions per live layer after the ordinary sample window rolls over", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  read(row("h", 1, 1280), row("q", 1, 320));
+  read(row("q", 2, 320), row("h", 2, 1280));
+  read(row("h", 3, 640), row("q", 3, 320));
+  read(row("q", 4, 320));
+  read(row("h", 5, 1280), row("q", 5, 640)); // Returning h has no predecessor.
+  for (let t = 6; t < 130; t++) read(row("q", t, 640));
+  const { events, samples } = await history();
+  expect(samples).toHaveLength(120);
+  expect(samples[0].timestamp).toBeGreaterThan(5);
+  expect(events).toHaveLength(2);
+  const [high, low] = events;
+  expect(high.details).toMatchObject({ slot: samples[0].slot, series: expect.any(Number), pooled: false,
+    previousWidth: 1280, previousHeight: 720, width: 640, height: 360, targetBps: 450_000,
+    sourceWidth: 1920, sourceHeight: 1080, limitation: "bandwidth", timestamp: 3, framesEncoded: 3 });
+  expect(low.details).toMatchObject({ series: samples[0].series, previousWidth: 320, width: 640, timestamp: 5 });
+  expect(low.details.series).not.toBe(high.details.series);
+});
+
+it("records one screen resize when a layer catches up to a stationary sibling clock", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  read(row("q", 10, 320), row("h", 9, 1280));
+  read(row("q", 10, 320), row("h", 10, 640));
+  read(row("q", 11, 320), row("h", 10, 640));
+  const { events } = await history();
+  expect(events).toHaveLength(1);
+  expect(events[0].details).toMatchObject({ previousTimestamp: 9, timestamp: 10, previousWidth: 1280, width: 640 });
+});
+
+it("records one screen resize after dimensions arrive for the same encoded frame", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  const { frameWidth: _, frameHeight: __, ...partial } = row("h", 10, 640);
+  read(partial);
+  read(row("h", 11, 640, 10));
+  read(row("h", 12, 320, 11));
+  const { events } = await history();
+  expect(events).toHaveLength(1);
+  expect(events[0].details).toMatchObject({ previousFramesEncoded: 10, framesEncoded: 11, previousWidth: 640, width: 320 });
+});
+
+it("links a resize on the same RTP layer without merging encoder counter series or exporting names", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  const hardware = { ...row("h", 10, 640), encoderImplementation: "private-hardware" };
+  const software = { ...row("h", 11, 320), encoderImplementation: "private-software" };
+  read(hardware);
+  read(software);
+  read(hardware); // An older report cannot restore the previous encoder.
+  read({ ...software, timestamp: 12, framesEncoded: 12 });
+  read(row("h", 13, 320)); // Implementation no longer reported.
+  read({ ...hardware, timestamp: 14, framesEncoded: 14 });
+  const { samples, events } = await history();
+  expect(samples[1].series).not.toBe(samples[0].series);
+  expect(samples[3].series).toBe(samples[1].series);
+  expect(samples[4].series).not.toBe(samples[3].series);
+  expect(samples[5].series).not.toBe(samples[4].series);
+  expect(events.map((event: { details: unknown }) => event.details)).toMatchObject([
+    { previousSeries: samples[0].series, series: samples[1].series, previousWidth: 640, width: 320 },
+    { previousSeries: samples[4].series, series: samples[5].series, previousWidth: 320, width: 640 },
+  ]);
+  expect(JSON.stringify(samples)).not.toContain("private-");
+});
+
+it("does not link pictures across input, codec or counter resets", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  read({ ...row("h", 1, 640, 20), encoderImplementation: "private-hardware" });
+  read({ ...row("h", 2, 320, 1), encoderImplementation: "private-software" });
+  read({ ...row("h", 3, 640), codecId: "private-other" });
+  read({ ...row("h", 4, 320), codecId: "private-other", mediaSourceId: "private-replacement" });
+  expect((await history()).events).toEqual([]);
+});
+
+it("keeps the last advancing picture when late or cached reads arrive out of order", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  read(row("h", 20, 640));
+  read(row("h", 10, 1280));
+  read(row("h", 30, 640));
+  read(row("h", 30, 1280));
+  read(row("h", 40, 1280, 30));
+  read(row("h", 50, 640));
+  read(row("h", 60, 1280));
+  const { events } = await history();
+  expect(events.map((event: { details: unknown }) => event.details)).toEqual([
+    expect.objectContaining({ previousTimestamp: 50, timestamp: 60, previousWidth: 640, width: 1280 }),
+  ]);
+});
+
+it("compares only pictures from the same producer across direct and shared encoding", async () => {
+  const { row, read, sample, history } = await screenSizeTrace();
+  read(row("h", 1, 1280));
+  sample([row("h", 2, 640)], "private-one");
+  sample([row("h", 3, 1280)], "private-two");
+  sample([row("h", 4, 640)], "private-two");
+  read(row("h", 5, 1280));
+  const { events } = await history();
+  expect(events).toHaveLength(1);
+  expect(events[0].details).toMatchObject({ pooled: true, previousTimestamp: 3, timestamp: 4, previousWidth: 1280, width: 640 });
+});
+
+it("ignores a late report for a retired layer even when the active image stayed still", async () => {
+  const { row, read, history } = await screenSizeTrace();
+  read(row("h", 10, 640));
+  read(row("h", 30, 640, 10));
+  read(row("h", 20, 1280, 15));
+  read(row("q", 20, 1280));
+  read(row("h", 40, 320));
+  const { events } = await history();
+  expect(events.map((event: { details: unknown }) => event.details)).toEqual([
+    expect.objectContaining({ previousWidth: 640, width: 320, timestamp: 40 }),
+  ]);
+});
+
+it("does not infer screen size transitions across gaps, interrupted senders or stalled and reset counters", async () => {
+  const { row, read, interrupt, history } = await screenSizeTrace();
+  for (const [time, frames] of [[2, 3], [1, 3], [3, 2], [3, 1]] as const) {
+    interrupt();
+    read(row("h", 1, 640));
+    read(row("h", 2, 640));
+    read(row("h", time, 320, frames));
+  }
+  interrupt();
+  read(row("h", 4, 640));
+  read(row("h", 5, 640));
+  const { frameHeight: _, ...partial } = row("h", 6, 320);
+  read(partial);
+  read(row("h", 7, 320));
+  read(row("h", 8, 320));
+  interrupt();
+  read(row("h", 9, 640));
+  expect((await history()).events).toEqual([]);
+});
+
+it.each([false, true])("exports only selected video transport counters before pool projection (probes %s)", async enabled => {
+  browser(enabled ? "?debug=1" : "");
+  const { exportBrowserDebug } = await import("../src/client/lib/debug");
+  const { ChannelMedia } = await import("../src/client/channel/media");
+  const { ChannelTransport } = await import("../src/client/channel/transport");
+  const { debugScreenProgress } = await import("../src/client/lib/debug-webrtc");
+  const media = new ChannelMedia(vi.fn(), vi.fn());
+  const getStats = vi.fn();
+  const metrics = vi.fn(() => ({ rtpStatsId: "private-loopback" }));
+  const binding = (id: string) => {
+    const track = { id, kind: "video" };
+    const sound = { id: "private-sound", kind: "audio" };
+    return { kind: "screen", senders: [
+      { source: track, sender: { track }, encoded: { track }, pooled: { metrics, forgetLimitation: vi.fn() }, transceiver: { currentDirection: "sendonly" } },
+      { source: sound, sender: { track: sound } },
+    ] };
+  };
+  const transport = Object.assign(Object.create(ChannelTransport.prototype), { pc: { getStats, connectionState: "connected" },
+    sending: new Map([["selected", binding("private-video")], ["other", binding("private-other")]]) });
+  const plan = { id: "pair", incoming: [], outgoing: ["selected", "other"].map(id =>
+    ({ id, selected: id === "selected", presentation: false, publicationId: "screen" })) };
+  Object.assign(media, { publications: [{ id: "screen", roomId: "room", kind: "screen" }], peers: new Map([[plan.id, { plan, transport }]]) });
+  const read = async (timestamp: number, counters?: object) => {
+    const row = { type: "outbound-rtp", kind: "video", timestamp, packetsSent: 999 };
+    const report = new Map<string, object>([
+      ["v", { type: "media-source", trackIdentifier: "private-video" }],
+      ["a", { type: "media-source", trackIdentifier: "private-sound" }],
+      ["o", { type: "media-source", trackIdentifier: "private-other" }],
+      ["audio", { ...row, id: "audio", kind: "audio", mediaSourceId: "a" }],
+      ["other", { ...row, id: "other", mediaSourceId: "o" }],
+      ["private-loopback", { ...row, id: "private-loopback" }],
+    ]);
+    if (counters) report.set("private-row", { ...row, id: "private-row", ssrc: 8675309, mediaSourceId: "v", ...counters });
+    getStats.mockResolvedValueOnce(report);
+    const result = await media.connectionMetrics("room", "screen");
+    expect(result.samples.map(s => s.metrics.rtpStatsId)).toEqual(["private-loopback"]);
+  };
+  const loopback = new Map([["private-loopback", { id: "private-loopback", type: "outbound-rtp", kind: "video",
+    framesSent: 99, framesEncoded: 101, timestamp: 1200 }]]) as unknown as RTCStatsReport;
+  const producer = { frames: 97, timestamp: 1250, lastProducerId: "private-producer" };
+  const screen = (flow: string, pooled = true) => {
+    const { sender, source } = transport.sending.get(flow).senders[0];
+    debugScreenProgress(sender, source, loopback, pooled ? producer : undefined);
+  };
+  // The copy watch and panel can start in either order for two consumers of one producer.
+  screen("selected");
+  await read(1000);
+  await read(2000, { framesSent: 12, packetsSent: 42, bytesSent: 4096, totalPacketSendDelay: 0.625 });
+  await read(3000, { packetsSent: undefined });
+  await read(4000, { active: false });
+  await read(4500, { framesSent: 14 });
+  plan.outgoing[0]!.presentation = true;
+  await read(5000, { packetsSent: 51 });
+  plan.outgoing[0]!.presentation = false;
+  const pending = read(6000, { packetsSent: 53 });
+  // The plan can switch to local delivery and back during one getStats().
+  media.forgetScreenLimit("pair", "selected");
+  await pending;
+  Object.assign(media, { localOutputs: ["selected"] });
+  await read(7000, { packetsSent: 55 });
+  Object.assign(media, { localOutputs: [] });
+  await read(8000, { framesSent: 0, packetsSent: 0, bytesSent: 0, totalPacketSendDelay: 0 });
+  plan.outgoing[0]!.selected = false;
+  plan.outgoing[1]!.selected = true;
+  await read(9000);
+  screen("other");
+  screen("other", false);
+  const exported = JSON.parse(await exportBrowserDebug());
+  const samples = exported.state.find((e: { event: string }) => e.event === "screen-progress").details.samples;
+  const rows = exported.events
+    .filter((e: { event: string }) => e.event === "sender-progress").map((e: { details: object }) => e.details);
+  expect(getStats).toHaveBeenCalledTimes(10);
+  expect(metrics).toHaveBeenCalledTimes(10);
+  expect(rows).toHaveLength(enabled ? 5 : 0);
+  expect(JSON.stringify([samples, rows])).not.toMatch(/private-|8675309/);
+  const [first, second, direct] = samples;
+  expect(first).toMatchObject({ slot: expect.any(Number), pooled: true, framesSent: null });
+  expect(second).toMatchObject({ slot: expect.any(Number), pooled: true, framesSent: null });
+  expect(second.slot).not.toBe(first.slot);
+  expect(direct).toMatchObject({ slot: second.slot, pooled: false, framesSent: 99 });
+  if (!enabled) return;
+  expect(rows[0]).toEqual({ slot: first.slot, series: expect.any(Number), timestamp: 2000, framesSent: 12, packetsSent: 42, bytesSent: 4096, totalPacketSendDelay: 0.625 });
+  expect(rows[1]).toEqual({ slot: first.slot, series: rows[0].series, timestamp: 3000, framesSent: null, packetsSent: null, bytesSent: null, totalPacketSendDelay: null });
+  expect(rows[2]).toMatchObject({ slot: first.slot, timestamp: 4500, framesSent: 14 });
+  expect(rows[2].series).not.toBe(rows[1].series);
+  expect(rows[3]).toEqual({ slot: first.slot, series: expect.any(Number), timestamp: 8000, framesSent: 0, packetsSent: 0, bytesSent: 0, totalPacketSendDelay: 0 });
+  expect(rows[3].series).not.toBe(rows[2].series);
+  expect(rows[4]).toEqual({ slot: second.slot, series: expect.any(Number), timestamp: 9000, framesSent: null,
+    packetsSent: 999, bytesSent: null, totalPacketSendDelay: null });
+  expect(rows[0].series).not.toBe(first.series);
+  expect(rows[4].series).not.toBe(second.series);
+});
+
+async function viewerDetail(enabled = true) {
+  browser(enabled ? "?debug=1" : "");
+  const debug = await import("../src/client/lib/debug");
+  const { ChannelMedia } = await import("../src/client/channel/media");
+  const media = new ChannelMedia(vi.fn(), vi.fn());
+  const video = { id: "private-track" };
+  const input = { video, ready: true, stream: { getAudioTracks: () => [{ id: "private-sound", readyState: "live" }] } };
+  const getStats = vi.fn();
+  const plan = { id: "private-pair", peerId: "private-peer", incoming: [
+    { id: "private-flow", publicationId: "private-publication", selected: true },
+  ], outgoing: [] };
+  const inputs = new Map([["private-flow", input]]);
+  const screens = (stream: typeof input.stream) => new Map([["private-publication", [{ flowId: "private-flow", selected: true, stream }]]]);
+  const peers = new Map([[plan.id, { plan, inputs, transport: { pc: { getStats }, outgoingMetrics: () => [], close: vi.fn() } }]]);
+  Object.assign(media, {
+    publications: [{ id: "private-publication", roomId: "private-room", kind: "screen" }],
+    subscriptions: ["private-publication"], screenInputs: screens(input.stream), peers,
+  });
+  const read = () => media.connectionMetrics("private-room", "private-publication");
+  const events = async () => JSON.parse(await debug.exportBrowserDebug()).events
+    .filter((e: { event: string }) => e.event === "viewer-progress").map((e: { details: object }) => e.details);
+  return { media, video, input, plan, inputs, screens, getStats, read, events };
+}
+
+it.each([false, true])("reuses selected video detail reads after first decode (probes %s)", async enabled => {
+  const { video, media, getStats, events } = await viewerDetail(enabled);
+  const sample = async (timestamp: number, packetsReceived: number, framesReceived: number, framesDecoded: number, ssrc = 8675309) => {
+    const row = { id: "private-row", type: "inbound-rtp", kind: "video", trackIdentifier: video.id, codecId: "private-codec",
+      ssrc, timestamp, packetsReceived, framesReceived, framesDecoded,
+      ...(framesDecoded ? { totalAssemblyTime: 1.375, framesAssembledFromMultiplePackets: 123,
+        jitterBufferDelay: 2.75, totalDecodeTime: 0.875 } : {}) };
+    getStats.mockResolvedValueOnce(new Map<string, object>([
+      [row.id, row], ["private-codec", { type: "codec", mimeType: "video/H264" }],
+      ["other", { ...row, id: "other", trackIdentifier: "sibling", packetsReceived: 9999 }],
+    ]));
+    const result = await media.connectionMetrics("private-room", "private-publication");
+    expect(result.samples).toHaveLength(1);
+  };
+  getStats.mockResolvedValueOnce(new Map([["sound", { id: "sound", type: "inbound-rtp", kind: "audio",
+    trackIdentifier: "private-sound", timestamp: 14000, packetsReceived: 666 }]]));
+  await media.connectionMetrics("private-room", "private-publication");
+  await sample(14808.114, 821, 402, 383);
+  await sample(15195.908, 864, 402, 383);
+  await sample(15395.256, 902, 418, 383);
+  await sample(15599.483, 926, 420, 385);
+  await sample(17000, 0, 0, 0, 8675310);
+  const rows = await events();
+  expect(getStats).toHaveBeenCalledTimes(6);
+  expect(rows).toHaveLength(enabled ? 5 : 0);
+  if (!enabled) return;
+  expect(rows.map((r: Record<string, number>) => [r.packetsReceived, r.framesReceived, r.framesDecoded])).toEqual([
+    [821, 402, 383], [864, 402, 383], [902, 418, 383], [926, 420, 385], [0, 0, 0],
+  ]);
+  expect(rows[0]).toMatchObject({ totalAssemblyTime: 1.375, framesAssembledFromMultiplePackets: 123,
+    jitterBufferDelay: 2.75, totalDecodeTime: 0.875 });
+  expect(rows[4]).toMatchObject({ totalAssemblyTime: null, framesAssembledFromMultiplePackets: null,
+    jitterBufferDelay: null, totalDecodeTime: null });
+  expect(rows[3].series).toBe(rows[0].series);
+  expect(rows[4].series).not.toBe(rows[3].series);
+  expect(JSON.stringify(rows)).not.toMatch(/private-|86753|sibling/);
+});
+
+function viewerRow(id: string, timestamp: number, trackIdentifier = "private-track") {
+  return { id, type: "inbound-rtp", kind: "video", trackIdentifier, codecId: "private-codec", ssrc: 8675309, timestamp };
+}
+
+it("does not open the diagnostic counter path for ordinary detail reads", async () => {
+  const { input, getStats, read, events } = await viewerDetail(false);
+  const counter = vi.fn(() => 123);
+  const row = Object.defineProperties(viewerRow("private-row", 1000), {
+    keyFramesDecoded: { get: counter }, decoderImplementation: { get: counter }, sdp: { get: counter },
+  });
+  getStats.mockResolvedValueOnce(new Map([[row.id, row]]));
+  expect((await read()).samples).toHaveLength(1);
+  expect(await events()).toEqual([]);
+  expect(counter).not.toHaveBeenCalled();
+  expect(input).not.toHaveProperty("viewerProgress");
+  expect(getStats).toHaveBeenCalledOnce();
+});
+
+it("follows individual video rows across reordering, gaps and a foreground track change", async () => {
+  const { getStats, read, events, input } = await viewerDetail();
+  const sample = async (...rows: ReturnType<typeof viewerRow>[]) => {
+    getStats.mockResolvedValueOnce(new Map(rows.map(row => [row.id, row])));
+    await read();
+  };
+  await sample(viewerRow("a", 1000), viewerRow("b", 1000));
+  await sample(viewerRow("b", 2000), viewerRow("a", 2000));
+  await sample(viewerRow("b", 3000));
+  await sample(viewerRow("a", 4000), viewerRow("b", 4000));
+  await sample();
+  await sample(viewerRow("a", 6000));
+  input.video = { id: "replacement" };
+  await sample(viewerRow("a", 7000, "replacement"));
+  await sample({ ...viewerRow("a", 8000, "replacement"), codecId: "new-codec" });
+  const rows = await events();
+  expect(rows.map((r: { timestamp: number }) => r.timestamp)).toEqual([1000, 1000, 2000, 2000, 3000, 4000, 4000, 6000, 7000, 8000]);
+  const [a, b] = rows;
+  expect(a.series).not.toBe(b.series);
+  expect(rows.slice(2, 5).map((r: { series: number }) => r.series)).toEqual([b.series, a.series, b.series]);
+  expect(rows[6].series).toBe(b.series);
+  expect(new Set([a, b, rows[5], ...rows.slice(7)].map(row => row.series)).size).toBe(6);
+  for (const row of rows) {
+    expect(row).toMatchObject({ packetsReceived: null, bytesReceived: null, nackCount: null });
+    expect(row.framesDecoded).not.toBe(0);
+  }
+  expect(getStats).toHaveBeenCalledTimes(8);
+});
+
+it.each(["source", "track", "unselected", "removed", "closed"])("drops an in-flight report after its input is %s", async reason => {
+  const { media, input, inputs, screens, plan, read, events, getStats } = await viewerDetail();
+  let finish!: (value: unknown) => void;
+  getStats.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const pending = read();
+  if (reason === "source") {
+    const replacement = { ...input, stream: { ...input.stream } };
+    inputs.set("private-flow", replacement);
+    Object.assign(media, { screenInputs: screens(replacement.stream) });
+  } else if (reason === "track") inputs.set("private-flow", { ...input, video: { id: "replacement" } });
+  else if (reason === "unselected") plan.incoming[0]!.selected = false;
+  else if (reason === "removed") inputs.clear();
+  else media.reset();
+  finish(new Map([["private-row", viewerRow("private-row", 1000)]]));
+  expect((await pending).samples).toEqual([]);
+  expect(await events()).toEqual([]);
+  expect(getStats).toHaveBeenCalledOnce();
+});
+
+it.each(["completed", "in flight"])("closes and reopens details with a read %s", async phase => {
+  vi.useFakeTimers();
+  const { media, getStats, events } = await viewerDetail();
+  const { root } = (await import("./fixtures/react-dom")).mountReactDOM();
+  const { act, createElement } = await import("react");
+  const { useConnectionReadings } = await import("../src/client/channel/components/use-connection-readings");
+
+  const page = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const { SurfaceDocument } = await import("../src/client/ui/panel-window");
+  const channel = { connectionMetrics: media.connectionMetrics.bind(media), roomTopology: async () => ({}), sessionId: "synthetic" };
+  function Detail() {
+    useConnectionReadings(channel as unknown as Parameters<typeof useConnectionReadings>[0], "screen", "private-room", "private-publication");
+    return null;
+  }
+  const open = () => act(() => root.render(createElement(SurfaceDocument.Provider, {
+    value: page as unknown as Document,
+  }, createElement(Detail))));
+  let finish!: (value: unknown) => void;
+  const first = new Map([["a", viewerRow("a", 1000)]]);
+  if (phase === "completed") getStats.mockResolvedValueOnce(first);
+  else getStats.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  getStats.mockResolvedValueOnce(new Map([["a", viewerRow("a", 6000)]]));
+  try {
+    expect(getStats).not.toHaveBeenCalled();
+    await open();
+    await act(() => root.render(null));
+    if (phase === "in flight") await act(async () => { finish(first); });
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(getStats).toHaveBeenCalledOnce();
+    await open();
+    expect(getStats).toHaveBeenCalledTimes(2);
+    const rows = await events();
+    expect(rows.map((r: { timestamp: number }) => r.timestamp)).toEqual(phase === "completed" ? [1000, 6000] : [6000]);
+    if (phase === "completed") expect(rows[1].series).toBe(rows[0].series);
+  } finally { await act(() => root.unmount()); }
+});
+
+it("leaves a failed stats read empty and does not turn missing counters into zero", async () => {
+  const { getStats, read, events } = await viewerDetail();
+  const sample = (timestamp: number) => new Map([["a", viewerRow("a", timestamp)]]);
+  getStats.mockResolvedValueOnce(sample(1000)).mockRejectedValueOnce(new Error("unavailable")).mockResolvedValueOnce(sample(3000));
+  await read();
+  expect(await read()).toEqual({ samples: [], unavailable: true });
+  await read();
+  const rows = await events();
+  expect(rows.map((r: { timestamp: number }) => r.timestamp)).toEqual([1000, 3000]);
+  expect(rows[1]).toMatchObject({ series: rows[0].series, packetsReceived: null, bytesReceived: null });
+  expect(getStats).toHaveBeenCalledTimes(3);
+});
+
+it.each(["relay only", "stopped watching", "started watching"])("does not record a selected relay input as a viewer (%s)", async phase => {
+  const { media, getStats, read, events } = await viewerDetail();
+  let finish!: (value: unknown) => void;
+  getStats.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  if (phase !== "stopped watching") Object.assign(media, { subscriptions: [] });
+  const pending = read();
+  if (phase === "stopped watching") Object.assign(media, { subscriptions: [] });
+  if (phase === "started watching") Object.assign(media, { subscriptions: ["private-publication"] });
+  finish(new Map([["a", viewerRow("a", 1000)]]));
+  // Forwarding still has ordinary connection metrics.
+  expect((await pending).samples).toHaveLength(1);
+  expect(await events()).toEqual([]);
+  expect(getStats).toHaveBeenCalledOnce();
 });

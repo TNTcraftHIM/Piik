@@ -72,6 +72,12 @@ pub(crate) struct CaptureFrames {
 }
 
 impl CaptureFrames {
+    #[cfg(test)]
+    pub(crate) fn owned_counts(&self) -> (u64, u64, u64) {
+        let counts = self.counts.sample(self.source, Instant::now());
+        (counts.wgc_callbacks, counts.raw_published, counts.cadence_skipped)
+    }
+
     pub(crate) fn start() -> Arc<Self> {
         let mut state = RECORDER.lock();
         let captures = &mut state.captures;

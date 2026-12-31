@@ -344,3 +344,66 @@ fn room_helper_is_shared_by_screen_and_voice_until_its_owner_retires() {
     assert!(net.state(sockets[3]).voice.iter().any(|v|v.session_id==browser_b));
     assert!(net.state(sockets[3]).pairs.iter().all(|pair|pair.incoming.iter().all(|flow|flow.publication_id!=voices[0])));
 }
+
+#[test]
+fn a_former_display_helper_cannot_keep_screen_transit_on_read_permission_alone() {
+    let mut net = RoomNetwork::new();
+    let sockets = [(); 5].map(|_| Uuid::new_v4());
+    let [idle, source, app, page, viewer] = sockets;
+    let (idle_id, _) = join(&mut net, idle, None);
+    let (source_id, _) = join(&mut net, source, None);
+    let (page_id, credential) = join(&mut net, page, None);
+    let app_id = net.command(app, json!({"type":"join","name":"App","credential":credential,
+        "appForwardingLimit":2})).events.into_iter().find_map(|(_, event)| match event {
+        Event::Welcome { session_id, .. } => Some(session_id),
+        _ => None,
+    }).unwrap();
+    let (viewer_id, _) = join(&mut net, viewer, None);
+    let sessions = [idle_id, source_id, app_id, page_id, viewer_id];
+    let room = net.create(source, RoomAccess::Public, false);
+    let screen = Uuid::new_v4();
+    command(&mut net, page, json!({"type":"browse","roomId":room,"active":true}));
+    command(&mut net, page, json!({"type":"set_helper","helperSessionId":app_id}));
+    command(&mut net, source, json!({"type":"publish","publication":{"id":screen,"roomId":room,
+        "kind":"screen","source":{"kind":"screen","name":null}}}));
+    let watch = |enabled| json!({"type":"subscribe","publicationId":screen,"enabled":enabled});
+    let mut observed = BTreeSet::new();
+    command(&mut net, page, watch(true));
+    settle(&mut net, &sockets, &sessions, &mut observed);
+    command(&mut net, viewer, watch(true));
+    settle(&mut net, &sockets, &sessions, &mut observed);
+    // Only the App connects the two viewers to the source. It does not watch.
+    let input = |net: &RoomNetwork, to, from| {
+        let pair = net.state(to).pairs.iter().find(|p| p.peer_id == from)?;
+        let flow = pair.incoming.iter().find(|f| f.selected && f.publication_id == screen)?;
+        Some((pair.id, *flow))
+    };
+    let (up, feed) = input(&net, app, source_id).unwrap();
+    let (local, display) = input(&net, page, app_id).unwrap();
+    let (down, delivery) = input(&net, viewer, app_id).unwrap();
+    assert!(display.presentation && !delivery.presentation);
+    assert_eq!(delivery.input_flow_id, Some(feed.id));
+    assert!(!net.state(app).subscriptions.contains(&screen));
+    for (socket, pair, flow, proof) in [(app, up, feed.id, "forwardable"),
+        (page, local, display.id, "decoded"), (viewer, down, delivery.id, "decoded")] {
+        command(&mut net, socket, json!({"type":"flow_state","pairId":pair,"flowId":flow,"state":proof}));
+    }
+    command(&mut net, page, watch(false));
+    let retained = |net: &RoomNetwork| {
+        assert_eq!(input(net, app, source_id).unwrap().1.id, feed.id);
+        assert_eq!(input(net, viewer, app_id).unwrap().1.id, delivery.id);
+    };
+    retained(&net);
+    // The App still has an independent room role after unlinking.
+    let own = Uuid::new_v4();
+    command(&mut net, app, json!({"type":"publish","publication":{"id":own,"roomId":room,
+        "kind":"screen","source":{"kind":"screen","name":null}}}));
+    command(&mut net, page, json!({"type":"set_helper","helperSessionId":null}));
+    retained(&net);
+    command(&mut net, app, json!({"type":"unpublish","publicationId":own}));
+    let view = net.state(app).channel.rooms.iter().find(|r| r.id == room).unwrap();
+    assert!(view.reads() && !view.reading && !view.participant_session_ids.contains(&app_id));
+    assert!(net.state(viewer).subscriptions.contains(&screen));
+    assert!(input(&net, app, source_id).is_none() && input(&net, viewer, app_id).is_none(),
+        "a public grant and a previous helper role do not authorize continuing transit");
+}

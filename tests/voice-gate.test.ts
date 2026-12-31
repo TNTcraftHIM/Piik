@@ -82,7 +82,7 @@ function microphone(addModule = vi.fn(async () => {})) {
   const context = { state: "running", sampleRate: 48000, currentTime: 0, audioWorklet: { addModule },
     createGain: () => gain, createAnalyser: () => analyser, createMediaStreamSource: vi.fn(node),
     createMediaStreamDestination: () => destination, close: vi.fn(async () => {}) };
-  const input = new MicrophoneInput(stream, context as unknown as AudioContext, 1, vi.fn());
+  const input = new MicrophoneInput(stream, context as unknown as AudioContext, 1, () => undefined, vi.fn());
   return { input, gain, destination, analyser, addModule };
 }
 

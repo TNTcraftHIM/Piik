@@ -24,6 +24,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
                 helper_session_id: None, linked_forwarding_limit: None,
                 member: owner,
                 can_use_peer_transport: true,
+                can_forward_strict_video: false,
                 connected: true,
             },
         ),
@@ -33,6 +34,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
                 helper_session_id: None, linked_forwarding_limit: None,
                 member: viewer,
                 can_use_peer_transport: true,
+                can_forward_strict_video: false,
                 connected: true,
             },
         ),
@@ -78,6 +80,7 @@ fn storage_abort_does_not_restore_activity_retired_by_current_domain_endpoints()
                     room_id: "review".into(),
                     kind: Kind::Screen,
                     video_settings: Some(piik_core::wire::VideoSettings {
+                        strict_codec: None,
                         degradation_preference:
                             piik_core::wire::DegradationPreference::Balanced,
                         ceiling: VideoCeiling {
@@ -368,6 +371,66 @@ fn covering_sync_allows_delete_retry_without_revoking_a_late_commit() {
             assert!(matches!(replies.as_slice(), [("retry", ReplyResult::Deleted { data_removed: true })]));
         }
     }
+}
+
+#[test]
+fn requests_before_the_first_projection_expire_independently_until_the_writer_stops() {
+    use piik_core::{wire::{Event, Request}, Authority, Effects, ROOM_REQUEST_WAIT_MS};
+
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    let owner = Uuid::new_v4();
+    let reader = Uuid::new_v4();
+    review_admit(&mut core, owner, "owner");
+    review_admit(&mut core, reader, "reader");
+    let room = "writer-wait";
+    let mut host = RoomHost::new(RoomState::new(room.into(), "Room".into(),
+        Default::default(), core.identity().1, RoomAccess::Public, false, None).unwrap());
+    let sync = review_register(&mut core, owner, &host);
+    let binding_id = sync.binding_id;
+    host.dispatch(sync).unwrap();
+    // The writer has begun serving requests, but no projection has reached the directory.
+    let _initial = host.finish(None).unwrap();
+    let mut enter = |id: &str, now| {
+        let effects = core.handle(reader, Request {
+            request_id: Some(id.into()),
+            command: Command::EnterRoom { room_id: room.into(), password: None, invite_key: None },
+        }, now);
+        let input = effects.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        host.dispatch(input).unwrap();
+        host.finish(None).unwrap()
+    };
+    let first = enter("first", 1);
+    let second = enter("second", 11);
+    let replies = |effects: Effects| effects.events.into_iter().filter_map(|(target, event)| match event {
+        Event::Reply { request_id, room_id, result } => {
+            assert_eq!(target, reader);
+            assert_eq!(room_id.as_deref(), Some(room));
+            assert!(matches!(result, ReplyResult::Unknown));
+            Some(request_id)
+        }
+        _ => None,
+    }).collect::<Vec<_>>();
+    let deadline = 1 + ROOM_REQUEST_WAIT_MS;
+    assert!(replies(core.expire(deadline - 1)).is_empty());
+    assert_eq!(replies(core.expire(deadline)), ["first"]);
+    assert!(replies(core.expire(deadline)).is_empty());
+    let mut running = core.clone();
+    assert_eq!(replies(running.expire(deadline + 10)), ["second"]);
+
+    let late = |output| Request {
+        request_id: None,
+        command: Command::HostOutput { room_id: room.into(), output },
+    };
+    let old = core.handle(owner, late(first), deadline + 1);
+    assert!(!old.events.iter().any(|(_, event)| matches!(event, Event::Error { .. })));
+    assert!(replies(old).is_empty());
+    let stop = Request { request_id: None, command: Command::HostStop { room_id: room.into(), binding_id } };
+    assert_eq!(replies(core.handle(owner, stop, deadline + 2)), ["second"]);
+    assert!(replies(core.handle(owner, late(second), deadline + 3)).is_empty());
+    assert!(core.expire(deadline + 10).events.is_empty());
 }
 
 #[test]
@@ -870,6 +933,7 @@ fn successful_publish_projection_survives_a_later_queued_ordinary_command() {
                     room_id: "concurrent-review".into(),
                     kind: Kind::Screen,
                     video_settings: Some(piik_core::wire::VideoSettings {
+                        strict_codec: None,
                         degradation_preference:
                             piik_core::wire::DegradationPreference::Balanced,
                         ceiling: VideoCeiling {
@@ -1132,6 +1196,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                             room_id: room.into(),
                             kind: Kind::Screen,
                             video_settings: Some(piik_core::wire::VideoSettings {
+                                strict_codec: None,
                                 degradation_preference:
                                     piik_core::wire::DegradationPreference::Balanced,
                                 ceiling: VideoCeiling {
@@ -1477,6 +1542,7 @@ fn host_projection_keeps_shadow_lineage_owned_and_promotes_the_same_leases() {
                     room_id: room_id.into(),
                     kind: Kind::Screen,
                     video_settings: Some(piik_core::wire::VideoSettings {
+                        strict_codec: None,
                         degradation_preference:
                             piik_core::wire::DegradationPreference::Balanced,
                         ceiling: VideoCeiling {

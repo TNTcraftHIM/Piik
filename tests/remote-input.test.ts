@@ -50,6 +50,207 @@ class Channel extends EventTarget {
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
 
+function approvedRoute() {
+  vi.useFakeTimers();
+  const previous = Object.assign(new Channel(), { routeChanging: true });
+  const changed = vi.fn(), interrupted = vi.fn();
+  const session = new RemoteInputSession(previous as unknown as RTCDataChannel, changed, interrupted);
+  const ready = { state: "ready", mode: "password", platform: "windows" };
+  previous.receive(ready);
+  session.request("fixture");
+  const intent = previous.sent.at(-1)!.intent;
+  const active = { ...ready, state: "active", intent, grant: "a".repeat(64) };
+  previous.receive(active);
+  const next = Object.assign(new Channel(), { routeChanging: false });
+  const attach = () => session.attachRoute(next as unknown as RTCDataChannel);
+  return { session, previous, changed, interrupted, next, attach, ready, active, intent,
+    offer: { ...ready, capabilities: ["route-resume"] } };
+}
+
+it.each(["picture", "sync"])("resumes approved control once, after both the new picture and App agree (%s first)", first => {
+  const { session, previous, next, changed, interrupted, attach, offer, active, intent } = approvedRoute();
+  try {
+    session.input({ type: "key", code: "KeyS", down: true });
+    session.input({ type: "move", x: 0.2, y: 0.4 });
+    session.input({ type: "move", x: 0.3, y: 0.5 });
+    previous.close();
+    expect(session.waitingForRoute).toBe(true);
+    expect(changed).toHaveBeenLastCalledWith({ state: "suspended", reason: "route", mode: "password", platform: "windows", intent });
+    expect(attach()).toBe(true);
+    previous.receive(active);
+    expect(session.state?.grant).toBeUndefined();
+    expect(session.request()).toBe(false);
+    if (first === "picture") session.setRouteReady(true);
+    else next.receive(offer);
+    vi.advanceTimersByTime(10);
+    expect(next.sent).toEqual([{ type: "sync" }]);
+    if (first === "picture") next.receive(offer);
+    else session.setRouteReady(true);
+    session.setRouteReady(true);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "resume", intent }]);
+    const grant = "b".repeat(64);
+    next.receive({ ...active, grant });
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBe(grant);
+    session.input({ type: "key", code: "KeyS", down: true, repeat: true });
+    session.input({ type: "key", code: "KeyS", down: false });
+    expect(next.sent).toHaveLength(2);
+    session.input({ type: "key", code: "KeyS", down: true });
+    expect(next.sent.at(-1)).toEqual({ type: "key", code: "KeyS", down: true, grant });
+    expect(interrupted).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(30_000);
+    expect(session.state?.grant).toBe(grant);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["old App", "refused", "cancelled", "misaligned", "expired", "unavailable", "disposed"])("does not restore input after a route change ends (%s)", end => {
+  const { session, previous, next, attach, offer, ready, active } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(end === "old App" ? ready : offer);
+    expect(next.sent.map(value => value.type)).toEqual(end === "old App" ? ["sync"] : ["sync", "resume"]);
+    if (end === "refused") next.receive(ready);
+    if (end === "cancelled") session.release();
+    if (end === "misaligned") session.setRouteReady(false);
+    if (end === "expired") vi.advanceTimersByTime(30_000);
+    if (end === "unavailable") next.receive({ ...ready, state: "unavailable" });
+    if (end === "disposed") session.dispose();
+    expect(session.waitingForRoute).toBe(false);
+    next.receive({ ...active, grant: "b".repeat(64) });
+    session.input({ type: "key", code: "KeyS", down: true });
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.some(m => m.type === "key" || m.type === "request")).toBe(false);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("does not extend the first route deadline on another reroute, even before the overdue timer runs", () => {
+  const { session, previous, next, attach, offer } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    next.receive(offer);
+    vi.advanceTimersByTime(29_999);
+    next.routeChanging = true;
+    next.close();
+    expect(session.waitingForRoute).toBe(true);
+    const last = new Channel();
+    expect(session.attachRoute(last as unknown as RTCDataChannel)).toBe(true);
+    last.receive(offer);
+    vi.spyOn(performance, "now").mockReturnValue(30_000);
+    session.setRouteReady(true);
+    expect(session.waitingForRoute).toBe(false);
+    expect(last.sent.some(m => m.type === "resume")).toBe(false);
+  } finally { session.dispose(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it("keeps neither an unapproved request nor a disconnected controller for the next route", () => {
+  const { session, previous, ready, attach } = approvedRoute();
+  try {
+    session.release();
+    previous.receive(ready);
+    session.request();
+    expect(session.beginRouteChange()).toBe(false);
+    previous.close();
+    expect(attach()).toBe(false);
+    expect(session.state).toBeNull();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("a normal channel close retires even approved control", () => {
+  const { session, previous, attach, interrupted } = approvedRoute();
+  try {
+    previous.routeChanging = false;
+    previous.close();
+    expect(attach()).toBe(false);
+    expect(interrupted).toHaveBeenCalledWith("control-ended");
+    expect(session.state).toBeNull();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("cancels before the replacement opens and ignores all messages from the old transport", () => {
+  const { session, previous, attach, active } = approvedRoute();
+  try {
+    expect(session.beginRouteChange()).toBe(true);
+    session.release();
+    previous.receive(active);
+    previous.close();
+    expect(session.state).toBeNull();
+    expect(attach()).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("rejects an approval delivered after the deadline before the timer runs", () => {
+  const { session, previous, attach, active, next, offer, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    vi.spyOn(performance, "now").mockReturnValue(30_001);
+    next.receive({ ...active, grant: "e".repeat(64) });
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it("waits for the replacement's first sync, but never accepts a grant before resume", () => {
+  const { session, previous, attach, active, next, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    vi.advanceTimersByTime(1_000);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "sync" }]);
+    next.receive(active);
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("accepts the same route offer from registration and sync while the new grant is in flight", () => {
+  const { session, previous, next, attach, offer, active, intent, interrupted } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    next.receive(offer);
+    expect(session.waitingForRoute).toBe(true);
+    expect(session.state?.grant).toBeUndefined();
+    const grant = "b".repeat(64);
+    next.receive({ ...active, grant });
+    expect(session.state?.grant).toBe(grant);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "resume", intent }]);
+    expect(interrupted).not.toHaveBeenCalled();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["correlated", "reason", "unknown reason", "policy", "withdrawn", "released"])("does not mistake a changed ready for a repeated route offer (%s)", change => {
+  const { session, previous, next, attach, offer, active, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    if (change === "released") session.release();
+    next.receive({ ...offer, ...(
+      change === "correlated" ? { intent } :
+      change === "reason" ? { reason: "busy" } :
+      change === "unknown reason" ? { reason: "future" } :
+      change === "policy" ? { mode: "ask" } :
+      change === "withdrawn" ? { capabilities: [] } : {}) });
+    expect(session.waitingForRoute).toBe(false);
+    next.receive({ ...active, grant: "b".repeat(64) });
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.filter(m => m.type === "resume")).toHaveLength(1);
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
 it.each(["outbound", "reply"])("recovers the initial control state after a missing %s without a new viewer", missing => {
   vi.useFakeTimers();
   const channel = new Channel();

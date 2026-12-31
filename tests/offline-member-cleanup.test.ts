@@ -9,11 +9,7 @@ import { DEFAULT_RELAY_CAPACITY, DEFAULT_ROOM_VOICE_BITRATE } from "../src/share
 import { setCopy } from "../src/client/ui/copy";
 import type { ChannelController } from "../src/client/channel/types";
 import type { ChannelSnapshot, ChannelUser } from "../src/client/channel/protocol";
-// React detects text-input events when the DOM client loads.
-vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
-vi.stubGlobal("window", { document });
-const { mountReactDOM } = await import("./fixtures/react-dom");
-vi.unstubAllGlobals();
+import { mountReactDOM } from "./fixtures/react-dom";
 
 const profileVersion = "0".repeat(64);
 
@@ -23,12 +19,12 @@ class FakeSocket {
   readyState = FakeSocket.OPEN;
   onopen: (() => void | Promise<void>) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  onclose: ((event: CloseEvent) => void) | null = null;
   onerror: (() => void) | null = null;
   sent: Array<Record<string, unknown>> = [];
   constructor(_url: URL) { FakeSocket.current = this; }
   send(data: string) { this.sent.push(JSON.parse(data)); }
-  close() { this.readyState = 3; this.onclose?.(); }
+  close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
   receive(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
 }
 
@@ -501,70 +497,37 @@ describe("Offline-list directory cleanup", () => {
     }
   });
 
-  test("ChannelPeople opens search from the panel head, searches beyond the loaded page and closes on Escape", async () => {
+  test("ChannelPeople keeps online members visible while paging through the directory", async () => {
     setCopy({ lang: "en" });
     const { root, container, dispatch } = mountReactDOM();
-    Object.assign(window, {
-      setTimeout: globalThis.setTimeout, clearTimeout: globalThis.clearTimeout,
-      matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
-    });
-    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
     const channelId = crypto.randomUUID(), ownerId = crypto.randomUUID(), onlineId = crypto.randomUUID();
     const farId = crypto.randomUUID(), sessionId = crypto.randomUUID();
     const owner: ChannelUser = { id: ownerId, name: "Owner", avatar: null, version: profileVersion };
     const far: ChannelUser = { id: farId, name: "FarAway", avatar: null, version: profileVersion };
-    const queryProfiles = vi.fn(async ({ query }: { after?: string; query?: string }) => query
-      ? { profiles: [far], total: 1, nextCursor: null }
-      : { profiles: [owner], total: 40, nextCursor: ownerId });
+    const queryProfiles = vi.fn(async ({ after }: { after?: string }) => after
+      ? { profiles: [far], total: 3, nextCursor: null }
+      : { profiles: [owner], total: 3, nextCursor: ownerId });
     const channel = {
-      state: makeSnapshot({ channelId, ownerId, onlineId, sessionId, canManage: false, userCount: 40, directoryVersion: 0 }),
+      state: makeSnapshot({ channelId, ownerId, onlineId, sessionId, canManage: false, userCount: 3, directoryVersion: 0 }),
       self: owner, sessionId, connection: "connected", pending: new Set<string>(),
       profiles: new Map([[ownerId, owner], [farId, far]]), streams: new Map(), voicePlaybackByUser: new Map(),
       setVoiceVolume: () => {}, setVoiceMuted: () => {},
       loadProfiles: async () => [], queryProfiles, hideOfflineMember: async () => {},
     } as unknown as ChannelController;
-    const tools = container.ownerDocument!.createElement("div");
-    const search = () => Array.from(container.getElementsByTagName("div")).find(node => node.getAttribute("role") === "search")!;
     try {
       await act(async () => {
-        root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true, tools: tools as unknown as HTMLElement }));
+        root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true }));
         await Promise.resolve();
       });
       expect(container.textContent).toContain("OnlineFriend");
       expect(container.textContent).not.toContain("FarAway");
-      // The field waits behind the head's toggle.
-      const toggle = tools.getElementsByTagName("button")[0];
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
-      expect(search().hasAttribute("hidden")).toBe(true);
-      await act(async () => {
-        dispatch("click", toggle);
-        await Promise.resolve();
-      });
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      expect(search().hasAttribute("hidden")).toBe(false);
-      // Only part of the directory is here, so the search asks the server.
-      const input = container.getElementsByTagName("input")[0];
-      await act(async () => {
-        dispatch("change", Object.assign(input, { type: "search", value: "far" }));
-        await Promise.resolve();
-      });
-      expect(queryProfiles).toHaveBeenLastCalledWith({ query: "far" }, expect.anything());
+      expect(container.getElementsByTagName("input")).toHaveLength(0);
+      const more = () => Array.from(container.getElementsByTagName("button")).find(button => button.textContent === "More people");
+      await act(() => dispatch("click", more()!));
+      expect(queryProfiles).toHaveBeenLastCalledWith({ after: ownerId }, expect.anything());
       expect(container.textContent).toContain("FarAway");
-      expect(container.textContent).not.toContain("OnlineFriend");
-      await act(async () => {
-        dispatch("keydown", input, "Escape");
-        await Promise.resolve();
-      });
       expect(container.textContent).toContain("OnlineFriend");
-      expect(container.textContent).not.toContain("FarAway");
-      // An empty search closes before Escape reaches the panel.
-      expect(search().hasAttribute("hidden")).toBe(false);
-      await act(async () => {
-        dispatch("keydown", input, "Escape");
-        await Promise.resolve();
-      });
-      expect(search().hasAttribute("hidden")).toBe(true);
-      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(more()).toBeUndefined();
     } finally {
       await act(() => root.unmount());
     }

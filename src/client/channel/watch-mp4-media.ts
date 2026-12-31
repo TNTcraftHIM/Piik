@@ -1,13 +1,14 @@
 import { anySignal } from "../lib/abort-signal";
 import type { ISOFile, Movie, Track } from "mp4box";
-import { read_window } from "../../../crates/browser/pkg/piik_browser";
-import { readWatchWindows, watchReadSize } from "./watch-read-windows";
-import { hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
+import { RANGE_BYTES, READ_WINDOW } from "../../shared/core-limits";
+import { readWatchWindows } from "./watch-read-windows";
+import { BACK_BUFFER_SECONDS, FORWARD_BUFFER_SECONDS, hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";
 
-// MP4 buffering keeps the limits originally taken from hls.js 1.7.4.
+// Bounds what the parser and its append queue hold. The browser bounds the media buffer itself.
 const MAX_BUFFER_BYTES = 60_000_000;
-const MAX_FORWARD_BUFFER_SECONDS = 30;
+/** Media that begins within this time also shows its first picture for the positions before it, as Chromium's `kSeekToStartFudgeRoom` does. */
+const MEDIA_START_SECONDS = 1;
 
 /** Content facts select MP4; a generic file source is not a container declaration. */
 export function isWatchMp4(first: WatchByteResult): boolean {
@@ -159,7 +160,7 @@ export class WatchMp4Media {
         // A metadata-tail read can return to an earlier media offset without ending playback.
         const end = window.offset + window.bytes.length;
         // Keep the adjacent pipeline for small interleaving gaps already covered by its windows.
-        if (next < end || next >= end + read_window() * watchReadSize()) break;
+        if (next < end || next >= end + READ_WINDOW * RANGE_BYTES) break;
       }
       signal.throwIfAborted(); offset = next;
     }
@@ -181,22 +182,42 @@ export class WatchMp4Media {
     while (this.appends.length) {
       signal.throwIfAborted();
       if (buffer.updating) await waitEvent(buffer, "updateend", signal);
-      const append = this.appends.shift()!; this.appendBytes -= append.bytes.byteLength;
-      await waitEvent(buffer, "updateend", signal, () => buffer.appendBuffer(append.bytes));
+      const append = this.appends[0]!;
+      try {
+        await waitEvent(buffer, "updateend", signal, () => buffer.appendBuffer(append.bytes));
+      } catch (error) {
+        if (!(error instanceof DOMException && error.name === "QuotaExceededError")) throw error;
+        // No playback can free space before the first playable segment or in a gap.
+        if (this.bufferedAhead() <= 0) throw new Error("watch_resource_limit", { cause: error });
+        // Let the player use what already fits, even if the first batch still has segments queued.
+        this.opening?.resolve(); this.opening = null;
+        await waitEvent(this.video, "timeupdate", signal);
+        await this.prune(signal);
+        continue;
+      }
+      this.appends.shift(); this.appendBytes -= append.bytes.byteLength;
       if (append.trackId) this.release(append.trackId, append.sampleNumber);
     }
-    if (this.opening) { this.opening.resolve(); this.opening = null; }
+    this.opening?.resolve(); this.opening = null;
+  }
+
+  private bufferedAhead(): number {
+    const { buffered, currentTime, paused, readyState } = this.video;
+    for (let i = 0; i < buffered.length; i++) {
+      if (buffered.end(i) <= currentTime) continue;
+      // The media itself can start slightly after the position. Playing needs future data; a paused picture needs only the current frame.
+      const start = buffered.start(i);
+      if (currentTime < start && !(i === 0 && start < MEDIA_START_SECONDS && readyState >= (paused ? 2 : 3))) return 0;
+      return buffered.end(i) - Math.max(start, currentTime);
+    }
+    return 0;
   }
 
   private async backpressure(signal: AbortSignal): Promise<void> {
     for (;;) {
       signal.throwIfAborted();
       await this.prune(signal);
-      let ahead = 0;
-      for (let i = 0; i < this.video.buffered.length; i++)
-        if (this.video.currentTime >= this.video.buffered.start(i) && this.video.currentTime <= this.video.buffered.end(i))
-          ahead = this.video.buffered.end(i) - this.video.currentTime;
-      if (ahead < MAX_FORWARD_BUFFER_SECONDS) break;
+      if (this.bufferedAhead() < FORWARD_BUFFER_SECONDS) break;
       await waitEvent(this.video, "timeupdate", signal);
     }
   }
@@ -204,7 +225,7 @@ export class WatchMp4Media {
   private async prune(signal: AbortSignal): Promise<void> {
     const buffer = this.buffer;
     if (!buffer) return;
-    const cutoff = this.video.currentTime - 30;
+    const cutoff = this.video.currentTime - BACK_BUFFER_SECONDS;
     if (cutoff <= 0 || !buffer.buffered.length) return;
     // Removing through dependent frames can evict future video; trim only at an earlier RAP.
     const videoTrack = this.tracks.find(track => track.type === "video");

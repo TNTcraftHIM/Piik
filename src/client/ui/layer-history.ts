@@ -3,22 +3,57 @@ import { useSurfaceDocument } from "./panel-window";
 import { isDismissKey } from "./shortcut-key";
 
 type Layer = HTMLElement | (() => void);
-type Entry = { current(): Layer | null; history: boolean };
+/** The page's own steps, lowest first: the overview's join form and the room's drawers. They lie under every other layer,
+    whatever opened first: turning a phone makes a drawer of an open panel while a dialog is open over it. */
+const drawers = ["join", "people", "chat", "rooms"] as const;
+export type Drawer = typeof drawers[number];
+/** An open task: a dialog over the page, or a settings sheet beside the room. */
+export const openDialog = "dialog:is(:modal, :popover-open)";
+type Entry = { current(): Layer | null; history: boolean | Drawer };
 const layers = new WeakMap<Document, Set<Entry>>();
 export const layerHistoryChange = "piik-layer-history-change";
 
+/** The layers a history entry stands for, lowest first: a step of the page by its name, by which a reload opens a drawer
+    again, and any other as an empty string. */
+export const recordedLayers = (): (Drawer | "")[] => globalThis.history?.state?.piikRoomLayers ?? [];
+
+/** This history entry's state, standing for these layers. */
+export function withLayers(names: string[]) {
+  const { piikRoomLayers: _layers, ...page } = history.state ?? {};
+  return names.length ? { ...page, piikRoomLayers: names } : page;
+}
+
+/** Leaves the entry to the page that takes its place. The dialog it stood for then closes without a step back. */
+export function releaseLayerEntry(url?: string): void {
+  history.replaceState(withLayers(recordedLayers().filter(Boolean)), "", url);
+}
+
 export function reloadFromRoomLayer(url: string): void {
-  const { piikRoomLayer: _layer, ...page } = history.state ?? {};
-  history.replaceState(page, "", url);
+  releaseLayerEntry(url);
   location.reload();
 }
 
+const level = ({ history }: Entry) => typeof history === "string" ? drawers.indexOf(history) : drawers.length;
+const stacked = (owner: Document) => [...(layers.get(owner) ?? [])].reverse().sort((a, b) => level(b) - level(a));
+
 /** Newest first. A close can retire another entry (e.g. the picker's wrapper). */
 export function* openLayers(owner: Document, historyOnly = false) {
-  for (const entry of [...(layers.get(owner) ?? [])].reverse()) {
+  for (const entry of stacked(owner)) {
     if (historyOnly && !entry.history) continue;
     const layer = entry.current();
     if (layer) yield layer;
+  }
+}
+
+/** The open layers with a history entry, named as `recordedLayers` names them. */
+export const openLayerNames = (owner: Document) => stacked(owner).filter(entry => entry.history && entry.current())
+  .map(({ history }) => typeof history === "string" ? history : "").reverse();
+
+/** Closes what is open above the page's own steps. */
+export function closeOverDrawers(owner: Document | null) {
+  for (const entry of owner ? stacked(owner) : []) {
+    const layer = entry.history === true && entry.current();
+    if (layer) closeLayer(layer);
   }
 }
 
@@ -41,7 +76,7 @@ function escape(owner: Document, event: KeyboardEvent) {
 }
 function onKeyDown(this: Window, event: KeyboardEvent) { escape(this.document, event); }
 
-function register(owner: Document, current: Entry["current"], history: boolean) {
+function register(owner: Document, current: Entry["current"], history: Entry["history"]) {
   const stack = layers.get(owner) ?? new Set<Entry>();
   const view = owner.defaultView;
   if (!stack.size) view?.addEventListener("keydown", onKeyDown);
@@ -63,11 +98,13 @@ function registerElement(element: HTMLElement, current: Entry["current"], histor
   return register(owner, () => element.ownerDocument === owner && element.isConnected && element.matches(":modal, :popover-open") ? current() : null, history);
 }
 
-export function useLayerHistory(ref: RefObject<HTMLElement | null>, open: boolean) {
+/** The browser takes a modal's close requests. A dialog that stands as a popover has none, so its own `close` answers. */
+export function useLayerHistory(ref: RefObject<HTMLElement | null>, open: boolean, close: () => void) {
   const surface = useSurfaceDocument();
+  const dismiss = useEffectEvent(close);
   useLayoutEffect(() => {
     const element = ref.current;
-    if (open && element) return registerElement(element, () => element, true);
+    if (open && element) return registerElement(element, () => element.popover ? dismiss : element, true);
   }, [ref, open, surface]);
 }
 
@@ -91,7 +128,8 @@ export function observePopover(element: HTMLElement | null, current: Entry["curr
   };
 }
 
-export function useLayer(open: boolean, close: () => void, history = false, owner?: Document | null) {
+/** `history` gives the layer a step of its own for Back; one of the page's own steps gives its name. */
+export function useLayer(open: boolean, close: () => void, history: boolean | Drawer = false, owner?: Document | null) {
   const surface = useSurfaceDocument();
   const doc = owner ?? surface;
   const dismiss = useEffectEvent(close);

@@ -15,7 +15,8 @@ the [reader index](../guide/README.md) serves usage and support.
 | Reusable agent methods | `.agents/skills/*/SKILL.md` | Task triggers and methods under project constraints; link to domain rules and delivery rather than repeat them |
 | Branches, review, validation, PRs, releases and cleanup | [CONTRIBUTING.md](../../CONTRIBUTING.md) | Executable workflow |
 | Module boundaries, interface discipline and ablation | [Engineering](./engineering.md) | Module, contract, lifecycle and source navigation; shared coding and test rules |
-| Names, terminology, voice and interface languages | [Naming and copy](./naming.md) | Product/tool names, role labels, Chinese/English writing conventions and [UI language selection](./naming.md#interface-languages) |
+| Names, terminology and interface languages | [Naming and terminology](./naming.md) | Product and tool names, role labels and [UI language selection](./naming.md#interface-languages) |
+| Product copy | [Product copy](./copy.md) | Tone, wording, translation checks and examples for controls, guides and public pages |
 | Translation contributions | [Translation guide](../guide/translating.md) and its Chinese counterpart | Catalog editing, new-language registration and translation review |
 | Action grouping, surfaces, accessible layout, illustration, palette and motion | [Visual language](./visual-language.md) | Shared Browser/App design grammar |
 | Website, README, public LLM index and introduction-film composition | [Public introduction](./public-introduction.md) · [LLM index](../../site/llms.txt) | Website and README structure, public guide links |
@@ -54,6 +55,20 @@ together; technical references keep one version.
 For public help, name the person taking the action and the control they will
 see. For a value such as an address, say where to find it and where to use it.
 Name links for the task or destination. [W3C link purpose](https://www.w3.org/WAI/WCAG22/Understanding/link-purpose-in-context.html)
+
+For troubleshooting guides, lead with the on-screen symptom, who acts, one
+low-cost reversible step and the visible cue that confirms it worked before
+branching ([KCS 6.1](https://library.serviceinnovation.org/KCS/KCS_v6/KCS_v6_Practices_Guide/030/040/020/020),
+[Google SRE](https://sre.google/sre-book/effective-troubleshooting/)). Ask a
+clarifying question only when its answer changes the next step, and never
+repeat facts already visible in screenshots or error text
+([Rao & Daumé III, ACL 2018](https://aclanthology.org/P18-1255/)). Use
+`<details>` to keep administrator/reverse-proxy checks and deeper explanations
+behind quick user recovery
+([progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)).
+Keep [llms.txt](../../site/llms.txt) as a concise condition-to-anchor routing
+index without duplicating procedures
+([llms.txt](https://llmstxt.org/)).
 
 ## Updating A Rule
 

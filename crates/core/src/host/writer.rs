@@ -223,9 +223,7 @@ impl RoomHost {
                 .history(
                     endpoint.member,
                     before,
-                    parts
-                        .iter()
-                        .any(|part| part == crate::conversation::HISTORY_INLINE_IMAGES),
+                    crate::history::InlineImages::requested(&parts),
                 )
                 .map(ConversationWork::History),
             ConversationCommand::HistorySeek { after } => self
@@ -579,16 +577,16 @@ impl RoomHost {
                 unreachable!()
             };
             let authority = self.authority.as_ref().expect("dispatched room input");
-            let result = match command {
+            match command {
                 Command::FileOffer { available: true, .. }
                     if authority.endpoints[&context.session_id].member.user_id != author_id =>
                 {
-                    Err("forbidden")
+                    pending.reply.as_mut().unwrap().result = RoomResult::Error { code: "forbidden".into() };
                 }
                 Command::FileOffer { sha256, .. }
                     if !attachment.sha256.eq_ignore_ascii_case(sha256) =>
                 {
-                    Err("attachment_content_mismatch")
+                    pending.reply.as_mut().unwrap().result = RoomResult::Error { code: "attachment_content_mismatch".into() };
                 }
                 Command::FileOffer { available, .. } => self.room.finish_file(
                     context.session_id,
@@ -607,9 +605,6 @@ impl RoomHost {
                     *enabled,
                 ),
                 _ => unreachable!(),
-            };
-            if let Err(code) = result {
-                pending.reply.as_mut().unwrap().result = RoomResult::Error { code: code.into() };
             }
             self.room.reconcile_with_pairs(
                 &authority.endpoints,
@@ -700,6 +695,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -766,15 +762,23 @@ mod tests {
                     size: 3,
                     sha256: crate::attachment::sha256_hex(b"abc"),
                 };
-                host.room
-                    .finish_file(source, 1, source, attachment.clone(), true, true)
-                    .unwrap();
-                host.room
-                    .finish_file(receiver, 1, source, attachment, false, true)
-                    .unwrap();
+                // A waiting receiver and an unrelated idle offer cannot form a path.
+                host.room.finish_file(receiver, 1, source, attachment.clone(), false, true);
+                host.room.finish_file(source, 2, source, attachment.clone(), true, true);
+                input.revision += 1;
+                host.dispatch(input.clone()).unwrap();
+                assert!(host.pending.as_ref().unwrap().before.is_none());
+                let idle = host.abort("storage_failed".into()).unwrap().projection;
+                let plan = &idle.views[&receiver].files[0];
+                assert!(plan.receiving && plan.source_id.is_none() && plan.upstream.is_none());
+                assert!(idle.views[&source].files.is_empty());
+                assert!(idle.delivery_frontiers.is_empty() && idle.next_route_deadline.is_none());
+                host.room.finish_file(source, 1, source, attachment.clone(), true, true);
+                host.room.finish_file(receiver, 1, source, attachment, false, true);
             }
             input.revision += 1;
             host.dispatch(input.clone()).unwrap();
+            assert!(host.pending.as_ref().unwrap().before.is_some());
             let waiting = host.finish(None).unwrap().projection;
             assert!(waiting.requested_pairs(Default::default(), None)[&(source, receiver)].waiting_route);
             assert!(waiting.flows.is_empty());
@@ -813,10 +817,20 @@ mod tests {
                     revision: input.revision,
                 });
                 input.confirmed_pairs = [(source, id(6)), (receiver, id(6))].into();
-                host.dispatch(input).unwrap();
+                host.dispatch(input.clone()).unwrap();
                 let projection = host.finish(None).unwrap().projection;
                 assert_eq!(projection.views[&receiver].files[0].upstream, Some(id(6)));
                 assert_eq!(projection.views[&id(6)].files[0].upstream, Some(source));
+                // Endpoint retirement must clear the last transfer before the idle fast path.
+                input.endpoints.remove(&receiver);
+                input.confirmed_pairs.clear();
+                input.action = HostAction::RouteWake;
+                input.revision += 1;
+                host.dispatch(input).unwrap();
+                assert!(host.pending.as_ref().unwrap().before.is_none());
+                let stopped = host.abort("storage_failed".into()).unwrap().projection;
+                assert!(stopped.views.values().all(|view| view.files.is_empty()));
+                assert!(!host.room.room_data_state(source, id(6), false));
             }
         }
     }
@@ -852,6 +866,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member,
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -1078,7 +1093,7 @@ mod tests {
         host.room.start_watch(sharer, second, b, None,
             crate::wire::WatchSource::Media { url: "https://video.example/fixture.mp4".into() },
             crate::wire::WatchPlayback { timeline: crate::wire::WatchTimeline::Media,
-                position: 0.0, paused: true, rate: 1.0, anchor_time: 0 },
+                position: 0.0, paused: true, buffering: false, rate: 1.0, anchor_time: 0 },
             None, &BTreeMap::new(), None).unwrap();
         let accepted = send(&mut host, 21, watch.clone(), "heart", 17600, false);
         assert!(matches!(accepted, ConversationRecord::Reaction {
@@ -1138,6 +1153,7 @@ mod tests {
             linked_forwarding_limit: None,
             member,
             can_use_peer_transport: true,
+            can_forward_strict_video: false,
             connected: true,
         };
         for (revision, session, password) in [(1, browser, Some("secret")), (2, native, None)] {
@@ -1243,6 +1259,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member: owner,
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )]),

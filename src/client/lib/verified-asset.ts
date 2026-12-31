@@ -64,7 +64,7 @@ export function mirrorUsable(): boolean {
     if (sessionStorage.getItem(MIRROR_FAILED_KEY) === "1") return false;
     sessionStorage.setItem(MIRROR_FAILED_KEY, "0");
     const writable = sessionStorage.getItem(MIRROR_FAILED_KEY) === "0";
-    sessionStorage.removeItem?.(MIRROR_FAILED_KEY);
+    sessionStorage.removeItem(MIRROR_FAILED_KEY);
     return writable;
   } catch {
     return false;

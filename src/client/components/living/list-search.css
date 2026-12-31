@@ -1,0 +1,25 @@
+/* A search waits as one tool at the end corner of what it searches. Pressed, the shared field covers the content, which
+   keeps its place; the button that opened it closes it where it stands. */
+.lr-list-search { position: absolute; z-index: 2; inset-block-start: 12px; inset-inline-end: calc(var(--room-inset) + 4px); display: flex; }
+.lr-list-search > :is(.lr-btn, .lr-comic-tip-wrap) { flex: none; }
+/* What passes under the waiting tool shows neither through it nor beside it: its ground ends where the content does. */
+.lr-list-search:not(.lr-input) { border-radius: var(--c3-inset-radius); background: var(--list-ground, var(--surface-floating)); }
+.lr-list-search:not(.lr-input)::before { content: ""; position: absolute; z-index: -1; inset-block: 0; inset-inline: 50% -4px; background: inherit; }
+.lr-list-search.lr-input {
+  inset-block-start: 8px; inset-inline-end: var(--room-inset);
+  inline-size: min(320px, 100% - 2 * var(--room-inset)); padding-inline-end: 3px;
+  --button-radius: calc(var(--c3-inset-radius) - 4px);
+  box-shadow: var(--control-shadow);
+}
+.lr-list-search > .lr-glyph { flex: none; color: var(--muted); }
+.lr-list-search input::-webkit-search-cancel-button { appearance: none; }
+/* The tool is dense; a finger still reaches the compact target. */
+@media (pointer: coarse) {
+  .lr-list-search .lr-btn::after {
+    content: ""; position: absolute; inset: calc((var(--control-dense-size) - var(--control-compact-size)) / 2 - var(--control-border-width));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) .lr-list-search.lr-input { animation: lr-search-open var(--motion-control) var(--spring); }
+}
+@keyframes lr-search-open { from { inline-size: var(--control-compact-size); } }

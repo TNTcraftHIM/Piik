@@ -9,7 +9,7 @@ import { sharableWatchURL, type WatchByteSource, type WatchFormat, type WatchTim
 import { debugEvent } from "../lib/debug";
 
 export interface WatchIndexedChoice { candidate: NativePageIndexedCandidate; inspection?: IndexedTrackInspection; error?: string }
-export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog; error?: string }
+export interface WatchMpdChoice { candidate: NativePageMpdCandidate; catalog?: NativePageMpdCatalog }
 export interface WatchMediaSources { currentChoiceId?: string | null; currentURL?: string | null; choices: readonly NativePageMediaChoice[]; indexed: readonly WatchIndexedChoice[]; mpd: readonly WatchMpdChoice[]; error?: string; retryIndexed?: () => Promise<void> }
 
 export function directForwardMediaURL(choice: NativePageMediaChoice): string | undefined {
@@ -23,14 +23,15 @@ export interface ObserveWatchSourcesOptions {
 
 const indexedCandidateKey = (candidate: NativePageIndexedCandidate) => `${candidate.totalSize}:${candidate.mimeType}`;
 
-/** One page observation owns its resource cache, reads and listener retirement. */
+/** One page observation owns its resource cache, the manifest opened for its tracks, reads and listener retirement. */
 export function observeWatchSources(
   page: AppPage,
   lifetime: AbortSignal,
   publish: (sources: WatchMediaSources) => void,
   candidateId?: string,
   options?: ObserveWatchSourcesOptions,
-): { ready: Promise<WatchMediaSources>; refresh(options?: { includeIndexed?: boolean }): Promise<WatchMediaSources>; ensureIndexed(): Promise<WatchMediaSources>; unsubscribe(): void } {
+): { ready: Promise<WatchMediaSources>; refresh(options?: { includeIndexed?: boolean }): Promise<WatchMediaSources>; ensureIndexed(): Promise<WatchMediaSources>;
+  inspectMpd(choiceId: string, cancel: AbortSignal): Promise<void>; unsubscribe(): void } {
   const controller = new AbortController(), signal = anySignal([lifetime, controller.signal]);
   let running: Promise<WatchMediaSources> | null = null, dirty = false;
   let deferIndexed = options?.deferIndexed === true, deferredIndexed = false;
@@ -38,6 +39,10 @@ export function observeWatchSources(
   const inflight = new Map<string, { key: string; controller: AbortController; promise: Promise<WatchIndexedChoice> }>();
   const completed = new Map<string, { key: string; choice: WatchIndexedChoice }>();
   let current: WatchMediaSources = { choices: [], indexed: [], mpd: [] };
+  // The App also keeps one catalog for this page.
+  let opened: { choiceId: string; catalog: NativePageMpdCatalog } | undefined;
+  const mpdChoices = (candidates: readonly NativePageMpdCandidate[]): WatchMpdChoice[] =>
+    candidates.map(candidate => ({ candidate, ...(opened?.choiceId === candidate.id && { catalog: opened.catalog }) }));
   const read = windowWatchReads<number>(async (id, offset, length, signal) => {
     const result = await page.readMediaMetadata(id, offset, length, signal, candidateId);
     return { ...result, eof: offset + result.bytes.length === result.totalSize };
@@ -97,8 +102,7 @@ export function observeWatchSources(
           const { currentChoiceId, currentURL, choices, indexedCandidates, mpdCandidates } = await page.mediaSources(candidateId, signal);
           signal.throwIfAborted();
           if (dirty) continue;
-          const mpd = mpdCandidates.map(candidate => ({ ...current.mpd.find(value => value.candidate.id === candidate.id), candidate }));
-          const skipIndexed = deferIndexed && watchOffers({ currentChoiceId, currentURL, choices, mpd }).length > 0;
+          const skipIndexed = deferIndexed && watchOffers({ currentChoiceId, currentURL, choices, mpd: mpdChoices(mpdCandidates) }).length > 0;
           deferredIndexed = skipIndexed && indexedCandidates.length > 0;
           let indexed: WatchIndexedChoice[];
           if (skipIndexed) {
@@ -122,7 +126,8 @@ export function observeWatchSources(
             if (settled === "dirty" || dirty) continue;
             indexed = settled;
           }
-          current = { currentChoiceId, currentURL, choices, indexed, mpd, retryIndexed: indexed.some(choice => choice.error) ? retryIndexed : undefined };
+          if (!mpdCandidates.some(candidate => candidate.id === opened?.choiceId)) opened = undefined;
+          current = { currentChoiceId, currentURL, choices, indexed, mpd: mpdChoices(mpdCandidates), retryIndexed: indexed.some(choice => choice.error) ? retryIndexed : undefined };
         } catch (error) {
           signal.throwIfAborted();
           if (dirty) continue;
@@ -153,7 +158,33 @@ export function observeWatchSources(
     wake?.abort();
     return refresh();
   };
-  const unlisten = page.listenMediaSources(() => {
+  const showCatalog = (value: typeof opened) => {
+    opened = value;
+    current = { ...current, mpd: mpdChoices(current.mpd.map(choice => choice.candidate)) };
+    publish(current);
+  };
+  let stops = 0;
+  const inspectMpd = async (choiceId: string, cancel: AbortSignal): Promise<void> => {
+    const requireListed = () => { if (!current.mpd.some(choice => choice.candidate.id === choiceId)) throw new Error("watch_page_unavailable"); };
+    const reading = anySignal([signal, cancel]);
+    reading.throwIfAborted();
+    requireListed();
+    const started = stops;
+    const catalog = await page.inspectMpd(choiceId, reading, candidateId);
+    reading.throwIfAborted();
+    requireListed();
+    if (started !== stops && !catalog.retainedOnStop) throw new Error("watch_source_changed");
+    showCatalog({ choiceId, catalog });
+  };
+  const unlisten = page.listenMediaSources(event => {
+    if (event) {
+      if (event === "stopped") {
+        if (candidateId) return;
+        stops++;
+        if (opened && !opened.catalog.retainedOnStop) showCatalog(undefined);
+      } else if (opened?.catalog.sourceId === event.staleCatalog) showCatalog(undefined);
+      return;
+    }
     dirty = true;
     wake?.abort();
     void refresh().catch(() => {}); // Only retirement rejects; source failures publish above.
@@ -173,13 +204,14 @@ export function observeWatchSources(
     abortAllInflight();
     completed.clear();
     deferredIndexed = false;
+    opened = undefined;
     current = { choices: [], indexed: [], mpd: [] };
     publish(current);
     dirty = true;
     wake?.abort();
     return refresh();
   };
-  return { ready: refresh(), refresh: reset, ensureIndexed, unsubscribe };
+  return { ready: refresh(), refresh: reset, ensureIndexed, inspectMpd, unsubscribe };
 }
 
 /** Prepare the main player without transferring the selected page's lifetime. */

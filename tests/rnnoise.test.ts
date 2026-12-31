@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  createVoiceAudioContext, MicrophoneInput, supportsStrongerSuppression, VOICE_INPUT_SAMPLE_RATE,
+  createVoiceAudioContext, MicrophoneInput, VOICE_INPUT_SAMPLE_RATE,
 } from "../src/client/media/microphone-input";
 import {
   RNNOISE_FRAME_SIZE, RNNOISE_PROCESSOR, RnnoiseFramer, rnnoisePrimingQuanta,
@@ -171,11 +171,24 @@ function makeMicrophone(renderQuantumSize = 128) {
     close: vi.fn(async () => {}),
   };
   vi.stubGlobal("AudioContext", Object.assign(function FakeCtx() {}, { prototype: { audioWorklet: {} } }));
-  const input = new MicrophoneInput(captured, context as unknown as AudioContext, 1, vi.fn());
+  const input = new MicrophoneInput(captured, context as unknown as AudioContext, 1, () => undefined, vi.fn());
   return { input, captured, initialTrack, outTrack, gain, context, addModule, track };
 }
 
 describe("voice AudioContext hints and runtime suppression lifecycle", () => {
+  it("reports a lost replacement as a device failure and keeps the current microphone", async () => {
+    const { input, initialTrack, track, context } = makeMicrophone();
+    const replacement = track("replacement");
+    replacement.readyState = "ended";
+    const next = { getAudioTracks: () => [replacement] } as unknown as MediaStream;
+    try {
+      await expect(input.configure(next, false)).rejects.toThrow("microphone_unavailable");
+      expect(initialTrack.stop).not.toHaveBeenCalled();
+      expect(initialTrack.onended).toBeTypeOf("function");
+      expect(context.createMediaStreamSource).toHaveBeenCalledOnce();
+    } finally { input.close(); }
+  });
+
   it("requests 480-sample renderSizeHint only when enhanced suppression starts enabled", () => {
     const calls: unknown[] = [];
     class RecordingAudioContext {
@@ -194,7 +207,6 @@ describe("voice AudioContext hints and runtime suppression lifecycle", () => {
   it("hot-toggles enhanced suppression on an existing context, caches WASM after recovery, and keeps the outgoing track", async () => {
     const wasmBytes = readFileSync(WASM_PATH);
     const { input, captured, outTrack, gain, context, addModule } = makeMicrophone(128);
-    expect(supportsStrongerSuppression()).toBe(true);
 
     // 1. Failed WASM fetch leaves the microphone running without committing a suppressor and clears cache for retry.
     const fetchMock = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 503 }));
@@ -272,7 +284,7 @@ describe("voice AudioContext hints and runtime suppression lifecycle", () => {
         createMediaStreamDestination: () => destination,
         close: vi.fn(async () => {}),
       };
-      return { input: new FreshMicrophoneInput(captured, context as unknown as AudioContext, 1, vi.fn()), captured, outTrack };
+      return { input: new FreshMicrophoneInput(captured, context as unknown as AudioContext, 1, () => undefined, vi.fn()), captured, outTrack };
     };
 
     MockWorkletNode.nodes = [];

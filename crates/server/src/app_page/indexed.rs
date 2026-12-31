@@ -86,6 +86,15 @@ impl IndexedReader {
                 .is_none_or(|(recipe, _)| recipe.choice_id != video.0.choice_id),
             "invalid_watch_index"
         );
+        let (video_init, audio_init) = tokio::try_join!(
+            Self::prove_track(&video.0, &video.1),
+            async {
+                match &audio {
+                    Some((recipe, origin)) => Self::prove_track(recipe, origin).await.map(Some),
+                    None => Ok(None),
+                }
+            }
+        )?;
         let mut reader = Self {
             root: Uuid::new_v4(),
             resources: BTreeMap::new(),
@@ -93,7 +102,7 @@ impl IndexedReader {
             stopped,
         };
         let (video_playlist, video_bandwidth, video_codec) =
-            reader.add_track(video.0, video.1).await?;
+            reader.add_track(video.0, video.1, video_init)?;
         let mut master = m3u8_rs::MasterPlaylist {
             version: Some(7),
             ..Default::default()
@@ -104,8 +113,8 @@ impl IndexedReader {
             codecs: Some(video_codec),
             ..Default::default()
         };
-        if let Some((recipe, context)) = audio {
-            let (playlist, bandwidth, codec) = reader.add_track(recipe, context).await?;
+        if let (Some((recipe, context)), Some(init)) = (audio, audio_init) {
+            let (playlist, bandwidth, codec) = reader.add_track(recipe, context, init)?;
             variant.bandwidth += bandwidth;
             variant.codecs = Some(format!("{},{}", variant.codecs.unwrap(), codec));
             variant.audio = Some("audio".into());
@@ -131,19 +140,21 @@ impl IndexedReader {
         );
         Ok(Arc::new(reader))
     }
-    async fn add_track(
-        &mut self,
-        recipe: TrackRecipe,
-        origin: Arc<OriginReader>,
-    ) -> Result<(Uuid, u64, String)> {
+    async fn prove_track(recipe: &TrackRecipe, origin: &OriginReader) -> Result<Vec<u8>> {
         let init = recipe.validate()?;
         ensure!(
             origin.context.size == Some(recipe.total_size),
             "watch_media_changed"
         );
-        origin.prove_root().await?;
-        // Prove a media Range, not only the file prefix, before publishing this graph.
-        origin.read(origin.root, recipe.media_offset, Some(1)).await?;
+        origin.prove_indexed(recipe.media_offset).await?;
+        Ok(init)
+    }
+    fn add_track(
+        &mut self,
+        recipe: TrackRecipe,
+        origin: Arc<OriginReader>,
+        init: Vec<u8>,
+    ) -> Result<(Uuid, u64, String)> {
         let file = origin.root;
         let init_id = Uuid::new_v4();
         let playlist_id = Uuid::new_v4();

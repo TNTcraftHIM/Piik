@@ -15,12 +15,14 @@ export const voiceShortcutBindingSchema = z.object({
   alt: z.boolean(),
   shift: z.boolean(),
   meta: z.boolean(),
-}).refine(({ ctrl, alt, meta }) => ctrl || alt || meta)
-  .refine(({ key, ctrl, alt }) => !(ctrl && alt && functionKey.test(key)));
+}).refine(({ key, ctrl, alt }) => !(ctrl && alt && functionKey.test(key)));
 
 export type VoiceShortcutBinding = z.infer<typeof voiceShortcutBindingSchema>;
 export type VoiceShortcuts = Record<VoiceShortcutAction, VoiceShortcutBinding | null>;
 export type VoiceToggleShortcuts = Pick<VoiceShortcuts, VoiceToggleAction>;
+
+/** The App can only take a chord from other programs; a key pressed alone stays with the focused page. */
+export const worksOutsidePiik = ({ ctrl, alt, meta }: VoiceShortcutBinding): boolean => ctrl || alt || meta;
 
 export function voiceShortcutDefaults(mac: boolean): VoiceShortcuts {
   const modifiers = { ctrl: !mac, alt: false, shift: true, meta: mac };
@@ -49,12 +51,13 @@ export function matchesVoiceShortcut(binding: VoiceShortcutBinding | null, candi
 }
 
 /**
- * A held chord ends when its key or one of its modifiers comes up. macOS sends
- * no key-up for a letter released while Command is down, so the modifier counts too.
+ * A held shortcut ends when its key or one of its modifiers comes up. The physical key counts, because Shift or
+ * Option pressed meanwhile changes the character it reports.
  */
-export function releasesVoiceShortcut(binding: VoiceShortcutBinding, event: Pick<KeyboardEvent, "key">): boolean {
+export function releasesVoiceShortcut(press: { binding: VoiceShortcutBinding; code: string }, event: Pick<KeyboardEvent, "key" | "code">): boolean {
+  const { binding, code } = press;
   const modifiers: Record<string, boolean> = { Control: binding.ctrl, Alt: binding.alt, Shift: binding.shift, Meta: binding.meta };
-  return modifiers[event.key] === true || event.key.toUpperCase() === binding.key;
+  return modifiers[event.key] === true || (code ? event.code === code : event.key.toUpperCase() === binding.key);
 }
 
 export function voiceShortcutLabel(binding: VoiceShortcutBinding, mac: boolean): string {

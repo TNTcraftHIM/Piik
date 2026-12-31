@@ -22,8 +22,16 @@
   --font: sans-serif;
 }
 
+/* Korean breaks between words. Japanese breaks between phrases, and no line starts with a small kana (W3C JLReq 3.1.7). */
 :root:lang(ko) { word-break: keep-all; }
+:root:lang(ja) { word-break: auto-phrase; line-break: strict; }
+
+/* Short status copy breaks between its phrases, never inside a word: at punctuation and spaces in Chinese and Korean, by
+   phrase in Japanese. The dot between two phrases ends a line (W3C clreq 6.1.1: an interpunct does not start one). A
+   phrase longer than its line still wraps where its element lets it (overflow-wrap). */
+:root { --phrase-break: keep-all; }
+:root:lang(ja) { --phrase-break: auto-phrase; }
 
 /* Headings break into balanced lines; other copy keeps a lone word or character off its last line. */
 :where(h1, h2, h3, h4, h5, h6) { text-wrap: balance; }
-:where(p, li, dd, figcaption) { text-wrap: pretty; }
+:where(p, li, dd, figcaption, small) { text-wrap: pretty; }

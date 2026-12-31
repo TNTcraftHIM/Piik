@@ -3,7 +3,7 @@ mod members;
 use super::{StorageDataError, StoreResult};
 use crate::{
     backup::DomainMetadata, channel::{Channel, DirectoryRoom, DomainStateHeader, DurableState},
-    identity::User, wire::{HostingMode, Request}, AdmissionWrite, Authority, Checkpoint, Effects,
+    identity::User, wire::{HostingMode, Request}, DirectoryWrite, Authority, Checkpoint, Effects,
 };
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use std::cell::Cell;
@@ -198,17 +198,27 @@ impl DomainStorage {
         Ok(())
     }
 
-    /// Save identity changes and room registrations before publishing them.
+    /// Save channel settings, identity changes and room registrations before publishing them.
     /// The caller still owns any post-command checkpoint in the returned effects.
     pub fn handle(&mut self, authority: &mut Authority, connection: Uuid, request: Request, now: u64) -> Effects {
         Self::attach(authority);
         authority.handle_with(connection, request, now, Some(self))
     }
 
-    fn save_admission(&self, channel: &Channel, change: AdmissionWrite<'_>) -> StoreResult<()> {
+    fn save_entry(&self, channel: &Channel, change: DirectoryWrite<'_>) -> StoreResult<()> {
         match change {
-            AdmissionWrite::User(user) => self.save_member(channel, user),
-            AdmissionWrite::Room(room, installation) => self.save_room(channel, DirectoryRoom {
+            DirectoryWrite::Metadata { name, icon, ask_unnamed_member_name } => {
+                // Repair any failed room summary in the same transaction as the edit.
+                let mut header = channel.directory_header_with(name, icon, ask_unnamed_member_name);
+                if self.header_pending.get() {
+                    header.hosted_rooms = channel.directory_rooms();
+                    self.write_header(channel, header)
+                } else {
+                    Self::save_metadata(&self.connection, &channel.identity.owner_key, header)
+                }
+            }
+            DirectoryWrite::User(user) => self.save_member(channel, user),
+            DirectoryWrite::Room(room, installation) => self.save_room(channel, DirectoryRoom {
                 summary: room.clone(), installation: Some(installation),
             }),
         }
@@ -391,6 +401,55 @@ mod tests {
     }
 
     #[test]
+    fn domain_metadata_skips_room_rows_unless_a_summary_needs_repair() {
+        let path = std::env::temp_dir().join(format!("piik-metadata-{}.sqlite", Uuid::new_v4()));
+        previous_directory(&path, HostingMode::Lightweight);
+        let (mut store, site) = DomainStorage::open_for_host(&path, |_| Ok(()), vec![]).unwrap();
+        let mut site = site.unwrap();
+        let socket = Uuid::new_v4();
+        let join = json!({"type":"join","name":"Owner","ownerKey":"retained-owner",
+            "major":crate::PRODUCT_VERSION.major,"minor":crate::PRODUCT_VERSION.minor});
+        store.handle(&mut site, socket, Request::parse(&join.to_string()).unwrap(), 0);
+        let rename = |store: &mut DomainStorage, site: &mut Authority, name: &str| {
+            let request = json!({"type":"update_domain","name":name,"requestId":"rename"});
+            store.handle(site, socket, Request::parse(&request.to_string()).unwrap(), 1)
+        };
+        let mut expected = store.load().unwrap().unwrap();
+        store.connection.execute_batch("CREATE TEMP TRIGGER no_replay BEFORE INSERT ON domain_room
+            BEGIN SELECT RAISE(ABORT,'room upsert'); END;").unwrap();
+        let effect = rename(&mut store, &mut site, " Friends ");
+        assert!(effect.checkpoint.is_none());
+        expected.state.header.name = "Friends".into();
+        assert!(store.load().unwrap().unwrap() == expected);
+
+        // Until the directory is repaired, the next edit has to save both changes together.
+        let mut summary = site.channel.remote["new"].summary().clone();
+        summary.name = "Updated".into();
+        site.channel.remote.insert("new".into(), crate::remote::RemoteRoom::restored(summary.clone()));
+        assert!(store.save_checkpoint(&site, &Checkpoint::HostedSummary("new".into())).is_err());
+        let effects = rename(&mut store, &mut site, "Later");
+        assert!(effects.checkpoint.is_none());
+        assert!(matches!(effects.events.as_slice(), [(_, crate::wire::Event::Reply {
+            result: crate::wire::ReplyResult::Error { code }, ..
+        })] if code == "storage_failed"));
+        assert!(store.header_pending.get());
+        assert!(store.load().unwrap().unwrap() == expected);
+        expected.state.header.hosted_rooms.get_mut("new").unwrap().summary = summary;
+        assert!(site.channel.export_header() == expected.state.header);
+
+        store.connection.execute_batch("DROP TRIGGER no_replay").unwrap();
+        let retry = rename(&mut store, &mut site, "Later");
+        assert!(retry.checkpoint.is_none());
+        assert!(!store.header_pending.get());
+        expected.state.header.name = "Later".into();
+        store.close().unwrap();
+        let reopened = DomainStorage::open(&path).unwrap();
+        assert!(reopened.load().unwrap().unwrap() == expected);
+        reopened.close().unwrap();
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn deleting_one_room_does_not_upsert_the_remaining_directory() {
         for mode in [HostingMode::Lightweight, HostingMode::Hosted] {
             let path = std::env::temp_dir().join(format!("piik-delete-{}.sqlite", Uuid::new_v4()));
@@ -442,12 +501,26 @@ mod tests {
                 // A failed summary write forces the next deletion to repair the directory,
                 // even when the deleted entry lives only in the header.
                 assert!(store.save_checkpoint(&site, &Checkpoint::HostedSummary("new".into())).is_err());
-                let effect = delete(&mut store, &mut site, "former");
-                let pending = effect.checkpoint.unwrap();
+                let revoke = |store: &mut DomainStorage, site: &mut Authority| {
+                    let request = json!({"type":"revoke_room_restore","roomId":"former","requestId":"revoke"});
+                    store.handle(site, socket, Request::parse(&request.to_string()).unwrap(), 2)
+                };
+                let mut failed = revoke(&mut store, &mut site);
+                let pending = failed.checkpoint.take().unwrap();
                 assert!(store.save_checkpoint(&site, &pending).is_err());
+                let Checkpoint::Header(rollback) = pending else { panic!("missing restore grant rollback") };
+                rollback.restore(&mut site, &mut failed, 2);
+                assert!(matches!(failed.events.as_slice(), [(to, crate::wire::Event::Reply {
+                    request_id, result: crate::wire::ReplyResult::Error { code }, ..
+                })] if *to == socket && request_id == "revoke" && code == "storage_failed"));
+                assert!(site.channel.export_header() == expected.state.header);
                 assert!(store.load().unwrap().unwrap() == expected);
                 store.connection.execute_batch("DROP TRIGGER no_replay").unwrap();
-                store.save_checkpoint(&site, &pending).unwrap();
+                let retried = revoke(&mut store, &mut site);
+                store.save_checkpoint(&site, &retried.checkpoint.unwrap()).unwrap();
+                assert!(retried.events.iter().any(|(to, event)| *to == socket && matches!(event,
+                    crate::wire::Event::Reply { request_id, result: crate::wire::ReplyResult::Done, .. }
+                        if request_id == "revoke")));
                 assert!(!store.header_pending.get());
                 expected.state.header.restorable_rooms.remove("former");
             }

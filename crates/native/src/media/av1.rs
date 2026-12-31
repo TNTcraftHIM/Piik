@@ -116,6 +116,7 @@ impl Sequence {
         let mut received_header = false;
         let mut displayed_key = false;
         let mut saw_frame = false;
+        let mut has_tiles = false;
         while position < au.len() {
             let start = position;
             let mut cursor = Cursor::new(&au[start..]);
@@ -212,10 +213,16 @@ impl Sequence {
                     // show_existing_frame=0, KEY_FRAME, show_frame=1.
                     displayed_key = *reduced || tag >> 4 == 1;
                     saw_frame = true;
+                    has_tiles = header.obu_type == ObuType::Frame;
                 }
+                ObuType::TileGroup if saw_frame && !data.is_empty() => has_tiles = true,
                 _ => {}
             }
             position = end;
+        }
+        // A standalone FRAME_HEADER can signal a displayed key without carrying its tiles.
+        if displayed_key && !has_tiles {
+            return Ok(None);
         }
         Ok(saw_frame.then_some((displayed_key, insert_at, received_header)))
     }
@@ -241,6 +248,16 @@ mod tests {
         0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32,
         1, 0x10,
     ];
+
+    #[test]
+    fn a_split_av1_key_needs_tiles_after_the_frame_header() -> Result<()> {
+        let mut key = KEY.to_vec();
+        key[KEY.len() - 3] = 0x1a;
+        assert_eq!(Sequence::default().receive(&mut key)?, None);
+        key.extend_from_slice(&[0x22, 1, 0]);
+        assert_eq!(Sequence::default().receive(&mut key)?, Some(true));
+        Ok(())
+    }
 
     #[test]
     fn main10_is_a_relay_format_and_not_an_nv12_capture() -> Result<()> {
@@ -352,12 +369,14 @@ mod tests {
                     assert_eq!(feed.codec(), Some(&announced.rtp()));
                 }
             } else {
-                // This operating point fits negotiation but exceeds the feed's
-                // announcement, even when a new sequence arrives with an inter frame.
+                // An inter frame cannot change the announced feed. A later
+                // independent picture is the boundary for a replacement feed.
                 push(&mut input, &high_inter, 60)?;
-                let error = input.pop().unwrap_err().to_string();
-                assert!(error.contains("exceeds announced feed format"));
-                assert_eq!(feed.codec(), Some(&announced.rtp()));
+                assert!(input.pop()?.is_none());
+                push(&mut input, KEY, 80)?;
+                assert!(input.pop()?.unwrap().keyframe);
+                assert!(!input.video().same(&feed));
+                assert_eq!(input.video().codec(), Some(&high.rtp()));
             }
         }
         Ok(())

@@ -2,7 +2,7 @@
 
 use anyhow::{Context, Result};
 use piik_server::{
-    app::{listen, serve, Config},
+    app::Config,
     app_cli::{self, AppCommand},
 };
 use std::{env, path::PathBuf, process::ExitCode};
@@ -120,13 +120,14 @@ async fn run(
         }
     };
     let (config, port) = configuration()?;
-    let listener = listen(port).await?;
-    #[cfg(not(target_os = "macos"))]
-    let ready = None;
+    #[cfg(any(windows, target_os = "linux"))]
+    return piik_server::app::serve_desktop(port, config, stop).await;
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let listener = piik_server::app::listen(port).await?;
     #[cfg(target_os = "macos")]
     return piik_server::app::serve_with_shell(listener, config, stop, ready, quit_check, Default::default()).await;
-    #[cfg(not(target_os = "macos"))]
-    serve(listener, config, stop, ready).await
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    piik_server::app::serve(listener, config, stop, None).await
 }
 
 fn configuration() -> Result<(Config, Option<u16>)> {

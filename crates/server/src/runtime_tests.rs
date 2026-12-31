@@ -90,7 +90,7 @@ impl Endpoint {
 fn domain_keys_belong_to_its_data_and_old_checkpoints_remain_untouched() {
     let folder = tempfile::tempdir().unwrap();
     let open = |owner| Domain::open(folder.path(), Some(owner), "http://localhost".into(), None, vec![]);
-    assert!(open("").err().unwrap().to_string().contains("local owner bootstrap key"));
+    assert!(open("").err().unwrap().to_string().contains("PIIK_OWNER_KEY"));
     let domain = open("saved-owner").unwrap();
     let identity = domain.identity();
     drop(domain);
@@ -204,6 +204,26 @@ fn previous_domain_sqlite_format_is_rejected_without_modification() {
     let result = Domain::open(directory.path(), Some("new-owner"), "http://localhost".into(), None, vec![]);
     assert!(result.err().unwrap().to_string().contains("unsupported_storage_version"));
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn admission_retry_uses_the_successful_join_capability() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut hub = domain.hub.lock().unwrap();
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    for patch in [true, false] {
+        let mut guest = Endpoint::connect(&mut hub);
+        db.execute_batch("CREATE TRIGGER reject_member BEFORE INSERT ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+        guest.request(&mut hub, json!({"type":"join","name":"Guest","canPatchState":!patch}));
+        assert_eq!(guest.drain(), [json!({"type":"error","code":"storage_failed"})]);
+        db.execute_batch("DROP TRIGGER reject_member").unwrap();
+        guest.request(&mut hub, json!({"type":"join","name":"Guest","canPatchState":patch}));
+        assert!(guest.drain().iter().any(|e| e["type"] == "welcome"));
+        assert_eq!(hub.clients[&guest.id].encoder.patches_state(), patch);
+        guest.request(&mut hub, json!({"type":"join","name":"Guest","canPatchState":!patch}));
+        assert_eq!(hub.clients[&guest.id].encoder.patches_state(), patch);
+    }
 }
 
 #[test]
@@ -1807,6 +1827,7 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
         primary,
         "Native retains the primary connection origin"
     );
+    let last_warning = state.last_origin_warning.clone();
     let identity = state.identity().0;
     let hub = state.hub.clone();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1858,10 +1879,14 @@ async fn invitation_origin_is_only_a_second_exact_http_entry() {
         );
         sockets.push(socket);
     }
-    assert!(
-        matches!(connect_async(request("https://stranger.example")).await,
-        Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 403)
-    );
+    assert!(last_warning.lock().unwrap().is_none());
+    let mut first = None;
+    for _ in 0..2 {
+        assert!(matches!(connect_async(request("https://stranger.example")).await,
+            Err(tokio_tungstenite::tungstenite::Error::Http(response)) if response.status() == 403));
+        let at = last_warning.lock().unwrap().unwrap();
+        assert_eq!(*first.get_or_insert(at), at);
+    }
     let checkpoint = hub
         .lock()
         .unwrap()
@@ -2820,6 +2845,32 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
             if reply.await.unwrap().is_some() { break; }
         }
     }).await.expect("Native service did not process its Welcome");
+    piik_native::diagnostics::install().unwrap();
+    let recorded_failure = |baseline, operation: &str, role: &str| {
+        let tail = piik_native::diagnostics::session_tail_after(baseline, baseline).unwrap();
+        tail.iter().any(|entry| {
+            let event = serde_json::to_value(entry).unwrap();
+            let Some(message) = event["detail"]["message"].as_str() else { return false };
+            let Ok(value) = serde_json::from_str::<serde_json::Value>(message) else { return false };
+            value["operation"] == operation && value["outcome"] == "failed" && value["pathRole"] == role
+        })
+    };
+    let baseline = piik_native::diagnostics::current_sequence();
+    // With only the pending directory entry, force the offline writer itself to fail.
+    send_request(&mut operator, remove.clone()).await;
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let Event::Reply { result, request_id, .. } = event(&mut operator).await {
+                if request_id == "remove-private" {
+                    assert!(matches!(result, ReplyResult::Error { code } if code == "storage_failed"));
+                    break;
+                }
+            }
+        }
+    }).await.unwrap();
+    assert!(recorded_failure(baseline, "delete-room", "room-store"));
+    assert_eq!(failure.query_row("SELECT COUNT(*) FROM message", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    let baseline = piik_native::diagnostics::current_sequence();
     failure.execute_batch("DROP TRIGGER refuse_delete").unwrap();
     // The room database may commit before the directory can acknowledge it.
     let directory_fault = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
@@ -2854,6 +2905,7 @@ async fn hosted_private_room_keeps_its_manager_grants_and_history_on_service_res
         .load()
         .unwrap()
         .is_none());
+    assert!(recorded_failure(baseline, "finish-room-deletion", "domain-store"));
     directory_fault
         .execute_batch("DROP TRIGGER refuse_cleanup")
         .unwrap();
@@ -3028,7 +3080,7 @@ async fn invalid_room_storage_keeps_sibling_chat_and_http_available_and_recovers
                 }
             }
             let (address, stop, task, hub) = start_server(folder.path()).await;
-            let (mut socket, session, initial, credential) =
+            let (mut socket, session, initial, _) =
                 connect_with_credential(address, "owner", "Owner").await;
             let ready = |state: &Snapshot| {
                 state.channel.rooms.len() == 2
@@ -3735,11 +3787,7 @@ async fn domain_backup_restarts_its_operator_and_preserves_other_domain_room_fil
     )
     .await;
     assert_eq!(status, 409);
-    assert!(
-        String::from_utf8_lossy(&failure).contains("restore_rejected"),
-        "{}",
-        String::from_utf8_lossy(&failure)
-    );
+    assert_eq!(serde_json::from_slice::<Value>(&failure).unwrap(), json!({"error":"storage_failed"}));
     let after_failure = state_when(&mut owner, |state| {
         ready(state)
             && state.channel.rooms[0]
@@ -4436,6 +4484,64 @@ async fn hosted_request_deadline_releases_the_reader_but_keeps_the_commit() {
     assert!(serde_json::to_value(saved).unwrap()["state"].get("pendingRoomDeletions").is_none());
 }
 
+#[tokio::test(start_paused = true)]
+async fn expired_deletion_waits_release_writer_capacity_and_leave_a_durable_retry() {
+    use piik_native::session::HostCommand;
+    let folder = tempfile::tempdir().unwrap();
+    let open = || Domain::open_with_options(
+        folder.path(), Some("owner"), "http://localhost".into(), None, vec![],
+        RoomCreationPolicy::Ordinary, Some(HostingMode::Hosted),
+    ).unwrap();
+    let room = "queued-delete";
+    let request = |id: &str| Request::parse(&json!({
+        "type":"delete_room", "roomId":room, "deleteData":true, "requestId":id
+    }).to_string()).unwrap();
+
+    {
+        let domain = open();
+        let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+        seed_offline_hosted_room(&domain, room);
+        let (writer, mut commands) = mpsc::channel(1);
+        domain.set_room_commands(Some(writer.clone()));
+        let occupied = writer.reserve().await.unwrap();
+        for id in ["first", "retry"] {
+            delete_room(&domain, owner.id, request(id), room.into()).await;
+            let events = owner.drain();
+            let replies: Vec<_> = events.iter().filter(|event| event["type"] == "reply").collect();
+            assert_eq!(replies.len(), 1);
+            assert_eq!(replies[0]["requestId"], id);
+            assert_eq!(replies[0]["result"]["type"], "unknown_outcome");
+        }
+        drop(occupied);
+        // A queued reserve would own the released permit even before its task runs.
+        drop(writer.try_reserve().expect("an expired delete still owns the writer slot"));
+        assert!(matches!(commands.try_recv(), Err(mpsc::error::TryRecvError::Empty)));
+        domain.tasks.close();
+        domain.tasks.wait().await;
+    }
+
+    let domain = open();
+    let mut owner = Endpoint::join(&mut domain.hub.lock().unwrap(), "owner");
+    let saved = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert_eq!(serde_json::to_value(saved).unwrap()["state"]["pendingRoomDeletions"][room], json!(owner.user));
+    let (writer, mut commands) = mpsc::channel(1);
+    domain.set_room_commands(Some(writer));
+    delete_room(&domain, owner.id, request("resume"), room.into()).await;
+    let HostCommand::DeleteRetired { id, creator, result } = commands.try_recv().unwrap() else {
+        panic!("missing deletion after restart");
+    };
+    assert_eq!((id.as_str(), creator), (room, owner.user));
+    let events = owner.drain();
+    assert_eq!(events.last().unwrap()["requestId"], "resume");
+    assert_eq!(events.last().unwrap()["result"]["type"], "unknown_outcome");
+    result.send(true).unwrap();
+    domain.tasks.close();
+    domain.tasks.wait().await;
+    assert!(owner.drain().iter().all(|event| event["type"] != "reply"));
+    let saved = domain.hub.lock().unwrap().storage.load().unwrap().unwrap();
+    assert!(serde_json::to_value(saved).unwrap()["state"].get("pendingRoomDeletions").is_none());
+}
+
 fn seed_offline_hosted_room(domain: &Domain, id: &str) {
     let mut hub = domain.hub.lock().unwrap();
     let writer = Endpoint::join(&mut hub, "owner");
@@ -5093,6 +5199,44 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
     assert_eq!(actual.iter().map(ordered_event).collect::<Vec<_>>(), ordered);
     assert_eq!(actual.iter().filter(|event| matches!(event, Event::HostInput { .. })).count(), 65);
     assert!(!*closing.borrow());
+}
+
+#[tokio::test(start_paused = true)]
+async fn queue_age_reaches_the_reply_after_earlier_frames_and_ping() {
+    use axum::extract::ws::Message;
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let (close, mut closing) = watch::channel(false);
+    let mut client = Client::new(events, close);
+    let state = || Event::ConversationState {
+        state: piik_core::wire::ConversationSnapshot {
+            channel: piik_core::wire::ConversationChannelInfo { hosting_mode: HostingMode::Lightweight, rooms: vec![] },
+            sessions: vec![],
+        },
+    };
+    client.enqueue(vec![state(), state(), Event::completion(Some("probe".into()), None, ReplyResult::Done)], None, None);
+    let batch = queue.try_recv().unwrap();
+    let (index, queued) = batch.first_reply.unwrap();
+    assert_eq!(index, 1, "duplicate state was suppressed");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let sink = futures_util::sink::unfold((), move |(), frame: Message| {
+        let log = log.clone();
+        async move {
+            let kind = match frame {
+                Message::Text(t) => if t.contains("probe") { "reply" } else { "state" },
+                Message::Ping(_) => "ping",
+                _ => unreachable!(),
+            };
+            log.lock().unwrap().push((kind, queued.elapsed().as_secs()));
+            if kind == "state" { tokio::time::sleep(Duration::from_secs(6)).await; }
+            Ok::<_, axum::Error>(())
+        }
+    });
+    tokio::pin!(sink);
+    let mut ping = queued + WS_PING_INTERVAL;
+    assert!(send_batch(&mut sink, batch, &mut closing, &client.budget, &mut None, &mut ping).await);
+    assert_eq!(*seen.lock().unwrap(), [("state", 0), ("ping", 6), ("reply", 6)]);
+    assert_eq!(client.budget.available_permits(), PENDING_BYTES);
 }
 
 #[tokio::test]

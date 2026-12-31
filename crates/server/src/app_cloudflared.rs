@@ -159,7 +159,10 @@ impl Progress {
             Some(Self::AddressRejected)
         } else if message.starts_with("failed to request quick Tunnel:") {
             Some(Self::AddressRequestFailed)
-        } else if message.starts_with("failed to unmarshal quick Tunnel:") || message.starts_with("failed to read quick-tunnel response:") {
+        } else if message.starts_with("failed to unmarshal quick Tunnel:")
+            || message.starts_with("failed to read quick-tunnel response:")
+            || message == "quick tunnel provisioning response exceeds maximum size"
+        {
             Some(Self::AddressResponseInvalid)
         } else {
             None
@@ -681,6 +684,7 @@ async fn supervise(
                 }
                 let connected = match message {
                     "Unregistered tunnel connection" | "Connection terminated" => false,
+                    _ if message.starts_with("Retrying connection in up to ") => false,
                     "Registered tunnel connection" => true,
                     _ => continue,
                 };
@@ -948,6 +952,7 @@ mod tests {
         }
         assert_eq!(Progress::allocation("failed to request quick Tunnel: Post <private>"), Some(Progress::AddressRequestFailed));
         assert_eq!(Progress::allocation("failed to unmarshal quick Tunnel: <private>"), Some(Progress::AddressResponseInvalid));
+        assert_eq!(Progress::allocation("quick tunnel provisioning response exceeds maximum size"), Some(Progress::AddressResponseInvalid));
         assert_eq!(Progress::allocation("unrecognized private output"), None);
     }
 
@@ -1012,7 +1017,7 @@ mod tests {
                 assert!((Duration::from_secs(floor)..=Duration::from_secs(floor * 2)).contains(&delay));
             }
         }
-        for progress in [Progress::AwaitingEdgeRegistration, Progress::AddressRejected, Progress::NotObserved, http(403), http(503)] {
+        for progress in [Progress::AwaitingEdgeRegistration, Progress::AddressRejected, Progress::AddressResponseInvalid, Progress::NotObserved, http(403), http(503)] {
             let mut window = CREATION_RETRY_FIRST;
             assert!(retry_delay(&mut window, 1, progress) >= Duration::from_secs(5));
         }
@@ -1142,6 +1147,11 @@ mod tests {
             "{\"message\":\"Unregistered tunnel connection\",\"connIndex\":0,\"ip\":\"private-mock-edge\"}\n",
             "{\"message\":\"Connection terminated\",\"connIndex\":0}\n",
             "{\"message\":\"Registered tunnel connection\",\"connIndex\":0,\"connection\":\"private-mock-id\"}\n",
+            "{\"message\":\"Retrying connection in up to 2s\",\"connIndex\":1}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
+            "{\"message\":\"Retrying connection in up to 2s\",\"connIndex\":0,\"ip\":\"private-mock-retry\"}\n",
+            "{\"message\":\"Retrying connection in up to 4s\",\"connIndex\":0}\n",
+            "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
             "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
             "{\"message\":\"Connection terminated\",\"connIndex\":0}\n",
             "{\"message\":\"Registered tunnel connection\",\"connIndex\":0}\n",
@@ -1249,7 +1259,7 @@ mod tests {
             .collect();
         assert_eq!(stages, [
             "awaiting-edge-registration", "edge-registered", "edge-disconnected", "edge-registered",
-            "edge-disconnected", "edge-registered",
+            "edge-disconnected", "edge-registered", "edge-disconnected", "edge-registered",
         ]);
         assert!(!events.contains("private-mock-"));
         for private in ["Tunnelstore request failed", "invalid-mock-code", "opaque-mock-content", "recovered-address", "held-address", "first-attempt-address"] {
@@ -1296,7 +1306,8 @@ mod tests {
         let mut link = Link::acquiring(program, LOCAL.into(), None);
         stand_in::wait_for_start(directory.path()).await;
         tokio::time::pause();
-        tokio::time::advance(Duration::from_secs(31)).await;
+        // The stock helper may go through all QUIC retries before reaching HTTP/2.
+        tokio::time::advance(Duration::from_secs(120)).await;
         tokio::task::yield_now().await;
         tokio::time::resume();
         std::fs::remove_file(hold).unwrap();

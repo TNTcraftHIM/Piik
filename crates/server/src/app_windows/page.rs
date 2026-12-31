@@ -142,26 +142,44 @@ struct PageView {
     view: WebView,
     window: Window,
     document: Option<Uuid>,
-    mounted: Option<(isize, wry::Rect)>,
+    mounted: Option<isize>,
+    controls: WindowControls,
     media: Rc<RefCell<media::Media>>,
 }
 impl PageView {
+    fn layout(&self) {
+        if self.mounted.is_some() { return; }
+        let full = self.window.fullscreen().is_some();
+        let _ = self.caption.view.set_visible(!full);
+        if full {
+            let _ = self.view.set_bounds(wry::Rect {
+                position: tao::dpi::PhysicalPosition::new(0, 0).into(),
+                size: self.window.inner_size().into(),
+            });
+        } else {
+            self.caption.layout(&self.window, &self.view, &self.controls);
+        }
+    }
+
+    fn fullscreen(&self, active: bool) {
+        if self.mounted.is_some() || (active && !self.window.is_visible()) { return; }
+        if self.window.fullscreen().is_some() != active {
+            self.window.set_fullscreen(active.then(|| tao::window::Fullscreen::Borderless(self.window.current_monitor())));
+            self.layout();
+        }
+    }
+
     fn mount(&mut self, parent: isize, bounds: wry::Rect) -> Result<()> {
-        if let Some((current, _)) = self.mounted {
+        if let Some(current) = self.mounted {
             if current != parent {
                 self.release_mount()?;
             }
         }
         if self.mounted.is_none() {
-            let scale = self.window.scale_factor();
-            let previous = self.view.bounds()?;
-            let standalone_bounds = wry::Rect {
-                position: previous.position.to_logical::<f64>(scale).into(),
-                size: previous.size.to_logical::<f64>(scale).into(),
-            };
+            self.fullscreen(false);
             // Reparent the live player without sending the website a visibility transition.
             self.view.reparent(parent)?;
-            self.mounted = Some((parent, standalone_bounds));
+            self.mounted = Some(parent);
             self.window.set_visible(false);
         }
         if let Err(error) = self.view.set_bounds(bounds) {
@@ -172,10 +190,10 @@ impl PageView {
     }
 
     fn release_mount(&mut self) -> Result<()> {
-        if let Some((_, bounds)) = self.mounted {
+        if self.mounted.is_some() {
             self.view.reparent(self.window.hwnd())?;
             self.mounted = None;
-            self.view.set_bounds(bounds)?;
+            self.layout();
         }
         Ok(())
     }
@@ -321,6 +339,13 @@ impl Pages {
         }
         self.pages.clear();
     }
+    pub fn hide_all(&self) {
+        for page in self.pages.values() {
+            for view in page.views.borrow().values() {
+                view.window.set_visible(false);
+            }
+        }
+    }
     fn retire_page(&mut self, key: Uuid, reason: &'static str) {
         if let Some(page) = self.pages.remove(&key) {
             page.record_retirement(reason);
@@ -417,12 +442,19 @@ impl Pages {
             }
         }
     }
+    pub fn fullscreen(&self, key: Uuid, active: bool) {
+        for page in self.pages.values() {
+            if let Some(view) = page.views.borrow().get(&key) {
+                view.fullscreen(active);
+                return;
+            }
+        }
+    }
     pub fn caption_ready(
         &self,
         id: WindowId,
         theme: &Theme,
         language: Language,
-        controls: &WindowControls,
     ) {
         for page in self.pages.values() {
             if let Some(view) = page
@@ -432,14 +464,12 @@ impl Pages {
                 .find(|view| view.window.id() == id)
             {
                 view.caption.ready(theme, language);
-                if view.mounted.is_none() {
-                    view.caption.layout(&view.window, &view.view, controls);
-                }
+                view.layout();
                 return;
             }
         }
     }
-    pub fn resize(&self, id: WindowId, controls: &WindowControls) {
+    pub fn resize(&self, id: WindowId) {
         for page in self.pages.values() {
             if let Some(view) = page
                 .views
@@ -447,9 +477,7 @@ impl Pages {
                 .values()
                 .find(|view| view.window.id() == id)
             {
-                if view.mounted.is_none() {
-                    view.caption.layout(&view.window, &view.view, controls);
-                }
+                view.layout();
                 return;
             }
         }
@@ -505,6 +533,7 @@ impl Pages {
         } else {
             let mut views = page.views.borrow_mut();
             let current = views.get_mut(&view).unwrap();
+            current.fullscreen(false);
             current.media.borrow_mut().reset();
             current.document = None;
             page.candidates
@@ -622,15 +651,13 @@ impl Pages {
                         Box::pin(async move {
                             let (reply, result) = oneshot::channel();
                             events
-                                .send_event(ServiceEvent::PageCommand(std::sync::Arc::new(
-                                    std::sync::Mutex::new(Some(Command::Cookies {
-                                        owner,
-                                        page_id,
-                                        document,
-                                        url,
-                                        reply,
-                                    })),
-                                )))
+                                .send_event(ServiceEvent::PageCommand(Command::Cookies {
+                                    owner,
+                                    page_id,
+                                    document,
+                                    url,
+                                    reply,
+                                }.into()))
                                 .map_err(|_| anyhow!("page_player_closed"))?;
                             result.await?.map_err(anyhow::Error::msg)
                         })
@@ -654,6 +681,9 @@ impl Pages {
                 url,
                 reply,
             } => {
+                if reply.is_closed() {
+                    return;
+                }
                 let page = self
                     .pages
                     .values()
@@ -1132,9 +1162,12 @@ fn retire_changed_candidate(
     event: &PageEvent,
 ) {
     let Some(id) = media.pending_candidate() else { return };
-    let Some(candidate) = candidates.get(&id).filter(|candidate| candidate.frame == frame) else { return };
+    let Some(candidate) = candidates.get(&id) else { return };
     let source = &candidate.source;
     let changed = match event {
+        // An ancestor can disappear before the child reports any resource timing.
+        PageEvent::Removed { removed } => candidate.frame == *removed || candidate.ancestors.contains(removed),
+        _ if candidate.frame != frame => false,
         PageEvent::Candidates { candidates, removed } =>
             removed.contains(&source.media) || candidates.iter().any(|next| next.media == source.media &&
                 next.resource.len() <= MAX_CANDIDATE_RESOURCE_BYTES && source.replaces_resource(next.revision, &next.resource)),
@@ -1274,6 +1307,10 @@ fn page_view(
         })
         .build_as_child(&window)?;
     super::disable_drag_regions(&view);
+    let fullscreen_events = events.clone();
+    super::on_fullscreen(&view, move |active| {
+        let _ = fullscreen_events.send_event(ServiceEvent::PageFullscreen(key, active));
+    })?;
     super::download::install(&view, None, None)?;
     let caption = caption::Caption::new(&window, &view, events.clone(), &controls, true)?;
     caption.title(&window_title(None));
@@ -1333,6 +1370,7 @@ fn page_view(
         window,
         document: None,
         mounted: None,
+        controls,
         media,
     })
 }
@@ -2206,6 +2244,25 @@ mod candidate_tests {
             assert!(*pending.borrow());
             assert!(media.candidate_lifetime(id).is_none());
             assert!(!*current_reader.borrow());
+        }
+    }
+    #[test]
+    fn removed_ancestor_retires_a_staged_reader_before_resource_timing() {
+        let (id, parent, child) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let candidates = BTreeMap::from([(id, Candidate {
+            view: Uuid::new_v4(), frame: child, ancestors: vec![parent],
+            source: report(Uuid::new_v4(), "https://media.test/video.mp4"),
+        })]);
+        let mut media = media::Media::default();
+        let active = media.retired.subscribe();
+        media.candidate_sources(id, child, "https://media.test/video.mp4");
+        let pending = media.candidate_lifetime(id).unwrap();
+        let root = Uuid::new_v4();
+        for removed in [Uuid::new_v4(), parent] {
+            retire_changed_candidate(&mut media, &candidates, root, &PageEvent::Removed { removed });
+            media.remove_frame(removed);
+            assert_eq!(*pending.borrow(), removed == parent);
+            assert!(!*active.borrow());
         }
     }
     #[test]

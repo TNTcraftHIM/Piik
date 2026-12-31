@@ -181,8 +181,8 @@ pub struct HistoryPage(piik_core::history::HistoryPage);
 #[wasm_bindgen]
 impl HistoryPage {
     #[wasm_bindgen(constructor)]
-    pub fn new(inline_images: bool) -> Self {
-        Self(piik_core::history::HistoryPage::new(inline_images))
+    pub fn new(inline_images: &str) -> Result<Self, JsValue> {
+        Ok(Self(piik_core::history::HistoryPage::new(parse(inline_images)?)))
     }
 
     pub fn push(&mut self, row: &str, target: Option<String>) -> Result<bool, JsValue> {
@@ -413,6 +413,7 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MAX_SHORT_KEY_BYTES": wire::SHORT_KEY_BYTES,
         "IDENTITY_IMAGE_URL_BYTES": wire::IDENTITY_IMAGE_URL_BYTES,
         "MAX_ROOM_PASSWORD_UNITS": piik_core::PASSWORD_UTF16_LIMIT,
+        "ACCESS_RETRY_MS": piik_core::ACCESS_RETRY_MS,
         "MAX_USER_NAME_UNITS": piik_core::MEMBER_NAME_UTF16_LIMIT,
         "DEFAULT_ROOM_VOICE_BITRATE": piik_core::DEFAULT_VOICE_BITRATE,
         "MIN_AUDIO_BITRATE": piik_core::MIN_AUDIO_SEND_BITRATE,
@@ -426,12 +427,16 @@ pub fn channel_wire_limits() -> Result<String, JsValue> {
         "MAX_WATCH_URL_BYTES": wire::WATCH_URL_BYTES,
         "MAX_WATCH_RATE": wire::WATCH_RATE_LIMIT,
         "INTERACTION_INTERVAL_MS": conversation::INTERACTION_INTERVAL_MS,
+        "RECOVERY_MS": piik_core::RECOVERY_MS,
         "SCREEN_PREPARE_MS": piik_core::SCREEN_PREPARE_MS,
+        "QUALITY_EVIDENCE_MS": piik_core::QUALITY_EVIDENCE_MS,
         "INPUT_FRAME_BYTES": input::INPUT_FRAME_BYTES,
         "REMOTE_INPUT_COMMAND_BYTES": input::INPUT_COMMAND_BYTES,
         "REMOTE_TEXT_BYTES": input::INPUT_TEXT_BYTES,
+        "INPUT_ROUTE_RESUME_MS": input::INPUT_ROUTE_RESUME_MS,
         "INTERACTION_REACTIONS": conversation::INTERACTION_REACTIONS,
         "HISTORY_INLINE_IMAGES": conversation::HISTORY_INLINE_IMAGES,
+        "HISTORY_INLINE_IMAGE_INFO": conversation::HISTORY_INLINE_IMAGE_INFO,
     }))
 }
 
@@ -456,8 +461,8 @@ pub fn read_window() -> usize {
 }
 
 #[wasm_bindgen]
-pub fn control_queue_frames() -> usize {
-    byte_delivery::CONTROL_QUEUE
+pub fn control_queue_frames(cancel: bool) -> usize {
+    byte_delivery::control_queue_frames(cancel)
 }
 
 #[wasm_bindgen]
@@ -493,22 +498,30 @@ impl ForwardingBudget {
         self.0.reconnected();
     }
 
-    pub fn screen_copy_fits(
-        &self,
-        snapshot: &str,
-        rates: &str,
-        pending: &str,
-        reference_pair: &str,
-    ) -> Result<String, JsValue> {
+    pub fn screen_copy_decision(&self, snapshot: &str, rates: &str, pending: &str) -> Result<String, JsValue> {
+        let snapshot = parse(snapshot)?;
         let rates: piik_core::forwarding::SenderRates = parse(rates)?;
-        let reference_pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
-        encode(&rates.screen_copy_fits(&parse(snapshot)?, parse(pending)?, reference_pair))
+        let pending: piik_core::forwarding::PendingScreenCopy = parse(pending)?;
+        let reference = self.0.granted_screen_reference(&snapshot, &rates, Some(pending.publication_id));
+        let Some(pair) = reference else {
+            let cost = rates.delegated_copy_cost(&snapshot, pending);
+            return encode(&serde_json::json!({ "fits": null, "costBps": cost }));
+        };
+        let (cost, fits) = rates.screen_copy_assessment(&snapshot, pending, pair);
+        let path = rates.paths.get(&pair);
+        encode(&serde_json::json!({
+            "fits": fits, "costBps": null, "referenceCostBps": cost,
+            "availableBps": path.and_then(|p| p.available_bps),
+            "sentBps": path.and_then(|p| p.sent_bps),
+        }))
     }
 
-    pub fn screen_reference_fits(&self, snapshot: &str, rates: &str, reference_pair: &str, cost_bps: f64) -> Result<String, JsValue> {
+    pub fn screen_reference_fits(&self, snapshot: &str, rates: &str, cost_bps: f64) -> Result<String, JsValue> {
+        let snapshot = parse(snapshot)?;
         let rates: piik_core::forwarding::SenderRates = parse(rates)?;
-        let pair = Uuid::parse_str(reference_pair).map_err(|_| error("invalid_pair"))?;
-        encode(&rates.screen_reference_fits(&parse(snapshot)?, pair, screen_copy_cost(cost_bps)?))
+        let cost = screen_copy_cost(cost_bps)?;
+        let reference = self.0.granted_screen_reference(&snapshot, &rates, None);
+        encode(&reference.and_then(|pair| rates.screen_reference_fits(&snapshot, pair, cost)))
     }
 
     pub fn resolve_screen_copy_without_reference(&mut self, pending: &str, cost_bps: Option<f64>) -> Result<bool, JsValue> {
@@ -656,7 +669,7 @@ impl ByteDelivery {
         })
     }
     /// The snapshot's `files` and `watchBytes` plans and `[peer, rooms]` of each pair.
-    pub fn update(&mut self, files: &str, watch_bytes: &str, room_peers: &str) -> Result<Vec<JsValue>, JsValue> {
+    pub fn update(&mut self, files: &str, watch_bytes: &str, room_peers: &str, retiring: Option<String>) -> Result<Vec<JsValue>, JsValue> {
         let files: Vec<piik_core::file_room::FilePlan> = parse(files)?;
         let watch: Vec<piik_core::wire::WatchBytePlan> = parse(watch_bytes)?;
         let plans = files
@@ -664,7 +677,8 @@ impl ByteDelivery {
             .map(|plan| BytePlan::file(plan, self.session))
             .chain(watch.iter().map(|plan| BytePlan::watch(plan, self.session)))
             .collect();
-        effects(self.core.update(plans, parse(room_peers)?))
+        let retiring = retiring.as_deref().map(parse).transpose()?.unwrap_or_default();
+        effects(self.core.update_retiring(plans, parse(room_peers)?, retiring))
     }
     /// A message from the peer's control lane, as it arrived.
     pub fn control(&mut self, peer: &str, frame: &str) -> Result<Vec<JsValue>, JsValue> {
@@ -719,6 +733,9 @@ impl ByteDelivery {
     }
     pub fn peer_lost(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.peer_lost(uuid(peer, "invalid_peer")?))
+    }
+    pub fn bulk_lost(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
+        effects(self.core.bulk_lost(uuid(peer, "invalid_peer")?))
     }
     pub fn peer_ready(&mut self, peer: &str) -> Result<Vec<JsValue>, JsValue> {
         effects(self.core.peer_ready(uuid(peer, "invalid_peer")?))

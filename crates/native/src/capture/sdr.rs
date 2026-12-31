@@ -256,9 +256,45 @@ impl Sdr {
     }
 
     pub fn convert(&mut self, source: &ID3D11Texture2D, color: Color) -> Result<Arc<ID3D11Texture2D>> {
+        self.convert_source(source, color, None)
+    }
+
+    /// WGC may keep a larger surface than its valid top-left content after a shrink.
+    pub fn convert_region(
+        &mut self,
+        source: &ID3D11Texture2D,
+        color: Color,
+        width: u32,
+        height: u32,
+    ) -> Result<Arc<ID3D11Texture2D>> {
+        self.convert_source(source, color, Some((width, height)))
+    }
+
+    fn convert_source(
+        &mut self,
+        source: &ID3D11Texture2D,
+        color: Color,
+        region: Option<(u32, u32)>,
+    ) -> Result<Arc<ID3D11Texture2D>> {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             source.GetDesc(&mut desc);
+            let (width, height) = region.unwrap_or((desc.Width, desc.Height));
+            anyhow::ensure!(
+                width > 0 && height > 0 && width <= desc.Width && height <= desc.Height,
+                "capture content outside source texture"
+            );
+            let cropped = (width, height) != (desc.Width, desc.Height);
+            let copy = |context: &ID3D11DeviceContext, target: &ID3D11Texture2D| {
+                if cropped {
+                    let area = D3D11_BOX { right: width, bottom: height, back: 1, ..Default::default() };
+                    context.CopySubresourceRegion(target, 0, 0, 0, 0, source, 0, Some(&area));
+                } else {
+                    context.CopyResource(target, source);
+                }
+            };
+            desc.Width = width;
+            desc.Height = height;
             desc.Usage = D3D11_USAGE_DEFAULT;
             desc.CPUAccessFlags = 0;
             desc.MiscFlags = 0;
@@ -269,7 +305,7 @@ impl Sdr {
                     AcquiredOutput::Pooled(index) => Arc::clone(&self.pool[index].texture),
                     AcquiredOutput::Transient(texture) => texture,
                 };
-                self.context.CopyResource(&*output, source);
+                copy(&self.context, &output);
                 return Ok(output);
             }
             if self.effects.is_none() {
@@ -306,7 +342,7 @@ impl Sdr {
                 });
             }
             let hdr_input = self.hdr_input.as_ref().unwrap();
-            self.context.CopyResource(&hdr_input.texture, source);
+            copy(&self.context, &hdr_input.texture);
 
             let mut out_desc = desc;
             out_desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -419,7 +455,7 @@ impl Effects {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
 
     fn upload(device: &ID3D11Device, width: u32, hdr: bool) -> Result<ID3D11Texture2D> {
@@ -469,7 +505,7 @@ mod tests {
         Ok(texture.unwrap())
     }
 
-    fn pixels(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
+    pub(in crate::capture) fn pixels(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Result<Vec<u8>> {
         unsafe {
             let mut desc = D3D11_TEXTURE2D_DESC::default();
             texture.GetDesc(&mut desc);
@@ -498,6 +534,56 @@ mod tests {
             context.Unmap(&staging, 0);
             Ok(pixels)
         }
+    }
+
+    #[test]
+    fn content_region_copies_only_top_left_pixels_and_reuses_the_pool() -> Result<()> {
+        let _runtime = super::super::Runtime::new()?;
+        let device = super::super::decoder::device()?;
+        for hdr in [false, true] {
+            let mut converter = Sdr::new(&device)?;
+            let source = upload(&device, 64, hdr)?;
+            if !hdr {
+                let rows: Vec<_> = (0..32u8)
+                    .flat_map(|y| (0..64u8).flat_map(move |x| [x, y, 24, 255]))
+                    .collect();
+                unsafe {
+                    device.GetImmediateContext()?.UpdateSubresource(
+                        &source, 0, None, rows.as_ptr().cast(), 64 * 4, 0,
+                    );
+                }
+            }
+            let color = Color { hdr, white_nits: 80.0, peak_nits: 1000.0 };
+            let full = converter.convert(&source, color)?;
+            let original = pixels(&device, &full)?;
+            let expected: Vec<_> = original.chunks_exact(64 * 4).take(17)
+                .flat_map(|row| row[..37 * 4].iter().copied()).collect();
+            let before = converter.allocations;
+            for _ in 0..2 {
+                let cropped = converter.convert_region(&source, color, 37, 17)?;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                unsafe { cropped.GetDesc(&mut desc) };
+                assert_eq!((desc.Width, desc.Height), (37, 17));
+                assert_eq!(pixels(&device, &cropped)?, expected);
+            }
+            assert_eq!(converter.allocations, before + if hdr { 2 } else { 1 });
+            assert_eq!(pixels(&device, &full)?, original);
+        }
+        unsafe { device.GetDeviceRemovedReason()? };
+        Ok(())
+    }
+
+    #[test]
+    fn invalid_content_region_never_allocates_a_copy() -> Result<()> {
+        let _runtime = super::super::Runtime::new()?;
+        let device = super::super::decoder::device()?;
+        let mut converter = Sdr::new(&device)?;
+        let source = upload(&device, 64, false)?;
+        for (width, height) in [(0, 32), (64, 0), (65, 32), (64, 33), (u32::MAX, 1)] {
+            assert!(converter.convert_region(&source, Color::default(), width, height).is_err());
+        }
+        assert_eq!(converter.allocations, 0);
+        Ok(())
     }
 
     #[test]

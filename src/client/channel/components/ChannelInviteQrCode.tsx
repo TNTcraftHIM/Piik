@@ -1,7 +1,7 @@
 import { Component, Suspense, lazy, useEffect, useRef, useState, type ReactNode } from "react";
 import { useCopy } from "../../ui/copy";
-import { ChannelAction } from "./ChannelAction";
-import { downloadBlob } from "../../lib/download";
+import { Btn } from "../../components/living/primitives";
+import { saveBlob } from "../../lib/download";
 import "./channel-invite-qr-code.css";
 
 const QRCodeSVG = lazy(() => import("qrcode.react").then(module => ({ default: module.QRCodeSVG })));
@@ -10,7 +10,7 @@ class InvitationCode extends Component<{ value: string; label: string; failure: 
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
   render() {
-    return this.state.failed ? <p role="alert">{this.props.failure}</p>
+    return this.state.failed ? <p className="c3-settings-error" role="alert">{this.props.failure}</p>
       : <Suspense fallback={null}><QRCodeSVG data-invitation-code value={this.props.value} size={256} level="M" marginSize={4} title={this.props.label} />{this.props.children}</Suspense>;
   }
 }
@@ -27,6 +27,7 @@ export function ChannelInviteQrCode({ url, label }: { url: string; label: string
     const svg = panel.current?.querySelector("svg[data-invitation-code]");
     if (!(svg instanceof SVGSVGElement)) return;
     setSaving(true); setSaveFailed(false);
+    const failed = () => { if (panel.current?.querySelector("svg[data-invitation-code]") === svg) setSaveFailed(true); };
     const imageSvg = svg.cloneNode(true) as SVGSVGElement;
     const edge = svg.viewBox.baseVal.width * 8;
     imageSvg.setAttribute("width", String(edge)); imageSvg.setAttribute("height", String(edge));
@@ -41,15 +42,15 @@ export function ChannelInviteQrCode({ url, label }: { url: string; label: string
       context.imageSmoothingEnabled = false;
       context.drawImage(image, 0, 0, canvas.width, canvas.height);
       const png = await new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error("image_unavailable")), "image/png"));
-      downloadBlob(png, "piik-invitation.png");
-    } catch {
-      if (panel.current?.querySelector("svg[data-invitation-code]") === svg) setSaveFailed(true);
-    } finally { URL.revokeObjectURL(imageURL); setSaving(false); }
+      saveBlob(png, "piik-invitation.png").catch(failed);
+    } catch { failed(); }
+    finally { URL.revokeObjectURL(imageURL); setSaving(false); }
   };
   return <figure ref={panel} className="c3-invite-qr">
     <figcaption>{label}</figcaption>
     <InvitationCode key={url} value={url} label={label} failure={t("channel.inviteQrCode.generationFailed")}>
-      <footer><ChannelAction icon="save" label={t("channel.inviteQrCode.saveImage")} busy={saving} onClick={() => { void save(); }} /></footer>
+      <Btn icon="save" size="dense" quiet title="channel.inviteQrCode.saveImage" cap="channel.inviteQrCode.saveImage" busy={saving} disabled={saving}
+        onClick={() => { void save(); }} />
     </InvitationCode>
     {saveFailed && <p className="c3-settings-error" role="alert">{t("channel.inviteQrCode.saveFailed")}</p>}
   </figure>;

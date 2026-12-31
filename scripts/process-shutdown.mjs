@@ -48,7 +48,9 @@ async function readTargetPid(child) {
 // Windows needs an isolated, hidden console; Node's windowsHide/detached flags
 // remove that console. The returned ChildProcess is its waiting PowerShell parent.
 export async function spawnProcess(command, args, { cwd, env, logDirectory }) {
-  const options = { cwd, env, stdio: ["ignore", "pipe", "pipe"], windowsHide: true };
+  /** @type {["ignore", "pipe", "pipe"]} */
+  const stdio = ["ignore", "pipe", "pipe"];
+  const options = { cwd, env, stdio, windowsHide: true };
   if (process.platform !== "win32") return spawn(command, args, options);
   const directory = mkdtempSync(join(logDirectory, "process-"));
   const child = spawn(powershell, helperArgs("Start", {

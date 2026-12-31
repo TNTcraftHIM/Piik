@@ -4,6 +4,7 @@
 // S-c/film.js and changed here (S-c keeps rendering as it does); unlike S-c the motion runs at 60 frames.
 import { h, s } from '../../engine/core.js';
 import { clamp, rng, lerp, E } from '../S-kit/kit.js';
+import { turbulence, fractal } from '../S-kit/boil.js';
 
 export const PAPER = '#FCFCFA', BLUE = '#2D4FB0', PINK = '#FF4FA8', YEL = '#FFE14D';
 export const MIS = 'rgba(255,79,168,.92)'; // the pink plate, off register
@@ -50,19 +51,9 @@ export function starPath(cx, cy, r, n = 16) {
   return d + 'Z';
 }
 
-/** The boil filter for marker doodles in one svg; returns {url, step(t)}. */
-export function boilFilter(svg, id, scale = 6) {
-  const defs = svg.querySelector(':scope > defs') || s('defs', {}, svg);
-  const f = s('filter', { id, x: '-10%', y: '-10%', width: '120%', height: '120%' }, defs);
-  const turb = s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.03, numOctaves: 2, seed: 1, result: 'n' }, f);
-  s('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
-  let last = -1;
-  return { url: `url(#${id})`, step(t) { const n = 1 + (Math.floor(t * 8) % 3); if (n !== last) { turb.setAttribute('seed', n); last = n; } } };
-}
-
 /** A marker line drawn on with dashoffset: draw(t, t0, d, t1) shows it drawn from t0 over d, gone at t1. */
-export function marker(svg, d, { w = 7, col = BLUE, filter } = {}) {
-  const el = s('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', filter, pathLength: 1 }, svg);
+export function marker(svg, d, { w = 7, col = BLUE } = {}) {
+  const el = s('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', pathLength: 1 }, svg);
   el.setAttribute('stroke-dasharray', '1 1');
   return {
     el,
@@ -150,12 +141,20 @@ export const SMALLLOOK = {
   },
 };
 
-/** Paper grain over everything (a print, not a screen). */
+/** The grain's tile (px): its noise repeats after this many, so the tiles join. */
+const GRAIN = 284;
+/**
+ * Paper grain over everything (a print, not a screen): SVG's fractal noise in greys, faint over the picture. It is
+ * worked out once: as a filter over the whole frame it would be run again on every frame.
+ */
 export function grain(root) {
-  const svg = frameSvg(root, 'mix-blend-mode:multiply;opacity:.16');
-  const f = s('filter', { id: 'fmGrain' }, s('defs', {}, svg));
-  s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.9, numOctaves: 2, seed: 4 }, f);
-  s('feColorMatrix', { type: 'saturate', values: 0 }, f);
-  s('rect', { width: 1920, height: 1080, filter: 'url(#fmGrain)' }, svg);
-  return () => {};
+  const cv = h('canvas', { width: 1920, height: 1080, style: 'position:absolute;left:0;top:0;image-rendering:pixelated' }, root), g = cv.getContext('2d');
+  const tile = new OffscreenCanvas(GRAIN, GRAIN), pen = tile.getContext('2d'), px = pen.createImageData(GRAIN, GRAIN), table = turbulence(4), rg = [0, 0], ba = [0, 0];
+  for (let y = 0, i = 3; y < GRAIN; y++) for (let x = 0; x < GRAIN; x++, i += 4) {
+    fractal(table, 256 / GRAIN, 0, 1, x + 0.5, y + 0.5, rg); fractal(table, 256 / GRAIN, 2, 3, x + 0.5, y + 0.5, ba);
+    const grey = clamp(0.2126 * rg[0] + 0.7152 * rg[1] + 0.0722 * ba[0]) ** (1 / 2.2);  // (the noise is linear light)
+    px.data.fill(255 * grey, i - 3, i); px.data[i] = 255 * 0.16 * clamp(ba[1]);
+  }
+  pen.putImageData(px, 0, 0);
+  g.fillStyle = g.createPattern(tile, 'repeat'); g.fillRect(0, 0, 1920, 1080);
 }

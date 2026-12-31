@@ -2,6 +2,7 @@ use crate::{
     history::HISTORY_WINDOW,
     host::{HostAction, HostOutput, RequestContext, RoomReply, RoomResult, RoomSummary},
     identity::{Admission, Admitted, Identity, StoredUser},
+    input::{InputParticipant, InputRegistration, InputReroute},
     remote::{local_helper_pair, Binding, RemoteRoom, ReplyOwner, RetiredRoomReply},
     transport::{pair, Flow, TransportBook},
     wire::*,
@@ -13,14 +14,43 @@ use uuid::Uuid;
 
 mod discovery;
 mod media_proof;
+mod media_reports;
 mod shared_forwarding;
 mod shared_screen;
-use discovery::Repairs;
+use discovery::{Recovery, Repairs};
 
 // Allow a short burst of typing mistakes across a group. Recover one miss
 // every six seconds so a full minute of inactivity restores the whole budget.
 const ROOM_CODE_MISSES: u64 = 10;
 const ROOM_CODE_REFILL_MS: u64 = 6_000;
+const REMOVABLE_ROOM_PAGE_SIZE: usize = 32;
+
+// One slot per publication and controller. Changing selected leaf drops
+// the old secret immediately. The source alone times and revokes consent.
+#[derive(Clone)]
+struct InputLease {
+    binding: Uuid,
+    route: InputReroute,
+    handoff: InputHandoff,
+    secret: Option<[u8; 32]>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputHandoff {
+    None,
+    Pending,
+    // The source keeps the pending decision on an identical registration.
+    // It still needs withdrawal on interruption, but cannot move to a third leaf.
+    Repeated,
+}
+
+impl InputLease {
+    fn registered(&self, publication: Uuid, controller: &InputParticipant) -> bool {
+        self.secret.is_some() && self.route.publication_id == publication
+            && self.route.controller_session_id == controller.controller_session_id
+            && self.route.flow_id == controller.flow_id
+    }
+}
 
 /// Domain admission, hosted-room directory and shared transport leases.
 /// Browsing selects a presentation; it never owns another room's activities.
@@ -43,7 +73,8 @@ pub struct Channel {
     repairs: Repairs,
     shared_forwarding: shared_forwarding::Groups,
     screen_refusals: Vec<(Uuid, Event)>,
-    input_registrations: BTreeMap<Uuid, Vec<crate::input::InputRegistration>>,
+    deferred_media: BTreeMap<String, media_reports::Pending>,
+    input_registrations: BTreeMap<Uuid, Vec<InputLease>>,
     input_presence: BTreeMap<Uuid, Vec<crate::input::InputParticipant>>,
     ice_servers: Vec<Value>,
     directory_version: u64,
@@ -70,12 +101,18 @@ impl Presence {
 /// Candidates borrowed for one broadcast. The room still decides access.
 pub(crate) struct BroadcastDirectory<'a> {
     shared: Vec<&'a RemoteRoom>,
-    by_user: BTreeMap<Uuid, Vec<&'a RemoteRoom>>,
+    by_user: BTreeMap<Uuid, RecipientDirectory<'a>>,
+}
+
+#[derive(Default)]
+struct RecipientDirectory<'a> {
+    rooms: Vec<&'a RemoteRoom>,
+    sessions: Vec<Uuid>,
 }
 
 impl<'a> BroadcastDirectory<'a> {
     fn include(&mut self, user: Uuid, room: &'a RemoteRoom) {
-        let Some(rooms) = self.by_user.get_mut(&user) else { return };
+        let Some(RecipientDirectory { rooms, .. }) = self.by_user.get_mut(&user) else { return };
         // Each room is visited once. A creator and several sessions can all
         // name the same user during that visit.
         if rooms.last().is_none_or(|last| last.summary().id != room.summary().id) {
@@ -84,7 +121,7 @@ impl<'a> BroadcastDirectory<'a> {
     }
 
     fn for_user(&self, user: Uuid) -> std::borrow::Cow<'_, [&'a RemoteRoom]> {
-        let Some(own) = self.by_user.get(&user).filter(|rooms| !rooms.is_empty()) else {
+        let Some(own) = self.by_user.get(&user).map(|entry| &entry.rooms).filter(|rooms| !rooms.is_empty()) else {
             return self.shared.as_slice().into();
         };
         if self.shared.is_empty() { return own.as_slice().into(); }
@@ -106,6 +143,7 @@ pub(crate) enum HostStateChange {
     #[default]
     None,
     Readers { reading_changed: BTreeSet<Uuid> },
+    Routes { sessions: BTreeSet<Uuid> },
     ServiceRelay,
     Room { users: BTreeSet<Uuid> },
     All,
@@ -247,19 +285,37 @@ fn byte_routes_require_matching_grants_to_a_confirmed_source_path() {
 }
 
 impl crate::host::RoomProjection {
+    // An App declaring Auto replaces a linked page's previous override too.
+    fn relay_override(&self, id: Uuid, linked: &BTreeMap<Uuid, crate::identity::LinkedForwardingLimit>) -> Option<u32> {
+        linked.get(&id).map(|group| group.limit)
+            .unwrap_or_else(|| self.views.get(&id).and_then(|view| view.relay_override))
+    }
+
     pub(crate) fn has_reader(&self, session: Uuid) -> bool {
         self.views.get(&session).is_some_and(crate::RoomRecipient::reads)
     }
 
-    /// Presence, voice and artwork belong to this room's readers. Text clients
-    /// only see their own reading flag. Any other change, including a grant or
-    /// a new field, requires the full directory audience.
-    fn state_change(&self, mut previous: Self, restoring_routes: bool) -> HostStateChange {
+    /// Presence, voice and artwork belong to the readers. Route-only updates can
+    /// follow the affected pairs. Changes outside these cases use the directory.
+    fn state_change(&self, mut previous: Self, restoring_routes: bool, has_controllers: bool) -> HostStateChange {
         if previous == *self {
             return if restoring_routes { HostStateChange::ServiceRelay } else { HostStateChange::None };
         }
         if previous.summary != self.summary || previous.views.len() != self.views.len() {
             return HostStateChange::All;
+        }
+        // With no linked outputs, transit views or control indicators, routing
+        // changes reach snapshots only through the transport book's pairs.
+        if !restoring_routes && !has_controllers && self.flows != previous.flows
+            && self.views.values().all(|view| view.helper_session_id.is_none() && view.transit_endpoint.is_none())
+        {
+            previous.flows.clone_from(&self.flows);
+            if previous.delivery_frontiers != self.delivery_frontiers {
+                previous.delivery_frontiers.clone_from(&self.delivery_frontiers);
+            }
+            previous.next_route_deadline = self.next_route_deadline;
+            return if previous == *self { HostStateChange::Routes { sessions: BTreeSet::new() } }
+                else { HostStateChange::All };
         }
         let mut reading_changed = BTreeSet::new();
         for ((session, view), (id, next)) in previous.views.iter_mut().zip(&self.views) {
@@ -340,12 +396,16 @@ impl Channel {
         self.room_writer == Some(crate::host::ServiceEndpoint { session_id: session, connection_id: connection })
     }
 
+    fn server_writer(&self) -> Option<Uuid> {
+        let writer = self.room_writer?;
+        let connection = self.identity.sessions.get(&writer.session_id)?.connection?;
+        self.assigned_writer(writer.session_id, connection).then_some(writer.session_id)
+    }
+
     /// A lightweight service runs only its own room files. Its owner's other
     /// connections still need the site management inventory.
     fn lightweight_writer(&self, id: Uuid) -> bool {
-        self.hosting_mode == HostingMode::Lightweight
-            && self.identity.sessions.get(&id).and_then(|s| s.connection)
-                .is_some_and(|connection| self.assigned_writer(id, connection))
+        self.hosting_mode == HostingMode::Lightweight && self.server_writer() == Some(id)
     }
 
     pub fn new(owner_key: String, ice_servers: Vec<Value>) -> Self {
@@ -367,6 +427,7 @@ impl Channel {
             repairs: BTreeMap::new(),
             shared_forwarding: Default::default(),
             screen_refusals: Vec::new(),
+            deferred_media: BTreeMap::new(),
             input_registrations: BTreeMap::new(),
             input_presence: BTreeMap::new(),
             ice_servers,
@@ -430,6 +491,7 @@ impl Channel {
         let mut checkpoint = None;
         let mut confirmed_peer = None;
         let mut observed_peer = None;
+        let mut restored = false;
         let mut replies = Vec::new();
         match command {
             Command::Join { .. } => return Err("already_joined"),
@@ -537,7 +599,7 @@ impl Channel {
                     if let Some(store) = store {
                         let mut updated = target.clone();
                         updated.unlisted = true;
-                        store.save(self, crate::AdmissionWrite::User(&updated))?;
+                        store.save(self, crate::DirectoryWrite::User(&updated))?;
                     } else {
                         checkpoint = Some(crate::Checkpoint::User(target_id, rollback(self)));
                     }
@@ -555,7 +617,15 @@ impl Channel {
                     || icon.as_ref().is_some_and(|icon| icon != &self.icon)
                     || ask_unnamed_member_name.is_some_and(|ask| ask != self.ask_unnamed_member_name)
                 {
-                    checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                    if let Some(store) = store {
+                        store.save(self, crate::DirectoryWrite::Metadata {
+                            name: name.as_deref().unwrap_or(&self.name),
+                            icon: icon.as_ref().unwrap_or(&self.icon),
+                            ask_unnamed_member_name: ask_unnamed_member_name.unwrap_or(self.ask_unnamed_member_name),
+                        })?;
+                    } else {
+                        checkpoint = Some(crate::Checkpoint::Header(rollback(self)));
+                    }
                 }
                 if let Some(name) = name {
                     self.name = name;
@@ -592,11 +662,13 @@ impl Channel {
             }
             Command::HostRegister { .. }
             | Command::Conversation { .. }
+            | Command::ConversationFanout { .. }
             | Command::CancelRoomCreation { .. }
             | Command::CreateRoom { .. }
             | Command::AdmitRoom { .. }
             | Command::AcceptRoomInstallation { .. }
             | Command::DeleteRoom { .. }
+            | Command::RevokeRoomRestore { .. }
             | Command::HostOutput { .. }
             | Command::HostStop { .. } => return Err("invalid_request"),
             Command::Signal {
@@ -659,18 +731,29 @@ impl Channel {
                 flow_id,
                 secret,
             } => {
-                let source = self
-                    .input_source(session_id, publication_id, flow_id)
+                let (binding, publication, _) = self.selected_input(session_id, publication_id)
+                    .filter(|(_, _, leaf)| *leaf == flow_id)
                     .ok_or("unassigned_input_route")?;
+                let (source, binding) = (publication.session_id, binding.id());
                 let registrations = self.input_registrations.entry(source).or_default();
+                let mut handoff = InputHandoff::None;
                 registrations.retain(|r| {
-                    r.publication_id != publication_id || r.controller_session_id != session_id
+                    if r.route.publication_id != publication_id || r.route.controller_session_id != session_id {
+                        return true;
+                    }
+                    if r.binding == binding {
+                        if r.secret.is_none() && r.route.flow_id != flow_id {
+                            handoff = InputHandoff::Pending;
+                        } else if r.handoff != InputHandoff::None && r.route.flow_id == flow_id && r.secret == Some(secret) {
+                            handoff = InputHandoff::Repeated;
+                        }
+                    }
+                    false
                 });
-                registrations.push(crate::input::InputRegistration {
-                    publication_id,
-                    controller_session_id: session_id,
-                    flow_id,
-                    secret,
+                registrations.push(InputLease {
+                    binding, handoff,
+                    route: InputReroute { publication_id, controller_session_id: session_id, flow_id },
+                    secret: Some(secret),
                 });
                 events.extend(self.input_states(Some(source)));
             }
@@ -690,9 +773,7 @@ impl Channel {
                 if pub_session_id != session_id { return Err("forbidden"); }
                 if paused { controllers.clear(); }
                 controllers.retain(|controller| self.input_registrations.get(&session_id).is_some_and(|registrations| {
-                    registrations.iter().any(|registration| registration.publication_id == publication_id
-                        && registration.controller_session_id == controller.controller_session_id
-                        && registration.flow_id == controller.flow_id)
+                    registrations.iter().any(|r| r.registered(publication_id, controller))
                 }));
                 controllers.sort_by_key(|controller| (controller.controller_session_id, controller.flow_id));
                 controllers.dedup();
@@ -730,6 +811,7 @@ impl Channel {
                         .transports
                         .observe_disconnected(session_id, connection, pair_id, false)
                     {
+                        restored = true;
                         observed_peer = Some(peer);
                         plan = ScopePlan::Scoped {
                             covered: BTreeSet::new(),
@@ -768,6 +850,7 @@ impl Channel {
             }
             Command::Unpublish { .. } | Command::Subscribe { enabled: false, .. } => {}
             Command::Subscribe { .. }
+            | Command::ReconcileScreen { .. }
             | Command::SetScreenDirectLimit { .. }
             | Command::SetTitle { .. }
             | Command::SetPaused { .. }
@@ -776,13 +859,16 @@ impl Channel {
             _ => return Err("room_unavailable"),
         }
         let mut changed_peers = BTreeSet::new();
+        let mut recovery = observed_peer
+            .filter(|&peer| restored && confirmed_peer.is_none() && self.transports.is_live(pair(session_id, peer), &self.identity))
+            .map(|peer| Recovery { pair: pair(session_id, peer), rooms: BTreeSet::new() });
         let broadcast = match plan {
             ScopePlan::All => {
                 self.reconcile(now);
                 BroadcastScope::All
             }
             ScopePlan::Scoped { covered, users, sessions } => {
-                self.scope_reconciled(now, &covered, users, sessions)
+                self.scope_reconciled(now, &covered, users, sessions, recovery.as_mut())
             }
             ScopePlan::Direct(scope) => scope,
             ScopePlan::None => {
@@ -797,20 +883,20 @@ impl Channel {
             }
         };
         if let Some(peer) = confirmed_peer.or(observed_peer) {
+            let recovered = recovery.filter(|link| self.transports.is_live(link.pair, &self.identity));
             let rooms: Vec<_> = self
                 .remote
                 .iter()
-                .filter(|(_, room)| {
-                    let scope = room.planning_sessions(self.service_transit, None);
+                .filter(|(id, room)| {
+                    let scope = room.pair_sessions(self.service_transit, None);
                     scope.contains(&session_id)
                         && scope.contains(&peer)
                         && (confirmed_peer.is_some()
+                            || recovered.as_ref().is_some_and(|link| link.rooms.contains(*id))
                             || room.projection().is_some_and(|p| {
                                 p.flows.iter().any(|f| {
                                     (f.receiver == session_id && f.sender == peer)
-                                        || (!f.selected
-                                            && f.sender == session_id
-                                            && f.receiver == peer)
+                                        || (f.sender == session_id && f.receiver == peer && !f.selected)
                                 })
                             }))
                 })
@@ -863,15 +949,15 @@ impl Channel {
         let scoped = self.can_scope_presence();
         let mut users = BTreeSet::new();
         let mut rooms = BTreeSet::new();
+        let mut retiring: BTreeMap<_, _> = ids.iter().enumerate().map(|(index, &id)| (id, (index, false))).collect();
         if scoped {
-            let retiring: BTreeSet<_> = ids.iter().copied().collect();
             // A page advertises its helper even before the writer sees that App.
-            let affected = |id: &Uuid| retiring.contains(id) || self.identity.sessions.get(id)
+            let affected = |id: &Uuid| retiring.contains_key(id) || self.identity.sessions.get(id)
                 .and_then(|session| session.helper_session_id)
-                .is_some_and(|helper| retiring.contains(&helper));
+                .is_some_and(|helper| retiring.contains_key(&helper));
             users.extend(ids.iter().map(|id| self.identity.sessions[id].user_id));
             for (id, room) in &self.remote {
-                if retiring.iter().any(|session| room.reserved_by(*session)) {
+                if room.is_reserved() && retiring.keys().any(|session| room.reserved_by(*session)) {
                     users.insert(self.identity.owner_id);
                 }
                 if room.hidden_private() && (room.directory_sessions().any(affected)
@@ -883,7 +969,16 @@ impl Channel {
                 }
             }
         }
-        let replies = ids.iter().flat_map(|id| self.retire_session(*id)).collect();
+        // Unlink in one pass, attributing each change to whichever endpoint
+        // retires first, as when the same sessions leave one at a time.
+        for page in self.identity.sessions.values_mut() {
+            let Some(helper) = page.helper_session_id else { continue };
+            let Some(&(index, _)) = retiring.get(&helper) else { continue };
+            if retiring.get(&page.id).is_some_and(|&(at, _)| at < index) { continue; }
+            page.helper_session_id = None;
+            retiring.get_mut(&helper).unwrap().1 = true;
+        }
+        let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1)).collect();
         let recipients = if scoped {
             self.reconcile_scoped(now, &rooms).map(|pairs| {
                 for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]) {
@@ -901,30 +996,24 @@ impl Channel {
         Retirement { replies, recipients }
     }
 
-    fn retire_session(&mut self, session_id: Uuid) -> Vec<RetiredRoomReply> {
+    fn retire_session(&mut self, session_id: Uuid, was_helper: bool) -> Vec<RetiredRoomReply> {
         let removed = self.identity.retire_session(session_id);
         self.input_registrations.remove(&session_id);
         // Explicit leave retires a connected session. Only disconnected sessions expire.
-        let reason = if removed.connection.is_some() { OfflineReason::Stopped } else { OfflineReason::Disconnected };
-        let mut unlinked = removed.helper_session_id.is_some();
-        for session in self.identity.sessions.values_mut() {
-            if session.helper_session_id == Some(session_id) {
-                session.helper_session_id = None;
-                unlinked = true;
-            }
-        }
-        self.remote
-            .retain(|_, room| !room.reserved_by(session_id));
+        let reason = if removed.connection.is_some() { OfflineReason::Stopped } else { OfflineReason::Expired };
+        let unlinked = was_helper || removed.helper_session_id.is_some();
         let mut replies = Vec::new();
-        for remote in self.remote.values_mut() {
-            replies.extend(remote.retire_session(session_id, unlinked.then_some(removed.user_id), reason));
-        }
+        self.remote.retain(|_, room| {
+            if room.reserved_by(session_id) { return false; }
+            replies.extend(room.retire_session(session_id, unlinked.then_some(removed.user_id), reason));
+            true
+        });
         replies
     }
 
     pub(crate) fn retry_due_connections(&mut self, now: u64) -> BroadcastScope {
         if self.transports.take_due_retry(now) {
-            return self.scope_reconciled(now, &BTreeSet::new(), BTreeSet::new(), BTreeSet::new());
+            return self.scope_reconciled(now, &BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), None);
         }
         BroadcastScope::None
     }
@@ -936,6 +1025,13 @@ impl Channel {
     }
 
     pub(crate) fn reconcile(&mut self, now: u64) -> BTreeSet<(Uuid, Uuid)> {
+        self.reconcile_tracking(now, None, None, None).0
+    }
+
+    fn reconcile_tracking(
+        &mut self, now: u64, covered: Option<&BTreeSet<String>>, recovery: Option<&mut Recovery>,
+        mut room_users: Option<&mut BTreeSet<Uuid>>,
+    ) -> (BTreeSet<(Uuid, Uuid)>, bool) {
         let endpoints = self.identity.endpoints();
         self.service_transit = self.service_transit.filter(|service| {
             self.identity
@@ -944,15 +1040,32 @@ impl Channel {
                 .is_some_and(|session| session.connection == Some(service.connection_id))
         });
         let transports = &self.transports;
+        let mut unscoped = false;
         for room in self.remote.values_mut() {
+            if !room.needs_pruning(&endpoints) { continue; }
+            // Only pruning changes projections here. Compare one room at a time,
+            // stopping comparisons once a full broadcast is required.
+            let previous = room.projection().filter(|p|
+                !unscoped && covered.is_some_and(|ids| !ids.contains(&p.summary.id))).cloned();
             room.prune_projection(&endpoints, self.service_transit, self.transit_policy, |pair| transports.has_pair(pair));
+            let Some(before) = previous.filter(|p| Some(p) != room.projection()) else { continue };
+            // A writer reply can prune a second room whose revocation is still pending.
+            // Its directory includes the current views. Include removed devices as well.
+            if let Some(users) = room_users.as_deref_mut().filter(|_| room.hidden_private()) {
+                users.extend(room.directory_sessions().chain(before.views.keys())
+                    .filter_map(|id| endpoints.get(id).map(|e| e.member.user_id)));
+                users.insert(room.summary().creator_id);
+            } else {
+                unscoped = true;
+            }
         }
-        let changed_pairs = self.reconcile_transports(&endpoints, now);
+        let changed_pairs = self.plan_transports(&endpoints, now, recovery);
+        self.prune_media_reports();
         let rejected = self.shared_forwarding.reconcile(&self.identity, self.remote.values(), &self.transports);
         for lease in rejected {
             self.reject_screen_copy(lease, now);
         }
-        changed_pairs
+        (changed_pairs, unscoped)
     }
 
     fn reject_screen_copy(&mut self, lease: shared_screen::CopyLease, now: u64) {
@@ -983,58 +1096,49 @@ impl Channel {
     }
 
     pub(crate) fn export_header(&self) -> DomainStateHeader {
-        DomainStateHeader {
-            hosted_rooms: self
-                .remote
-                .iter()
-                .filter(|(_, room)| !room.is_reserved())
-                .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
-                .collect(),
-            ..self.directory_header()
-        }
+        DomainStateHeader { hosted_rooms: self.directory_rooms(), ..self.directory_header() }
+    }
+
+    pub(crate) fn directory_rooms(&self) -> BTreeMap<String, DirectoryRoom> {
+        self.remote
+            .iter()
+            .filter(|(_, room)| !room.is_reserved())
+            .map(|(id, room)| (id.clone(), DirectoryRoom { summary: room.summary().clone(), installation: room.installation }))
+            .collect()
     }
 
     pub(crate) fn directory_header(&self) -> DomainStateHeader {
+        self.directory_header_with(&self.name, &self.icon, self.ask_unnamed_member_name)
+    }
+
+    pub(crate) fn directory_header_with(&self, name: &str, icon: &IdentityIcon, ask_unnamed_member_name: bool) -> DomainStateHeader {
         DomainStateHeader {
             hosting_mode: self.hosting_mode,
             room_creation_policy: self.room_creation_policy,
-            ask_unnamed_member_name: self.ask_unnamed_member_name,
+            ask_unnamed_member_name,
             restorable_rooms: self.restorable_rooms.clone(),
             pending_room_deletions: self.pending_room_deletions.clone(),
             id: self.id,
-            name: self.name.clone(),
-            icon: self.icon.clone(),
+            name: name.to_owned(),
+            icon: icon.clone(),
             owner_id: self.identity.owner_id,
             hosted_rooms: BTreeMap::new(),
         }
     }
 
-    fn input_source(&self, controller: Uuid, publication: Uuid, flow: Uuid) -> Option<Uuid> {
-        self.remote
-            .values()
-            .filter(|room| room.is_bound())
-            .find_map(|room| {
-                let projection = room.projection()?;
-                let view = projection.views.get(&controller)?;
-                if !view.reads() || !view.subscriptions.contains(&publication) {
-                    return None;
-                }
-                let source = projection
-                    .publications
-                    .iter()
-                    .find(|p| p.id == publication && p.kind == Kind::Screen)?
-                    .session_id;
-                projection
-                    .flows
-                    .iter()
-                    .any(|f| {
-                        f.id == flow
-                            && f.publication_id == publication
-                            && f.receiver == controller
-                            && f.selected
-                    })
-                    .then_some(source)
-            })
+    fn selected_input(&self, controller: Uuid, publication: Uuid) -> Option<(&Binding, &PublicationInfo, Uuid)> {
+        self.remote.values().find_map(|room| {
+            let (binding, projection) = room.projected_binding()?;
+            let view = projection.views.get(&controller)?;
+            if !view.reads() || !view.subscriptions.contains(&publication) {
+                return None;
+            }
+            let screen = projection.publications.iter().find(|p| p.id == publication && p.kind == Kind::Screen)?;
+            let leaf = projection.flows.iter().find(|f| {
+                f.publication_id == publication && f.receiver == controller && f.selected
+            })?;
+            Some((binding, screen, leaf.id))
+        })
     }
 
     // Secrets have only this private source-directed event, never room-host work,
@@ -1042,18 +1146,56 @@ impl Channel {
     pub(crate) fn input_states(&mut self, refresh: Option<Uuid>) -> Vec<(Uuid, Event)> {
         let mut events = Vec::new();
         let mut sources = std::mem::take(&mut self.input_registrations);
-        for (&source, registrations) in &mut sources {
-            let previous = registrations.len();
-            registrations.retain(|r| {
-                self.input_source(r.controller_session_id, r.publication_id, r.flow_id)
-                    == Some(source)
+        for (&source, leases) in &mut sources {
+            let previous = leases.len();
+            let mut changed = false;
+            leases.retain_mut(|lease| {
+                let route = lease.route;
+                let Some((binding, screen, selected)) =
+                    self.selected_input(route.controller_session_id, route.publication_id) else { return false; };
+                if screen.session_id != source || binding.id() != lease.binding { return false; }
+                let registered = selected == route.flow_id && lease.secret.is_some();
+                if registered && lease.handoff == InputHandoff::None { return true; }
+                // A missing route, pause or loss of authority breaks continuity.
+                // Keep the original leaf across consecutive committed switches.
+                if screen.paused || !binding.routes_current()
+                    || ![source, route.controller_session_id].iter().all(|id|
+                        self.identity.sessions.get(id).is_some_and(|s| s.connection.is_some() && binding.keeps_reader(s.user_id)))
+                {
+                    // The source still holds consent until this replacement is granted.
+                    // Withdraw its registration so the source retires that consent too.
+                    return false;
+                }
+                if selected == route.flow_id && !registered { return false; }
+                if lease.secret.is_some() {
+                    let approved = self.input_presence.get(&route.publication_id).is_some_and(|people|
+                        people.iter().any(|p| lease.registered(route.publication_id, p)));
+                    if registered {
+                        if approved { lease.handoff = InputHandoff::None; }
+                        return true;
+                    }
+                    if !approved && lease.handoff != InputHandoff::Pending { return false; }
+                    lease.handoff = InputHandoff::None;
+                    lease.secret = None;
+                    changed = true;
+                }
+                true
             });
-            if previous != registrations.len() || refresh == Some(source) {
-                events.push((source, Event::InputState { registrations: registrations.clone() }));
+            if changed || previous != leases.len() || refresh == Some(source) {
+                let mut registrations = Vec::new();
+                let mut rerouting = Vec::new();
+                for lease in leases.iter() {
+                    let InputReroute { publication_id, controller_session_id, flow_id } = lease.route;
+                    if let Some(secret) = lease.secret {
+                        registrations.push(InputRegistration { publication_id, controller_session_id, flow_id, secret });
+                    } else {
+                        rerouting.push(lease.route);
+                    }
+                }
+                events.push((source, Event::InputState { registrations, rerouting }));
             }
-            // A resuming source may have missed the final removal. Retain an
-            // empty list until the session retires, without holding its buffer.
-            if registrations.is_empty() { *registrations = Vec::new(); }
+            // A resuming source may have missed the final removal.
+            if leases.is_empty() { *leases = Vec::new(); }
         }
         self.input_registrations = sources;
         if self.input_presence.is_empty() { return events; }
@@ -1062,11 +1204,8 @@ impl Channel {
             .map(|publication| publication.id).collect();
         self.input_presence.retain(|publication, controllers| {
             if paused.contains(publication) { return false; }
-            controllers.retain(|controller| self.input_registrations.values().flatten().any(|registration| {
-                registration.publication_id == *publication
-                    && registration.controller_session_id == controller.controller_session_id
-                    && registration.flow_id == controller.flow_id
-            }));
+            controllers.retain(|controller| self.input_registrations.values().flatten()
+                .any(|r| r.registered(*publication, controller)));
             !controllers.is_empty()
         });
         events
@@ -1110,6 +1249,7 @@ impl Channel {
             })
             .collect();
         self.transports = TransportBook::default();
+        self.deferred_media.clear();
         self.input_registrations.clear();
         self.input_presence.clear();
         Ok(())
@@ -1236,6 +1376,7 @@ impl Channel {
                 })
             }
             Command::Unpublish { publication_id, .. }
+            | Command::ReconcileScreen { publication_id, .. }
             | Command::SetScreenDirectLimit { publication_id, .. }
             | Command::SetTitle { publication_id, .. }
             | Command::SetPaused { publication_id, .. }
@@ -1544,7 +1685,7 @@ impl Channel {
             || self.restorable_rooms.contains_key(id)
     }
 
-    pub(crate) fn can_remove_room(&self, session: Uuid, id: &str) -> Result<(), &'static str> {
+    pub(crate) fn can_remove_room(&self, session: Uuid, id: &str, restore_only: bool) -> Result<(), &'static str> {
         let member = self
             .identity
             .member(self.identity.sessions[&session].user_id)?;
@@ -1553,10 +1694,21 @@ impl Channel {
             .get(id)
             .map(|room| room.summary().creator_id)
             .or_else(|| self.pending_room_deletions.get(id).copied());
-        if creator.is_none() && !(self.manages_site(member.user_id) && self.restorable_rooms.contains_key(id)) {
-            return Err("room_not_in_domain");
+        // A creator can restore the room while the site owner is confirming
+        // revocation. Only the old delete command can act on either state.
+        if restore_only && !self.manages_site(member.user_id) {
+            return Err("forbidden");
         }
-        self.removal(member, creator).map(|_| ()).ok_or("forbidden")
+        if let Some(creator) = creator {
+            if restore_only { return Err("room_not_in_domain"); }
+            return self.removal(member, Some(creator)).map(|_| ()).ok_or("forbidden");
+        }
+        if self.hosting_mode == HostingMode::Lightweight && self.manages_site(member.user_id)
+            && self.restorable_rooms.contains_key(id)
+        {
+            return Ok(());
+        }
+        Err("room_not_in_domain")
     }
 
     pub(crate) fn room_online(&self, id: &str) -> bool {
@@ -1565,15 +1717,14 @@ impl Channel {
             .is_some_and(|room| Self::host_online(&self.identity, room))
     }
 
-    pub(crate) fn relay_conversation(
-        &mut self,
+    fn conversation_binding(
+        &self,
         session: Uuid,
-        packet: crate::conversation::ConversationPacket,
-    ) -> Result<Option<(Uuid, Event, ConversationDelivery)>, &'static str> {
-        if packet.address.sender != session {
+        address: &crate::conversation::ConversationAddress,
+    ) -> Result<(&RemoteRoom, &Binding), &'static str> {
+        if address.sender != session {
             return Err("invalid_conversation_sender");
         }
-        let address = packet.address.clone();
         let room = self
             .remote
             .get(&address.room_id)
@@ -1585,6 +1736,36 @@ impl Channel {
         if address.binding_id != binding.id() || !valid_id(&address.request_id) {
             return Err("invalid_conversation_scope");
         }
+        Ok((room, binding))
+    }
+
+    pub(crate) fn relay_notices(
+        &mut self, session: Uuid, mut packet: crate::conversation::ConversationPacket,
+        recipients: Vec<Uuid>, events: &mut Vec<(Uuid, Event)>,
+    ) -> Result<(), &'static str> {
+        let (_, binding) = self.conversation_binding(session, &packet.address)?;
+        crate::conversation::validate_fanout(&packet, &recipients, binding.session())?;
+        // Keep the writer's reading set. Each socket retains its own access
+        // check and pending-byte charge, even when a sibling is refused.
+        let mut failure = None;
+        for recipient in recipients {
+            packet.address.recipient = recipient;
+            match self.relay_conversation(session, packet.clone()) {
+                Ok(Some((socket, event, _))) => events.push((socket, event)),
+                Ok(None) => {}
+                Err(code) => { failure.get_or_insert(code); }
+            }
+        }
+        failure.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn relay_conversation(
+        &mut self,
+        session: Uuid,
+        packet: crate::conversation::ConversationPacket,
+    ) -> Result<Option<(Uuid, Event, ConversationDelivery)>, &'static str> {
+        let address = packet.address.clone();
+        let (room, binding) = self.conversation_binding(session, &address)?;
         let participant = if address.sender == binding.session() {
             address.recipient
         } else if address.recipient == binding.session() {
@@ -1592,25 +1773,35 @@ impl Channel {
         } else {
             return Err("invalid_conversation_scope");
         };
-        let recipient = self
-            .identity
-            .sessions
-            .get(&address.recipient)
-            .ok_or("session_expired")?;
-        let connection = recipient.connection.ok_or("disconnected")?;
-        let endpoint = self
-            .identity
-            .sessions
-            .get(&participant)
-            .ok_or("session_expired")?;
-        let member = self.identity.member(endpoint.user_id)?;
         use crate::conversation::{ConversationRecord, ConversationRole, ConversationBody};
         let body = ConversationBody::read(&packet, &address, binding.session())?;
-        let authorized = room.online_read_access(member, participant).ok_or("room_access_required")?;
+        // Losing a reader is not a failure of the writer's own session.
+        let reader_command = body.role == ConversationRole::Command;
+        let Some(recipient) = self.identity.sessions.get(&address.recipient) else {
+            return if reader_command { Err("session_expired") } else { Ok(None) };
+        };
+        let Some(connection) = recipient.connection else {
+            return if reader_command { Err("disconnected") } else { Ok(None) };
+        };
+        let endpoint = self.identity.sessions.get(&participant).ok_or("session_expired")?;
+        let member = self.identity.member(endpoint.user_id)?;
+        let Some(authorized) = room.online_read_access(member, participant) else {
+            return if reader_command { Err("room_access_required") } else { Ok(None) };
+        };
         let mut changed = false;
-        let denial = if !authorized {
+        // Only readers affected by a pending access change wait for the writer.
+        let denial = if !authorized && !binding.revoking(member.user_id) {
             Some("room_access_required")
-        } else if !binding.read_policy_current() {
+        } else if !binding.keeps_reader(member.user_id) {
+            if body.role != ConversationRole::Command && self.remote.get_mut(&address.room_id)
+                .and_then(RemoteRoom::binding_mut)
+                .is_some_and(|binding| binding.hold_conversation(connection, &packet, body.role,
+                    |socket| self.identity.session_for_connection(socket).is_some()))
+            {
+                return Ok(None);
+            }
+            // A notice has no waiting reader request. Report overload to its sender.
+            if body.role == ConversationRole::Notice { return Err("room_busy"); }
             Some("room_busy")
         } else if body.role == ConversationRole::Record && body.kind == "confirmed" {
             // The reader waits for this record: a confirmation the Domain cannot take is refused to it.
@@ -1680,6 +1871,7 @@ impl Channel {
             HostStateChange::None
         };
         self.restorable_rooms.remove(id);
+        self.deferred_media.remove(id);
         let replies = self.remote.remove(id).map_or_else(Vec::new, |mut room| {
             if self.hosting_mode == HostingMode::Lightweight
                 && !room.is_reserved()
@@ -1707,7 +1899,7 @@ impl Channel {
                     change = HostStateChange::All;
                 }
             }
-            HostStateChange::Readers { .. } | HostStateChange::ServiceRelay => {
+            HostStateChange::Readers { .. } | HostStateChange::Routes { .. } | HostStateChange::ServiceRelay => {
                 self.reconcile(now);
                 change = HostStateChange::All;
             }
@@ -1745,6 +1937,7 @@ impl Channel {
         now: u64,
     ) -> Result<(Uuid, Event), &'static str> {
         let scoped = self.room_scoped_presence();
+        let server_writer = self.server_writer();
         let remote = self.remote.get_mut(id).ok_or("room_unavailable")?;
         if !Self::host_online(&self.identity, remote) {
             return Err("room_host_offline");
@@ -1770,8 +1963,14 @@ impl Channel {
                 }
             }
         }
+        // A Server can host the initial rooms even when participants host new ones.
+        let placement = if remote.binding().is_some_and(|b| Some(b.session()) == server_writer) {
+            HostingMode::Hosted
+        } else {
+            self.hosting_mode
+        };
         let (session, input) = remote.input(
-            self.hosting_mode,
+            placement,
             self.identity.owner_id,
             endpoints,
             self.service_transit,
@@ -1797,6 +1996,19 @@ impl Channel {
         command: Command,
     ) -> Result<(Uuid, Event), &'static str> {
         let now = context.now;
+        if let Command::ReconcileScreen { binding_id, .. } = &command {
+            if self.remote.get(id).and_then(|room| room.binding()).map(|b| b.id()) != Some(*binding_id) {
+                return Err("stale_room_host");
+            }
+        }
+        if let Command::Publish { publication } = &command {
+            if self.publication_room_id(publication.id).is_some_and(|room| room != id)
+                || self.remote.iter().any(|(room, remote)| room != id
+                    && remote.binding().is_some_and(|b| b.pending_publication(publication.id)))
+            {
+                return Err("publication_identity_conflict");
+            }
+        }
         if let Command::UpdateRoom {
             access,
             hidden,
@@ -1870,6 +2082,12 @@ impl Channel {
         state: FlowState,
     ) -> Option<Flow> {
         let flow = self.transports.flow(pair, flow_id)?;
+        if state.video_failure().is_some() && (!flow.selected || !self.remote.values().any(|room| {
+            room.projection().is_some_and(|projection| projection.publications.iter()
+                .any(|p| p.id == flow.publication_id && p.kind == Kind::Screen))
+        })) {
+            return None;
+        }
         state.permits_report(reporter, flow.sender, flow.receiver)
             .then_some(flow)
     }
@@ -1897,17 +2115,7 @@ impl Channel {
         }
     }
 
-    pub(crate) fn wake_hosts(&mut self, now: u64) -> Vec<(Uuid, Event)> {
-        let due: Vec<_> = self
-            .remote
-            .iter()
-            .filter_map(|(id, room)| {
-                room.projection()
-                    .and_then(|p| p.next_route_deadline)
-                    .filter(|deadline| *deadline <= now)
-                    .map(|_| id.clone())
-            })
-            .collect();
+    pub(crate) fn wake_hosts(&mut self, now: u64, due: Vec<String>) -> Vec<(Uuid, Event)> {
         let mut events = Vec::new();
         for id in due {
             if self.remote[&id].binding().is_some_and(Binding::route_wake_pending) {
@@ -2102,10 +2310,9 @@ impl Channel {
         let endpoints = self.identity.endpoints();
         let sessions = endpoints.len();
         let max_tree_edges = sessions.saturating_sub(1);
-        // Public Read does not make the Server socket a participant in another writer's room.
-        let service_only = self.room_writer
-            .map(|writer| writer.session_id)
-            .filter(|session| *session != binding.session());
+        // A writer can originate its own content. Its relay role always requires a service grant.
+        let server_writer = self.server_writer();
+        let service_only = server_writer.filter(|id| *id != binding.session());
         let participant = |session: &Uuid| {
             Some(*session) != service_only
                 && projection.views.get(session).is_some_and(|view| view.reads())
@@ -2135,10 +2342,8 @@ impl Channel {
             || !projection.relay_session_ids.is_subset(&relay_scope)
             || projection.relay_session_ids.iter().any(|id| {
                 !endpoints.get(id).is_some_and(|e| e.can_use_peer_transport)
-                    || linked_limits.get(id).map(|group| group.limit).unwrap_or_else(|| {
-                        projection.views.get(id).and_then(|view| view.relay_override)
-                    }) == Some(0)
-                    || Some(*id) != service && (Some(*id) == service_only
+                    || projection.relay_override(*id, &linked_limits) == Some(0)
+                    || Some(*id) != service && (Some(*id) == server_writer
                         || self.hosting_mode == HostingMode::Hosted && *id == binding.session())
             })
         {
@@ -2252,14 +2457,14 @@ impl Channel {
             {
                 return Err("invalid_room_projection");
             }
-            if view.transits_bytes()
-                && !(view.reading
-                    || binding.session() == *recipient
-                    || view.transit_endpoint.is_some()
-                    || projection.participant_session_ids.contains(recipient)
-                    || view.helper_session_id.is_some()
-                    || projection.views.values().any(|view| view.helper_session_id == Some(*recipient))
-                    || view.receives_or_supplies_bytes(*recipient))
+            if view.transits_bytes() && view.transit_endpoint.is_none()
+                && (Some(*recipient) == server_writer
+                    || !(view.reading
+                        || binding.session() == *recipient
+                        || projection.participant_session_ids.contains(recipient)
+                        || view.helper_session_id.is_some()
+                        || projection.views.values().any(|view| view.helper_session_id == Some(*recipient))
+                        || view.receives_or_supplies_bytes(*recipient)))
             {
                 return Err("invalid_room_projection");
             }
@@ -2429,23 +2634,19 @@ impl Channel {
                     .get(&publication.session_id)
                     .is_some_and(|e| e.member.user_id == publication.user_id)
                 || !participant(&publication.session_id)
-                || self.remote.iter().any(|(other_id, other)| {
-                    other_id != id
-                        && other
-                            .projection()
-                            .is_some_and(|p| p.publications.iter().any(|p| p.id == publication.id))
-                })
             {
                 return Err("invalid_room_projection");
             }
         }
-        let flow_ids: BTreeSet<_> = self
-            .remote
-            .iter()
-            .filter(|(other, _)| other.as_str() != id)
-            .filter_map(|(_, room)| room.projection())
-            .flat_map(|projection| projection.flows.iter().map(|flow| flow.id))
-            .collect();
+        let mut flow_ids = BTreeSet::new();
+        for (other_id, other) in &self.remote {
+            if other_id == id { continue; }
+            let Some(other) = other.projection() else { continue };
+            if !publications.is_empty() && other.publications.iter().any(|p| publications.contains_key(&p.id)) {
+                return Err("invalid_room_projection");
+            }
+            flow_ids.extend(other.flows.iter().map(|flow| flow.id));
+        }
         let previous: BTreeMap<_, _> = room
             .projection()
             .into_iter()
@@ -2459,17 +2660,23 @@ impl Channel {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
                 && publications.get(&flow.publication_id).is_some_and(|p| {
-                    let scope = crate::routes::ActivityScope::new(&local_helpers, consumers.get(&p.id).unwrap_or(&empty));
-                    policy.media(p.kind).path(service).permits(p.session_id, flow.sender, flow.receiver, scope)
+                    let scope = crate::routes::ActivityScope::new(&local_helpers, consumers.get(&p.id).unwrap_or(&empty))
+                        .with_video(p.video_settings, &endpoints);
+                    let mode = policy.media(p.kind);
+                    let allowed = |id| {
+                        let Some(view) = projection.views.get(&id) else { return false };
+                        if (Some(id) == server_writer || transit(id)) && flow.through(id, &view.subscriptions) {
+                            transit(id) && mode != crate::host::TransitMode::Off
+                        } else {
+                            participant(&id)
+                        }
+                    };
+                    allowed(flow.sender) && allowed(flow.receiver)
+                        && mode.path(service).permits(p.session_id, flow.sender, flow.receiver, scope)
                 })
                 && flow.sender != flow.receiver
                 && endpoints.contains_key(&flow.sender)
                 && endpoints.contains_key(&flow.receiver)
-                && (participant(&flow.sender) || transit(flow.sender))
-                && (participant(&flow.receiver) || transit(flow.receiver))
-                && (!(transit(flow.sender) || transit(flow.receiver))
-                    || publications.get(&flow.publication_id)
-                        .is_some_and(|publication| policy.media(publication.kind) != crate::host::TransitMode::Off))
         })?;
         if !projection.frontiers_valid(sessions, &relay_scope, policy, service) {
             return Err("invalid_room_projection");
@@ -2519,11 +2726,14 @@ impl Channel {
         let directory_change = self.room_change(id);
         let room = self.remote.get_mut(id).unwrap();
         room.binding_mut().unwrap().unadmitted = unadmitted;
-        let previous_scope = room.planning_sessions(service_endpoint, None);
+        let previous_scope = room.pair_sessions(service_endpoint, None);
         let summary_changed = room.summary() != &output.projection.summary;
         let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
-        let change = previous.map_or(HostStateChange::All, |previous|
-            room.projection().unwrap().state_change(previous, restoring_routes));
+        let change = previous.map_or(HostStateChange::All, |previous| {
+            let current = room.projection().unwrap();
+            let has_controllers = current.publications.iter().any(|p| self.input_presence.contains_key(&p.id));
+            current.state_change(previous, restoring_routes, has_controllers)
+        });
         let mut invalidated = false;
         let binding = room.binding_mut().unwrap();
         for edge in detached {
@@ -2547,9 +2757,8 @@ impl Channel {
         accepted.summary_changed = summary_changed;
         accepted.state_change = state_change;
         // A room output can grant access to an already confirmed pair in another room.
-        // A suspended planning scope likewise becomes visible on its covering output.
         let current_scope = self.remote[id]
-            .planning_sessions(self.service_transit, None);
+            .pair_sessions(self.service_transit, None);
         let previous_pairs = confirmed.iter().copied()
             .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
         let current_pairs = self.transports.confirmed_pairs(&self.identity)
@@ -2573,19 +2782,20 @@ impl Channel {
     }
 
     fn reconcile_host(&mut self, id: &str, mut change: HostStateChange, now: u64) -> HostStateChange {
-        if let HostStateChange::Room { users } = &mut change {
-            let room = &self.remote[id];
-            if room.hidden_private() {
-                users.extend(self.directory_users(room));
-            } else {
-                change = HostStateChange::All;
+        let room_users = match &mut change {
+            HostStateChange::Room { users } if self.remote[id].hidden_private() => {
+                users.extend(self.directory_users(&self.remote[id]));
+                Some(users)
             }
-        }
-        if matches!(change, HostStateChange::All) {
-            self.reconcile(now);
-            return change;
-        }
-        let Some(changed_pairs) = self.reconcile_scoped(now, &BTreeSet::new()) else { return HostStateChange::All };
+            HostStateChange::Room { .. } | HostStateChange::All => {
+                self.reconcile(now);
+                return HostStateChange::All;
+            }
+            _ => None,
+        };
+        let Some(changed_pairs) = self.scoped_changes(now, &BTreeSet::new(), None, room_users) else {
+            return HostStateChange::All;
+        };
         // A peer pair is visible only to its endpoints.
         for endpoint in changed_pairs.into_iter().flat_map(|(a, b)| [a, b]) {
             match &mut change {
@@ -2594,6 +2804,7 @@ impl Channel {
                         users.insert(session.user_id);
                     }
                 }
+                HostStateChange::Routes { sessions } => { sessions.insert(endpoint); }
                 HostStateChange::Readers { .. } if self.remote[id].projection()
                     .is_some_and(|room| room.has_reader(endpoint)) => {}
                 _ => return HostStateChange::All,
@@ -2602,16 +2813,20 @@ impl Channel {
         change
     }
 
-    // A change to other room views or the shared routing plan requires a
-    // fresh snapshot for everyone. Pair changes affect their endpoints.
+    // A shared plan or a view outside the covered audience requires a full broadcast.
+    // Pair changes affect their endpoints.
     fn reconcile_scoped(&mut self, now: u64, covered: &BTreeSet<String>) -> Option<BTreeSet<(Uuid, Uuid)>> {
+        self.scoped_changes(now, covered, None, None)
+    }
+
+    fn scoped_changes(
+        &mut self, now: u64, covered: &BTreeSet<String>, recovery: Option<&mut Recovery>,
+        room_users: Option<&mut BTreeSet<Uuid>>,
+    ) -> Option<BTreeSet<(Uuid, Uuid)>> {
         let service = self.service_transit;
         let groups = self.shared_forwarding.clone();
-        let uncovered = |room: &&RemoteRoom| !covered.contains(&room.summary().id);
-        let projections = self.remote.values().filter(uncovered).filter_map(RemoteRoom::projection).cloned().collect::<Vec<_>>();
-        let changed = self.reconcile(now);
-        (self.service_transit == service && self.shared_forwarding == groups
-            && self.remote.values().filter(uncovered).filter_map(RemoteRoom::projection).eq(&projections)).then_some(changed)
+        let (changed, unscoped) = self.reconcile_tracking(now, Some(covered), recovery, room_users);
+        (self.service_transit == service && self.shared_forwarding == groups && !unscoped).then_some(changed)
     }
 
     fn scope_reconciled(
@@ -2620,8 +2835,9 @@ impl Channel {
         covered: &BTreeSet<String>,
         users: BTreeSet<Uuid>,
         mut sessions: BTreeSet<Uuid>,
+        recovery: Option<&mut Recovery>,
     ) -> BroadcastScope {
-        let Some(changed_pairs) = self.reconcile_scoped(now, covered) else {
+        let Some(changed_pairs) = self.scoped_changes(now, covered, recovery, None) else {
             return BroadcastScope::All;
         };
         for (a, b) in changed_pairs {
@@ -2704,6 +2920,9 @@ impl Channel {
             return Err("room_access_required");
         }
         let projection = room.projection().ok_or("room_unavailable")?;
+        // A report from either end masks readiness without retiring the route or its scope.
+        let disconnected: BTreeSet<_> = self.transports.disconnected_pairs(&self.identity)
+            .map(|(a, b)| pair(a, b)).collect();
         let screen = publication_id
             .map(|publication_id| {
                 let publication = view
@@ -2724,14 +2943,14 @@ impl Channel {
                             sender: flow.sender,
                             receiver: flow.receiver,
                             selected: flow.selected,
-                            proof: flow.proof,
+                            proof: flow.proof.filter(|_| !disconnected.contains(&pair(flow.sender, flow.receiver))),
                             presentation: flow.presentation,
                         })
                         .collect(),
                 })
             })
             .transpose()?;
-        let mut scope = room.planning_sessions(self.service_transit, None);
+        let mut scope = room.planning_sessions(self.service_transit);
         // A confirmed physical pair can outlive either current signaling socket.
         let confirmed: BTreeSet<_> = self
             .transports
@@ -2758,7 +2977,7 @@ impl Channel {
             .map(|(first, second)| RoomPair {
                 first,
                 second,
-                confirmed: confirmed.contains(&(first, second)),
+                confirmed: confirmed.contains(&(first, second)) && !disconnected.contains(&(first, second)),
             })
             .collect();
         Ok(RoomTopology {
@@ -2822,9 +3041,19 @@ impl Channel {
     pub(crate) fn broadcast_directory(&self, recipients: impl Iterator<Item = Uuid>) -> BroadcastDirectory<'_> {
         // Offline creators and unrelated rooms need no list for this broadcast.
         let mut directory = BroadcastDirectory {
-            by_user: recipients.map(|user| (user, Vec::new())).collect(),
+            by_user: recipients.map(|user| (user, RecipientDirectory::default())).collect(),
             shared: Vec::new(),
         };
+        if directory.by_user.is_empty() { return directory; }
+        // Include recovering devices too. Only the recipient's own sessions are
+        // visible before a room grants read access.
+        if self.room_scoped_presence() {
+            for session in self.identity.sessions.values() {
+                if let Some(entry) = directory.by_user.get_mut(&session.user_id) {
+                    entry.sessions.push(session.id);
+                }
+            }
+        }
         for room in self.remote.values() {
             let creator = room.summary().creator_id;
             if room.is_reserved() || room.creator_only() {
@@ -2865,20 +3094,28 @@ impl Channel {
             if presence.as_ref().is_some_and(|p| !p.users.contains(&user)) {
                 continue;
             }
-            let state = self.snapshot_with_presence(session.id, candidates, presence);
+            let state = self.snapshot_with_presence(session.id, candidates, presence, Some(&directory));
             effects.events.push((connection, Event::State { state }));
         }
     }
 
     pub(crate) fn broadcast_event(&self, session: &crate::identity::Session, directory: &BroadcastDirectory<'_>) -> Event {
         let rooms = self.broadcast_rooms(session, directory);
-        self.state_event(session.id, session.snapshot_form, rooms.iter().copied())
+        self.state_in(session.id, session.snapshot_form, rooms.iter().copied(), Some(directory))
     }
 
     pub(crate) fn state_event<'a>(&self, session: Uuid, form: SnapshotForm, rooms: impl Iterator<Item = &'a RemoteRoom> + Clone) -> Event {
+        self.state_in(session, form, rooms, None)
+    }
+
+    fn state_in<'a>(
+        &self, session: Uuid, form: SnapshotForm, rooms: impl Iterator<Item = &'a RemoteRoom> + Clone,
+        directory: Option<&BroadcastDirectory<'_>>,
+    ) -> Event {
+        let presence = self.presence_in(session, rooms.clone());
         match form {
-            SnapshotForm::Full => Event::State { state: self.snapshot_in(session, rooms) },
-            SnapshotForm::Conversation => Event::ConversationState { state: self.conversation_in(session, rooms) },
+            SnapshotForm::Full => Event::State { state: self.snapshot_with_presence(session, rooms, presence, directory) },
+            SnapshotForm::Conversation => Event::ConversationState { state: self.conversation_in(session, rooms, presence, directory) },
         }
     }
 
@@ -2887,35 +3124,83 @@ impl Channel {
         (self.manages_site(member.user_id) || creator == Some(member.user_id)).then_some(Permission::Remove)
     }
 
-    /// Every binding the removal command would accept from this viewer and no row
-    /// shows them: its identifier, and the name and icon where the site holds a summary.
-    fn removable_rooms<'a>(&self, member: crate::identity::Member, rows: &[Room], rooms: impl Iterator<Item = &'a RemoteRoom>) -> Vec<RemovableRoom> {
-        // Use the creator already in hand. Looking up the session, user and room
-        // again for every directory entry multiplies the cost of every broadcast.
-        let summarized = rooms
-            .filter(|room| !room.is_reserved() && self.removal(member, Some(room.summary().creator_id)).is_some())
-            .map(|room| (&room.summary().id, Some(room.listed_summary())));
-        let restorable = self.removal(member, None).into_iter().flat_map(|_| self.restorable_rooms.keys());
-        let pending = self.pending_room_deletions.iter().filter_map(|(id, creator)|
-            self.removal(member, Some(*creator)).map(|_| id));
-        let listed: BTreeSet<_> = rows.iter().map(|row| &row.id).collect();
-        summarized
-            .chain(restorable.chain(pending).map(|id| (id, None)))
-            .filter(|(id, _)| !listed.contains(id))
-            .map(|(id, summary)| RemovableRoom {
-                id: id.clone(),
-                name: summary.map(|summary| summary.name.clone()),
-                icon: summary.map(|summary| summary.icon.clone()),
-            })
-            .collect()
+    fn pages_removable_rooms(&self, session_id: Uuid, member: crate::identity::Member) -> bool {
+        self.manages_site(member.user_id) && !self.lightweight_writer(session_id)
+            && self.identity.sessions.get(&session_id).is_some_and(|session|
+                matches!(session.snapshot_form, SnapshotForm::Full) && session.capabilities.can_page_room_removals)
+    }
+
+    fn unlisted_room<'a>(
+        &self, member: crate::identity::Member, room: &'a RemoteRoom, listed: impl FnOnce(&RemoteRoom) -> bool,
+    ) -> Option<&'a RoomSummary> {
+        (!room.is_reserved() && self.removal(member, Some(room.summary().creator_id)).is_some() && !listed(room))
+            .then(|| room.listed_summary())
+    }
+
+    fn removable_room(id: &str, summary: Option<&RoomSummary>) -> RemovableRoom {
+        RemovableRoom {
+            id: id.to_owned(),
+            name: summary.map(|summary| summary.name.clone()),
+            icon: summary.map(|summary| summary.icon.clone()),
+        }
+    }
+
+    pub(crate) fn removable_room_page(
+        &self, session_id: Uuid, after: Option<&str>,
+    ) -> Result<ReplyResult, &'static str> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let member = self.snapshot_member(session_id)
+            .filter(|&m| self.pages_removable_rooms(session_id, m)).ok_or("forbidden")?;
+        if after.is_some_and(|id| !valid_id(id)) {
+            return Err("invalid_room_id");
+        }
+        // The last ID is a lower bound even if the room has since disappeared.
+        // Each hosting mode has only one source of entries without a summary.
+        let range = (after.map_or(Unbounded, Excluded), Unbounded);
+        let candidates = self.remote.range::<str, _>(range).map(|(_, room)| room);
+        let listed = |room: &RemoteRoom| self.in_directory(member, room)
+            && room.has_directory_row(member, session_id, Self::host_online(&self.identity, room));
+        let mut live = candidates.filter_map(|room| self.unlisted_room(member, room, listed)).peekable();
+        let retired = match self.hosting_mode {
+            HostingMode::Lightweight => &self.restorable_rooms,
+            HostingMode::Hosted => &self.pending_room_deletions,
+        };
+        let mut ids = retired.range::<str, _>(range).map(|(id, _)| id).peekable();
+        let mut entries = std::iter::from_fn(|| {
+            if live.peek().is_some_and(|room| ids.peek().is_none_or(|id| room.id.as_str() < id.as_str())) {
+                live.next().map(|room| (&room.id, Some(room)))
+            } else {
+                ids.next().map(|id| (id, None))
+            }
+        });
+        let rooms: Vec<_> = entries.by_ref().take(REMOVABLE_ROOM_PAGE_SIZE)
+            .map(|(id, summary)| Self::removable_room(id, summary)).collect();
+        let next_cursor = rooms.last().filter(|_| entries.next().is_some()).map(|room| room.id.clone());
+        Ok(ReplyResult::RemovableRooms { rooms, next_cursor })
     }
 
     pub(crate) fn conversation_snapshot(&self, session_id: Uuid) -> ConversationSnapshot {
-        self.conversation_in(session_id, self.remote.values())
+        self.conversation_in(session_id, self.remote.values(), self.presence(session_id), None)
     }
 
-    fn conversation_in<'a>(&self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone) -> ConversationSnapshot {
-        let presence = self.presence_in(session_id, candidates.clone());
+    fn session_rows<T>(
+        &self, presence: Option<Presence>, directory: Option<&BroadcastDirectory<'_>>,
+        row: impl Fn(&crate::identity::Session) -> T,
+    ) -> Vec<T> {
+        let sessions = &self.identity.sessions;
+        let Some(mut scope) = presence else { return sessions.values().map(row).collect() };
+        let Some(own) = directory.and_then(|d| d.by_user.get(&scope.viewer)) else {
+            return sessions.values().filter(|session| scope.includes(session)).map(row).collect();
+        };
+        // Union once in session ID order, including devices already in a room.
+        scope.sessions.extend(own.sessions.iter().copied());
+        scope.sessions.iter().filter_map(|id| sessions.get(id)).map(row).collect()
+    }
+
+    fn conversation_in<'a>(
+        &self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone,
+        presence: Option<Presence>, directory: Option<&BroadcastDirectory<'_>>,
+    ) -> ConversationSnapshot {
         let rooms = self.snapshot_member(session_id).into_iter().flat_map(|member| {
             candidates.clone().filter(move |room| self.in_directory(member, room)).filter_map(move |room| {
                 let mut row = room.conversation_snapshot(member, session_id, Self::host_online(&self.identity, room))?;
@@ -2925,26 +3210,20 @@ impl Channel {
         }).collect();
         ConversationSnapshot {
             channel: ConversationChannelInfo { hosting_mode: self.hosting_mode, rooms },
-            sessions: self.identity.sessions.values()
-                .filter(|session| presence.as_ref().is_none_or(|p| p.includes(session)))
-                .map(|session| ConversationSession {
-                    id: session.id,
-                    version: session.version,
-                }).collect(),
+            sessions: self.session_rows(presence, directory, |session| ConversationSession {
+                id: session.id,
+                version: session.version,
+            }),
         }
     }
 
     pub fn snapshot(&self, session_id: Uuid) -> Snapshot {
-        self.snapshot_in(session_id, self.remote.values())
-    }
-
-    fn snapshot_in<'a>(&self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone) -> Snapshot {
-        let presence = self.presence_in(session_id, candidates.clone());
-        self.snapshot_with_presence(session_id, candidates, presence)
+        self.snapshot_with_presence(session_id, self.remote.values(), self.presence(session_id), None)
     }
 
     fn snapshot_with_presence<'a>(
-        &self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone, presence: Option<Presence>,
+        &self, session_id: Uuid, candidates: impl Iterator<Item = &'a RemoteRoom> + Clone,
+        presence: Option<Presence>, directory: Option<&BroadcastDirectory<'_>>,
     ) -> Snapshot {
         let member = self.snapshot_member(session_id);
         let background = self.lightweight_writer(session_id);
@@ -3020,7 +3299,8 @@ impl Channel {
             for person in &mut publication.audience {
                 person.controlling = !publication.paused && self.input_presence.get(&publication.id).is_some_and(|controllers| {
                     controllers.iter().any(|controller| controller.controller_session_id == person.session_id
-                        && self.input_source(controller.controller_session_id, publication.id, controller.flow_id) == Some(publication.session_id))
+                        && self.selected_input(controller.controller_session_id, publication.id)
+                            .is_some_and(|(_, p, leaf)| leaf == controller.flow_id && p.session_id == publication.session_id))
                 });
             }
         }
@@ -3045,6 +3325,22 @@ impl Channel {
         } else {
             (self.identity.listed_user_count(), self.directory_version)
         };
+        let mut removable_rooms = Vec::new();
+        let mut removable_room_count = None;
+        if let Some(member) = member.filter(|_| !background) {
+            let listed: BTreeSet<_> = rooms.iter().map(|row| &row.id).collect();
+            let live = candidates.clone().filter_map(|room|
+                self.unlisted_room(member, room, |r| listed.contains(&r.summary().id)));
+            if self.pages_removable_rooms(session_id, member) {
+                removable_room_count = Some(live.count() + self.restorable_rooms.len() + self.pending_room_deletions.len());
+            } else {
+                removable_rooms.extend(live.map(|room| Self::removable_room(&room.id, Some(room))));
+                let restorable = self.removal(member, None).into_iter().flat_map(|_| self.restorable_rooms.keys());
+                let pending = self.pending_room_deletions.iter().filter_map(|(id, creator)|
+                    self.removal(member, Some(*creator)).map(|_| id));
+                removable_rooms.extend(restorable.chain(pending).map(|id| Self::removable_room(id, None)));
+            }
+        }
         let pairs = self.transports.snapshot(
                 session_id,
                 |pair_id, peer| self.udp_preparation(pair_id, session_id, peer),
@@ -3074,13 +3370,14 @@ impl Channel {
             files,
             channel: ChannelInfo {
                 room_invite_codes: true,
+                conversation_fanout: true,
                 hosting_mode_change: member.and_then(|m| self.hosting_mode_change(m.user_id)),
                 hosting_mode: self.hosting_mode,
                 room_creation_policy: self.room_creation_policy,
                 ask_unnamed_member_name: self.ask_unnamed_member_name,
                 can: member.map_or_else(Vec::new, |member| self.permissions(member.user_id)),
-                removable_rooms: member.filter(|_| !background)
-                    .map_or_else(Vec::new, |m| self.removable_rooms(m, &rooms, candidates.clone())),
+                removable_rooms,
+                removable_room_count,
                 managed_room_ids: if background {
                     candidates.filter(|room| room.summary().creator_id == self.identity.owner_id)
                         .map(|room| room.summary().id.clone()).collect()
@@ -3104,19 +3401,13 @@ impl Channel {
                 rooms,
             },
             users,
-            sessions: self
-                .identity
-                .sessions
-                .values()
-                .filter(|session| presence.as_ref().is_none_or(|p| p.includes(session)))
-                .map(|session| SessionInfo {
-                    id: session.id,
-                    user_id: session.user_id,
-                    online: session.connection.is_some(),
-                    helper_session_id: session.helper_session_id,
-                    version: session.version,
-                })
-                .collect(),
+            sessions: self.session_rows(presence, directory, |session| SessionInfo {
+                id: session.id,
+                user_id: session.user_id,
+                online: session.connection.is_some(),
+                helper_session_id: session.helper_session_id,
+                version: session.version,
+            }),
             publications,
             voice,
             subscriptions: subscriptions.into_iter().collect(),

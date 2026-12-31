@@ -5,7 +5,8 @@ import { clamp, E, ring } from '../S-kit/kit.js';
 import { YEL, BLUE, MIS, F } from './look.js';
 
 export const f2 = v => (+v).toFixed(2);
-export const show = (el, on) => { el.style.display = on ? '' : 'none'; };
+/** Show an element or not (kept on it: most stand as they are from one frame to the next). */
+export const show = (el, on) => { if (el.shown !== !!on) { el.shown = !!on; el.style.display = on ? '' : 'none'; } };
 export const bump = (t, t0, d) => (t < t0 || t > t0 + d ? 0 : Math.sin((Math.PI * (t - t0)) / d));
 /** The last of the times that has come (or null). */
 export const lastOf = (ts, t) => { let v = null; for (const x of ts) if (t >= x) v = x; return v; };

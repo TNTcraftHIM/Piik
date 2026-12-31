@@ -89,12 +89,41 @@ it("uses an explicit non-secret App port outside the default scan range", async 
 });
 
 describe("current App discovery", () => {
+  it.each([true, false])("targets the selected App without falling back or changing the tab's launch port (available=%s)", async available => {
+    const location = new URL("https://site.example/?piik-app-port=39721#piik-app=1");
+    vi.stubGlobal("window", { location, history: { replaceState: vi.fn() } });
+    vi.stubGlobal("navigator", { permissions: { query: async () => ({ state: "granted" }) } });
+    const fetcher = vi.fn(async (input: string) => {
+      const port = Number(new URL(input).port);
+      if (port === 39722 && !available) throw new TypeError("No listener");
+      return Response.json({ service: "piik-app", ...PRODUCT_VERSION, port, token: "fixture-token",
+        windowNavigation: true, connectURL: `http://127.0.0.1:${port}/app` });
+    });
+    vi.stubGlobal("fetch", fetcher);
+    takeClientLaunchBootstrap();
+    try {
+      const health = await channelAppDiscovery.health({ waitForPermission: false, port: 39722 });
+      const navigation = await channelAppDiscovery.navigation!(undefined, 39722);
+      await expect(discoverChannelAppHealth()).resolves.toMatchObject({ port: 39721 });
+      expect(fetcher.mock.calls.map(([url]) => url)).toEqual([
+        "http://127.0.0.1:39722/health", "http://127.0.0.1:39722/connect-discovery", "http://127.0.0.1:39721/health",
+      ]);
+      expect(health?.managementURL ?? null).toBe(available ? "http://127.0.0.1:39722/app" : null);
+      expect(navigation).toEqual(available ? { url: "http://127.0.0.1:39722/app", windowNavigation: true } : null);
+    } finally {
+      location.search = "";
+      takeClientLaunchBootstrap();
+    }
+  });
+
   it.each([
-    { windowKind: "browser", launched: true, state: "prompt" },
-    { windowKind: "child", launched: true, state: "prompt" },
-    { windowKind: "main", launched: false, state: "prompt" },
-    { windowKind: "main", launched: true, state: "denied" },
-  ])("skips passive discovery in $windowKind with launched=$launched and permission=$state", async ({ windowKind, launched, state }) => {
+    { windowKind: "browser", launched: true, state: "prompt", port: 39721 },
+    { windowKind: "child", launched: true, state: "prompt", port: 39721 },
+    { windowKind: "main", launched: false, state: "prompt", port: 39721 },
+    { windowKind: "main", launched: true, state: "denied", port: 39721 },
+    { windowKind: "main", launched: true, state: "prompt", port: 39722 },
+    { windowKind: "main", launched: true, state: "denied", port: 39722 },
+  ])("skips passive discovery in $windowKind with launched=$launched and permission=$state ($port)", async ({ windowKind, launched, state, port }) => {
     const location = new URL("https://site.example/#piik-app=1");
     if (launched) location.searchParams.set("piik-app-port", "39721");
     const page = { location, history: { replaceState: vi.fn() }, piikNativeWindow: windowKind === "browser" ? undefined : "integrated" };
@@ -105,7 +134,7 @@ describe("current App discovery", () => {
     vi.stubGlobal("fetch", fetcher);
     takeClientLaunchBootstrap();
     try {
-      await expect(discoverChannelAppHealth({ waitForPermission: false, port: 39721 })).resolves.toBeNull();
+      await expect(discoverChannelAppHealth({ waitForPermission: false, port })).resolves.toBeNull();
       expect(fetcher).not.toHaveBeenCalled();
     } finally {
       location.search = "";
@@ -393,7 +422,7 @@ describe("current App discovery", () => {
       if (new URL(input).port !== String(health.port)) throw new TypeError("No fixture App");
       return Response.json({ ...health, minor, connectURL: origin + "/app", windowNavigation: true, extra: { ignored: true } });
     }));
-    await expect(channelAppDiscovery.health()).resolves.toEqual({ ...health, minor, managementURL: origin + "/app" });
+    await expect(channelAppDiscovery.health()).resolves.toEqual({ ...health, minor, windowNavigation: true, managementURL: origin + "/app" });
     await expect(channelAppDiscovery.connect()).resolves.toBe(origin + "/app?site=http%3A%2F%2F127.0.0.1");
     await expect(channelAppDiscovery.navigation!()).resolves.toEqual({ url: origin + "/app", windowNavigation: true });
   });
@@ -438,14 +467,14 @@ describe("Native capture and input schemas", () => {
     const { root } = mountReactDOM();
     const body = document.createElement("body");
     Object.assign(document, { body });
-    const render = async (platform: string, onShortcut?: () => Promise<{ key: number; available: boolean; stopShortcutLabel?: string }>) => {
-      await act(() => root.render(createElement(HostRemoteControl, {
+    const render = async (platform: string, shortcut?: { stopShortcut: number | null; stopShortcutLabel?: string }) => {
+      await act(() => root.render(createElement(HostRemoteControl, { id: "remote",
         mode: "room",
         platform,
         requests: [],
+        decisions: { decide: vi.fn(async () => {}), errorFor: () => undefined, isPending: () => false },
         onPolicy: vi.fn(async () => {}),
-        onDecide: vi.fn(async () => {}),
-        onShortcut,
+        ...(shortcut && { ...shortcut, onShortcut: vi.fn() }),
       })));
       return body.textContent ?? "";
     };
@@ -477,19 +506,43 @@ describe("Native capture and input schemas", () => {
         expect(neutral).not.toContain(t("en", "remote.linuxStop"));
       }
 
-      const configurable = await render("future_os", async () => ({
-        key: 10, available: true, stopShortcutLabel: "Meta + Shift + F10",
-      }));
+      const configurable = await render("future_os", { stopShortcut: 10, stopShortcutLabel: "Meta + Shift + F10" });
       expect(configurable).toContain("Meta + Shift + F10");
       const options = Array.from(body.getElementsByTagName("option"), option => option.textContent);
       expect(options).toContain("F10");
       expect(options.every(label => /^F\d+$/.test(label ?? ""))).toBe(true);
 
-      const unbound = await render("future_os", async () => ({ key: 10, available: false }));
+      const unbound = await render("future_os", { stopShortcut: null });
       expect(unbound).toContain(t("en", "remote.panelStop"));
     } finally {
       await act(() => root.unmount());
       setCopy({ lang: "zh" });
+    }
+  });
+
+  it("requires a working stop shortcut before enabling Ask unless the App checks it on approval", async () => {
+    const { root, dispatch } = mountReactDOM();
+    const body = document.createElement("body");
+    Object.assign(document, { body });
+    try {
+      for (const [deferred, succeeds] of [[undefined, false], [undefined, true], [true, false]] as const) {
+        const calls: string[] = [];
+        const onShortcut = async (key: number) => {
+          calls.push("register");
+          return { key, available: succeeds };
+        };
+        await act(() => root.render(createElement(HostRemoteControl, { id: "remote",
+          key: String(deferred) + String(succeeds), mode: "off", platform: "windows",
+          askBeforePermission: deferred, requests: [], onShortcut,
+          decisions: { decide: vi.fn(async () => {}), errorFor: () => undefined, isPending: () => false },
+          onPolicy: async mode => { calls.push(mode); },
+        })));
+        const toggle = Array.from(body.getElementsByTagName("button")).find(item => item.getAttribute("role") === "switch");
+        await act(() => dispatch("click", toggle!));
+        expect(calls).toEqual(deferred ? ["ask"] : succeeds ? ["register", "ask"] : ["register"]);
+      }
+    } finally {
+      await act(() => root.unmount());
     }
   });
 
@@ -504,18 +557,15 @@ describe("Native capture and input schemas", () => {
         ["darwin", "input_shortcut_unavailable", "remote.shortcutFailed", "remote.macPermission"],
         ["windows", "input_permission_required", "remote.shortcutFailed", "remote.macPermission"],
       ] as const) {
-        const onShortcut = vi.fn(async (key?: number) => {
-          if (key === undefined) return { key: 10, available: true };
-          throw new Error(errorCode);
-        });
-        await act(() => root.render(createElement(HostRemoteControl, {
+        const onShortcut = vi.fn(async () => { throw new Error(errorCode); });
+        await act(() => root.render(createElement(HostRemoteControl, { id: "remote",
           key: `${platform}-${errorCode}`,
           mode: "off",
           platform,
           requests: [],
+          decisions: { decide: vi.fn(async () => {}), errorFor: () => undefined, isPending: () => false },
           onPolicy: vi.fn(async () => {}),
-          onDecide: vi.fn(async () => {}),
-          onShortcut,
+          stopShortcut: 10, onShortcut,
         })));
         const select = body.getElementsByTagName("select")[0];
         expect(select).toBeDefined();
@@ -713,7 +763,8 @@ describe("Native capture and input schemas", () => {
       });
       expect(onClose).not.toHaveBeenCalled();
       expect(onInputState).toHaveBeenCalledWith(publicationId, expect.objectContaining({
-        mode: "ask", platform: "windows", requests: [request],
+        mode: "ask", platform: "windows",
+        requests: [{ ...request, id: `${request.peerId}:${request.id}`, intent: request.id }],
       }));
 
       // Unfamiliar codec reply from CaptureEncoding reports capture_codec_unsupported cleanly.

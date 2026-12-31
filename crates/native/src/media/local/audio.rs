@@ -261,6 +261,8 @@ fn run(
                 true
             });
         };
+        // Keep the input lease and its reply until join, while still reading the other PCM input.
+        let mut retiring: Option<BoxFuture<'static, ()>> = None;
         let mut pending: Option<Preparing> = None;
         let mut prepared: Option<PreparedSystem> = None;
         let mut output: Option<(rusty_opus::OpusEncoder, RtpSource, bool)> = None;
@@ -284,7 +286,10 @@ fn run(
                         source.send_replace(None);
                         continue;
                     }
-                    request = received.recv() => {
+                    _ = async { retiring.as_mut().unwrap().as_mut().await }, if retiring.is_some() => {
+                        retiring = None;
+                    },
+                    request = received.recv(), if retiring.is_none() => {
                         if !matches!(request, Some(Request::StopSystem(_))) && pending.as_ref().is_some_and(|p| matches!(&p.kind, PreparingKind::System { cancelled, .. } if *cancelled.borrow())) { report_cleanup(pending.take().unwrap().close().await); }
                         if !matches!(request, Some(Request::StopSystem(_))) && prepared.as_ref().is_some_and(|p| *p.cancelled.borrow()) { if let Some(input) = prepared.take().unwrap().input { report_cleanup(close(input).await); } }
                         match request {
@@ -298,11 +303,8 @@ fn run(
                             response = Some((done, result));
                         }
                         Some(Request::CancelMicrophone(done)) => {
-                            let result = match pending.take_if(|p| matches!(p.kind, PreparingKind::Microphone(_))) {
-                                Some(input) => input.close().await,
-                                None => Ok(()),
-                            };
-                            response = Some((done, result));
+                            let preparing = pending.take_if(|p| matches!(p.kind, PreparingKind::Microphone(_)));
+                            retiring = Some(retire_microphone(None, preparing, done));
                         }
                         Some(Request::PrepareSystem(input, cancelled, reply)) => {
                             if pending.is_some() || prepared.is_some() { response = Some((reply, Err(anyhow!("capture_pending")))); if let Some(input) = input { report_cleanup(close(input).await); } }
@@ -331,14 +333,9 @@ fn run(
                             if !next.enabled {
                                 let old = mic.take();
                                 let preparing = pending.take_if(|p| matches!(p.kind, PreparingKind::Microphone(_)));
-                                if let Some(input) = &old { input.capture.control().stop(); }
-                                if let Some(preparing) = &preparing { preparing.control.stop(); }
+                                retiring = Some(retire_microphone(old, preparing, reply));
                                 mix.clear(1);
                                 microphone = next;
-                                publish_state(&system, &microphone);
-                                let mut result = close_optional(old).await;
-                                if let Some(preparing) = preparing { result = result.and(preparing.close().await); }
-                                response = Some((reply, result));
                             } else if pending.is_some() || prepared.is_some() { response = Some((reply, Err(anyhow!("capture_pending")))); }
                             else if mic.is_some() && microphone.device_id == next.device_id {
                                 microphone = next;
@@ -393,7 +390,7 @@ fn run(
                     },
                     frame = async { system.as_mut().unwrap().capture.recv().await }, if system.is_some() => {
                         match frame {
-                            Some(Ok(frame)) => { if sink.is_some() { mix.push(0, frame); } }
+                            Some(Ok(frame)) => { if sink.is_some() { mix.push_after(0, frame, attached_after); } }
                             end => { failed(system.take().unwrap(), &ended(end)).await; mix.clear(0); }
                         }
                         // The biased select reads system sound first. Include already queued
@@ -406,7 +403,7 @@ fn run(
                 }
                 if let Some(frame) = microphone_frame {
                     match frame {
-                        Some(Ok(frame)) => { if sink.is_some() { mix.push(1, frame); } }
+                        Some(Ok(frame)) => { if sink.is_some() { mix.push_after(1, frame, attached_after); } }
                         end => {
                             failed(mic.take().unwrap(), &ended(end)).await;
                             mix.clear(1);
@@ -417,6 +414,7 @@ fn run(
                 publish_state(&system, &microphone);
                 if let Some((reply, result)) = response { let _ = reply.send(result); }
                 if system.is_none() && mic.is_none() {
+                    if retiring.is_some() { continue; }
                     if let Some((_, old, _)) = output.take() {
                         tokio::select! {
                             _ = CaptureOutput::event(&route, |publication_id| Event::CaptureAudioEnded { publication_id, source: old.source.id }) => {}
@@ -429,7 +427,6 @@ fn run(
                 let Some(sink) = sink.as_ref() else { continue };
                 let mic_gain = microphone.volume;
                 while let Some(mut frame) = mix.pop(system.is_some() && mic.is_some(), mic_gain) {
-                    if attached_after.is_some_and(|start| frame.presentation_time < start) { continue; }
                     if output.is_none() {
                         let mut encoder = rusty_opus::OpusEncoder::new(48_000, 2, rusty_opus::Application::Audio)?;
                         encoder.complexity = 10;
@@ -454,6 +451,7 @@ fn run(
             }
             Ok::<_, anyhow::Error>(())
         }).catch_unwind().await;
+        if let Some(retiring) = retiring { retiring.await; }
         received.close();
         while let Some(request) = received.recv().await {
             if let Request::PrepareSystem(Some(input), _, _) = request {
@@ -507,6 +505,20 @@ fn ended(end: Option<Result<AudioFrame>>) -> String {
 }
 async fn close(input: Input) -> Result<()> {
     tokio::task::spawn_blocking(move || input.capture.stop()).await?
+}
+
+fn retire_microphone(
+    old: Option<Input>,
+    preparing: Option<Preparing>,
+    reply: oneshot::Sender<Result<()>>,
+) -> BoxFuture<'static, ()> {
+    if let Some(input) = &old { input.capture.control().stop(); }
+    if let Some(preparing) = &preparing { preparing.control.stop(); }
+    Box::pin(async move {
+        let mut result = close_optional(old).await;
+        if let Some(preparing) = preparing { result = result.and(preparing.close().await); }
+        let _ = reply.send(result);
+    })
 }
 
 async fn close_optional(input: Option<Input>) -> Result<()> {
@@ -712,7 +724,6 @@ mod tests {
                 let epoch = Instant::now();
                 let (sources, _ready) = mpsc::channel(4);
                 let (events, _ended) = mpsc::channel(4);
-                let (_cancel, cancelled) = watch::channel(false);
                 let (_joining, joined) = oneshot::channel();
                 let (mic, _pcm, mic_joined) = AudioCapture::fixture_with_completion(true, move || {
                     if preparing_microphone { anyhow::bail!("active microphone teardown failed"); }
@@ -874,8 +885,7 @@ mod tests {
             let (sources, mut old_first) = mpsc::channel(4);
             let (events, _events) = mpsc::channel(8);
             let old_relay = Relay::default();
-            let (_cancel, cancelled) = watch::channel(false);
-            let mut mixer = super::super::AudioProducer::start(old_pub, sources, events.clone(), old_relay.clone(), cancelled);
+            let mut mixer = super::super::AudioProducer::start(old_pub, sources, events.clone(), old_relay.clone());
             let (system, pcm, joined) = AudioCapture::fixture(true)?;
             let input = system.control();
             let (lease, started, _) = mixer.control.prepare_system(Some(system)).await?;
@@ -915,6 +925,131 @@ mod tests {
 
     #[cfg(target_os = "windows")]
     #[tokio::test]
+    async fn microphone_retirement_keeps_system_pcm_and_serializes_reopening() -> Result<()> {
+        use std::sync::Mutex;
+        enum Case { Pending, CancelOnly, StopDuring, Active }
+        for case in [Case::Pending, Case::CancelOnly, Case::StopDuring, Case::Active] {
+            let active = matches!(case, Case::Active);
+            tokio::time::timeout(Duration::from_secs(8), async {
+                let epoch = Instant::now();
+                let (sources, mut ready) = mpsc::channel(4);
+                let (events, _events) = mpsc::channel(4);
+                let relay = Relay::default();
+                let (_owner, route) = watch::channel(Some(CaptureOutput {
+                    publication: Uuid::new_v4(), sources, events, relay: relay.clone(),
+                    bandwidth: Arc::new(Notify::new()),
+                }));
+                let (_joining, joined) = oneshot::channel();
+                let (opening, opened) = oneshot::channel();
+                let (blocked, stopped) = oneshot::channel();
+                let (release, gate) = std::sync::mpsc::channel();
+                let hold = move || {
+                    let _ = blocked.send(());
+                    let _ = gate.recv_timeout(Duration::from_secs(5));
+                };
+                let (mic, mic_pcm, joined_mic) = if active {
+                    AudioCapture::fixture_with_teardown(true, hold)?
+                } else {
+                    AudioCapture::fixture_with_start_gate(false, hold, || Ok(()))?
+                };
+                let candidate = Mutex::new(Some((mic, opening)));
+                let joined_mic = Mutex::new(joined_mic);
+                let (reopened, mut second) = oneshot::channel();
+                let reopened = Mutex::new(Some(reopened));
+                let (control, task) = run(epoch, SystemInstant::now(epoch), route, joined, move |_| {
+                    if let Some((mic, opening)) = candidate.lock().unwrap().take() {
+                        let _ = opening.send(());
+                        return Ok(mic);
+                    }
+                    // A queued request cannot open a device while the previous worker still owns it.
+                    joined_mic.lock().unwrap().try_recv().expect("previous microphone not joined");
+                    let (next, pcm, finished) = AudioCapture::fixture(true)?;
+                    let _ = reopened.lock().unwrap().take().unwrap().send((pcm, finished));
+                    Ok(next)
+                });
+                let (system, pcm, system_joined) = AudioCapture::fixture(true)?;
+                let (lease, started, _warning) = control.prepare_system(Some(system)).await?;
+                started.await??;
+                control.commit_system(&lease).await?;
+                pcm.send(frame(epoch, 0, [0.1, 0.2])).await?;
+                let first = ready.recv().await.unwrap();
+                let InitialMedia::Rtp(initial) = first.media else { panic!("expected Opus RTP") };
+                let id = first.source.id;
+                let (tx, mut rx) = mpsc::channel(8);
+                relay.set(id, vec![tx]);
+                let settings = SourceMicrophoneSettings {
+                    enabled: true, device_id: "fixture".into(), volume: 1.0,
+                };
+                let opening = control.configure_microphone(Some(settings.clone()));
+                tokio::pin!(opening);
+                assert!(futures_util::poll!(&mut opening).is_pending());
+                opened.await?;
+                if active {
+                    opening.as_mut().await?;
+                    assert!(control.state.borrow().microphone.enabled);
+                    mic_pcm.try_send(frame(epoch, 20, [0.2, 0.4]))?;
+                    pcm.try_send(frame(epoch, 20, [0.1, 0.2]))?;
+                    let mixed = rx.recv().await.unwrap();
+                    assert_eq!(mixed.header.ssrc, initial[0].header.ssrc);
+                    assert_eq!(mixed.header.timestamp.wrapping_sub(initial[0].header.timestamp), 960);
+                }
+                let off = async {
+                    if matches!(case, Case::CancelOnly) { control.cancel_microphone().await }
+                    else { control.configure_microphone(None).await }
+                };
+                tokio::pin!(off);
+                assert!(futures_util::poll!(&mut off).is_pending());
+                stopped.await?;
+                let reopen = control.configure_microphone(Some(settings));
+                tokio::pin!(reopen);
+                assert!(futures_util::poll!(&mut reopen).is_pending());
+                // The worker gate, not elapsed time, defines the test interval.
+                let flowing = tokio::time::timeout(Duration::from_secs(2), async {
+                    let first_block = if active { 2 } else { 1 };
+                    for block in first_block..first_block + 6 {
+                        pcm.try_send(frame(epoch, block * 20, [0.1, 0.2]))?;
+                        let packet = rx.recv().await.unwrap();
+                        assert_eq!(packet.header.ssrc, initial[0].header.ssrc);
+                        assert_eq!(packet.header.timestamp.wrapping_sub(initial[0].header.timestamp), block as u32 * 960);
+                    }
+                    Ok::<_, anyhow::Error>(())
+                }).await;
+                assert!(futures_util::poll!(&mut off).is_pending());
+                if !active { assert!(futures_util::poll!(&mut opening).is_pending()); }
+                assert!(matches!(second.try_recv(), Err(oneshot::error::TryRecvError::Empty)));
+                let stop_during = matches!(case, Case::StopDuring);
+                if stop_during {
+                    control.stop();
+                    tokio::task::yield_now().await;
+                    assert!(!task.is_finished());
+                    assert!(futures_util::poll!(&mut off).is_pending());
+                }
+                release.send(()).unwrap();
+                off.await?;
+                if !active { assert_eq!(opening.await.unwrap_err().to_string(), "capture_cancelled"); }
+                if stop_during {
+                    assert!(reopen.await.is_err());
+                    task.await?;
+                    assert!(second.await.is_err());
+                } else {
+                    reopen.await?;
+                    let (_pcm, next_joined) = second.await?;
+                    assert!(control.state.borrow().microphone.enabled);
+                    assert_eq!(*control.source.borrow(), Some(id));
+                    control.stop();
+                    task.await?;
+                    next_joined.await?;
+                }
+                system_joined.await?;
+                flowing.expect("application audio waited for microphone teardown")?;
+                Ok::<_, anyhow::Error>(())
+            }).await??;
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    #[tokio::test]
     async fn independent_inputs_retain_one_opus_source_and_join_on_cancel() -> Result<()> {
         crate::diagnostics::install()?;
         use std::sync::Mutex;
@@ -925,7 +1060,6 @@ mod tests {
             let (sources, mut ready) = mpsc::channel(4);
             let (events, mut ended) = mpsc::channel(4);
             let relay = Relay::default();
-            let (_cancel, cancelled) = watch::channel(false);
             let (_joining, joined) = oneshot::channel();
             let (mic, mic_pcm, mic_joined) = AudioCapture::fixture(true)?;
             let mic_control = mic.control();
@@ -1268,8 +1402,7 @@ mod tests {
             let (events, mut queued) = mpsc::channel(1);
             let occupied = Uuid::new_v4();
             assert!(events.try_send(Event::CaptureAudioEnded { publication_id: publication, source: occupied }).is_ok());
-            let (_cancel, cancelled) = watch::channel(false);
-            let mut producer = super::super::AudioProducer::start(publication, sources, events, Relay::default(), cancelled);
+            let mut producer = super::super::AudioProducer::start(publication, sources, events, Relay::default());
             let (system, pcm, system_joined) = AudioCapture::fixture(true)?;
             let (lease, started, _) = producer.control.prepare_system(Some(system)).await?;
             started.await??;
@@ -1284,8 +1417,7 @@ mod tests {
             // An accepted request owns its input even before the worker takes it.
             let (sources, _ready) = mpsc::channel(1);
             let (events, _ended) = mpsc::channel(1);
-            let (_cancel, cancelled) = watch::channel(false);
-            let mut producer = super::super::AudioProducer::start(publication, sources, events, Relay::default(), cancelled);
+            let mut producer = super::super::AudioProducer::start(publication, sources, events, Relay::default());
             let (stopping, stopped) = oneshot::channel();
             let (finish, finishing) = oneshot::channel();
             let (system, _pcm, system_joined) = AudioCapture::fixture_with_teardown(false, move || {

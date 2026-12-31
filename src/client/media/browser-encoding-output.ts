@@ -17,6 +17,12 @@ export function encodedStreams<Frame extends RTCEncodedVideoFrame | RTCEncodedAu
   } }).createEncodedStreams();
 }
 
+/** Ends what an owner writes to its sender. Chromium keeps a sender's stream after its connection has closed, and the
+ *  error of an abort without a reason keeps the calls it was made in: the owner with its canvas, tracks and senders. */
+export function endEncodedStream(writer: WritableStreamDefaultWriter<RTCEncodedVideoFrame>): void {
+  void writer.abort("owner_closed").catch(() => undefined);
+}
+
 export interface BrowserEncodingOutputSnapshot {
   frames: number;
   width: number | null;
@@ -51,7 +57,6 @@ export class BrowserEncodingOutput {
   private ownKey: (() => Promise<void>) | undefined;
   private raw: false | "key" | true = false;
   private paused = false;
-  private awaitingCarrierResizeKey = false;
   private epoch = 0;
   private readonly sample = { frames: 0, width: null as number | null, height: null as number | null,
     lastProducerId: null as string | null };
@@ -84,8 +89,8 @@ export class BrowserEncodingOutput {
   select(producerId: string, requestKey: () => Promise<void>, onSelected: () => void,
     accept: Selection["accept"], onIncompatible: () => void): void {
     if (this.abort.signal.aborted) return;
-    this.epoch++;
-    this.carrier = undefined;
+    // A pending write still owns its recovery clock. Discard only idle timing.
+    if (!this.writing) this.carrier = undefined;
     this.pending = { queue: { producerId, frames: [], needKey: true, requestKey, onIncompatible }, onSelected, accept };
     debugEvent("encoding-pool", "selection-requested", { ...this.identity, producerId });
     if (!this.paused) this.request(this.pending.queue);
@@ -123,18 +128,9 @@ export class BrowserEncodingOutput {
     this.track.requestFrame();
   }
 
-  beginCarrierSwitch(): void {
-    if (!this.abort.signal.aborted && !this.paused) this.awaitingCarrierResizeKey = true;
-  }
-
-  cancelCarrierSwitch(): void {
-    this.awaitingCarrierResizeKey = false;
-  }
-
   passthrough(requestKey: () => Promise<void>): void {
     if (this.abort.signal.aborted) return;
     this.epoch++;
-    this.awaitingCarrierResizeKey = false;
     this.current = undefined; this.pending = undefined; this.carrier = undefined;
     this.raw = "key";
     debugEvent("encoding-pool", "ordinary-requested", this.identity);
@@ -148,7 +144,6 @@ export class BrowserEncodingOutput {
     this.track.enabled = !paused;
     debugEvent("encoding-pool", "paused", { ...this.identity, paused });
     this.epoch++;
-    this.awaitingCarrierResizeKey = false;
     this.carrier = undefined;
     if (this.raw) this.raw = "key";
     for (const queue of new Set([this.current, this.pending?.queue])) if (queue) {
@@ -163,11 +158,10 @@ export class BrowserEncodingOutput {
   dispose(): void {
     if (this.abort.signal.aborted) return;
     this.epoch++;
-    this.awaitingCarrierResizeKey = false;
     this.current = undefined; this.pending = undefined; this.carrier = undefined; this.ownKey = undefined;
     this.abort.abort();
     this.track.stop();
-    void this.writer.abort().catch(() => undefined);
+    endEncodedStream(this.writer);
   }
 
   private async receive(frame: RTCEncodedVideoFrame): Promise<void> {
@@ -177,17 +171,9 @@ export class BrowserEncodingOutput {
       await this.writing;
       if (this.abort.signal.aborted || this.paused || this.epoch !== epoch) return;
     }
-    let ownRecovery = frame.type === "key";
-    if (this.awaitingCarrierResizeKey) {
-      const { width, height } = frame.getMetadata();
-      if (width === BROWSER_CARRIER_SIZE && height === BROWSER_CARRIER_SIZE) {
-        this.awaitingCarrierResizeKey = false;
-        if (ownRecovery) ownRecovery = false;
-      }
-    }
     // Coalescing keeps the newest clock, but must not overwrite a recovery
     // request received while the previous output write is still pending.
-    this.carrier = { frame, recovery: ownRecovery || this.carrier?.recovery === true };
+    this.carrier = { frame, recovery: frame.type === "key" || this.carrier?.recovery === true };
     const writing = this.drain();
     if (this.raw) await writing;
   }
@@ -217,8 +203,7 @@ export class BrowserEncodingOutput {
       if (recovery && !selection && this.current && this.current.frames[0]?.type !== "key") this.recover(this.current);
       if (this.raw && !selection) {
         this.carrier = undefined;
-        if (this.raw === "key" && own.type !== "key") return;
-        return this.write(own, null);
+        return this.writeOrdinary(own);
       }
       const queue = selection?.queue ?? this.current, frame = queue?.frames.shift();
       if (!queue || !frame) return;
@@ -226,10 +211,13 @@ export class BrowserEncodingOutput {
       // The browser retains the producer's payload type on a copied frame.
       const payloadType = frame.getMetadata().payloadType;
       if (payloadType === undefined || payloadType !== own.getMetadata().payloadType) {
+        // The pool must see whether a key already reached the writer, including
+        // a write interrupted by pause before its selection was acknowledged.
+        const writing = this.raw ? this.writeOrdinary(own) : undefined;
+        queue.onIncompatible();
         this.current = undefined;
         this.pending = undefined;
-        queue.onIncompatible();
-        return;
+        return writing;
       }
       const copy = copyFrame(frame, own.timestamp);
       this.current = queue;
@@ -238,15 +226,21 @@ export class BrowserEncodingOutput {
     } catch (error) { this.fail(error); }
   }
 
+  private writeOrdinary(frame: RTCEncodedVideoFrame): Promise<void> | undefined {
+    if (this.raw === "key" && frame.type !== "key") return;
+    // A late key request rejection cannot invalidate a key already handed to the writer.
+    this.raw = true;
+    return this.write(frame, null);
+  }
+
   private write(frame: RTCEncodedVideoFrame, producerId: string | null, selection?: Selection): Promise<void> {
-    const epoch = this.epoch, metadata = frame.getMetadata(), key = frame.type === "key";
+    const epoch = this.epoch, metadata = frame.getMetadata();
     const writing = this.writer.write(frame).then(() => {
       if (this.abort.signal.aborted) return;
       this.sample.frames++;
       this.sample.width = metadata.width ?? null; this.sample.height = metadata.height ?? null;
       this.sample.lastProducerId = producerId;
       if (epoch !== this.epoch || this.paused) return;
-      if (key) this.raw = producerId === null;
       if (selection && this.pending === selection) {
         this.pending = undefined;
         debugEvent("encoding-pool", "selected", { ...this.identity, producerId, width: metadata.width, height: metadata.height });
@@ -278,7 +272,7 @@ export class BrowserEncodingOutput {
 
   private requestOwnKey(): void {
     const epoch = this.epoch;
-    void this.ownKey?.().catch((error) => { if (epoch === this.epoch) this.fail(error); });
+    void this.ownKey?.().catch((error) => { if (epoch === this.epoch && this.raw === "key") this.fail(error); });
   }
 
   private fail(error?: unknown): void {

@@ -7,18 +7,20 @@ import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { HintComic } from "./hints";
 import { Pill } from "./primitives";
+import { WaitingCaption } from "./WaitingStatus";
 import { CaptureSourceCard } from "./CaptureSourceCard";
 
 export type NativeSourceList =
   | { kind: "browser" }
-  | { kind: "loading"; appDetected?: boolean }
+  | { kind: "loading" }
   | { kind: "unavailable" }
-  | { kind: "incompatible" }
-  | { kind: "unsupported" }
+  | { kind: "unsupported"; reason?: "software" | "hardware" | "legacy" }
   | { kind: "failed"; error?: string }
   | {
       kind: "ready";
       sources: NativeCaptureTarget[];
+      /** Hidden from picture selection, still available for process audio exclusion. */
+      cloakedWindows?: ReadonlySet<string>;
       processAudio: boolean;
       systemAudio: boolean;
       renderEndpoints?: { id: string; label: string }[] | null;
@@ -27,45 +29,39 @@ export type NativeSourceList =
       captureCursorControl?: boolean;
     };
 
-export function nativeAppDetected(sources: NativeSourceList | null): boolean {
-  return sources?.kind === "loading" ? sources.appDetected === true
-    : sources !== null && sources.kind !== "browser" && sources.kind !== "unavailable";
-}
-
-/** What the source list says when it has no source to offer: the App's sources loading or failing, or none to share. */
-export function NativeSourceStatus({ sources, native, listed }: {
+/** What an App tab says when it has no source to offer: the App's sources loading or failing, or none to share. */
+export function NativeSourceStatus({ sources, listed }: {
   sources: NativeSourceList;
-  /** The open tab lists the App's sources. Without one, the list can only say that there is nothing to share. */
-  native: boolean;
   /** How many sources the open tab lists. */
   listed: number;
 }) {
   const { t } = useCopy();
-  const issueKey = !native ? null : sources.kind === "incompatible" ? "native.incompatible"
+  const issueKey = sources.kind === "unsupported" && sources.reason === "legacy" ? "channel.error.strictEncodingUnsupported"
+    : sources.kind === "unsupported" && sources.reason === "hardware" ? "channel.error.captureEncodingUnsupported"
+    : sources.kind === "unsupported" && sources.reason === "software" ? "host.sourcePicker.softwareUnavailable"
     : (sources.kind === "unsupported" || sources.kind === "failed")
       ? `host.sourcePicker.${sources.kind}` as const
       : null;
-  const failure = native && sources.kind === "failed" ? channelErrorCopy(sources.error, "host.sourcePicker.failed") : null;
+  const failure = sources.kind === "failed" ? channelErrorCopy(sources.error, "host.sourcePicker.failed") : null;
   const issue = failure ? channelErrorPresentation(failure, t).message : issueKey ? t(issueKey) : null;
   return <>
-    {native && sources.kind === "loading" ? (
+    {sources.kind === "loading" ? (
       <span className="lr-source-picker-status" role="status" aria-label={t("host.sourcePicker.loading")}>
-        <Glyph name="loader" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}
+        <Glyph name="loader" className="lr-spin" size={18} />{t("host.sourcePicker.loading")}<WaitingCaption />
       </span>
-    ) : issue ? (
-      <Pill icon="alert" label={issue} tone={failure ? "bad" : "warn"} alert={!!failure}
-        comic={failure ? "source-failed" : "warning"} />
+    ) : failure ? <p className="c3-settings-error" role="alert">{issue}</p> : issue ? (
+      <Pill icon="alert" label={issue} />
     ) : listed === 0 ? (
       <span
         className="lr-source-picker-status"
         role="status"
-        aria-label={t(native ? "host.sourcePicker.empty" : "host.capture.noSource")}
+        aria-label={t("host.sourcePicker.empty")}
       >
         <HintComic kind="hint-no-sources" size={180} />
-        {t(native ? "host.sourcePicker.empty" : "host.capture.noSource")}
+        {t("host.sourcePicker.empty")}
       </span>
     ) : null}
-    {native && (sources.kind === "failed" || (sources.kind === "ready" && listed === 0)) &&
+    {(sources.kind === "failed" || (sources.kind === "ready" && listed === 0)) &&
       <ChannelDiagnosisHelp diagnosis={failure?.diagnosis && failure.diagnosis.topic !== "permissions"
         ? failure.diagnosis : { topic: "capture" }} report />}
   </>;
@@ -77,6 +73,7 @@ export function NativeSourceCard({
   description,
   disabled,
   selected,
+  current,
   onPreview,
   onSelect,
   onCommit,
@@ -85,6 +82,7 @@ export function NativeSourceCard({
   description?: string;
   disabled: boolean;
   selected: boolean;
+  current?: boolean;
   onPreview: (
     target: NativeCaptureTarget,
     signal?: AbortSignal,
@@ -95,14 +93,16 @@ export function NativeSourceCard({
   const { t } = useCopy();
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const previewRequestRef = useRef<AbortController | null>(null);
-  const [preview, setPreview] = useState<string | null>(null);
+  // A refreshed catalog may reuse the same window key without rendering the loading state.
+  const [image, setImage] = useState<{ target: NativeCaptureTarget; value: string }>();
+  const preview = image?.target === target ? image.value : null;
   const requestPreview = useCallback(() => {
     if (target.kind === "picker" || preview || previewRequestRef.current) return;
     const request = new AbortController();
     previewRequestRef.current = request;
     void onPreview(target, request.signal).catch(() => null).then((value) => {
       if (previewRequestRef.current !== request) return;
-      if (value) setPreview(value);
+      if (value) setImage({ target, value });
       else previewRequestRef.current = null;
     });
   }, [onPreview, target, preview]);
@@ -114,12 +114,14 @@ export function NativeSourceCard({
       previewRequestRef.current?.abort();
       previewRequestRef.current = null;
     };
+    let retired = false;
     const observer = new IntersectionObserver((entries) => {
+      if (retired) return;
       if (entries.at(-1)?.isIntersecting) requestPreview();
       else cancel();
     });
     observer.observe(button);
-    return () => { observer.disconnect(); cancel(); };
+    return () => { retired = true; observer.disconnect(); cancel(); };
   }, [requestPreview, preview, target.kind]);
 
   const title =
@@ -137,5 +139,5 @@ export function NativeSourceCard({
   return <CaptureSourceCard title={title} description={description} action={action}
     icon={target.kind === "picker" ? "share" : target.kind} appIcon={target.kind === "window" ? target.appIcon ?? null : undefined}
     preview={target.kind === "picker" ? undefined : preview} nativeKey={nativeCaptureTargetKey(target)} buttonRef={buttonRef}
-    disabled={disabled} selected={selected} onPreview={requestPreview} onSelect={onSelect} onCommit={onCommit} />;
+    disabled={disabled} selected={selected} current={current} onPreview={requestPreview} onSelect={onSelect} onCommit={onCommit} />;
 }

@@ -539,6 +539,7 @@ mod tests {
                     helper_session_id: None, linked_forwarding_limit: None,
                     member: owner,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -548,6 +549,7 @@ mod tests {
                     helper_session_id: None, linked_forwarding_limit: None,
                     member: actor,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -557,6 +559,7 @@ mod tests {
                     helper_session_id: None, linked_forwarding_limit: None,
                     member: outsider,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -660,7 +663,7 @@ mod tests {
             original
         );
         assert!(
-            matches!(store.history(&piik_core::history::HistoryRequest::Read { room_id: "room".into(), before: None, inline_images: true }).unwrap(),
+            matches!(store.history(&piik_core::history::HistoryRequest::Read { room_id: "room".into(), before: None, inline_images: piik_core::history::InlineImages::Full }).unwrap(),
                 piik_core::history::HistoryResult::Page { messages, .. } if messages.is_empty())
         );
         let replacement = Uuid::new_v4();

@@ -3,7 +3,7 @@ import { REACTION_DURATION_MS, REACTION_GLYPHS, isThrow, type ReactionId } from 
 import type { LiveReaction } from "../../lib/room-interactions";
 import { identityHash } from "../../lib/identity-hash";
 import { Glyph } from "../../ui/icons";
-import { motionDuration } from "../../ui/animation";
+import { motionDuration, reducedMotion } from "../../ui/animation";
 import { useSurfaceDocument } from "../../ui/panel-window";
 
 /** Active throws coexist; a person's newest self-expression replaces their older one. */
@@ -65,7 +65,7 @@ function placeThrow(element: HTMLElement, root: DOMRect, from: DOMRect, to: DOMR
   const targetX = to.x + to.width / 2, targetY = to.y + to.height / 2;
   const dx = targetX - x, dy = targetY - y;
   const elapsed = Math.max(0, REACTION_DURATION_MS - remaining);
-  const reduced = view.matchMedia("(prefers-reduced-motion: reduce)").matches || !!element.closest("[data-comic-reduced-motion]");
+  const reduced = reducedMotion(element.ownerDocument);
   const t = reduced ? 1 : Math.min(1, elapsed / THROW_FLIGHT_MS);
   const lift = Math.max(0, Math.min(110, 40 + Math.abs(dx) * .15, Math.min(y, targetY) - 18));
   const direction = dx < 0 ? -1 : 1;
@@ -102,17 +102,19 @@ export function ReactionBurst({ reaction, id, expiresAt, now, anchor, origin, on
   const flight = useRef<HTMLSpanElement>(null);
   const ownerDocument = useSurfaceDocument();
   useLayoutEffect(() => {
-    const element = flight.current, source = origin();
+    const element = flight.current;
     const view = element?.ownerDocument.defaultView;
-    if (!element || !source || !view) return;
+    if (!element || !origin() || !view) return;
     element.showPopover();
     const unwatch = isThrow(reaction) ? watchThrowVisibility(element) : undefined;
     let frame = 0;
     const place = () => {
-      const remaining = expiresAt - now();
-      if (remaining <= 0 || !source.isConnected) { element.style.visibility = "hidden"; return; }
+      const remaining = expiresAt - now(), source = origin();
+      if (remaining <= 0 || !source?.isConnected) { element.style.visibility = "hidden"; return; }
       frame = view.requestAnimationFrame(place);
-      const from = source.getBoundingClientRect();
+      const box = source.getBoundingClientRect(), width = Math.min(box.width, 144), height = Math.min(box.height, 40);
+      // A button's own place, or the end of a message's first line, over which its buttons float.
+      const from = new DOMRect(box.right - width, box.top, width, height);
       if (!from.width || !from.height || from.bottom < 0 || from.top > view.innerHeight || from.right < 0 || from.left > view.innerWidth || element.ownerDocument.hidden) { element.style.visibility = "hidden"; delete element.dataset.throwPhase; return; }
       const root = element.getBoundingClientRect();
       const target = anchor?.(), head = target?.querySelector(".lr-person-head") ?? target;
@@ -183,6 +185,8 @@ function RoomReaction({ reaction, area, now }: {
     element.showPopover();
     const unwatch = isThrow(payload.reaction) ? watchThrowVisibility(element) : undefined;
     let frame = 0;
+    // Their card, open over their head on this screen, would hide a gift among its own reactions: it stays below the card.
+    if (recipient.closest('[aria-expanded="true"]')) element.style.setProperty("--gift-lift", "33px");
     const body = recipient.querySelector<SVGGElement>(".lr-reaction-body");
     let impact: Animation | undefined;
     const place = () => {

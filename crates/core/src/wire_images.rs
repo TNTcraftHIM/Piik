@@ -281,6 +281,10 @@ mod tests {
         assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"remove","path":picture}]));
         state.users[0].name = "Renamed".into();
         assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"replace","path":"/users/0/name","value":"Renamed"}]));
+        // The nonempty room directory skipped by the rename stays in this socket's baseline.
+        assert!(b.encode(update(&state)).unwrap().is_none());
+        state.channel.rooms.clear();
+        assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"remove","path":"/channel/rooms/0"}]));
         state.channel.id = Uuid::new_v4();
         assert_eq!(frame(&mut b, update(&state))["patch"], json!([{"op":"replace","path":"","value":state}]));
         assert!(b.encode(update(&state)).unwrap().is_none());

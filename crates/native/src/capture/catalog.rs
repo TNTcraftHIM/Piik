@@ -7,10 +7,13 @@ mod icons;
 #[cfg_attr(windows, derive(serde::Serialize, serde::Deserialize))]
 pub struct Catalog {
     #[cfg(windows)]
+    pub cloaked_windows: Vec<String>,
+    #[cfg(windows)]
     pub window_icons: std::collections::BTreeMap<String, String>,
     pub sources: Vec<Target>,
     pub codecs: Vec<VideoCodec>,
     pub software: Vec<VideoCodec>,
+    pub hardware: Vec<VideoCodec>,
     pub audio: super::AudioCapabilities,
     pub activation: Option<String>,
     pub border: bool,
@@ -45,8 +48,11 @@ pub(super) fn enumerate(mut progress: impl FnMut(&'static str)) -> Result<Catalo
     progress("audio_devices");
     Ok(Catalog {
         #[cfg(windows)]
+        cloaked_windows: super::windows::cloaked_windows(&sources),
+        #[cfg(windows)]
         window_icons: icons::collect(&sources),
         sources,
+        hardware: super::hardware_video_codecs(Some(&codecs)).unwrap_or_default(),
         codecs,
         software,
         audio: super::audio_capabilities(),

@@ -1,41 +1,82 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
-import type { RoomPanel, useRoomPane } from "../../channel/use-room-pane";
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useReducer, useRef, useState, type FocusEvent, type MouseEvent, type PointerEvent } from "react";
 import { readRoomPreferences, saveRoomPreferences, type RoomLayout } from "../../lib/room-preferences";
 import { useElementLayout } from "../../lib/use-element-size";
-import { workspaceLayout } from "../../lib/workspace-metrics";
+import { onPhone, workspaceLayout } from "../../lib/workspace-metrics";
 import { observeRoomSwipe, type RoomSwipe } from "./room-swipe";
-import { motionDuration } from "../../ui/animation";
-import { useLayer } from "../../ui/layer-history";
+import { motionDuration, whenStill } from "../../ui/animation";
+import { closeOverDrawers, recordedLayers, useLayer, type Drawer } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { elementVisible } from "../../ui/element-visible";
+import { keyboardFocus, usesTouchInput } from "../../ui/pointer-focus";
+import { HOVER_ENTER_MS } from "../../components/living/Tooltip";
+import { useSidebarRail } from "../../components/living/use-sidebar-rail";
+import { useSourceFocus } from "./use-source-focus";
+
+/** After a room action removes or moves its button, a second click could hit the next item. */
+export function useWorkspaceClickGuard() {
+  const sequence = useRef<Document | null>(null);
+  return (event: MouseEvent<HTMLElement>) => {
+    const hit = event.target as Element;
+    if (event.detail <= 1) {
+      sequence.current = event.type === "click" && event.detail === 1
+        ? hit.closest("button[data-moves-away]")?.ownerDocument ?? null : null;
+      return false;
+    }
+    if (sequence.current !== hit.ownerDocument) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
+  };
+}
+
+// Moving the header between the panel and the top bar remounts its tabs.
+// Wait for the new ones and leave any focus the user moved elsewhere alone.
+function companionHead(node: HTMLDivElement | null) {
+  if (!node) return;
+  return () => {
+    const page = node.ownerDocument;
+    const active = page.activeElement;
+    if (!active || !node.contains(active)) return;
+    const id = active.getAttribute("id");
+    if (!id) return;
+    queueMicrotask(() => {
+      if (page.activeElement !== page.body) return;
+      page.getElementById(id)?.focus({ preventScroll: true });
+    });
+  };
+}
+
+const PEEK_LEAVE_MS = 500;
+
+type RoomPanel = Exclude<Drawer, "join" | "rooms">;
 
 /** What the room's side panel shows: "auto" follows the pictures and the width until the person chooses; "none" is
     their own closing. */
-export type Companion = "auto" | "none" | RoomPanel;
+type Companion = "auto" | "none" | RoomPanel;
 
-/** The room workspace's arrangement: its form from its width, the room list and the side panel. The phone's drawers
-    live in the browser's history (`useRoomPane`) so Back closes them; the side panel and the list's openings belong to
-    this page, and the list's fold is the person's saved preference. Crossing the phone width carries what is open
-    into the other form's equivalent. */
-export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, overview, loaded, readable, pictureCount, roomToolOpen,
-  theaterVisible, sessionId, pane }: {
+/** The room workspace's arrangement: its form from its width, the room list and the side panel. What is open belongs to
+    this page, at every width: a panel the person opened is a column on a wide window and a drawer on a phone, and the
+    list is a drawer where it has no column. A drawer is a layer over the room, so Back closes it and a reload opens it
+    again. The list's fold is the person's saved preference. */
+export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, overview, loaded, joining = false, readable, unread, pictureCount, theaterVisible, sessionId }: {
   layout: RoomLayout;
   onLayoutChange(value: RoomLayout): void;
   /** The lifetime key of the person in this channel. */
   identity: string;
   roomId: string;
   overview: boolean;
-  /** The channel's state has arrived, so the room on screen is known. */
+  /** The channel directory has arrived. */
   loaded: boolean;
+  /** An invitation is still showing the entry form for an unlisted room. */
+  joining?: boolean;
   /** The room on screen admits this person. */
   readable: boolean;
+  /** Its chat holds messages this person has not read. */
+  unread: boolean;
   /** Pictures, capture preparations and OBS shares waiting for their first picture on this room's stage. */
   pictureCount: number;
-  /** The room tool holds the conversation in a panel of its own. */
-  roomToolOpen: boolean;
   theaterVisible: boolean;
   sessionId: string | null;
-  pane: ReturnType<typeof useRoomPane>;
 }) {
   const ownerDocument = useSurfaceDocument();
   const [workspaceElement, workspace] = useElementLayout(() => [ownerDocument?.documentElement.clientWidth ?? 640,
@@ -47,82 +88,114 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     setShellElement(element);
     return () => { measuring?.(); setShellElement(null); };
   }, [workspaceElement]);
-  const { pane: mobilePane, navigate: setMobilePane, layerOpen } = pane;
+  useSourceFocus(shellElement);
   const minimal = layout === "minimal";
-  const bar = phone || minimal;
+  const personalBar = !phone && (minimal || workspace.shortHeight);
+  const bar = phone || personalBar;
+  // The invitation form starts clear and never changes the home or room preference.
   const [companion, setCompanion] = useState<Companion>("auto");
+  const [homePanel, setHomePanel] = useState<Companion>("auto");
+  const [entryPanel, setEntryPanel] = useState<Companion>("none");
+  if (phone && !overview && homePanel !== "auto") setHomePanel("auto");
+  if (!joining && entryPanel !== "none") setEntryPanel("none");
+  const pagePanel = joining ? entryPanel : overview ? homePanel : companion;
+  const setPagePanel = joining ? setEntryPanel : overview ? setHomePanel : setCompanion;
+  // The drawer a reload opens again belongs to the place it stood over, known once the channel has loaded.
+  const [restored, setRestored] = useState(() =>
+    recordedLayers().find((name): name is RoomPanel => name === "people" || name === "chat"));
+  if (loaded && restored) {
+    setRestored(undefined);
+    if (!joining && (!overview || restored === "people")) setPagePanel(restored);
+  }
+  // Theater opens with the picture alone, and its panel ends with it: leaving shows the room as it was.
+  const [theaterPanel, setTheaterPanel] = useState<"none" | RoomPanel>("none");
+  if (!theaterVisible && theaterPanel !== "none") setTheaterPanel("none");
+  // Where the list has no column, it stands over the room.
+  const [listOverRoom, setListOverRoom] = useState(() => recordedLayers().includes("rooms"));
   // The panel each room showed last, reopened by the panel's toggle.
   const lastPanels = useMemo(() => new Map<string, RoomPanel>(), [identity]);
   const [roomListFolded, setRoomListFolded] = useState(() => readRoomPreferences("roomListFolded"));
   // Where the list is a column, the room it was opened in beside a picture.
   const [roomListBeside, setRoomListBeside] = useState<string | null>(null);
-  // Minimal's list on a wide window: a concealed rail, glimpsed while the pointer or focus is on it, or open.
-  const [minimalList, setMinimalList] = useState<"closed" | "peek" | "open">("closed");
+  // Minimal's list on a wide window: concealed or a pinned column. Hover and focus peek the next form a collapsed list
+  // has: the rail where Minimal conceals it, the full list where Full keeps the rail.
+  const [minimalListOpen, setMinimalListOpen] = useState(false);
+  // The form Minimal showed last, which the list keeps while it leaves.
+  const [minimalListForm, setMinimalListForm] = useState<"rail" | "list">("rail");
+  const [roomListPeek, setRoomListPeek] = useState(false);
   const [layoutMotion, setLayoutMotion] = useState<"to-minimal" | "to-minimal-rail" | "to-full">();
-  // A phone's room list takes the place of an open panel; closing it in the same room brings the panel back.
-  const [panelUnderList, setPanelUnderList] = useState<{ roomId: string; panel: RoomPanel } | null>(null);
-  // Explicitly selecting a room supersedes the covered panel even if chat opens in the main area of the same room.
-  const selectRoomCompanion = (value: "auto" | "chat") => {
-    setPanelUnderList(null);
-    setCompanion(value);
-  };
-  // Changes no control was pressed for leave focus where it is: a panel's return under a closing room list, and every
-  // change after a swipe until the next press or key, since a touch has no place for focus to keep and moving it would
-  // only draw its ring.
-  const returningPanel = useRef<RoomPanel | null>(null);
-  const swiped = useRef(false);
 
   const hasPictures = pictureCount > 0;
   const connectionsAvailable = !overview && readable;
-  const mainChatOpen = connectionsAvailable && !hasPictures && !minimal && !roomToolOpen;
-  const chatInPanel = connectionsAvailable && !mainChatOpen && !roomToolOpen;
+  const mainChatOpen = connectionsAvailable && !hasPictures && !minimal;
+  const chatInPanel = connectionsAvailable && !mainChatOpen;
   // A phone shows the panel below its pictures while both stay usable; otherwise the panel covers the room when opened.
   const panelBelow = phone && hasPictures && workspace.panelFitsBelowPicture;
   // When the keyboard or rotation leaves less space, keep the active composer in place without opening a drawer or moving focus.
   const [editingChat, setEditingChat] = useState(false);
   const chatFits = phone ? pictureCount === 1 && panelBelow : workspace.picturesFitWithChat;
   const showChat = chatFits || (pictureCount === 1 && editingChat);
-  const defaultCompanion = !minimal && chatInPanel && showChat ? "chat" : "none";
-  const drawer = mobilePane === "room" || mobilePane === "rooms" ? undefined : mobilePane;
-  const requested = (phone && drawer) || (companion === "auto" ? defaultCompanion : companion);
-  const visibleCompanion = overview || (phone && mobilePane === "rooms")
-    || (requested === "chat" && !chatInPanel) || (requested === "connections" && !connectionsAvailable)
-    ? "none" : requested;
+  const defaultCompanion = minimal ? "none"
+    : overview ? workspace.picturesFitWithRoomListAndCompanion ? "people" : "none"
+    : chatInPanel && showChat ? "chat" : "none";
+  const chosen = restored ?? pagePanel;
+  const requested = chosen === "auto" ? defaultCompanion : chosen;
+  const available = (panel: "none" | RoomPanel) =>
+    !loaded || (panel === "chat" && !chatInPanel) ? "none" : panel;
+  // The page the room can show now, before a list covers it.
+  const roomPanel = available(requested);
+  const panelNow = theaterVisible ? available(theaterPanel) : roomPanel;
+  // A narrow window borrows the room drawer. Only a window with space for
+  // a column can use or change a desktop pin.
+  const canDockList = workspace.roomListFits;
+  const roomListCoversRoom = !canDockList && listOverRoom;
+  // The list covers the room as it stands. Only a panel that covers the room itself makes way for it.
+  const visibleCompanion = phone && roomListCoversRoom && !panelBelow ? "none" : panelNow;
   const companionShown = visibleCompanion !== "none";
+  // On a phone the list hides the panel below it, so the panel's button opens the panel instead of closing it unseen.
+  const companionExpanded = companionShown && !(phone && roomListCoversRoom);
+  // A closing panel keeps its page until it has left.
+  const [panel, setPanel] = useState<{ roomId: string; page: "none" | RoomPanel }>({ roomId, page: visibleCompanion });
+  if (companionShown && (panel.roomId !== roomId || panel.page !== visibleCompanion)) setPanel({ roomId, page: visibleCompanion });
+  const panelPage = companionShown || panel.roomId !== roomId || (panel.page === "chat" && !chatInPanel) ? visibleCompanion : panel.page;
+  useLayoutEffect(() => companionShown || panelPage === "none" ? undefined
+    : whenStill(ownerDocument?.getElementById("c3-companion"), () => setPanel({ roomId, page: "none" })), [companionShown, panelPage, roomId, ownerDocument]);
   // Hiding a focused panel may skip blur. Its previous editor cannot keep a later panel open.
   if (editingChat && visibleCompanion !== "chat") setEditingChat(false);
-  const connectionsOpen = visibleCompanion === "connections";
-  // Beside a picture the room list counts the companion's column only while the companion takes it.
-  const roomListForced = phone || !workspace.roomListFits || (hasPictures
-    && !(companionShown ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList));
-  const minimalDesktop = minimal && !phone;
-  const minimalRoomListOpen = minimalList === "open";
-  if (!minimalDesktop && minimalRoomListOpen) setMinimalList("closed");
-  // That fold is the layout's own. Where the list is a column, one the person opens stays one beside the picture and
-  // the companion, as Minimal's pinned list does, until they fold it: neither side covers the picture or closes the other.
-  // The opening belongs to the room it was made in; another room keeps its own fold.
-  const roomListDocked = !phone && workspace.roomListFits && !minimalDesktop;
-  const roomListBesidePicture = roomListDocked && !!roomId && roomListBeside === roomId;
-  const roomListRail = !phone && !roomListBesidePicture && (roomListForced || (minimalDesktop ? !minimalRoomListOpen : roomListFolded));
-  const roomListOpen = minimalDesktop ? minimalRoomListOpen : roomListForced && mobilePane === "rooms";
-  const roomListCoversRoom = roomListOpen && !minimalDesktop;
+  const minimalPinned = minimal && canDockList && minimalListOpen;
+  if (!minimal && minimalListOpen) setMinimalListOpen(false);
+  const besidePicture = !!roomId && roomListBeside === roomId;
+  const autoFold = hasPictures && !(companionShown
+    ? workspace.picturesFitWithRoomListAndCompanion : workspace.picturesFitWithRoomList);
+  // An open list becomes the column a wider window has for it, also where the picture would fold it.
+  if (canDockList && listOverRoom) {
+    setListOverRoom(false);
+    if (!minimal && autoFold) setRoomListBeside(roomId);
+  }
+  const roomListColumn = minimal ? minimalPinned : canDockList && (besidePicture || (!autoFold && !roomListFolded));
+  const roomListRail = !phone && !roomListColumn;
   const roomListScrim = roomListCoversRoom && !phone;
-  const roomListExpanded = roomListBesidePicture || (roomListForced || minimalDesktop ? roomListOpen : !roomListFolded);
-  // Opening a pane beside a picture keeps a list that is on screen, as opening the list keeps an open pane.
-  const keepRoomListBeside = () => { if (roomListDocked && roomListExpanded && hasPictures) setRoomListBeside(roomId); };
-  const minimalRail = minimal && roomListRail && !roomListOpen;
-  if (!minimalRail && minimalList === "peek") setMinimalList("closed");
-  const roomListPeek = minimalList === "peek";
-  const roomListCompact = roomListRail && !roomListOpen;
-  const roomListHidden = minimalRail && !roomListPeek;
+  const roomListOpen = minimalPinned || roomListCoversRoom;
+  const roomListExpanded = roomListColumn || roomListCoversRoom;
+  // Opening either column beside a picture keeps the other one in place.
+  const keepRoomListBeside = () => { if (!minimal && roomListColumn && hasPictures) setRoomListBeside(roomId); };
+  const canPeek = roomListRail && !roomListOpen;
+  if (!canPeek && roomListPeek) setRoomListPeek(false);
+  if (minimal && roomListOpen && minimalListForm !== "list") setMinimalListForm("list");
+  if (minimal && canPeek && roomListPeek && minimalListForm !== "rail") setMinimalListForm("rail");
   const roomSidebar = useRef<HTMLElement>(null);
+  const roomListFolding = canPeek
+    && (minimal ? layoutMotion === "to-minimal-rail" || (!layoutMotion && minimalListForm === "rail") : !roomListPeek);
+  const sidebarRail = useSidebarRail(roomListFolding, roomSidebar);
+  const roomListCompact = sidebarRail === "folded";
+  const roomListBrief = useSidebarRail(!phone && !roomListExpanded, roomSidebar) === "folded";
+  const roomListHidden = minimal && canPeek && !roomListPeek;
   if (layoutMotion && (phone || (layoutMotion !== "to-full" && (roomListPeek || roomListOpen)))) setLayoutMotion(undefined);
   const switchLayout = (value: RoomLayout) => {
     if (value === layout) return onLayoutChange(value);
     const sidebar = roomSidebar.current;
     const view = sidebar?.ownerDocument.defaultView;
     const animated = !phone && Boolean(sidebar && view && typeof view.getComputedStyle === "function"
-      && !sidebar.closest?.("[data-comic-reduced-motion]")
       && motionDuration(sidebar, "surface") > 0);
     setLayoutMotion(animated
       ? (value === "minimal" ? (roomListExpanded ? "to-minimal" : "to-minimal-rail") : "to-full")
@@ -132,86 +205,164 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
   useLayoutEffect(() => {
     if (!layoutMotion) return;
     const target = layoutMotion === "to-full"
-      ? roomSidebar.current?.parentElement
+      ? (personalBar ? roomSidebar.current : roomSidebar.current?.parentElement)
       : roomSidebar.current?.querySelector<HTMLElement>(".c3-room-list-surface");
     if (!target) { setLayoutMotion(undefined); return; }
-    let current = true;
-    const finish = () => { if (current) setLayoutMotion(undefined); };
-    const animations = target.getAnimations?.() ?? [];
-    if (!animations.length) finish();
-    else void Promise.allSettled(animations.map(animation => animation.finished)).then(finish);
-    return () => { current = false; };
+    return whenStill(target, () => setLayoutMotion(undefined));
   }, [layoutMotion, layout, phone]);
-  useLayer(roomListPeek || (minimalDesktop && minimalRoomListOpen), () => {
-    if (roomSidebar.current?.contains(ownerDocument?.activeElement ?? null)) ownerDocument?.getElementById("c3-rooms-trigger")?.focus();
-    setMinimalList("closed");
+  const peekTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearPeekTimer = useCallback(() => {
+    if (peekTimer.current !== undefined) { clearTimeout(peekTimer.current); peekTimer.current = undefined; }
+  }, []);
+  const closeRoomListPeek = useCallback(() => {
+    clearPeekTimer();
+    setRoomListPeek(false);
+  }, [clearPeekTimer]);
+  useEffect(() => {
+    if (!canPeek) clearPeekTimer();
+    return clearPeekTimer;
+  }, [canPeek, clearPeekTimer]);
+  const peekSurface = () => personalBar ? roomSidebar.current : roomSidebar.current?.parentElement ?? roomSidebar.current;
+  // Only the list that floats over the room answers Escape. A list pinned open is a column until its button closes it.
+  useLayer(roomListPeek, () => {
+    clearPeekTimer();
+    if (peekSurface()?.contains(ownerDocument?.activeElement ?? null)) ownerDocument?.getElementById("c3-rooms-trigger")?.focus();
+    setRoomListPeek(false);
   });
+
+  // What a person opens or closes over the room moves focus as a dialog does, once the page shows it. A drawer that a
+  // width makes or retires, or that a closing list uncovers, leaves focus where it is, and so does a swipe until the
+  // next press or key: a touch has no place for focus to keep, and moving it would only draw its ring.
+  const swiped = useRef(false);
+  const openers = useRef<Partial<Record<"list" | "panel", HTMLElement>>>({});
+  const [moved, setMoved] = useState<{ drawer: "list" | "panel"; open: boolean } | null>(null);
+  const moveFocus = (drawer: "list" | "panel", open: boolean) => {
+    if (swiped.current) delete openers.current[drawer];
+    else setMoved({ drawer, open });
+  };
+  useEffect(() => {
+    if (!moved || !ownerDocument) return;
+    const { drawer, open } = moved, list = drawer === "list";
+    const active = ownerDocument.activeElement, view = ownerDocument.defaultView;
+    const lost = !active || active === ownerDocument.body;
+    const inside = !lost && !!active.closest(list ? "#c3-room-list, .c3-identity" : "#c3-companion, .c3-companion-head");
+    if (open) {
+      // A mention has already put the caret in the newly opened chat.
+      if (!list && inside && active.closest("#c3-chat-panel")) return;
+      if (!inside) {
+        delete openers.current[drawer];
+        if (view && !lost && active instanceof view.HTMLElement) openers.current[drawer] = active;
+      }
+      ownerDocument.querySelector<HTMLElement>(list ? "#c3-room-list-heading" : "#c3-companion [aria-selected=true]")?.focus({ preventScroll: true });
+      return;
+    }
+    // One opened from a menu returns to the menu's button, which holds focus once the menu closes. The drawer's own
+    // toggle stands in when that control is gone.
+    const opener = openers.current[drawer];
+    delete openers.current[drawer];
+    // As a popover does, a drawer gives focus back only from inside it or once it is lost: what the drawer led to,
+    // such as the composer a mention went to, keeps it.
+    if (!inside && !lost) return;
+    (elementVisible(opener) ? opener : ownerDocument.getElementById(list ? "c3-rooms-trigger" : "c3-companion-trigger"))?.focus({ preventScroll: true });
+    // Returning keyboard focus to the toggle must not preview the list we just closed.
+    if (list) closeRoomListPeek();
+  }, [moved]);
+  // Someone who opens the chat beside the room, or a room in Full, is there to write: the caret goes to the field, as
+  // it does after a reply or a file.
+  const [writing, write] = useReducer((asked: number) => asked + 1, 0);
+  useEffect(() => {
+    const field = writing ? shellElement?.querySelector<HTMLElement>("#c3-chat .c3-compose-input textarea") : null;
+    if (field && elementVisible(field) && !usesTouchInput(field)) field.focus({ preventScroll: true });
+  }, [writing]);
+  const showListOverRoom = (open: boolean) => {
+    setListOverRoom(open);
+    moveFocus("list", open);
+  };
+  useLayer(roomListCoversRoom, () => showListOverRoom(false), "rooms");
   const toggleRoomList = () => {
-    if (minimalDesktop) {
-      setMinimalList(minimalRoomListOpen ? "closed" : "open");
+    clearPeekTimer();
+    setRoomListPeek(false);
+    if (!canDockList) {
+      closeOverDrawers(ownerDocument);
+      showListOverRoom(!listOverRoom);
       return;
     }
-    if (roomListForced && !roomListDocked) {
-      if (!roomListOpen && drawer) setPanelUnderList({ roomId, panel: drawer });
-      setMobilePane(roomListOpen ? "room" : "rooms");
+    if (minimal) {
+      setMinimalListOpen(!minimalPinned);
       return;
     }
-    const open = !roomListExpanded;
-    // Beside a picture the fold is the layout's, not the person's preference: opening there lasts while this room is open.
-    setRoomListBeside(open && roomListForced ? roomId : null);
-    if (roomListForced) return;
+    const open = !roomListColumn;
+    // The picture's automatic fold only changes the current room.
+    setRoomListBeside(open && autoFold ? roomId : null);
+    if (autoFold) return;
     setRoomListFolded(!open);
     saveRoomPreferences({ roomListFolded: !open });
   };
-  // Minimal's concealed rail shows while a mouse rests on it or keyboard focus is inside it.
-  const roomListGlimpse = {
-    onPointerEnter: (event: PointerEvent<HTMLElement>) => { if (minimalRail && event.pointerType === "mouse") setMinimalList("peek"); },
-    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
-      if (!event.currentTarget.querySelector(":focus-visible")) setMinimalList(current => current === "peek" ? "closed" : current);
+  const peekHeld = () => {
+    const trigger = ownerDocument?.getElementById("c3-rooms-trigger")?.parentElement;
+    return [peekSurface(), trigger].some(element => element && (element.matches(":hover")
+      || element.querySelector(`${keyboardFocus}, [aria-haspopup][aria-expanded='true'], [popover]:popover-open:not([role='tooltip'])`)));
+  };
+  const schedulePeekLeave = () => {
+    clearPeekTimer();
+    peekTimer.current = setTimeout(() => {
+      peekTimer.current = undefined;
+      if (!peekHeld()) setRoomListPeek(false);
+    }, PEEK_LEAVE_MS);
+  };
+  // A closing drawer moves its toggle back under a stationary pointer. Only mouse movement
+  // starts a hover preview. Keyboard focus still previews immediately.
+  const triggerGlimpse = {
+    onPointerMove: (event: PointerEvent<HTMLElement>) => {
+      if (!canPeek || event.pointerType !== "mouse") return;
+      if (roomListPeek) return clearPeekTimer();
+      if (peekTimer.current !== undefined) return;
+      peekTimer.current = setTimeout(() => {
+        peekTimer.current = undefined;
+        setRoomListPeek(true);
+      }, HOVER_ENTER_MS);
     },
-    onFocus: (event: FocusEvent<HTMLElement>) => { if (minimalRail && event.target.matches(":focus-visible")) setMinimalList("peek"); },
+    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+      clearPeekTimer();
+      if (!roomListPeek || event.pointerType !== "mouse" || peekHeld()) return;
+      schedulePeekLeave();
+    },
+    onFocus: (event: FocusEvent<HTMLElement>) => {
+      if (canPeek && event.target.matches(":focus-visible")) {
+        clearPeekTimer();
+        setRoomListPeek(true);
+      }
+    },
     onBlur: (event: FocusEvent<HTMLElement>) => {
-      if (!event.currentTarget.contains(event.relatedTarget) && !event.currentTarget.matches(":hover")) setMinimalList(current => current === "peek" ? "closed" : current);
+      if (!event.currentTarget.contains(event.relatedTarget) && !peekHeld()) closeRoomListPeek();
     },
   };
-  useEffect(() => {
-    // Resize the workspace underneath a dialog without navigating out of its current page.
-    if (layerOpen) return;
-    // Crossing the phone width carries what is open into the other form. A list drawer the window widened under
-    // becomes the column the list is there, a drawer becomes the side panel and a chosen side panel a drawer.
-    // A drawer whose panel has nothing to show closes.
-    if (roomListDocked && roomListForced && mobilePane === "rooms") {
-      setRoomListBeside(roomId);
-      setMobilePane("room");
-    } else if ((!roomListForced || minimalDesktop) && mobilePane === "rooms") setMobilePane("room");
-    else if (drawer && !phone) {
-      setCompanion(drawer);
-      setMobilePane("room");
-    } else if (phone && drawer && !companionShown && loaded) setMobilePane("room");
-    else if (phone && mobilePane === "room" && companion !== "auto" && companionShown) {
-      setMobilePane(visibleCompanion);
-      setCompanion("none");
-    } else if (mobilePane === "room" && panelUnderList) {
-      setPanelUnderList(null);
-      if (phone && panelUnderList.roomId === roomId) {
-        returningPanel.current = panelUnderList.panel;
-        setMobilePane(panelUnderList.panel);
-      }
-    }
-  }, [roomListForced, roomListDocked, roomId, minimalDesktop, phone, mobilePane, drawer, companion, visibleCompanion, companionShown, loaded, setMobilePane, layerOpen, panelUnderList]);
-
+  // Hovering the sidebar body holds an open peek alive without accidentally expanding the Full rail during normal clicks.
+  const roomListGlimpse = {
+    onPointerEnter: () => {
+      clearPeekTimer();
+    },
+    onPointerLeave: (event: PointerEvent<HTMLElement>) => {
+      if (!roomListPeek || event.pointerType !== "mouse" || peekHeld()) return;
+      schedulePeekLeave();
+    },
+    onBlur: (event: FocusEvent<HTMLElement>) => {
+      if (roomListPeek && !event.currentTarget.contains(event.relatedTarget) && !peekHeld()) closeRoomListPeek();
+    },
+  };
   const chatPanel = useRef<HTMLDivElement>(null);
   const panelCoversRoom = phone && companionShown && !panelBelow;
-  const conversationHidden = (!overview && !readable) || (!roomToolOpen &&
-    (theaterVisible || panelCoversRoom && mainChatOpen || phone && roomListOpen || !(mainChatOpen || visibleCompanion === "chat")));
+  const conversationHidden = (!overview && !readable) || panelCoversRoom && mainChatOpen || phone && roomListOpen
+    || !(mainChatOpen || panelPage === "chat");
   useLayoutEffect(() => {
     if (bar || !mainChatOpen || conversationHidden) return;
     const panel = chatPanel.current, sidebar = roomSidebar.current?.parentElement;
     const input = panel?.querySelector(".c3-compose-input");
     if (!panel || !sidebar || !input) return;
-    // Reply and file notices sit above the input and should not raise the personal dock.
+    // The dock is as tall as a composer of one line. What grows above that line, in the input or over it, does not raise it.
     const observer = new ResizeObserver(() => {
-      sidebar.style.setProperty("--chat-dock-height", sidebar.getBoundingClientRect().bottom - input.getBoundingClientRect().top + "px");
+      const field = input.getBoundingClientRect(), send = input.lastElementChild!.getBoundingClientRect();
+      sidebar.style.setProperty("--chat-dock-height", sidebar.getBoundingClientRect().bottom - send.top + field.bottom - send.bottom + "px");
     });
     observer.observe(input);
     observer.observe(panel);
@@ -221,68 +372,44 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       sidebar.style.removeProperty("--chat-dock-height");
     };
   }, [bar, mainChatOpen, conversationHidden, roomId, sessionId]);
-  // Closing a drawer returns focus to the control that opened it, as a dialog does: one opened from a menu returns to
-  // the menu's button, which holds focus once the menu closes. The drawer's own toggle stands in when that control is
-  // gone. A panel's drawer that a wider window turns into its column stays open, so focus stays where it is.
-  // A page that loads with a pane open, as a reload does, has changed nothing, so focus starts where the page puts it.
-  const previousDrawer = useRef(mobilePane);
-  const drawerOpener = useRef<HTMLElement | null>(null);
-  useEffect(() => {
-    const previous = previousDrawer.current;
-    if (previous === mobilePane) return;
-    previousDrawer.current = mobilePane;
-    let quiet = swiped.current;
-    if (mobilePane !== "room") {
-      // The return is the next panel the panes come to.
-      quiet ||= returningPanel.current === mobilePane;
-      returningPanel.current = null;
-    }
-    if (quiet) drawerOpener.current = null;
-    if (!ownerDocument || quiet) return;
-    if (mobilePane === "room") {
-      const opener = drawerOpener.current;
-      drawerOpener.current = null;
-      if (phone || previous === "rooms") {
-        // As a popover does, a drawer gives focus back only from inside it or once it is lost: what the drawer led to,
-        // such as the composer a mention went to, keeps it.
-        const active = ownerDocument.activeElement;
-        const drawer = ownerDocument.getElementById(previous === "rooms" ? "c3-room-list" : "c3-companion");
-        if (active && active !== ownerDocument.body && !drawer?.contains(active)) return;
-        const toggle = ownerDocument.getElementById(previous === "rooms" ? "c3-rooms-trigger" : "c3-companion-trigger");
-        (elementVisible(opener) ? opener : toggle)?.focus({ preventScroll: true });
-      }
-      return;
-    }
-    if (previous === "room") {
-      const active = ownerDocument.activeElement, view = ownerDocument.defaultView;
-      drawerOpener.current = view && active instanceof view.HTMLElement && active !== ownerDocument.body ? active : null;
-    }
-    const target = mobilePane === "rooms" ? "#c3-room-list-heading" : "#c3-companion [aria-selected=true]";
-    ownerDocument.querySelector<HTMLElement>(target)?.focus({ preventScroll: true });
-  }, [mobilePane, phone, ownerDocument]);
 
-  const panelTabs: RoomPanel[] = chatInPanel ? ["chat", "people", "connections"] : connectionsAvailable ? ["people", "connections"] : ["people"];
+  const panelTabs: RoomPanel[] = chatInPanel ? ["chat", "people"] : ["people"];
+  const choosePanel = theaterVisible ? setTheaterPanel : setPagePanel;
   const openPanel = (panel: RoomPanel) => {
     keepRoomListBeside();
     lastPanels.set(roomId, panel);
-    if (phone) {
-      setCompanion("none");
-      setMobilePane(panel);
-    } else setCompanion(panel);
+    if (!phone) return choosePanel(panel);
+    setPagePanel(panel);
+    // This ends theater too: a phone shows the picture and its chat as the room does.
+    closeOverDrawers(ownerDocument);
+    setListOverRoom(false);
+    moveFocus("panel", true);
   };
   const closePanel = () => {
-    setCompanion("none");
-    if (drawer) setMobilePane("room");
-    else ownerDocument?.getElementById("c3-companion-trigger")?.focus({ preventScroll: true });
+    if (restored) setRestored(undefined);
+    else choosePanel("none");
+    if (companionShown) moveFocus("panel", false);
   };
+  // On a phone the panel a person opened is a drawer, also turned on its side, while the list or theater covers it and
+  // while a reloaded page waits for its room. A panel shown by default is part of the room.
+  const handheld = phone || !!ownerDocument?.defaultView && onPhone(ownerDocument.defaultView);
+  const panelDrawer = handheld && chosen !== "auto" && chosen !== "none" && (!loaded || roomPanel !== "none") ? chosen : undefined;
+  useLayer(!!panelDrawer, closePanel, panelDrawer);
+  // Theater's own panel closes before theater does.
+  useLayer(theaterVisible && companionShown, closePanel, true);
+  const last = lastPanels.get(roomId);
+  // The toggle that marks unread chat opens it.
+  const restorePanel = last && panelTabs.includes(last) && !(unread && chatInPanel) ? last : panelTabs[0]!;
   const togglePanel = () => {
-    if (companionShown) return closePanel();
-    const last = lastPanels.get(roomId);
-    openPanel(last && panelTabs.includes(last) ? last : panelTabs[0]!);
+    if (!companionExpanded) {
+      if (!phone && restorePanel === "chat") write();
+      return openPanel(restorePanel);
+    }
+    if (phone) closeOverDrawers(ownerDocument);
+    closePanel();
   };
-  // Follow the same routes as the buttons. The overview has a room list but no room panel.
+  // Follow the same routes as the buttons.
   const followSwipe = useEffectEvent(({ from, toward }: RoomSwipe) => {
-    if (overview && from === "room" && toward === "left") return;
     swiped.current = true;
     if (from === "rooms") {
       if (toward === "left" && roomListOpen) toggleRoomList();
@@ -300,7 +427,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
     else if (!companionShown) togglePanel();
   });
   useEffect(() => {
-    if (!phone || !shellElement || layerOpen) return;
+    if (!phone || !shellElement) return;
     const listening = new AbortController();
     const pressed = () => { swiped.current = false; };
     for (const type of ["pointerdown", "keydown"]) {
@@ -312,7 +439,7 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
       stopSwipes();
       swiped.current = false;
     };
-  }, [phone, shellElement, layerOpen]);
+  }, [phone, shellElement]);
 
   return {
     /** The workspace's element, measured for its form, and the arrangement it states for the room's styles. */
@@ -325,27 +452,30 @@ export function useWorkspaceLayout({ layout, onLayoutChange, identity, roomId, o
         // Keep chat through an in-panel press: Send takes focus before the form submits.
         if (editingChat && (chatFits || !event.target.closest("#c3-companion")?.contains(event.relatedTarget))) setEditingChat(false);
       },
-      "data-pane": mobilePane,
       "data-sidebars": phone ? "phone" : roomListRail ? "rail" : "list",
       "data-layout-motion": layoutMotion,
       "data-room-list-peek": roomListPeek || undefined,
+      "data-sidebar-rail": sidebarRail,
       "data-minimal": minimal || undefined,
-      "data-main-chat": mainChatOpen && readable || undefined,
+      "data-personal-bar": personalBar || undefined,
+      "data-main-chat": mainChatOpen || undefined,
       "data-room-list-open": roomListOpen || undefined,
+      "data-room-list-drawer": !canDockList || undefined,
       "data-overview": overview || undefined,
+      "data-theater": theaterVisible || undefined,
       "data-companion": visibleCompanion,
-      "data-panel-below": panelBelow && companionShown || undefined,
+      "data-panel-below": panelBelow && panelPage !== "none" || undefined,
     },
     form: { phone, minimal, bar },
     roomList: {
       open: roomListOpen, coversRoom: roomListCoversRoom, scrim: roomListScrim, expanded: roomListExpanded,
-      compact: roomListCompact, hidden: roomListHidden, glimpse: roomListGlimpse, sidebar: roomSidebar,
+      compact: roomListCompact, brief: roomListBrief, hidden: roomListHidden, triggerGlimpse, glimpse: roomListGlimpse, sidebar: roomSidebar,
     },
     companion: {
-      displayed: visibleCompanion, shown: companionShown, tabs: panelTabs, drawer, mainChatOpen, chatInPanel, connectionsAvailable,
-      connectionsOpen, coversRoom: panelCoversRoom, conversationHidden, panel: chatPanel,
+      canDockHead: canDockList, head: companionHead, displayed: visibleCompanion, page: panelPage, shown: companionShown, expanded: companionExpanded, restorePanel, tabs: panelTabs, mainChatOpen, chatInPanel, connectionsAvailable,
+      coversRoom: panelCoversRoom, conversationHidden, panel: chatPanel,
     },
-    actions: { toggleRoomList, switchLayout, openPanel, closePanel, togglePanel, setCompanion: selectRoomCompanion },
+    actions: { toggleRoomList, closeRoomListPeek, switchLayout, openPanel, closePanel, togglePanel, setCompanion, write },
   };
 }
 

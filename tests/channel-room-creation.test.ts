@@ -45,6 +45,17 @@ test("clearing a limit or picture and disabling forwarding depend on the current
   expect(roomSettingsPatch(edits, { ...updated, reading: false })).toStrictEqual({ picture: null });
 });
 
+test("room edits never enable a missing forwarding service or clear a saved permission implicitly", () => {
+  const room = { ...currentRoom, access: "public", hidden: false, hasPassword: false } as const;
+  const off = { ...room, serviceRelay: { ...room.serviceRelay, enabled: false } };
+  const draft = { allowServiceRelay: true, name: "New name" };
+  expect(roomSettingsPatch(draft, { ...off, serviceRelay: { ...off.serviceRelay, available: true } })).toEqual(draft);
+  expect(roomSettingsPatch(draft, off)).toEqual({ name: draft.name });
+  expect(roomSettingsPatch(draft, { ...off, serviceRelay: undefined })).toEqual({ name: draft.name });
+  expect(roomSettingsPatch({ name: draft.name }, room)).toEqual({ name: draft.name });
+  expect(roomSettingsPatch({ allowServiceRelay: false }, room)).toEqual({ allowServiceRelay: false });
+});
+
 test("room edits only send changed fields and preserve explicit picture and password removal", () => {
   const room = { ...currentRoom, access: "private", hidden: false, hasPassword: true } as const;
   expect(roomSettingsPatch({ name: " New name " }, room)).toEqual({ name: "New name" });

@@ -128,10 +128,9 @@ test("cancelling a frame wait immediately releases it and never opens the next c
   expect(videos[0]!.srcObject).toBeNull();
 });
 
-test.each(["video", "stream"])("an active camera %s is borrowed without opening or stopping any camera", async source => {
+test("an active camera is borrowed without opening or stopping any camera", async () => {
   const { stream, getUserMedia, publish, tracks } = setup();
-  const active = { srcObject: stream("front"), readyState: 2, videoWidth: 1280, videoHeight: 720 } as HTMLVideoElement;
-  await loadCameraPreviews(new AbortController().signal, publish, source === "video" ? active : active.srcObject as MediaStream);
+  await loadCameraPreviews(new AbortController().signal, publish, stream("front"));
   expect(getUserMedia).not.toHaveBeenCalled();
   expect(tracks[0]!.stop).not.toHaveBeenCalled();
   expect(publish.mock.lastCall?.[0].map(source => !!source.preview)).toEqual([true, false]);

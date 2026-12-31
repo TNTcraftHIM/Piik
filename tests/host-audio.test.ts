@@ -86,8 +86,8 @@ test("failed optional mixing preserves source sharing and retires its partial gr
 test("commentary and source replacement retain one published output and retire their own inputs", async () => {
   const { getUserMedia, contexts } = mixerSetup();
   const microphone = new Track("audio"), nextMic = new Track("audio"), video = new Track("video"), sound = new Track("audio");
-  const changed = vi.fn(), microphoneChanged = vi.fn();
-  const audio = new HostAudio(media(video, sound), "browser", changed, microphoneChanged);
+  const changed = vi.fn();
+  const audio = new HostAudio(media(video, sound), "browser", changed);
   const output = await audio.start(), outputTrack = output.getAudioTracks()[0];
   expect(audio.outputGainAvailable).toBe(true);
   expect(outputTrack!.contentHint).toBe("music");
@@ -109,10 +109,8 @@ test("commentary and source replacement retain one published output and retire t
   expect(microphone.stop).not.toHaveBeenCalled();
   getUserMedia.mockResolvedValueOnce(media(nextMic));
   changed.mockClear();
-  microphoneChanged.mockClear();
   await audio.setMicrophone(true, { deviceId: "other", volume: .5, voiceProcessing: false });
   expect(changed).toHaveBeenCalledExactlyOnceWith(true);
-  expect(microphoneChanged).toHaveBeenCalledExactlyOnceWith(true);
   expect(microphone.stop).toHaveBeenCalledOnce();
   expect(outputTrack.readyState).toBe("live");
   await audio.setMicrophone(false, { deviceId: "", volume: 1, voiceProcessing: true });
@@ -151,8 +149,8 @@ test("ending a share retires microphone permission completed after disposal", as
   const { getUserMedia, contexts } = mixerSetup();
   let complete!: (stream: MediaStream) => void;
   getUserMedia.mockReturnValue(new Promise<MediaStream>(resolve => { complete = resolve; }));
-  const microphone = new Track("audio"), enabled = vi.fn();
-  const audio = new HostAudio(media(new Track("video")), "browser", () => {}, enabled);
+  const microphone = new Track("audio"), available = vi.fn();
+  const audio = new HostAudio(media(new Track("video")), "browser", available);
   await audio.start();
   const pending = audio.setMicrophone(true, { deviceId: "", volume: 1, voiceProcessing: true });
   expect(getUserMedia).toHaveBeenCalledOnce();
@@ -162,7 +160,7 @@ test("ending a share retires microphone permission completed after disposal", as
   complete(media(microphone));
   await Promise.resolve();
   expect(microphone.stop).toHaveBeenCalledOnce();
-  expect(enabled).not.toHaveBeenCalledWith(true);
+  expect(available).not.toHaveBeenCalledWith(true);
   expect(contexts.every(context => context.state === "closed")).toBe(true);
 });
 
@@ -235,6 +233,8 @@ test("reports a live microphone device AbortError and preserves caller cancellat
     await expect(acquireUserMedia({ audio: true }, new AbortController().signal))
       .rejects.toMatchObject({ message: "microphone_unavailable", cause: failure });
     await expect(acquireUserMedia({ video: true })).rejects.toMatchObject({ message: "capture_unavailable", cause: failure });
+    getUserMedia.mockRejectedValueOnce(new DOMException("Requested device not found", "NotFoundError"));
+    await expect(acquireUserMedia({ audio: true })).rejects.toThrow("microphone_not_found");
     for (const name of ["AbortError", "TimeoutError"]) {
       const reason = new DOMException("Retired request", name);
       const controller = new AbortController();

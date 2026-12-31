@@ -7,11 +7,55 @@ pub use unix_transport::{connect, Listener, Stream};
 #[cfg(windows)]
 pub use windows_transport::{connect, Listener, Stream};
 
+impl Listener {
+    /// Long-lived operator endpoints retry on the same listener. The owner
+    /// cancels this future on shutdown, including during the retry delay.
+    pub async fn accept_with_retry(&mut self) -> Stream {
+        let mut delay = std::time::Duration::ZERO;
+        loop {
+            match self.accept().await {
+                Ok(stream) => return stream,
+                Err(error) if delay.is_zero() => log::warn!("Local operator IPC accept failed: {error}"),
+                Err(_) => {}
+            }
+            delay = next_accept_delay(delay);
+            tokio::time::sleep(delay).await;
+        }
+    }
+}
+
+// A listener can stay readable while the process has no free descriptors.
+// Give a transient error a quick retry, and bound the cost of a long outage.
+fn next_accept_delay(previous: std::time::Duration) -> std::time::Duration {
+    use std::time::Duration;
+    (previous * 2).clamp(Duration::from_millis(50), Duration::from_secs(1))
+}
+
+#[test]
+fn repeated_accept_errors_back_off_to_one_second() {
+    let mut delay = std::time::Duration::ZERO;
+    for expected in [50, 100, 200, 400, 800, 1000, 1000] {
+        delay = next_accept_delay(delay);
+        assert_eq!(delay.as_millis(), expected);
+    }
+}
+
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
     use anyhow::{Context, Result};
     use std::time::Duration;
+
+    #[tokio::test]
+    async fn cancelling_a_pending_owner_accept_keeps_the_next_request_available() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut listener = Listener::bind(directory.path(), "owner")?;
+        assert!(tokio::time::timeout(Duration::from_millis(10), listener.accept_with_retry()).await.is_err());
+        let client = connect(directory.path(), "owner").await?;
+        let accepted = tokio::time::timeout(Duration::from_secs(3), listener.accept_with_retry()).await?;
+        drop((accepted, client));
+        Ok(())
+    }
 
     #[tokio::test]
     async fn cancelled_local_client_does_not_retire_listener() -> Result<()> {

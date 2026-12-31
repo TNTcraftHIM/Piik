@@ -8,16 +8,16 @@ import { ChannelRoomListItem } from "../src/client/channel/components/ChannelRoo
 import { ChannelPeople } from "../src/client/channel/components/ChannelPeople";
 import { ChannelActivityIndicators } from "../src/client/channel/components/ChannelUser";
 import type { ChannelController } from "../src/client/channel/types";
-import { firstUnreadMessageId, messageDateFormats, offlineRoomStatus, roomPeople, roomSessionViewing, receivingUdpPreparation, screenAudience, screenTitle, shareTitles, watchAudience } from "../src/client/channel/presentation";
+import { firstUnreadMessageId, messageDateFormats, offlineRoomStatus, roomPeople, roomSessionViewing, receiveStageRoute, screenAudience, screenTitle, shareTitles, watchAudience } from "../src/client/channel/presentation";
 import { messageSchema, snapshotSchema, watchActivitySchema } from "../src/client/channel/protocol";
-import { say, setCopy, t, type CopyKey } from "../src/client/ui/copy";
+import { say, setCopy, t } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
 import { AppPageMedia, type WatchMedia } from "../src/client/channel/watch-media";
 
 beforeEach(() => setCopy({ lang: "zh" }));
 
-const english = (key: CopyKey) => t("en", key);
-const chinese = (key: CopyKey) => t("zh", key);
+const english: typeof say = (key, vars) => t("en", key, vars);
+const chinese: typeof say = (key, vars) => t("zh", key, vars);
 
 it("tells each reader of an offline room what they can do, and looks for a browser copy only for an eligible creator", () => {
   const state = snapshotSchema.parse({
@@ -40,6 +40,9 @@ it("tells each reader of an offline room what they can do, and looks for a brows
     expect(offlineRoomStatus(other, { ...room, offlineReason })).toEqual({ message: "room.offline.wait" });
     expect(offlineRoomStatus(other, { ...room, offlineReason, can: [] })).toEqual({ message: "room.offline.wait" });
   }
+  // Whose share or voice ended with the room is not told that it will carry on.
+  for (const ended of ["endedShareRooms", "endedVoiceRooms"])
+    expect(offlineRoomStatus({ ...other, [ended]: new Set([room.id]) }, room)).toEqual({ message: "room.offline.unavailable" });
   expect(offlineRoomStatus(view, { ...room, offlineReason: "future_reason" })).toEqual({ message: "room.offline.owner", localHost });
   expect(offlineRoomStatus(view, { ...room, offlineReason: "stopped" })).toEqual({ message: "room.offline.owner", localHost });
   // The accepted copy of a replaced room may be the one stored here, so the channel decides a reopen.
@@ -50,6 +53,7 @@ it("tells each reader of an offline room what they can do, and looks for a brows
   expect(offlineRoomStatus(other, { ...room, offlineReason: "paused" })).toEqual({ message: "room.offline.wait" });
   expect(offlineRoomStatus(view, room)).toEqual({ message: "channel.error.roomCreationRestricted" });
   const hidden = { ...room, access: "private" as const, hidden: true };
+  expect(offlineRoomStatus(view, { ...hidden, hidden: false })).toEqual({ message: "channel.error.roomCreationRestricted" });
   expect(offlineRoomStatus(view, hidden).localHost).toEqual(localHost);
   expect(offlineRoomStatus(view, { ...hidden, hasPassword: true }).localHost).toBeUndefined();
   state.channel.roomCreationPolicy = "owner_only";
@@ -69,12 +73,32 @@ it("numbers equal share titles by room and person across both kinds of share", (
     source: { kind: "website", url: "https://video.test/watch?details=private" },
     playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 }, viewers: [] });
   const titles = shareTitles({ publications: [screen, { ...screen, id: "other-room", roomId: "different-room" },
-    { ...screen, id: "other-person", userId: "someone-else" }], watchActivities: [watch] }, (key, vars) => t("en", key, vars));
-  expect(titles.get("screen:screen")).toEqual({ text: "video.test/watch (1)", base: "video.test/watch", suffix: "(1)" });
+    { ...screen, id: "other-person", userId: "someone-else" }], watchActivities: [watch], users: [] }, (key, vars) => t("en", key, vars));
+  expect(titles.get("screen:screen")).toEqual({ text: "video.test/watch (1)", base: "video.test/watch", ofPerson: false, suffix: "(1)" });
   expect(titles.get("watch:watch")?.text).toBe("video.test/watch (2)");
   expect(titles.get("screen:other-room")?.text).toBe("video.test/watch");
   expect(titles.get("screen:other-person")?.text).toBe("video.test/watch");
 });
+
+it("tells apart the untitled shares of people who have the same name", () => {
+  const screen = (id: string, userId: string, name: string | null) => ({ id, kind: "screen" as const, roomId: "room", sessionId: userId, userId, audience: [],
+    title: null, source: { kind: "screen", name }, paused: false });
+  const users = ["a", "b", "c"].map(id => ({ id, name: id === "c" ? "Bo" : "An", version: "a".repeat(64) }));
+  const titles = shareTitles({ publications: [screen("1", "a", null), screen("2", "b", null), screen("3", "c", null), screen("4", "c", null),
+    screen("5", "c", "Editor")], watchActivities: [], users }, (key, vars) => t("en", key, vars));
+  const [first, second] = ["1", "2"].map(id => titles.get(`screen:${id}`)!.text);
+  expect(first).toMatch(/^An #\w{4}’s screen$/);
+  expect(second).not.toBe(first);
+  expect(titles.get("screen:3")).toEqual({ text: "Bo’s screen (1)", base: "Bo’s screen", ofPerson: true, suffix: "(1)" });
+  expect(titles.get("screen:5")).toEqual({ text: "Editor", base: "Editor", ofPerson: false });
+});
+
+it.each([["https://www.youtube.com/embed/M7lc1UVf-VE", "YouTube"], ["https://peertube.tv/videos/embed/9c9de5e8-0a1e-484a-b099-e80766180a6d", "PeerTube"]])(
+  "names an embedded video after its site, not its player's address: %s", (url, name) => {
+    const watch = watchActivitySchema.parse({ id: "watch", roomId: "room", sessionId: "owner-page", userId: "owner", source: { kind: "website", url },
+      playback: { timeline: "media", position: 0, paused: true, rate: 1, anchorTime: 0 }, viewers: [] });
+    expect(shareTitles({ publications: [], watchActivities: [watch], users: [] }, key => key).get("watch:watch")?.text).toBe(name);
+  });
 
 it("adds the date to a message timestamp across local midnight", () => {
   const message = new Date(2026, 10, 20, 23, 59);
@@ -211,39 +235,39 @@ it("labels a person's picture by its current delivery stage", () => {
 it("starts unread messages at another person without consuming earlier unread history", () => {
   const own = { id: "own", seq: 1, userId: "self" };
   const other = { id: "other", seq: 2, userId: "friend" };
-  expect(firstUnreadMessageId([other], 0, "self", true)).toBeUndefined();
-  expect(firstUnreadMessageId([other], 1, "self", true)).toBe("other");
-  expect(firstUnreadMessageId([other], 0, "self", false)).toBe("other");
-  expect(firstUnreadMessageId([own], 0, "self")).toBeUndefined();
-  expect(firstUnreadMessageId([own, other], 0, "self")).toBe("other");
-  expect(firstUnreadMessageId([other, { ...own, seq: 3 }], 0, "self")).toBe("other");
-  expect(firstUnreadMessageId([own, other], 2, "self")).toBeUndefined();
-  expect(firstUnreadMessageId([own, other], undefined, "self")).toBeUndefined();
-  expect(firstUnreadMessageId([own, other], 0, "friend")).toBe("own");
+  expect(firstUnreadMessageId([other], { after: 0, through: 2 }, "self", true)).toBeUndefined();
+  expect(firstUnreadMessageId([other], { after: 1, through: 2 }, "self", true)).toBe("other");
+  expect(firstUnreadMessageId([other], { after: 0, through: 2 }, "self", false)).toBe("other");
+  expect(firstUnreadMessageId([own], { after: 0, through: 2 }, "self")).toBeUndefined();
+  expect(firstUnreadMessageId([own, other], { after: 0, through: 2 }, "self")).toBe("other");
+  expect(firstUnreadMessageId([other, { ...own, seq: 3 }], { after: 0, through: 3 }, "self")).toBe("other");
+  expect(firstUnreadMessageId([own, other], { after: 2, through: 2 }, "self")).toBeUndefined();
+  expect(firstUnreadMessageId([own, other], { through: 2 }, "self")).toBeUndefined();
+  expect(firstUnreadMessageId([own, other], { after: 0, through: 2 }, "friend")).toBe("own");
 });
 
 describe("screen titles", () => {
   it("keeps a custom title across source replacement, then clears to the latest source", () => {
     const publication = { source: { kind: "screen" as const, name: "First window" }, title: null as string | null };
-    expect(screenTitle(publication, english)).toBe("First window");
+    expect(screenTitle(publication, "An", english)).toBe("First window");
     publication.title = "Movie night";
     publication.source.name = "Second window";
-    expect(screenTitle(publication, english)).toBe("Movie night");
+    expect(screenTitle(publication, "An", english)).toBe("Movie night");
     publication.title = null;
-    expect(screenTitle(publication, english)).toBe("Second window");
+    expect(screenTitle(publication, "An", english)).toBe("Second window");
   });
 
-  it("localizes only missing source names and preserves literal human titles", () => {
-    expect(screenTitle({ source: { kind: "screen", name: null }, title: null }, chinese)).toBe("分享画面");
-    expect(screenTitle({ source: { kind: "screen", name: null }, title: null }, english)).toBe("Shared screen");
-    expect(screenTitle({ source: { kind: "camera", name: null }, title: null }, chinese)).toBe("摄像头");
-    expect(screenTitle({ source: { kind: "camera", name: null }, title: null }, english)).toBe("Camera");
+  it("names a share without a name of its own after its person and preserves literal human titles", () => {
+    expect(screenTitle({ source: { kind: "screen", name: null }, title: null }, "An", chinese)).toBe("An 的画面");
+    expect(screenTitle({ source: { kind: "screen", name: null }, title: null }, "An", english)).toBe("An’s screen");
+    expect(screenTitle({ source: { kind: "camera", name: null }, title: null }, "An", chinese)).toBe("An 的摄像头");
+    expect(screenTitle({ source: { kind: "camera", name: null }, title: null }, "An", english)).toBe("An’s camera");
     const source = { kind: "future-Capture_42", name: null };
-    expect(screenTitle({ source, title: null }, english)).toBe("Shared screen");
-    expect(screenTitle({ source, title: null }, chinese)).toBe("分享画面");
-    expect(screenTitle({ source: { ...source, name: "Studio feed" }, title: null }, english)).toBe("Studio feed");
-    expect(screenTitle({ source: { ...source, name: "Studio feed" }, title: "Concert" }, english)).toBe("Concert");
-    expect(screenTitle({ source: { kind: "screen", name: "<窗口>" }, title: "<Movie>" }, english)).toBe("<Movie>");
+    expect(screenTitle({ source, title: null }, "An", english)).toBe("An’s screen");
+    expect(screenTitle({ source, title: null }, "An", chinese)).toBe("An 的画面");
+    expect(screenTitle({ source: { ...source, name: "Studio feed" }, title: null }, "An", english)).toBe("Studio feed");
+    expect(screenTitle({ source: { ...source, name: "Studio feed" }, title: "Concert" }, "An", english)).toBe("Concert");
+    expect(screenTitle({ source: { kind: "screen", name: "<窗口>" }, title: "<Movie>" }, "An", english)).toBe("<Movie>");
   });
 });
 
@@ -272,10 +296,10 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const incoming = { id: "browser", publicationId: share.id, inputFlowId: "upstream", selected: true };
   state.pairs = [{ id: "browser-pair", peerId: "chat-helper", canReceiveVideoLayers: false, rooms: ["room"], outgoing: [], incoming: [incoming] }];
   const receive = { ...preparation, direction: "receive" } as const;
-  expect(receivingUdpPreparation(state, share, [{ ...receive, flowId: "other-viewer" }])).toBeUndefined();
-  expect(receivingUdpPreparation(state, share, [receive])).toBe("unsuccessful");
+  expect(receiveStageRoute(state, share, undefined, [{ ...receive, flowId: "other-viewer" }]).udpPreparation).toBeUndefined();
+  expect(receiveStageRoute(state, share, undefined, [receive]).udpPreparation).toBe("unsuccessful");
   incoming.selected = false;
-  expect(receivingUdpPreparation(state, share, [receive])).toBeUndefined();
+  expect(receiveStageRoute(state, share, undefined, [receive]).udpPreparation).toBeUndefined();
   state.pairs = [];
   const viewer = () => screenAudience(state, share, new Map(), [preparation]).find(person => person.userId === "chat");
   expect(viewer()).toMatchObject({ state: "active" });
@@ -325,7 +349,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   const owner = rows.find(row => row.startsWith('self"'));
   const member = rows.find(row => row.startsWith('route"'));
   // The channel's owner who also created the room carries both roles on one line.
-  expect(owner).toContain('<small>' + say("channel.user.channelOwner") + ' · ' + say("channel.user.roomOwner") + '</small>');
+  expect(owner).toContain(`<small>${say("channel.user.channelOwner")}、${say("channel.user.roomOwner")}</small>`);
   expect(owner).toContain("c3-member-trigger");
   expect(owner).not.toContain("c3-participant-status");
   expect(member).not.toContain(say("channel.user.roomOwner"));
@@ -350,7 +374,6 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   for (const [status, label] of [["preparing", "screen.waitingPicture"], ["active", "screen.pictureReceived"], ["failed", "screen.pictureFailed"]] as const) {
     picture.audience[0].state = status;
     expect(navigationDescriptions()).toEqual([say("room.item.unread"), `${voiceJoined}、${say(label)}`]);
-    expect(render().includes("lr-spin")).toBe(status === "preparing");
   }
   room.lastMessageSeq = 0;
   picture.audience.pop();
@@ -367,10 +390,15 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   expect(render()).toContain(say("room.item.showParticipants", { count: "2" }));
   expect(renderPeople()).toContain('data-user-id="route"');
   expect(roomPeople(state, room.id).map(user => user.userId)).toEqual(["self", "chat"]);
-  // A disconnected chat reader has no live media to keep them in the room.
-  state.sessions.find(session => session.id === "chat-page")!.online = false;
+  // Someone who only chats keeps their place through a lost connection too, until the channel retires their session.
+  const chatPage = state.sessions.find(session => session.id === "chat-page")!;
+  chatPage.online = false;
+  expect(roomPeople(state, room.id).map(({ userId, online }) => [userId, online])).toEqual([["self", false], ["chat", false]]);
+  const sessions = state.sessions;
+  state.sessions = sessions.filter(session => session !== chatPage);
   expect(roomPeople(state, room.id).map(user => user.userId)).toEqual(["self"]);
-  state.sessions.find(session => session.id === "chat-page")!.online = true;
+  state.sessions = sessions;
+  chatPage.online = true;
 
   state.voice[0].deafened = false;
   state.voice.push({ roomId: room.id, sessionId: "route-peer", muted: false, deafened: false });
@@ -383,7 +411,7 @@ it("shows each person's room activity across endpoints and keeps chat presence i
   expect(renderPeople()).not.toContain(`aria-label="${listenLabel}"`);
   state.publications = [];
   state.voice = [];
-  expect(roomPeople(state, room.id).map(user => user.userId)).toEqual(["chat"]);
+  expect(roomPeople(state, room.id).map(({ userId, online }) => [userId, online])).toEqual([["self", false], ["chat", true]]);
 });
 
 it("distinguishes unnamed members, chosen names and missing profiles", () => {

@@ -29,7 +29,7 @@ export function assertBuildInputRetained(input, output) {
   for (const [parent, child] of [[replaced, retained], [retained, replaced]]) {
     const path = relative(parent, child);
     if (path === "" || (path.split(/[\\/]/)[0] !== ".." && !isAbsolute(path))) {
-      throw new Error("Shared Web input overlaps a replaced build directory");
+      throw new Error("Build input overlaps a replaced build directory");
     }
   }
 }

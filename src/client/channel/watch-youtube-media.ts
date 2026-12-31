@@ -1,5 +1,6 @@
-import { anySignal } from "../lib/abort-signal";
-import { waitForWatchMedia, type WatchMedia, type WatchMediaEvent, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
+import { abortable, anySignal } from "../lib/abort-signal";
+import { EmbedMedia } from "./watch-embed-media";
+import { waitForWatchMedia, type WatchMediaEvent, type WatchMediaPatch, type WatchMediaState } from "./watch-media";
 import { youtubeEmbedURL, youtubeVideoId } from "./watch-youtube-source";
 
 interface YouTubePlayer {
@@ -45,84 +46,36 @@ function loadYouTube(): Promise<void> {
   return loading;
 }
 
-function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-  signal.throwIfAborted();
-  return new Promise((resolve, reject) => {
-    const abort = () => reject(signal.reason);
-    signal.addEventListener("abort", abort, { once: true });
-    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-  });
-}
-
 /** The official iframe owns decoding, access checks, controls and personal volume. */
-export class YouTubeMedia implements WatchMedia {
-  private readonly element = document.createElement("div");
-  private presented!: () => void;
-  private readonly presentationReady = new Promise<void>(resolve => { this.presented = resolve; });
-  readonly presentation = { kind: "embed" as const, element: this.element, setVisible: (visible: boolean, automaticPlayback = true) => {
-    const wasAvailable = this.playbackAvailable();
-    this.automaticPlayback = automaticPlayback;
-    this.setVisible(visible);
-    if (!wasAvailable && this.playbackAvailable()) this.emit("visibility-resumed");
-  }, mounted: () => this.presented() };
-  readonly seekTolerance = 2;
-  readonly seekEvents = false;
-  private readonly lifetime = new AbortController();
-  private readonly listeners = new Set<(event: WatchMediaEvent) => void>();
+export class YouTubeMedia extends EmbedMedia {
   private readonly sdk: Promise<void>;
   private player?: YouTubePlayer;
-  private mounted?: Promise<void>;
   private failure?: Error;
-  private visible = false;
-  private automaticPlayback = true;
   private apiReady = false;
   private paused = true;
   private played = false;
-  private readonly visibility = new EventTarget();
 
-  constructor(private readonly id: string, private readonly startSeconds?: number, private readonly suspendWhenHidden = false) {
+  constructor(private readonly id: string, private readonly startSeconds?: number, suspendWhenHidden = false) {
+    super(suspendWhenHidden);
     this.sdk = loadYouTube();
-    this.element.className = "c3-watch-embed";
     void this.sdk.catch(() => {});
   }
   get sourceURL(): string { return youtubeEmbedURL(this.id); }
-  waitForPresentation(signal: AbortSignal): Promise<void> {
-    return abortable(this.presentationReady, anySignal([signal, this.lifetime.signal]));
-  }
-
   ready(signal: AbortSignal): Promise<void> {
     return waitForWatchMedia(this, anySignal([signal, this.lifetime.signal]), this.sdk);
   }
-  playbackAvailable(): boolean { return this.visible && this.automaticPlayback; }
   playbackRates(): readonly number[] { return this.apiReady ? this.player!.getAvailablePlaybackRates() : [1]; }
 
-  private setVisible(visible: boolean): void {
-    if (this.lifetime.signal.aborted) return;
-    this.visible = visible;
-    this.visibility.dispatchEvent(new Event("change"));
-    if (!visible) {
-      this.pauseIfHidden();
-      return;
-    }
-    if (!this.mounted && this.element.isConnected) {
-      this.mounted = this.mount();
-      void this.mounted.catch(error => {
-        this.fail(error instanceof Error ? error : new Error("watch_media_failed"));
-      });
-    }
-  }
+  protected playing(): boolean { return this.apiReady && this.played && !this.paused; }
+  protected pause(): void { this.player!.pauseVideo(); }
 
-  private pauseIfHidden(): void {
-    if (this.suspendWhenHidden && !this.visible && this.apiReady && this.played && !this.paused) this.player!.pauseVideo();
-  }
-
-  private fail(error: Error): void {
+  protected fail(error: Error): void {
     if (this.lifetime.signal.aborted || this.failure) return;
     this.failure = error;
     this.emit("error");
   }
 
-  private async mount(): Promise<void> {
+  protected async mount(): Promise<void> {
     await abortable(this.sdk, this.lifetime.signal);
     this.lifetime.signal.throwIfAborted();
     const frame = document.createElement("iframe");
@@ -188,36 +141,24 @@ export class YouTubeMedia implements WatchMedia {
     if (this.failure) throw this.failure;
     if (!this.visible || !this.mounted) return;
     await abortable(this.mounted, this.lifetime.signal);
-    if (value.paused === false && !await this.waitForEligibility()) return;
     const p = this.player!;
     if (value.rate !== undefined && !this.playbackRates().includes(value.rate)) throw new Error("watch_media_unsupported");
     // Issue the final pause after seekTo, which can itself start a non-paused player.
     if (value.rate !== undefined) p.setPlaybackRate(value.rate);
     if (value.position !== undefined) p.seekTo(value.position, true);
     if (value.paused === true) p.pauseVideo();
-    else if (value.paused === false) p.playVideo();
+    else if (value.paused === false && this.playbackAvailable()) p.playVideo();
     // The API returns void: dispatch is not confirmation. WatchPlayer reads real state
     // and SDK events report playback, rate changes, autoplay denial and failure.
     this.lifetime.signal.throwIfAborted();
     if (this.failure) throw this.failure;
   }
 
-  private waitForEligibility(): Promise<boolean> {
-    this.lifetime.signal.throwIfAborted();
-    return new Promise((resolve, reject) => {
-      const cleanup = () => { this.visibility.removeEventListener("change", check); this.lifetime.signal.removeEventListener("abort", abort); };
-      const check = () => { if (!this.visible || this.automaticPlayback) { cleanup(); resolve(this.visible); } };
-      const abort = () => { cleanup(); reject(this.lifetime.signal.reason); };
-      this.visibility.addEventListener("change", check); this.lifetime.signal.addEventListener("abort", abort, { once: true }); check();
-    });
-  }
-
-  listen(changed: (event: WatchMediaEvent) => void): () => void { this.listeners.add(changed); return () => this.listeners.delete(changed); }
-  private emit(event: WatchMediaEvent): void { if (!this.lifetime.signal.aborted) for (const changed of this.listeners) changed(event); }
+  /** The SDK can still report while its player is destroyed. */
+  protected override emit(event: WatchMediaEvent): void { if (!this.lifetime.signal.aborted) super.emit(event); }
   close(): void {
     if (this.lifetime.signal.aborted) return;
     this.lifetime.abort(); this.player?.destroy(); this.element.remove();
-    for (const changed of this.listeners) changed("closed");
-    this.listeners.clear();
+    super.emit("closed"); this.listeners.clear();
   }
 }

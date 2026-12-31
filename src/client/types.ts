@@ -13,6 +13,8 @@ export const EMPTY_METRICS = {
   rttMs: null as number | null,
   bitrateKbps: null as number | null,
   availableOutgoingKbps: null as number | null,
+  // The connection goes through a TURN server.
+  relayed: null as boolean | null,
   framesPerSecond: null as number | null,
   frameWidth: null as number | null,
   frameHeight: null as number | null,

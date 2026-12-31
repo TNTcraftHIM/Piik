@@ -1,4 +1,6 @@
 import type { HostedRoom } from "../../../crates/browser/src/hosting-contract";
+import { roomRequestTimeout } from "./channel-requests";
+import { listedRoom } from "./routing-snapshot";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";
@@ -18,7 +20,7 @@ export interface HostingSession {
   view(): ChannelView;
   /** The connection now carrying the session: a host's late result is dropped once it changes. */
   socket(): WebSocket | null;
-  request(command: ChannelCommand): Promise<void>;
+  request(command: Extract<ChannelCommand, { type: "host_register" }>): Promise<void>;
   write(command: ChannelCommand): void;
   report(error: string): void;
   restoreChanged(): void;
@@ -85,6 +87,13 @@ export class BrowserHosting {
     return hosted && (bindingId === undefined || hosted.bindingId === bindingId) ? hosted.host : undefined;
   }
 
+  /** The first online snapshot can follow Done. The wait starts at the binding, not at the end of the directory scan. */
+  syncRemaining(roomId: string): number {
+    const writer = this.rooms.get(roomId);
+    return writer?.firstSync && writer.registeredOn === this.session.socket()
+      ? Math.max(0, roomRequestTimeout - (performance.now() - writer.firstSync.started)) : 0;
+  }
+
   /** The domain bound this room's host. A binding that fails retires the host. */
   bound(roomId: string, bindingId: string): void {
     const hosted = this.rooms.get(roomId), socket = this.session.socket();
@@ -137,9 +146,8 @@ export class BrowserHosting {
 
   /** Follows an authority snapshot: a room the directory no longer lists is no longer hosted or reported here. */
   update(state: ChannelSnapshot): void {
-    const listed = (id: string) => state.channel.rooms.find(room => room.id === id);
     for (const [id, hosted] of this.rooms) {
-      const room = listed(id);
+      const room = listedRoom(state, id);
       if (room) {
         hosted.awaitingListing = false;
         if (room.available) hosted.firstSync = undefined;
@@ -149,7 +157,7 @@ export class BrowserHosting {
       this.rooms.delete(id);
       this.retire(hosted.host);
     }
-    for (const id of this.failed.keys()) if (!listed(id)) this.fail(id);
+    for (const id of this.failed.keys()) if (!listedRoom(state, id)) this.fail(id);
   }
 
   /**
@@ -171,28 +179,22 @@ export class BrowserHosting {
   }
 
   /** An explicit room entry may reopen its local copy after another hosting tab leaves. */
-  async reopen(roomId: string, current: () => boolean,
-    waitForSync?: (ready: () => boolean, started: number) => Promise<void> | undefined): Promise<void> {
+  async reopen(roomId: string, current: () => boolean): Promise<void> {
     if (typeof indexedDB === "undefined") return;
     await this.cleanup;
     if (!current()) return;
     const { state, self } = this.session.view();
     if (!state || !self || state.channel.hostingMode !== "lightweight") return;
     const offline = () => {
-      const room = this.session.view().state?.channel.rooms.find(room => room.id === roomId);
+      const room = listedRoom(this.session.view().state, roomId);
       return room?.creatorId === self.id && !room.available;
     };
     if (!offline()) return;
     const storage = await browserRoomStorage(state.channel.id, self.id);
     if (!current() || !offline()) return;
-    // Done can precede the first online snapshot. Only the person entering this room waits for it.
-    const writer = this.rooms.get(roomId), sync = writer?.firstSync;
-    if (writer && sync && writer.registeredOn === this.session.socket() && waitForSync) {
-      const waiting = waitForSync(() => !current() || !offline() || this.rooms.get(roomId) !== writer || writer.firstSync !== sync, sync.started);
-      if (waiting) {
-        try { return await waiting; }
-        finally { if (writer.firstSync === sync) writer.firstSync = undefined; }
-      }
+    const writer = this.rooms.get(roomId);
+    if (writer?.firstSync && writer.registeredOn === this.session.socket()) {
+      if (this.syncRemaining(roomId)) return;
       writer.firstSync = undefined;
     }
     const refused = await this.restoreRoom(roomId, storage, self.id, current, offline);
@@ -207,16 +209,22 @@ export class BrowserHosting {
   }
 
   private async restoreStoredRooms(sessionId: string, current: () => boolean, skipRoom?: string, prioritize?: readonly string[]): Promise<void> {
-    if (typeof indexedDB === "undefined") return;
     await this.cleanup;
     if (!current()) return;
     const { state, self } = this.session.view();
     if (!state || !self || state.channel.hostingMode === "hosted") return;
+    // A fresh visitor can only restore rooms the directory lists under their identity.
+    // Retained writers also cover reservations not yet listed after a reconnect.
+    if (!this.rooms.size && !this.failed.size &&
+      !state.channel.rooms.some(room => room.creatorId === self.id || room.delivery?.hostSessionId === sessionId)) return;
+    if (typeof indexedDB === "undefined") return;
     const storage = await browserRoomStorage(state.channel.id, self.id);
+    // The scan cannot retire a writer installed while reading storage or closing another room.
+    const scanned = [...this.rooms];
     const retained = new Set(await storage.storedRoomIds());
     if (!current()) return;
     for (const id of this.failed.keys()) if (!retained.has(id)) this.fail(id);
-    for (const [id, hosted] of this.rooms) if (!retained.has(id)) {
+    for (const [id, hosted] of scanned) if (!retained.has(id) && this.rooms.get(id) === hosted) {
       if (!current()) return;
       this.rooms.delete(id);
       await hosted.host.close();
@@ -230,7 +238,7 @@ export class BrowserHosting {
       if (id === skipRoom) continue;
       // Explicit entry can finish while Welcome is still scanning storage or recovering another room.
       if (this.rooms.get(id)?.registeredOn === this.session.socket()) continue;
-      const listed = this.session.view().state?.channel.rooms.find(room => room.id === id);
+      const listed = listedRoom(this.session.view().state, id);
       // Only a writer retained across this session's reconnect can own an unlisted reservation.
       if (listed ? listed.creatorId !== self.id : !this.rooms.get(id)?.awaitingListing) continue;
       try { await this.restoreRoom(id, storage, self.id, current); }
@@ -329,7 +337,7 @@ export class BrowserHosting {
     try { current(); } catch (error) { await host.close(); throw error; }
     const replaced = this.rooms.get(roomId);
     // A reservation first appears in the directory when registration succeeds.
-    const hosted = { host, awaitingListing: !this.session.view().state?.channel.rooms.some(room => room.id === roomId) };
+    const hosted = { host, awaitingListing: !listedRoom(this.session.view().state, roomId) };
     this.rooms.set(roomId, hosted);
     if (replaced) this.retire(replaced.host);
     if (replaced?.firstSync) this.session.restoreChanged();

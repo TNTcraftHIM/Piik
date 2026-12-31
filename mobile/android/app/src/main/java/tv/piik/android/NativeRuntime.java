@@ -24,7 +24,7 @@ final class NativeRuntime implements AutoCloseable {
 
   static NativeRuntime start(Context context) throws IOException {
     Context application = context.getApplicationContext();
-    File frontend = new File(application.getCacheDir(), "channel-web");
+    File frontend = new File(application.getNoBackupFilesDir(), "channel-web");
     extractFrontend(application.getAssets(), frontend);
     NativeRuntime runtime = new NativeRuntime();
     runtime.handle = runtime.nativeStart(
@@ -34,8 +34,14 @@ final class NativeRuntime implements AutoCloseable {
         frontend.getAbsolutePath(),
         new File(application.getApplicationInfo().nativeLibraryDir, "libcloudflared.so").getAbsolutePath(),
         Build.MANUFACTURER, Build.MODEL, Build.VERSION.RELEASE, Build.VERSION.SDK_INT);
-    runtime.entry = nativeEntryURL(runtime.handle);
-    return runtime;
+    try {
+      runtime.entry = nativeEntryURL(runtime.handle);
+      return runtime;
+    } catch (RuntimeException | Error failure) {
+      try { runtime.close(); }
+      catch (RuntimeException | Error cleanup) { failure.addSuppressed(cleanup); }
+      throw failure;
+    }
   }
 
   private static void extractFrontend(AssetManager assets, File target) throws IOException {
@@ -57,15 +63,18 @@ final class NativeRuntime implements AutoCloseable {
       });
     }
     Files.createDirectories(directory);
+    Path lastDirectory = directory;
     try (var archive = new ZipInputStream(assets.open("web/frontend.zip"))) {
       ZipEntry entry;
       while ((entry = archive.getNextEntry()) != null) {
         var output = directory.resolve(entry.getName()).normalize();
         if (!output.startsWith(directory)) throw new IOException("Invalid frontend archive path");
-        if (entry.isDirectory()) {
-          Files.createDirectories(output);
-        } else {
-          Files.createDirectories(output.getParent());
+        Path parent = entry.isDirectory() ? output : output.getParent();
+        if (!parent.equals(lastDirectory)) {
+          Files.createDirectories(parent);
+          lastDirectory = parent;
+        }
+        if (!entry.isDirectory()) {
           Files.copy(archive, output, StandardCopyOption.REPLACE_EXISTING);
         }
         archive.closeEntry();

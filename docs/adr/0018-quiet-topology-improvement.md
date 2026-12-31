@@ -83,9 +83,11 @@ the smallest one whose value a record can show.
    correctable observations rather than fixed physical limits. Any new order is
    compared with the present hop order before it replaces it, including a
    transitive order when facts are unknown.
-7. **The pool grows on demand, then while idle.** Its target is one shared
-   connection per reachable pair while both endpoints can sustain it.
-   Activities use directed trees over the authorized connections.
+7. **The pool grows on demand, then while idle.** To limit the cost of
+   maintaining unused connections, a soft target for usable links per
+   endpoint supersedes the goal of reaching every sustainable pair.
+   It applies only to speculative channel growth. Activities continue
+   to use directed trees over authorized connections.
    [Pool maintenance](../research/channel-forwarding-plan.md#connectivity-and-route-lifetime)
 8. **Voice has no additional overlay.** It uses the shared planner, pool and
    allocator, with independent voice counts and explicit user limits. Keep

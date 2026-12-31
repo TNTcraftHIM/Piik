@@ -10,7 +10,7 @@ export function AudioVolumeControl({ volume, onVolume, disabled, label, max = 2,
 }) {
   const { t } = useCopy();
   const id = useId(), percent = Math.round(volume * 100);
-  const slider = <RangeSlider id={id} min={0} max={max * 100} step={1} value={percent} disabled={disabled}
+  const slider = <RangeSlider id={id} min={0} max={max * 100} step={1} value={percent} rest={100} bubble={compact ? `${percent}%` : undefined} disabled={disabled}
     aria-label={t(label)} aria-valuetext={`${percent}%`}
     onChange={event => onVolume(Number(event.target.value) / 100)} />;
   return <>

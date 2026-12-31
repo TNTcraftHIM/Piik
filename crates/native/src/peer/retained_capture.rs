@@ -12,6 +12,7 @@ pub(crate) struct RetainedCaptures(
 
 struct HeldCapture {
     capture: PreparedSource,
+    control_off: bool,
     audio: crate::media::local::AudioProducer,
     publication: PublicationInfo,
     next: Option<(Uuid, Uuid)>,
@@ -43,6 +44,8 @@ impl RetainedCaptures {
                 }
                 let publication_id = capture.next.unwrap().1;
                 let mut publication = capture.publication.clone();
+                // The room snapshot may predate the last successful encoder edit.
+                publication.video_settings = capture.capture.producer.capture()?.producer.control.publication_settings();
                 publication.id = publication_id;
                 publication.session_id = session;
                 let previous_id = (publication_id != capture.publication.id).then_some(capture.publication.id);
@@ -217,12 +220,13 @@ impl Driver {
             video.producer.set_demands(Vec::new());
             video.producer.output.send_replace(None);
             audio.output.send_replace(None);
-            self.inputs.end_source(publication);
+            let control_off = self.inputs.end_source(publication);
             capture.prepared.clear();
             held.insert(
                 id,
                 HeldCapture {
                     capture,
+                    control_off,
                     audio,
                     publication: info,
                     next: None,
@@ -284,7 +288,7 @@ impl Driver {
         source.publication_id = scope.publication_id;
         let input = self
             .inputs
-            .source(scope.publication_id, id, details.target.clone())
+            .source(scope.publication_id, id, details.target.clone(), held.control_off)
             .unwrap_or(None);
         let (remote, input_state) = input.map_or((None, None), |(r, s)| (Some(r), Some(s)));
         details.binding.send_replace(Some(CaptureBinding {
@@ -305,6 +309,102 @@ impl Driver {
         .await;
         Ok(())
     }
+}
+
+#[cfg(all(test, windows))]
+#[tokio::test]
+async fn capture_retries_one_shared_derived_feed_until_adoption_or_retirement() -> Result<()> {
+    use crate::capture::{Encoding, VideoCodec, VideoCodecMode};
+    use crate::media::{encodings::{Encodings, EncodingRequest, VideoDemand}, video::{EncodingDemand, Input, VideoAllocation}};
+    use futures_util::{FutureExt, StreamExt};
+
+    let (mut driver, _events, _commands, _stop) = super::tests::driver();
+    let scope = CaptureScope { room_id: "room".into(), publication_id: Uuid::new_v4(), binding_id: Uuid::new_v4() };
+    let fixture = driver.selected_fixture(scope, CaptureLifetime::PageControl, VideoCodecMode::Vp8)?;
+    let producer = &driver.local_producers.values().next().unwrap().producer.capture().unwrap().producer;
+    let original = &fixture.feed;
+    let original_requests = original.requests();
+    let mut pool = Encodings::new(original.time(), original.changed());
+    let readers = [(); 3].map(|_| Input::new(original.time(), original.changed()));
+    let mut demands: Vec<_> = readers.iter().map(|reader| VideoDemand {
+        output: Uuid::new_v4(),
+        rid: String::new(),
+        input: Arc::downgrade(reader),
+        codecs: Arc::from([]),
+        can_receive_large_h264: false,
+        source: Some(original.clone()),
+        allocation: VideoAllocation { forwarding: EncodingDemand::Limited(300_000), encoder_bps: 300_000 },
+        encoding: EncodingRequest::Encode(VideoCodec::Vp8, 300_000.try_into().unwrap()),
+    }).collect();
+    producer.set_demands(demands.clone());
+    let now = std::time::Instant::now();
+    let frame = |n: u64, keyframe| crate::EncodedFrame {
+        bytes: if keyframe { vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1] } else { vec![1] },
+        presentation_time: now + std::time::Duration::from_millis(n * 40),
+        keyframe,
+        vp8: None,
+    };
+    let mut worker = Some(Encoding::with_test_frame(frame(1, true)));
+    assert!(pool.reconcile(&demands, None, |_, _| Ok(worker.take().unwrap())).await.is_empty());
+    assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+    let [healthy, a, b] = readers;
+    let (derived, _) = healthy.recv_with_source().now_or_never().flatten().unwrap();
+    assert!(!derived.same(original));
+    assert_eq!(derived.origin(), crate::media::video::EncodingOrigin::CaptureDerived);
+    for reader in [&a, &b] {
+        assert!(reader.recv_with_source().now_or_never().flatten().unwrap().0.same(&derived));
+        reader.set_active(false);
+        reader.set_active(true);
+    }
+    let mut requests = derived.requests();
+    let before = *requests.borrow();
+    let mut first = std::pin::pin!(a.recv());
+    let mut second = std::pin::pin!(b.recv());
+    // Dependent frames keep the incumbent playing while the requested key is absent.
+    for n in 2..=26 {
+        derived.write(frame(n, false));
+        assert!(!healthy.recv().now_or_never().flatten().unwrap().keyframe);
+        assert!(futures_util::poll!(first.as_mut()).is_pending());
+        assert!(futures_util::poll!(second.as_mut()).is_pending());
+    }
+    assert!(!requests.has_changed()?);
+    driver.request_pending_keyframes();
+    assert_eq!(*requests.borrow_and_update(), before + 1, "one retry for both readers");
+    assert!(!original_requests.has_changed()?);
+    derived.write(frame(27, true));
+    assert!(first.now_or_never().flatten().unwrap().keyframe);
+    assert!(second.now_or_never().flatten().unwrap().keyframe);
+    driver.request_pending_keyframes();
+    assert!(!requests.has_changed()?);
+
+    // The capture worker re-resolves each RID from the current source.
+    // Its active choice may be newer than the driver's per-RID projection.
+    a.set_active(false);
+    a.set_active(true);
+    requests.borrow_and_update();
+    demands[1].encoding = EncodingRequest::Paused;
+    producer.set_demands(demands.clone());
+    driver.request_pending_keyframes();
+    assert!(requests.has_changed()?);
+    requests.borrow_and_update();
+
+    // Stop as soon as the whole output loses its grant, even before the
+    // worker reconciles its readers.
+    demands[1].allocation.forwarding = EncodingDemand::Paused;
+    producer.set_demands(demands);
+    driver.request_pending_keyframes();
+    assert!(!requests.has_changed()?);
+    producer.set_demands(Vec::new());
+    assert!(pool.reconcile(&[], None, |_, _| unreachable!()).await.is_empty());
+    assert!(!pool.has_derived());
+    // Retirement itself wakes the pump. No later tick may request another picture.
+    requests.borrow_and_update();
+    driver.request_pending_keyframes();
+    assert!(!requests.has_changed()?);
+    assert!(!original_requests.has_changed()?);
+    pool.stop().await;
+    driver.close().await?;
+    Ok(())
 }
 
 #[cfg(all(test, windows))]

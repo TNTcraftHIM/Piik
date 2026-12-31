@@ -50,8 +50,8 @@ class Connection {
   async setLocalDescription(value: RTCSessionDescriptionInit) { this.localDescription = value; }
   async setRemoteDescription(value: RTCSessionDescriptionInit) { this.remoteDescription = value; }
   state(value: string) { this.connectionState = value; this.onconnectionstatechange?.(); }
-  async frame(bytes = 1) {
-    this.frames.enqueue({ data: new ArrayBuffer(bytes) } as RTCEncodedVideoFrame);
+  async frame(bytes = 1, type: RTCEncodedVideoFrame["type"] = "delta") {
+    this.frames.enqueue({ type, data: new ArrayBuffer(bytes) } as RTCEncodedVideoFrame);
     await vi.advanceTimersByTimeAsync(0);
   }
 }
@@ -87,6 +87,51 @@ afterEach(async () => {
 });
 
 describe("Browser encoding producer startup", () => {
+  it("changes the shared sender's budget and preference without reapplying capture limits", async () => {
+    const profile = QUALITY_PROFILES["1080p30"];
+    const { producer } = createProducer(undefined, profile);
+    await producer.start();
+    const send = Connection.instances[0];
+    const limited = { ...profile, maxBitrate: 2_000_000 };
+    await producer.update(limited, limited.maxBitrate);
+    expect(send.sender.getParameters().encodings[0].maxBitrate).toBe(limited.maxBitrate);
+    await producer.update({ ...limited, degradationPreference: "maintain-resolution" }, limited.maxBitrate);
+    expect(send.sender.getParameters().degradationPreference).toBe("maintain-resolution");
+    expect(applyVideoCaptureProfile).toHaveBeenCalledOnce();
+    await producer.update({ ...limited, maxFramerate: 60 }, limited.maxBitrate);
+    expect(applyVideoCaptureProfile).toHaveBeenCalledTimes(2);
+    expect(send.sender.getParameters().encodings[0].maxFramerate).toBe(60);
+  });
+
+  it("reapplies the old capture ceiling if the sender rejects a resize after capture accepted it", async () => {
+    const { producer } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    send.sender.setParameters.mockRejectedValueOnce(new Error("encoder refused"));
+    await expect(producer.update(QUALITY_PROFILES["720p30"], 2_000_000)).rejects.toThrow("encoder refused");
+    await producer.update(QUALITY_PROFILES["1080p30"], 5_000_000);
+    expect(vi.mocked(applyVideoCaptureProfile).mock.calls.map(([, profile]) => profile.resolution.height))
+      .toEqual([1080, 720, 1080]);
+    expect(send.sender.getParameters().encodings[0].maxBitrate).toBe(5_000_000);
+  });
+
+  it("restores a partially applied bitrate without reconfiguring the capture", async () => {
+    const { producer } = createProducer();
+    await producer.start();
+    const { sender } = Connection.instances[0];
+    const write = sender.setParameters.getMockImplementation()!;
+    sender.setParameters.mockImplementationOnce(async parameters => {
+      parameters.encodings[0].maxBitrate = 3_000_000;
+      await write(parameters);
+    });
+    const profile = QUALITY_PROFILES["1080p30"];
+    await expect(producer.update(profile, 2_000_000)).rejects.toThrow("capture_quality_unsupported");
+    expect(sender.getParameters().encodings[0].maxBitrate).toBe(3_000_000);
+    await producer.update(profile, profile.maxBitrate);
+    expect(sender.getParameters().encodings[0].maxBitrate).toBe(profile.maxBitrate);
+    expect(applyVideoCaptureProfile).toHaveBeenCalledOnce();
+  });
+
   it("resizes a shared picture without a new bitrate or another capture request", async () => {
     const { producer, failed } = createProducer();
     await producer.start();
@@ -280,6 +325,31 @@ describe("Browser encoding producer startup", () => {
     expect(failed).toHaveBeenCalledOnce();
   });
 
+  it.each([true, false])("keeps the startup deadline through the final queued candidate (stalled=%s)", async stalled => {
+    const { producer, source, failed } = createProducer();
+    const starting = producer.start().then(() => "ready", error => error.name);
+    const [send, receive] = Connection.instances;
+    let finish!: () => void;
+    send!.addIceCandidate.mockResolvedValueOnce(undefined).mockImplementationOnce(() =>
+      new Promise<undefined>(resolve => { finish = () => resolve(undefined); }));
+    const local = receive!.setLocalDescription.bind(receive);
+    vi.spyOn(receive!, "setLocalDescription").mockImplementation(async description => {
+      await local(description);
+      for (const port of [9000, 9001]) receive!.onicecandidate?.({
+        candidate: { candidate: `candidate:1 1 udp 1 127.0.0.1 ${port} typ host` } as RTCIceCandidate,
+      });
+    });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send!.addIceCandidate).toHaveBeenCalledTimes(2);
+    for (const connection of Connection.instances) connection.state("connected");
+    if (!stalled) finish();
+    await vi.advanceTimersByTimeAsync(8_000);
+    expect(failed).toHaveBeenCalledTimes(stalled ? 1 : 0);
+    expect(await starting).toBe(stalled ? "AbortError" : "ready");
+    if (stalled) finish();
+    expect(source.stop).not.toHaveBeenCalled();
+  });
+
   it("keeps a connected producer without requiring frames from a quiet or paused source", async () => {
     const { producer, failed } = createProducer();
     await producer.start();
@@ -295,6 +365,8 @@ describe("Browser encoding producer startup", () => {
     const old = createProducer();
     await old.producer.start();
     old.producer.dispose();
+    // Let the two final RTC reports settle without advancing the startup deadline.
+    await vi.advanceTimersByTimeAsync(0);
     expect(vi.getTimerCount()).toBe(0);
     const next = createProducer();
     await next.producer.start();
@@ -351,6 +423,95 @@ describe("Browser encoding producer startup", () => {
       expect(Connection.instances[0].close).toHaveBeenCalledOnce();
       expect(Connection.instances[2].close).not.toHaveBeenCalled();
     } finally { pool.dispose(); }
+  });
+
+  it.each(["resolve", "reject"] as const)("a shared key already delivered settles waiting recovery before a late %s", async outcome => {
+    const { producer, failed } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    const write = send.sender.setParameters.mockClear();
+    let finish!: () => void;
+    write.mockImplementationOnce(() => new Promise<void>((resolve, reject) => {
+      finish = () => outcome === "resolve" ? resolve() : reject(new Error("late key rejection"));
+    }));
+    const first = producer.requestKey();
+    await vi.advanceTimersByTimeAsync(0);
+    const siblings = Array.from({ length: 7 }, () => producer.requestKey());
+    await send.frame(1, "key");
+    finish();
+    await Promise.all([first, ...siblings]);
+    expect(failed).not.toHaveBeenCalled();
+    expect(write).toHaveBeenCalledOnce();
+    await producer.requestKey();
+    expect(write).toHaveBeenCalledTimes(2);
+  });
+
+
+  it.each(["later recovery", "changed budget"] as const)("a delivered key does not consume a %s", async mode => {
+    const { producer } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    const write = send.sender.setParameters.mockClear();
+    let finish!: () => void;
+    write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const first = producer.requestKey();
+    await vi.advanceTimersByTimeAsync(0);
+    const update = mode === "changed budget" ? producer.update(QUALITY_PROFILES["1080p30"], 2_000_000) : undefined;
+    const next = producer.requestKey();
+    await send.frame(1, "key");
+    const later = mode === "later recovery" ? producer.requestKey() : undefined;
+    finish();
+    await Promise.all([first, update, next, later]);
+    expect(write).toHaveBeenCalledTimes(update ? 3 : 2);
+  });
+
+  it("drops a queued key request if every reader paused before dispatch", async () => {
+    const { producer, failed } = createProducer();
+    await producer.start();
+    const write = Connection.instances[0].sender.setParameters.mockClear();
+    let finish!: () => void;
+    write.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const first = producer.requestKey();
+    await vi.advanceTimersByTimeAsync(0);
+    const queued = producer.requestKey();
+    producer.setPaused(true);
+    finish();
+    await Promise.all([first, queued]);
+    expect(write).toHaveBeenCalledOnce();
+    producer.setPaused(false);
+    await producer.requestKey();
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(failed).not.toHaveBeenCalled();
+  });
+
+  it("keeps recovery requested after a key request reaches the encoder", async () => {
+    const { producer } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    send.sender.setParameters.mockClear();
+    let finish!: () => void;
+    send.sender.setParameters.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const first = producer.requestKey();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(send.sender.setParameters).toHaveBeenCalledOnce();
+    const next = producer.requestKey();
+    finish();
+    await Promise.all([first, next]);
+    expect(send.sender.setParameters).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps key requests on each side of a queued budget change", async () => {
+    const { producer } = createProducer();
+    await producer.start();
+    const send = Connection.instances[0];
+    send.sender.setParameters.mockClear();
+    const first = producer.requestKey();
+    const update = producer.update(QUALITY_PROFILES["1080p30"], 2_000_000);
+    const next = producer.requestKey();
+    await Promise.all([first, update, next, producer.requestKey()]);
+    expect(send.sender.setParameters).toHaveBeenCalledTimes(3);
+    expect(send.sender.setParameters.mock.calls.map(([p]) => p.encodings[0].maxBitrate))
+      .toEqual([5_000_000, 2_000_000, 2_000_000]);
   });
 
   it("routes keyframe request failure through the producer owner, not the outgoing connection", async () => {

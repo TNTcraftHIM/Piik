@@ -3,10 +3,9 @@ import { Tooltip } from "../../components/living/Tooltip";
 import { Btn } from "../../components/living/primitives";
 import { joinItems, useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import type { ChannelRoom } from "../protocol";
+import { roomOffline, type ChannelRoom } from "../protocol";
 import { participantViewingLabel, roomSettingsAvailable, type ParticipantViewing } from "../presentation";
 import { ChannelIdentityMark } from "./ChannelIdentity";
-import { ViewingGlyph } from "./ChannelUser";
 import "./channel-room-item.css";
 
 /** Room navigation and room management are separate actions on the same item.
@@ -22,6 +21,7 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
 }) {
   const { t, lang } = useCopy();
   const unreadId = useId(), offlineId = useId(), activityId = useId();
+  const offline = roomOffline(room);
   const settingsLabel = t("room.item.settings", { name: room.name });
   const offlineLabel = t(unopened ? "room.item.unopened" : "room.item.offline");
   const activity = sharing ? t("channel.roomParticipants.sharing") : viewing ? participantViewingLabel(viewing, t)
@@ -32,35 +32,32 @@ export function ChannelRoomItem({ room, selected, overview = false, voice = fals
     activity,
     participantCount !== undefined ? t("room.item.presentCount", { count: String(participantCount) }) : "",
   ].filter(Boolean));
-  return <div className="c3-room-item" data-compact={compact || undefined} data-selected={selected || undefined} data-unread={unread || undefined} data-settings-open={settingsOpen || undefined} data-offline={!room.available || undefined}>
+  return <div className="c3-room-item" data-compact={compact || undefined} data-selected={selected || undefined} data-unread={unread || undefined} data-settings-open={settingsOpen || undefined} data-offline={offline || undefined}>
     {orderHandle ? <span className="c3-room-lead lr-embedded-actions">{orderHandle}</span> : participantDisclosure && <span className="c3-room-lead lr-embedded-actions">
       <Btn icon="chevron" size="dense" quiet textTooltip
         title={{ text: t(participantDisclosure.open ? "room.item.hideParticipants" : "room.item.showParticipants", { count: String(participantDisclosure.count) }) }}
         expanded={participantDisclosure.open} controls={participantDisclosure.controls} onClick={participantDisclosure.onToggle} />
     </span>}
-    <Tooltip className="c3-room-label" {...(compact ? { text: room.name } : { overflow: { text: room.name, selector: "strong" } })}>
+    <Tooltip className="c3-room-label" {...(compact ? { text: room.name } : { overflow: { text: room.name, selector: "strong > span" } })}>
       <button type="button" className="lr-btn is-quiet c3-room-link" aria-label={overview ? joinItems(lang, [room.name, t("channel.previewPage.openRoom")]) : room.name}
-        aria-describedby={[unread && unreadId, !room.available && offlineId, activityLabel && activityId].filter(Boolean).join(" ") || undefined}
+        aria-describedby={[unread && unreadId, offline && offlineId, activityLabel && activityId].filter(Boolean).join(" ") || undefined}
         aria-current={selected ? "page" : undefined} inert={orderHandle ? true : undefined} onClick={orderHandle ? undefined : onSelect}>
         <ChannelIdentityMark icon={room.icon} picture={selected ? room.picture : undefined} size={overview ? 32 : 21} />
-        {compact ? peopleFaces : <strong>{room.name}</strong>}
+        {compact ? peopleFaces : <strong><span>{room.name}</span>{room.access === "private" && <Glyph name="lock" size={14} />}</strong>}
         {!compact && <span className="c3-room-activity" aria-hidden="true">
-          {room.access === "private" && <Glyph name="lock" size={14} />}
-          {!room.available && <span>{offlineLabel}</span>}
-          {voice && <Glyph name="headphones" size={14} />}
-          {sharing ? <Glyph name="cast" size={14} /> : viewing ? <ViewingGlyph state={viewing} size={14} />
-            : sourceCount > 0 ? <span>{sourceCount}<Glyph name="cast" size={14} /></span> : null}
+          {offline && <span>{offlineLabel}</span>}
           {peopleFaces}
           {overview && participantCount !== undefined && <span className="c3-room-count"><Glyph name="users" size={16} />{participantCount}</span>}
+          {sourceCount > 0 && <span className="c3-room-count"><Glyph name="cast" size={overview ? 16 : 14} />{sourceCount}</span>}
           {overview && <span className="c3-overview-enter">{t("channel.previewPage.openRoom")} <Glyph name="arrowRight" size={16} /></span>}
         </span>}
       </button>
     </Tooltip>
     {unread && <span id={unreadId} className="visually-hidden">{t("room.item.unread")}</span>}
-    {!room.available && <span id={offlineId} className="visually-hidden">{offlineLabel}</span>}
+    {offline && <span id={offlineId} className="visually-hidden">{offlineLabel}</span>}
     {activityLabel && <span id={activityId} className="visually-hidden">{activityLabel}</span>}
     {orderSteps ? <span className="c3-room-manage lr-embedded-actions">{orderSteps}</span> : !compact && roomSettingsAvailable(room) && <span className="c3-room-manage lr-embedded-actions">
-      <Btn icon="sliders" size="dense" quiet title={{ text: settingsLabel }} textTooltip
+      <Btn icon="settings" size="dense" quiet title={{ text: settingsLabel }} textTooltip
         expanded={settingsOpen} hasPopup="dialog" onClick={onManage} />
     </span>}
   </div>;

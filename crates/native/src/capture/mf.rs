@@ -25,6 +25,32 @@ use windows::{
         System::{Com::CoTaskMemFree, Variant::VARIANT},
     },
 };
+
+// A higher input rate lowers the per-frame budget. Correct it immediately
+// after a pause, but keep the one-second gate on budget increases.
+fn bitrate_rate_update(
+    fps: f32,
+    limit: Option<u32>,
+    current: u32,
+    elapsed_ms: Option<u64>,
+) -> Option<u32> {
+    let measured = (fps.round() as u32).min(limit.unwrap_or(u32::MAX));
+    (measured > current
+        || (measured > 0 && measured < current && elapsed_ms.is_none_or(|ms| ms >= 1_000)))
+        .then_some(measured)
+}
+
+#[cfg(test)]
+#[test]
+fn bitrate_correction_respects_the_limit_and_only_delays_budget_increases() {
+    assert_eq!(bitrate_rate_update(60.0, Some(30), 30, None), None);
+    assert_eq!(bitrate_rate_update(60.0, Some(30), 1, Some(17)), Some(30));
+    assert_eq!(bitrate_rate_update(60.0, None, 30, Some(17)), Some(60));
+    assert_eq!(bitrate_rate_update(1.0, None, 60, Some(999)), None);
+    assert_eq!(bitrate_rate_update(1.0, None, 60, Some(1_000)), Some(1));
+    assert_eq!(bitrate_rate_update(0.1, None, 60, None), None);
+}
+
 #[implement(IMFAsyncCallback)]
 struct Events {
     generator: IMFMediaEventGenerator,
@@ -37,9 +63,10 @@ impl IMFAsyncCallback_Impl for Events_Impl {
     fn Invoke(&self, result: Ref<IMFAsyncResult>) -> windows::core::Result<()> {
         // Complete the platform request even if the encoder has stopped.
         let event = unsafe {
-            self.generator.EndGetEvent(result.ok()?).and_then(|event| {
-                event.GetStatus()?.ok()?;
-                event.GetType()
+            self.generator.EndGetEvent(result.ok()?).map_err(anyhow::Error::from).and_then(|event| {
+                // Only a failed encoder status is an encode failure. Keep event API errors intact.
+                event.GetStatus()?.ok().map_err(super::mf_common::encode_failure)?;
+                Ok(event.GetType()?)
             })
         };
         let mut state = self.shared.state.lock().map_err(|_| MF_E_SHUTDOWN)?;
@@ -404,7 +431,7 @@ impl Encoder {
         dropper.set_rates(target_kbps, 0.0);
         enum Work {
             Stop,
-            Event(windows::core::Result<u32>),
+            Event(Result<u32>),
             Bitrate(u32),
             Frame(RawFrame, bool),
         }
@@ -433,6 +460,8 @@ impl Encoder {
                             break Work::Frame(frame, force);
                         }
                         shared.request_frame(&mut state);
+                        state = shared.wait_for_frame(state);
+                        continue;
                     }
                     state = shared.changed.wait(state).unwrap();
                 }
@@ -573,11 +602,12 @@ impl Encoder {
                     if !bootstrap && !repeated {
                         if let Some(fps) = admission_rate.observe(frame.qpc) {
                             let now_ms = started.elapsed().as_millis() as u64;
-                            let measured_fps = fps.round() as u32;
-                            if measured_fps > 0
-                                && measured_fps != rate_control_fps
-                                && last_rate_update_ms.is_none_or(|last| now_ms - last >= 1_000)
-                            {
+                            if let Some(measured_fps) = bitrate_rate_update(
+                                fps,
+                                frame_limit,
+                                rate_control_fps,
+                                last_rate_update_ms.map(|last| now_ms - last),
+                            ) {
                                 encoder.bitrate(current.bitrate, current.fps, measured_fps)?;
                                 rate_control_fps = measured_fps;
                                 last_rate_update_ms = Some(now_ms);
@@ -672,13 +702,18 @@ mod tests {
             )
         };
 
-        for status in [S_OK, E_FAIL] {
+        use windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED;
+        for status in [S_OK, E_FAIL, DXGI_ERROR_DEVICE_REMOVED] {
             begin()?;
             queue_event(status)?;
             assert_eq!(completed.recv_timeout(Duration::from_secs(3))?, Ok(()));
             let event = encoding.shared.state.lock().unwrap().event.take().unwrap();
             assert_eq!(
-                event.map_err(|error| error.code()),
+                event.map_err(|error| {
+                    assert_eq!(error.is::<crate::capture::mf_common::HardwareEncoderFailed>(), status == E_FAIL);
+                    assert_eq!(crate::capture::gpu::device_lost(&error), (status == DXGI_ERROR_DEVICE_REMOVED).then_some(status));
+                    error.downcast_ref::<windows::core::Error>().unwrap().code()
+                }),
                 status
                     .ok()
                     .map(|()| MEExtendedType.0 as u32)

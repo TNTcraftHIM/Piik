@@ -3,8 +3,8 @@ import type { VideoFit, VideoRotation } from "../../media/video-geometry";
 import { SCREEN_BUFFER_TARGET_MAX_MS } from "../../media/viewer-playback";
 import type { RoomPreferences } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
-import { Glyph } from "../../ui/icons";
-import { Btn, Cap, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
+import { Glyph, type GlyphName } from "../../ui/icons";
+import { Btn, FieldCap, Pill, RowGroup, SegmentedChoice, SwitchItem } from "./primitives";
 import { NumberControl } from "./NumberControl";
 import "./playback-controls.css";
 
@@ -32,38 +32,40 @@ export interface PlaybackSettingsProps {
   };
 }
 
-function PlaybackPictureControls({ settings }: {
-  settings: Pick<PlaybackSettingsProps, "pictureFit" | "setPictureFit" | "pictureRotation" | "setPictureRotation">;
-}) {
+function ModeSection({ icon, label, children }: { icon: GlyphName; label: string; children: ReactNode }) {
+  return <section aria-label={label}>
+    <div className="lr-viewer-settings-heading">
+      <h3><Glyph name={icon} size={17} /><span>{label}</span></h3>
+    </div>
+    {children}
+  </section>;
+}
+
+function PictureFitSettings({ fit, onChange }: { fit: VideoFit; onChange(fit: VideoFit): void }) {
   const { t } = useCopy();
-  const nextFit = settings.pictureFit === "contain" ? "cover" : settings.pictureFit === "cover" ? "fill" : "contain";
-  return <>
-    <Btn icon={settings.pictureFit === "contain" ? "fitContain" : settings.pictureFit === "cover" ? "fitCover" : "fitStretch"}
-      title="playback.changeFit" cap={`playback.fit.${settings.pictureFit}`}
-      textTooltip hintText="playback.fitCycle"
-      hintVars={{ current: t(`playback.fit.${settings.pictureFit}`), next: t(`playback.fit.${nextFit}`) }}
-      onClick={() => settings.setPictureFit(nextFit)} />
-    <Btn icon="rotatePicture" title="playback.rotation" cap="playback.rotation"
-      textTooltip hintText="playback.rotationHint"
-      onClick={() => settings.setPictureRotation((settings.pictureRotation + 90) % 360 as VideoRotation)} />
-  </>;
+  const label = t("playback.fit");
+  return <ModeSection icon="tv" label={label}>
+    <SegmentedChoice label={label} value={fit} onChange={onChange}
+      options={[
+        { value: "contain", label: t("playback.fit.contain"), icon: "fitContain" },
+        { value: "cover", label: t("playback.fit.cover"), icon: "fitCover" },
+        { value: "fill", label: t("playback.fit.fill"), icon: "fitStretch" },
+      ]} />
+  </ModeSection>;
 }
 
 export function RemoteTouchSettings({ mode, onChange }: NonNullable<PlaybackSettingsProps["remoteTouch"]>) {
   const { t } = useCopy();
   const id = useId();
   const hint = mode === "direct" ? "remote.touchMode.directHint" : "remote.touchMode.trackpadHint";
-  return <section aria-label={t("remote.touchMode")}>
-    <div className="lr-viewer-settings-heading">
-      <h3><Glyph name="mouse" size={17} /><span>{t("remote.touchMode")}</span></h3>
-    </div>
+  return <ModeSection icon="mouse" label={t("remote.touchMode")}>
     <SegmentedChoice label={t("remote.touchMode")} describedBy={`${id}-hint`} value={mode} onChange={onChange}
       options={[
         { value: "direct", label: t("remote.touchMode.direct"), icon: "tv" },
         { value: "trackpad", label: t("remote.touchMode.trackpad"), icon: "mouse" },
       ]} />
     <p id={`${id}-hint`}>{t(hint)}</p>
-  </section>;
+  </ModeSection>;
 }
 
 // Local display and connection intent; media and routing keep their owners.
@@ -73,18 +75,8 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
   overlaySettings?: ReactNode; reconnect: ReactNode;
 }) {
   const { t } = useCopy();
-  const detailedSections = [preview, buffering, remoteTouch, overlaySettings, reconnect || onOpenConnections].filter(Boolean).length;
-  return <div className={`lr-viewer-settings${detailedSections <= 1 ? " is-single" : ""}`}>
-    {picture && <section className="lr-playback-compact-picture" aria-label={t("playback.viewControls")}>
-      <div className="lr-viewer-settings-heading">
-        <h3><Glyph name="tv" size={17} /><span>{t("playback.viewControls")}</span></h3>
-      </div>
-      <div className="lr-playback-actions"><PlaybackPictureControls settings={picture} /></div>
-    </section>}
+  return <div className="lr-viewer-settings">
     {preview && <section aria-label={t("host.preview")}>
-      <div className="lr-viewer-settings-heading">
-        <h3><Glyph name="tv" size={17} /><span>{t("host.preview")}</span></h3>
-      </div>
       <RowGroup>
         {preview.playback && <SwitchItem label={t("host.showPreview")} checked={preview.playback.enabled}
           disabled={preview.playback.disabled} onChange={preview.playback.toggle} />}
@@ -92,8 +84,15 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
           label={t("host.previewAutoPause")} description={t("host.previewAutoPauseHint")} />
       </RowGroup>
     </section>}
+    {picture && <PictureFitSettings fit={picture.pictureFit} onChange={picture.setPictureFit} />}
+    {(picture || reconnect || onOpenConnections) && <section className="lr-playback-actions">
+      {picture && <Btn icon="rotatePicture" title="playback.rotation" cap="playback.rotation"
+        textTooltip hintText="playback.rotationHint"
+        onClick={() => picture.setPictureRotation((picture.pictureRotation + 90) % 360 as VideoRotation)} />}
+      {reconnect}
+      {onOpenConnections && <Btn icon="bars" title="host.details" cap="host.details" onClick={onOpenConnections} />}
+    </section>}
     {buffering && <section aria-label={t("playback.buffering")}>
-      <div className="lr-viewer-settings-heading"><h3><Glyph name="clock" size={17} /><Cap k="playback.buffering" /></h3></div>
       <RowGroup><SwitchItem checked={buffering.target !== null} onChange={enabled => buffering.onChange(enabled ? INITIAL_PLAYBACK_BUFFER_TARGET_MS : null)}
         disabled={buffering.status === "unsupported" && buffering.target === null}
          label={t("playback.increaseBuffer")} description={t("playback.bufferHint")} /></RowGroup>
@@ -103,24 +102,10 @@ export function PlaybackSettings({ picture, preview, remoteTouch, buffering, ove
           <FieldCap k="playback.bufferTarget" />
           {input}
         </div>}</NumberControl>}
-      {buffering.status === "unsupported" && <Pill icon="alert" label={t("playback.bufferUnsupported")} comic="warning" />}
-      {buffering.status === "failed" && <Pill icon="alert" tone="bad" label={t("playback.bufferFailed")} comic="settings-failed" />}
+      {buffering.status === "unsupported" && <Pill icon="alert" label={t("playback.bufferUnsupported")} />}
+      {buffering.status === "failed" && <p className="c3-settings-error" role="alert">{t("playback.bufferFailed")}</p>}
     </section>}
     {remoteTouch && <RemoteTouchSettings {...remoteTouch} />}
-    {(reconnect || onOpenConnections) && <section aria-label={t("playback.connection")}>
-      <div className="lr-viewer-settings-heading">
-        <h3><Glyph name="branch" size={17} /><span>{t("playback.connection")}</span></h3>
-      </div>
-      <div className="lr-playback-actions">
-        {reconnect}
-        {onOpenConnections && <Btn icon="gauge" title="host.details" cap="host.details" onClick={onOpenConnections} />}
-      </div>
-    </section>}
-    {overlaySettings && <section aria-label={t("playback.overlay")}>
-      <div className="lr-viewer-settings-heading">
-        <h3><Glyph name="danmaku" size={17} /><span>{t("playback.overlay")}</span></h3>
-      </div>
-      {overlaySettings}
-    </section>}
+    {overlaySettings && <section aria-label={t("playback.overlay")}>{overlaySettings}</section>}
   </div>;
 }

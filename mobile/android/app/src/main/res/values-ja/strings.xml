@@ -1,0 +1,26 @@
+<resources>
+ <string name="app_name">Piik App</string>
+ <string name="runtime_channel">Piik ローカルサービス</string>
+ <string name="runtime_title">Piik の準備ができました</string>
+ <string name="runtime_body">使い終わったら Piik を停止できます。</string>
+ <string name="runtime_microphone">マイクはオンです</string>
+ <string name="runtime_failed">Piik が停止しました</string>
+ <string name="runtime_start_failed">Piik を起動できませんでした</string>
+ <string name="runtime_open_details">Piik を開いて詳細を確認してください。</string>
+ <string name="runtime_technical_details">技術情報</string>
+ <string name="runtime_copy_details">詳細をコピー</string>
+ <string name="runtime_details_copied">詳細をコピーしました</string>
+ <string name="runtime_open">開く</string>
+ <string name="runtime_stop">Piik を停止</string>
+ <string name="no_browser">Piik を開くにはブラウザをインストールするか、有効にしてください。</string>
+ <string name="preparing">Piik を準備しています…</string>
+ <string name="restart_piik">Piik を再起動</string>
+ <string name="webview_retry">再試行</string>
+ <string name="webview_unavailable">Android システム WebView を開けませんでした。</string>
+ <string name="webview_certificate_error">Android WebView でこのチャンネルの証明書を検証できませんでした。ブラウザでチャンネルを開くことができます。</string>
+ <string name="webview_open_browser">ブラウザで開く</string>
+ <string name="webview_media_permission">%1$s にマイクとカメラの使用を許可しますか？</string>
+ <string name="webview_microphone_permission">%1$s にマイクの使用を許可しますか？</string>
+ <string name="webview_camera_permission">%1$s にカメラの使用を許可しますか？</string>
+ <string name="webview_allow">許可</string>
+</resources>

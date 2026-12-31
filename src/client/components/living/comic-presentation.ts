@@ -13,41 +13,30 @@ const FAILED: ComicPresentation = { tone: "bad", motion: "still" };
 const CONNECTING: ComicPresentation = { tone: "busy", motion: "progress" };
 const RECOVERING: ComicPresentation = { tone: "warn", motion: "progress" };
 
-const STATES: Record<ComicKind, ComicPresentation> = {
+// A hint without an entry is a neutral explanation.
+const STATES: Record<ComicKind, ComicPresentation> & Partial<Record<HintKind, ComicPresentation>> = {
   "connecting-p2p": CONNECTING,
+  "connecting-friend": CONNECTING,
   "connecting-sfu": CONNECTING,
   "signal-connecting": CONNECTING,
-  "signal-recovering": RECOVERING,
   "signal-offline": { tone: "off", motion: "still" },
-  "signal-connected": { tone: "live", motion: "still" },
   "signal-failed": FAILED,
-  "media-ready": { tone: "live", motion: "still" },
   "share-ended": { tone: "off", motion: "still" },
-  "page-refresh": NEUTRAL,
-  "update-available": { tone: "off", motion: "still" },
-  "debug-export-failed": FAILED,
-  "copy-failed": FAILED,
-  "source-failed": FAILED,
-  "settings-failed": FAILED,
   "host-paused": LIMITED,
   recovering: RECOVERING,
   "route-failed": FAILED,
   "playback-failed": FAILED,
-  "no-audio": LIMITED,
   "bandwidth-limited": LIMITED,
   "encoder-limited": LIMITED,
+  "app-missing": LIMITED,
+  "app-mismatch": LIMITED,
   warning: LIMITED,
 };
 
 export const COMIC_KINDS = Object.keys(STATES) as ComicKind[];
 
-const PRESENTATIONS: Partial<Record<ComicKind | HintKind, ComicPresentation>> = {
-  ...STATES,
-  "hint-app-ready": { tone: "live", motion: "still" },
-};
-
 export function getComicPresentation(kind?: ComicKind | HintKind): ComicPresentation {
-  return (kind && PRESENTATIONS[kind]) || NEUTRAL;
+  return (kind && STATES[kind]) || NEUTRAL;
 }
 
 const COLOURS: Record<ComicTone, string> = {

@@ -100,7 +100,6 @@ async fn operator_results_preserve_version_precedence_and_manual_build_choices()
             source,
             &format!("{}/latest", service.url),
             None,
-            "operator-token",
         )
         .await;
         assert_eq!(result.status, status);
@@ -120,7 +119,7 @@ async fn operator_results_preserve_version_precedence_and_manual_build_choices()
             assert!(result.notice().is_none());
         }
     }
-    let unknown = check("development", "development", &service.url, None, "").await;
+    let unknown = check("development", "development", &service.url, None).await;
     assert_eq!(unknown.exit_code(), 20);
     assert_eq!(
         serde_json::to_value(unknown).unwrap()["currentRevision"],
@@ -139,6 +138,8 @@ async fn fallback_pages_share_the_published_mirror_fixture_and_keep_github_prima
                 "/unavailable",
                 get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
             )
+            .route("/rate-limited", get(|| async { StatusCode::TOO_MANY_REQUESTS }))
+            .route("/denied", get(|| async { StatusCode::FORBIDDEN }))
             .route("/latest", get(|| async { Json(github()) }))
             .route(
                 "/mirror",
@@ -175,7 +176,6 @@ async fn fallback_pages_share_the_published_mirror_fixture_and_keep_github_prima
         LOCAL,
         &format!("{}/unavailable", service.url),
         Some(&mirror),
-        "operator-token",
     )
     .await;
     assert_eq!(result.status, Status::UpdateAvailable);
@@ -196,7 +196,6 @@ async fn fallback_pages_share_the_published_mirror_fixture_and_keep_github_prima
         SOURCE,
         &format!("{}/latest", service.url),
         Some(&mirror),
-        "",
     )
     .await;
     assert_eq!(current.status, Status::UpToDate);
@@ -205,6 +204,12 @@ async fn fallback_pages_share_the_published_mirror_fixture_and_keep_github_prima
         2,
         "A usable primary must not consult the mirror"
     );
+    for path in ["rate-limited", "denied"] {
+        let primary = format!("{}/{path}", service.url);
+        assert_eq!(check("v1.9.0", LOCAL, &primary, None).await.status, Status::Unavailable);
+        assert_eq!(check("v1.9.0", LOCAL, &primary, Some(&mirror)).await.status, Status::UpdateAvailable);
+    }
+    assert_eq!(pages.load(Ordering::SeqCst), 6);
 }
 
 #[tokio::test]
@@ -228,7 +233,7 @@ async fn cancelling_a_check_releases_its_inflight_response() {
         let mut byte = [0];
         assert_eq!(socket.read(&mut byte).await.unwrap(), 0);
     });
-    let mut checking = Box::pin(check("v2.0.0", LOCAL, &endpoint, None, ""));
+    let mut checking = Box::pin(check("v2.0.0", LOCAL, &endpoint, None));
     tokio::select! {
         _ = &mut checking => panic!("The incomplete response must remain pending"),
         result = response_started => result.unwrap(),
@@ -286,7 +291,6 @@ async fn unavailable_checks_bound_response_size_and_time_without_following_redir
             LOCAL,
             &format!("{}{path}", service.url),
             None,
-            "operator-token",
         )
         .await;
         assert_eq!(result.status, Status::Unavailable);

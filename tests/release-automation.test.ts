@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { pullRequestNotes, releaseNotes, releaseNotesSection } from "../scripts/release-notes.mjs";
 import { splitReleaseHeadline } from "../src/shared/release-headline.mjs";
-import { buildVersion, isReleaseVersion, releaseCommits, stableTags } from "../scripts/release-version.mjs";
+import { buildVersion, isReleaseVersion, planRelease, releaseCommits, stableTags } from "../scripts/release-version.mjs";
 import { readReleaseArtifacts } from "../scripts/release-artifacts.mjs";
 
 const planner = fileURLToPath(new URL("../scripts/release-version.mjs", import.meta.url));
@@ -91,6 +91,8 @@ describe("release automation", () => {
       writeFileSync(join(root, "public/asset.svg"), "art");
       const base = commit();
       writeFileSync(join(root, "README.md"), "guide");
+      mkdirSync(join(root, "crates/server"), { recursive: true });
+      writeFileSync(join(root, "crates/server/README.md"), "Server guide");
       const docs = commit();
       const event = { pull_request: { number: 1, base: { sha: base }, head: { sha: docs }, body: "" } };
       expect(pullRequestNotes(root, event)).toBe("");
@@ -199,7 +201,7 @@ describe("release automation", () => {
     const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
     mkdirSync(join(root, "crates/core"), { recursive: true });
     writeFileSync(join(root, "crates/core/development-version.json"), JSON.stringify({ major: 1, minor: 0 }));
-    const plan = () => JSON.parse(execFileSync(process.execPath, [planner, "plan"], { cwd: root, encoding: "utf8" }));
+    const plan = () => planRelease(root);
     const fullValidation = (before: string, mode = "build") => {
       const output = join(root, ".git", "ci-outputs");
       writeFileSync(output, "");
@@ -242,14 +244,16 @@ describe("release automation", () => {
       expect(plan()).toMatchObject({ version: "development", publish: false });
       for (const path of ["site/film/art.js", "site/docs/package.json", "site/docs/package-lock.json",
         "site/docs/.vitepress/config.mjs", "docs/guide/troubleshooting.md", "docs/deployment.md", "README.zh-CN.md",
+        "crates/browser/README.md", "crates/browser/examples/README.md", "crates/core/README.md",
+        "crates/mpd/README.md", "crates/nat/README.md", "crates/native/README.md", "crates/server/README.md",
         "scripts/build-website.mjs", "scripts/check-docs.mjs", "scripts/check-container.mjs", "scripts/markdown-slug.mjs", "scripts/release-notes.mjs",
         "scripts/publish-container.mjs",
         "scripts/browser-gate-harness.ts", "scripts/browser-local-pool-probe.ts",
         "scripts/network-lab.ts", "scripts/media-gate-geometry.ts",
         "scripts/network-lab/network.ts", "scripts/network-lab/udp.ts", "scripts/network-lab/packets.ts",
         "tests/room.test.ts", ".agents/skills/ponytail/SKILL.md", ".github/workflows/website.yml",
-        ".github/workflows/signpath-test.yml", ".github/workflows/signpath-resources.patch",
-        "docs/operations/signpath-test.xml",
+        ".github/workflows/signpath-resources.patch",
+        ".github/workflows/signpath-test.yml", "docs/operations/signpath-test.xml",
         ".github/workflows/app-assets.yml", ".github/actions/cloudflare-pages/action.yml",
         "deploy/cloudflare/app-assets/_headers", "scripts/stage-app-assets.mjs",
         ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
@@ -261,7 +265,7 @@ describe("release automation", () => {
       git("commit", "-m", "feat(site)!: redesign the website\n\nBREAKING CHANGE: website layout only");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       expect(fullValidation(docsHead)).toBe("full_validation=true");
-      git("rm", ".github/workflows/gitee-mirror.yml");
+      git("rm", ".github/workflows/gitee-mirror.yml", ".github/workflows/signpath-resources.patch");
       git("commit", "-m", "chore(mirror): remove retired workflow");
       expect(plan()).toMatchObject({ version: "development", publish: false });
       commit("fix: repair playback\n\nExample text:\nfeat: is not this commit's type");
@@ -305,8 +309,7 @@ describe("release automation", () => {
       git("commit", "-m", "feat: launch");
       git("tag", "v1.0.0");
       const inputs = ["src/client/styles.css", "src/shared/protocol.ts", "crates/server/src/domain.rs",
-        "crates/server/build.rs", "scripts/package-files.mjs", "scripts/package-app-candidate.mjs",
-        "scripts/check-app-package.mjs", "scripts/package-server-release.mjs",
+        "crates/browser/node/README.md", "crates/server/NOTICE.md",
         "cmd/piik-app/piik.ico", "scripts/windows-capture-deps.mjs", "public/guide.md",
         "licenses/NOTICE.md", "LICENSE", "package-lock.json", ".go-version",
         "scripts/check-rust.mjs", "scripts/app-package-targets.mjs",

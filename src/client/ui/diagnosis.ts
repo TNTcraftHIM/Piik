@@ -1,3 +1,4 @@
+import type { DiagnosticExportOutcome } from "../lib/diagnostic-export";
 import type { AppCompatibilityIssue } from "../native/discovery";
 import type { CopyKey } from "../locales";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
@@ -37,35 +38,15 @@ export const guideSections = {
 
 export type ChannelHelpTopic = keyof typeof guideSections;
 
-const guideLabels: Record<ChannelHelpTopic, CopyKey> = {
-  troubleshooting: "diagnosis.guide.troubleshooting",
-  localAccess: "diagnosis.guide.localAccess",
-  site: "diagnosis.guide.site",
-  app: "diagnosis.guide.app",
-  appConnection: "diagnosis.guide.appConnection",
-  appVersion: "diagnosis.guide.appVersion",
-  room: "diagnosis.guide.room",
-  manageRoom: "diagnosis.guide.manageRoom",
-  offline: "diagnosis.guide.offline",
-  picture: "diagnosis.guide.picture",
-  capture: "diagnosis.guide.capture",
-  obs: "diagnosis.guide.obs",
-  webpage: "diagnosis.guide.webpage",
-  gamepad: "diagnosis.guide.gamepad",
-  attachment: "diagnosis.guide.attachment",
-  storage: "diagnosis.guide.storage",
-  publicAddress: "diagnosis.guide.publicAddress",
-  existingAddress: "diagnosis.guide.existingAddress",
-  frp: "diagnosis.guide.frp",
-  appStartup: "diagnosis.guide.appStartup",
-  pictureQuality: "diagnosis.guide.pictureQuality",
-  shareStart: "diagnosis.guide.shareStart",
-  noSound: "diagnosis.guide.noSound",
-  voiceAudio: "diagnosis.guide.voiceAudio",
-  permissions: "diagnosis.guide.permissions",
-  strictNat: "diagnosis.guide.strictNat",
-  webrtcBlocked: "diagnosis.guide.webrtcBlocked",
-};
+export function diagnosticExportResult(state: DiagnosticExportOutcome, surface: "page" | "popup"): CopyKey | undefined {
+  switch (state) {
+    case "saved": return "debug.saved";
+    case "cancelled": return "debug.cancelled";
+    case "dispatched": return "channel.attachment.downloadSent";
+    case "unconfirmed": return "debug.unconfirmed";
+    case "failed": return surface === "popup" ? "debug.retryFromPage" : "debug.exportFailed";
+  }
+}
 
 export function diagnosisGuide(topic: ChannelHelpTopic, lang: string) {
   const zh = lang === "zh" || lang === "zh-Hant";
@@ -74,24 +55,25 @@ export function diagnosisGuide(topic: ChannelHelpTopic, lang: string) {
 }
 
 export function diagnosisGuideLabel(topic: ChannelHelpTopic): CopyKey {
-  return guideLabels[topic];
+  return `diagnosis.guide.${topic}`;
 }
 
 export interface ChannelDiagnosis {
   message: CopyKey;
+  params?: { codec: string };
   next?: CopyKey;
   topic: ChannelHelpTopic;
 }
 
-export type AppConnectionIssue = "unavailable" | AppCompatibilityIssue;
+export type AppConnectionIssue = "unavailable" | "app_channel_unreachable" | AppCompatibilityIssue;
 export type AppConnectionState = "idle" | "waking" | "discovering" | "busy" | "approval" | "approving" | "ready" | AppConnectionIssue;
 
 export function isAppConnectionIssue(state: string | null): state is AppConnectionIssue {
-  return state === "unavailable" || state === "domain_update_required" || state === "app-update" || state === "site-update";
+  return state === "unavailable" || state === "app_channel_unreachable" || state === "domain_update_required" || state === "app-update" || state === "site-update";
 }
 type ChannelFact =
   | { area: "app"; state: AppConnectionState }
-  | { area: "screen"; paused: boolean; deliveryFailed?: boolean; waitingForInput?: boolean; slowWait?: boolean; playbackError?: ScreenPlaybackError }
+  | { area: "screen"; paused: boolean; deliveryFailed?: boolean; unsupportedCodec?: string; waitingForInput?: boolean; slowWait?: boolean; playbackError?: ScreenPlaybackError }
   | { area: "error"; code: string | null | undefined }
   | { area: "roomOpen"; failure: RoomOpenFailure | NativeRoomOpenReason };
 
@@ -101,6 +83,7 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     switch (fact.state) {
       case "approval": return { message: "client.connect.found", next: "client.connect.open", topic: "app" };
       case "unavailable": return { message: "client.connect.unavailable", topic: "appConnection" };
+      case "app_channel_unreachable":
       case "domain_update_required":
       case "app-update":
       case "site-update": return diagnoseChannelFact({ area: "error", code: fact.state });
@@ -118,6 +101,9 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
   }
   if (fact.area === "screen") {
     if (fact.paused) return null;
+    if (fact.deliveryFailed && fact.unsupportedCodec) {
+      return { message: "channel.error.viewerCodecUnsupported", params: { codec: fact.unsupportedCodec }, topic: "picture" };
+    }
     const message = fact.playbackError === 3 ? "screen.decodeFailed" : fact.playbackError === 4 ? "screen.unplayable"
       : fact.deliveryFailed ? "diagnosis.noPicture" : null;
     if (message) return { message, next: "screen.retryPicture", topic: "picture" };

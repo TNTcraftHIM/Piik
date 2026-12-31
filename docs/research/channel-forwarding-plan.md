@@ -45,8 +45,9 @@ LiveKit likewise uses a WebSocket for signaling and WebRTC connections to its
 SFU for media. Jitsi separates signaling, conference coordination and the
 media bridge. [LiveKit client protocol](https://docs.livekit.io/reference/internals/client-protocol/) · [Jitsi architecture](https://jitsi.github.io/handbook/docs/architecture/)
 
-Each channel has one logical signaling authority. With an App public invite,
-`cloudflared` exposes the host's local Piik service. A direct or proxied Server
+Each channel has one logical signaling authority. For public invitations,
+the App defaults to Piik Tunnel. The optional Cloudflare Quick Tunnel
+uses `cloudflared` to expose the host's local Piik service. A direct or proxied Server
 can expose the same protocol. STUN can be configured independently for address
 discovery. Room hosts and clients originate messages through that entry. Passing
 a room command through the channel preserves the room's authority. If its host
@@ -232,6 +233,18 @@ when its capture source changes and expires when sharing stops. Changes use
 the existing route transition. The user's other publications, voice, file
 transfers and contributions keep their own limits.
 
+For a refused screen copy, the planner compares the sender’s effective
+allowance after applying the room default, the source’s direct limit and
+any linked App setting. Raising a manual count or switching between Auto
+and a positive count reopens the affected attempt. Auto measures the copy
+again. A lower or unchanged count, including an unchanged inherited limit,
+keeps the refusal. Linking a page to its App can also turn the refused
+copy into an internal delivery, which uses no external slot. The planner
+checks both endpoints before retrying it.
+On a trial through a helper, the physical sender that
+refused the copy owns this decision. A healthy route stays in use while
+the trial waits for a picture.
+
 For sending participant $v$ and kind $k$, let $R_{v,k}$ be the set of distinct
 logical recipients in proposed third-party forwarding assignments across
 its rooms in one snapshot. Explicitly linked endpoints count as one recipient.
@@ -293,13 +306,37 @@ Before a publication has an outgoing sample, its encoded input or existing
 send configuration supplies the startup cost. Observed output takes priority;
 no extra encoder is started merely to measure admission. A current assigned
 input still preparing keeps its existing check pending until it can supply
-that cost or its flow ends. The assigned sender checks first. If it lacks a
+that cost or its flow ends. Before asking a linked member to check a trial,
+Native allows the assigned input one ordinary rate window to supply a
+measurement. A selected output or a viewer known to be waiting uses the
+available startup cost immediately.
+
+When a standalone Browser first sees video RTP or the preceding copy changes
+its audio or video sender during measurement, the counter may supply only a
+baseline. If the decision still lacks a usable sample, the same check may
+take one more ordinary window. A measured
+shortfall is final for that check. The Browser records the decision, the
+chosen path's estimated rate and load, and the copy cost in local diagnostics.
+Missing measurements stay unknown. No path identifiers enter this event.
+
+The sender chooses one active external path before comparing headroom.
+Prefer a measured copy of the requested screen, then the largest observed
+output, then the busiest path. Stable pair and flow IDs break ties.
+The assigned sender checks first. If it lacks a
 usable reference, one approved linked member can compare its own active path
 against the sender's copy cost. This is an admission reference, not a claim
 about the new path's capacity; each physical RTC still controls its rate.
 A measured shortfall applies to that participant's current demand and cannot
 be bypassed by switching members. The room's existing retry and released
 capacity allow a fresh check.
+
+When the source declines a viewer's first direct copy and no other sender
+can help, the room may retry that edge once after one second. This gives
+the next measurement a chance to see the upload after a large key frame.
+The viewer must still be waiting on a confirmed pair, all other viewers
+must be playing, and the room must have no linked forwarding budget.
+Another refusal leaves the original repair opportunity in place. This
+check releases no other viewer's route or refusal.
 When a sender cannot admit the copy, the room tries another eligible upstream
 or its forwarding service. If none has room, the watch remains requested and
 connects automatically when capacity becomes available. An estimate alone
@@ -308,6 +345,23 @@ effect. The automatic allowance is live runtime state, never a stored room
 setting. Past transmitted rate describes work carried, not an upper limit.
 A report field is added with the placement or admission decision that consumes it.
 [WebRTC path estimates](https://www.w3.org/TR/webrtc-stats/#dom-rtcicecandidatepairstats-availableoutgoingbitrate)
+
+To compare Chrome's path estimates with actual send and receive rates, run
+the [loopback probe](../../scripts/browser-estimate-probe.ts) from the repository root.
+
+```sh
+npx tsx scripts/browser-estimate-probe.ts '{"copies":2,"copyKbps":1500,"seconds":45,"askAt":20,"askEnd":30,"askKbps":1000}'
+```
+
+Only the first sender's cap rises between seconds 20 and 30. Compare both
+connections' per-second samples in `build/browser-estimate/`. This canvas
+test cannot establish a shared uplink limit or validate Piik's encoder pool.
+
+In one Chrome 160.0.8195.45 run the first sender's median rate rose from
+1.46 to 2.46 Mbps, then returned to 1.53 Mbps. Its path estimate rose from
+3.12 to 3.85 Mbps and stayed at 4.22 Mbps after the cap returned. The second
+estimate stayed at 2.92 Mbps. Adding those estimates would count independent
+observations as if they measured a single uplink.
 
 The room prefers placements that protect live media when assigning file
 work. WebRTC controls media sending rates and file writes follow transport
@@ -397,7 +451,10 @@ The [server forwarding settings](../../crates/server/README.md#server-forwarding
 determine which traffic the operator offers.
 A room uses the offer unless its manager declines it. Eligibility is the
 intersection of the offered kinds, the service's actual capabilities and the
-room's grant. In auto mode, the service ranks after every participant path when a route is
+room's grant. When a service stops offering a traffic kind, drop the
+affected leases before the next broadcast, even while the room writer is
+updating its plan. Keep authorized traffic on the same connection.
+In auto mode, the service ranks after every participant path when a route is
 assigned: a receiver is given a path through it only when no participant path
 can serve that receiver then. When the service needs a scarce output that a
 participant path would use, it takes the output only if that serves more
@@ -431,14 +488,45 @@ peers lie in different components, try a pair across the gap. When removing
 one relay would separate peers the channel wants to protect, try a pair
 between the components produced by removing it. Reuse an existing permitted
 connection before dialing. Within a room apply the same check
-to its authorized subgraph. After these needs are met, the pool is to fill
-remaining reachable pairs gradually while idle, keeping one physical link
-per pair across uses. A business connection can stay as standby when its
-last flow ends when policy allows peer standby and both endpoints can sustain it.
-A reported transport failure retires the affected pair. Additional idle growth
-and resource-driven retirement still need evidence from the affected runtime.
-A shortcut through a lobby-only peer can help
-coordinate a connection while room content still requires an in-room path.
+to its authorized subgraph. Each pair shares one physical link across uses.
+When the last flow ends, the link can remain on standby if policy allows
+and both endpoints can sustain it. A reported transport failure retires
+the affected pair. Further idle growth and resource-driven retirement
+still need evidence from the affected runtime. A shortcut through a
+lobby-only peer can help coordinate a connection while room content still
+requires an in-room path.
+
+**Channel standby.** After ordinary discovery and repair, the channel
+applies the [ADR-0018](../adr/0018-quiet-topology-improvement.md) soft
+target of twelve usable links per endpoint to speculative growth. Each
+link counts at both ends, including links carrying activity. Reaching the
+target does not evict links. The ring, bridges between components, activity
+demand and repairs can exceed it. Room and activity scopes keep their own
+policies. A recovering link remains allocated but no longer joins components
+for standby discovery.
+
+Each endpoint has at most one speculative attempt in flight. Prefer an
+untried crossing between components when both endpoints have no current
+failures. Next, fill gaps within each component in order of increasing
+degree. Use a repeatable shuffle to break ties independently of the ring.
+An endpoint still below target can then try a crossing with a full peer.
+An endpoint with twelve current failures stops idle probing. A new socket
+retires only its own obsolete failures. A sparse usable bridge can still go
+undiscovered. Activity demand has its own discovery and retry rules.
+
+In a 400-endpoint simulation, standby targets of 8, 12 and 16 settled at
+1,600, 2,400 and 3,200 links. The 95th percentile of sampled shortest paths
+was 4, 3 and 3 hops respectively. Twelve kept the same sampled hop count as
+sixteen with 800 fewer links. During growth, eleven links per endpoint also
+reached three hops, so this sample does not establish a minimum.
+
+With immediate confirmations in an isolated Rust simulation, 12, 50, 80 and
+400 endpoints settled at 66, 299, 479 and 2,400 links. The 95th percentile
+shortest paths were 1, 2, 3 and 3 hops. When all 984 links crossing a
+partition of the 400-peer graph were temporarily unavailable, each affected
+endpoint was busy with recovery. No new idle crossing was attempted before
+the existing links recovered. These figures measure graph shape. They do
+not predict first-frame latency, decoder availability or public NAT reachability.
 
 This is a connectivity augmentation problem. A depth-first traversal using
 discovery and low-link numbers identifies articulation points in O(V + E)
@@ -453,6 +541,12 @@ plans. Use the affected, eligible peers in each scope. Existing signaling
 can supply passive candidates while the runtime keeps useful connections active.
 [Biconnected components, Hopcroft and Tarjan](https://doi.org/10.1145/362248.362272) · [Connectivity augmentation](https://doi.org/10.1137/0205044) · [HyParView](https://asc.di.fct.unl.pt/~jleitao/pdf/HyParView.pdf)
 
+For a single demand, the separating cuts along its path have a consistent
+order. For each endpoint, count the cuts placing it on either side. The
+overlap of opposite sides gives the number of gaps an edge would span.
+This takes linear score storage and at most quadratic scoring work.
+Multiple demands retain the shared benefit matrix.
+
 Missing pairs are reconsidered on membership, network or demand changes, and
 retries follow the current connection generation. A trial and a
 standby edge both use local resources. Retire stale generations and pending
@@ -460,10 +554,21 @@ attempts through the existing pair lifecycle. Application route selection
 runs for each source on the confirmed, authorized graph.
 
 The channel can hold confirmed segments reachable from a source or waiting
-receiver and complete a path through eligible room readers. While the direct
-attempt is pending, a missing relay link can proceed along a confirmed prefix
-while the direct attempt continues.
+receiver and complete a path through eligible room readers. A missing relay
+link can proceed along a confirmed prefix while the direct attempt continues.
 After direct failure, ordinary repair can try missing links in turn.
+
+When several receivers need new links at once, discovery groups requests
+that can share one bridge. It keeps the chosen destination and the room's
+forwarding restrictions. Among equally deep, untried parents it spreads
+distinct bridges across the least busy candidates in this plan. When one
+activity has explicit limits for all eligible relays and each bridge counts
+a distinct recipient, a relay at its limit ranks behind one with room in
+this batch. Automatic limits, a service relay, shared participant slots
+or multiple frontiers keep the original spread. Pending attempts and
+cross-activity paths stay in place. Only the room knows which grants
+are available and authorizes forwarding.
+
 Ending the subscription or losing room access releases the segments held for that request.
 Any other authorized use of the same connection continues.
 [Four-browser comparison of on-demand and early relay preparation](./network-lab.md#slow-direct-signaling-and-early-relay-preparation)
@@ -558,7 +663,7 @@ The entries measure coverage, which requests can be served, total tree edges
 and total hop depth for the newly served requests. An edge is one planned
 delivery, irrespective of its bitrate. Each candidate extends existing
 delivery. A full tie keeps the earlier candidate. The tuple ranks assignments
-before the receivers report delivery. [Plan::extend_confirmed](../../crates/core/src/routes.rs)
+before the receivers report delivery. [Plan::extend_confirmed](../../crates/core/src/routes/confirmed.rs)
 
 If a viewer already has a confirmed connection to the publisher, first try
 the paths that fit the current tree, including an available relay. When all
@@ -578,19 +683,35 @@ treating them as additive edge costs. At comparable coverage and cost, prefer
 a healthy direct hop. A shared relay can improve coverage for a group.
 [Dijkstra's original algorithm](https://doi.org/10.1007/BF01386390)
 
-The planner starts with the delivering tree. Its first candidate appends a
-short path per waiting receiver. If every waiting endpoint is now a direct
-child of the source, this candidate attains full coverage with the minimum
-of one new edge and one hop per waiting endpoint. It can be selected
-immediately. Otherwise eligible shared relays generate alternatives by
-attaching their branch first and then serving the remaining receivers. If some
-receivers still lack a path, one more candidate visits interior endpoints in
-order of increasing degree and leaves endpoints with at most one neighbor until
-last. A leaf with a single possible upstream can then use the end of a chain.
-With $m$ waiting receivers and $k$ eligible shared relays, one planning pass
-makes at most $2m+k(m+1)$ path-extension calls. Each extension checks current
-capacity and eligibility. The linear cost of one adjacency-list search
-therefore applies to only part of a planning pass.
+The planner preserves installed paths and tries eligible direct links first.
+As branches grow, it tracks depth, charged outputs and whether each prefix
+has delivery proof throughout or confirmed links throughout. Target
+neighbors follow breadth-first order by depth, output use and stable tree
+order. A failed search leaves paths reusable until the next placement.
+
+All-direct coverage or a component with no unused edge settles the result.
+With one new edge per newly served request, two bounds also suffice.
+
+- All requests are covered or no possible edge leaves the tree. Only
+  incumbent branches hold fixed slots.
+- Total depth matches the level-by-level minimum under a uniform output
+  limit, or no possible edge within the tree increases depth by more than
+  one. Adding a transit node already loses on edge count.
+
+Otherwise try eligible shared relays first in turn, then narrower interior
+vertices before leaves if coverage falls short. Recounting degrees without
+the source can give another order. A repeated cold order favors direct
+neighbors within ties. Skip duplicates.
+
+These passes try at most $3m+k(m+1)$ path extensions for $m$ waiting
+receivers and $k$ eligible shared relays. If requests remain, an empty tree
+without proofs can try one more chain if all waiting receivers can relay
+and each sender has one independent output. This excludes helpers, shared
+slots, overrides and service routing. Prefer the fewest remaining exits above
+zero, breaking ties in request order.
+Keep only a strict gain that retains everyone covered. Room grants, directed
+refusals and budgets still apply. No search starts network probes.
+
 Small graphs admit exact comparisons by enumerating feasible trees. If every
 non-source endpoint requests the screen, every edge counts, and each endpoint
 can send to at most one downstream, a feasible tree is a simple path. Its

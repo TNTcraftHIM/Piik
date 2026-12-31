@@ -34,7 +34,8 @@ test("stable SDK packages require their clean source; development and beta keep 
     }
     symlinkSync(resolve(project, "node_modules"), join(root, "node_modules"), process.platform === "win32" ? "junction" : "dir");
     write(".gitignore", "/build/\n/node_modules/\n/crates/browser/pkg/\n");
-    write("package.json", JSON.stringify({ type: "module", license: "MIT", devDependencies: { ws: "8.23.1", zod: "4.6.6" } }));
+    const { ws, zod } = JSON.parse(readFileSync(join(project, "package.json"), "utf8")).devDependencies;
+    write("package.json", JSON.stringify({ type: "module", license: "MIT", devDependencies: { ws, zod } }));
     write("crates/core/development-version.json", '{"major":3,"minor":0}\n');
     write("LICENSE", "Generated fixture license\n");
     write("crates/browser/node/README.md", "Generated SDK packaging fixture\n");
@@ -73,6 +74,7 @@ if(process.env.PIIK_SDK_FIXTURE_CHANGE) appendFileSync(${JSON.stringify(source)}
     const descriptor = JSON.parse(readFileSync(join(clean.output, "text-participant.release.json"), "utf8"));
     const metadata = JSON.parse(execFileSync(tarExecutable(), ["-xOf", join(clean.output, descriptor.artifact), "package/package.json"], { encoding: "utf8", windowsHide: true }));
     expect(metadata.piikBuild).toEqual({ version: "v3.0.0", revision, dirty: false });
+    expect(metadata.dependencies).toEqual({ ws, zod });
     expect(readFileSync(join(clean.output, descriptor.artifact + ".sha256"), "utf8").trim()).toBe(`${descriptor.artifactSha256}  ${descriptor.artifact}`);
 
     const changed = run("v3.0.0", "changed-during-build", true);

@@ -187,10 +187,13 @@ jobs:
       - name: Run synthetic VideoToolbox timing and roundtrip tests
         if: runner.os == 'macOS'
         timeout-minutes: 2
-        run: >-
-          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml
-          --features capture --lib capture::macos::tests::
-          -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
+        run: |
+          test_log="$RUNNER_TEMP/channel-native-logs/synthetic-h264.log"
+          cargo +1.91.0 test --locked --manifest-path crates/native/Cargo.toml \
+            --features capture --lib capture::macos::tests:: \
+            -- --include-ignored --test-threads=1 --nocapture 2>&1 | tee "$test_log"
+          grep -Eq '^test result: ok\. [1-9][0-9]* passed;' "$test_log"
+          grep -Fq 'capture::macos::tests::synthetic_h264_roundtrip_preserves_source_time_and_stops ...' "$test_log"
       - name: Verify video handoff at an independent frame
         if: runner.os == 'macOS'
         run: |
@@ -331,10 +334,10 @@ jobs:
 
   validate:
     if: >-
-      github.event_name != 'pull_request' &&
-      (!inputs.missing_apps || github.ref == 'refs/heads/main') &&
-      !(github.event_name == 'workflow_dispatch' &&
-        (inputs.channel_native == true || (inputs.channel_network_lab != 'none' && inputs.channel_network_lab != '')))
+      github.event_name == 'push' ||
+      (github.event_name == 'workflow_dispatch' &&
+        (inputs.app_checks || inputs.missing_apps ||
+          (!inputs.channel_native && (inputs.channel_network_lab == 'none' || inputs.channel_network_lab == ''))))
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.targets.outputs.version || steps.release.outputs.version }}
@@ -344,6 +347,11 @@ jobs:
       sign: ${{ steps.release.outputs.publish == 'true' || (inputs.missing_apps && github.ref == 'refs/heads/main' && steps.targets.outputs.revision != '') }}
       apps: ${{ steps.targets.outputs.apps }}
     steps:
+      - name: Check the source for missing App packages
+        if: inputs.missing_apps && (github.ref != 'refs/heads/main' || inputs.app_checks || inputs.candidate_version != '')
+        run: |
+          echo "::error::Select missing_apps on main without app_checks or candidate_version. Missing packages use the published source."
+          exit 1
       - name: Check out repository
         uses: actions/checkout@v6
         with:
@@ -378,6 +386,9 @@ jobs:
           node scripts/release-version.mjs
           ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.PIIK_RELEASES_ENABLED == 'true' && 'plan' || 'build' }}
           --github-output
+      - name: Check guide links, release history and language selection without a product build
+        if: steps.release.outputs.full_validation == 'false'
+        run: npm test -- tests/docs-publication.test.ts tests/release-history.test.ts tests/copy.test.ts
       - name: Preview release notes
         if: steps.release.outputs.publish == 'true'
         run: node scripts/release-notes.mjs "$PIIK_RELEASE_VERSION" "$GITHUB_SHA" --github-summary
@@ -615,12 +626,16 @@ jobs:
           ref: ${{ needs.validate.outputs.revision }}
           persist-credentials: false
       - name: Set up Go for cloudflared
+        if: matrix.target == 'android-universal' || inputs.missing_apps
         uses: actions/setup-go@v6
         with:
           go-version-file: .go-version
           cache-dependency-path: licenses/upstream.json
       - name: Install dependencies
         run: npm ci
+      - name: Check the Windows capture tool search path
+        if: runner.os == 'Windows' && !inputs.missing_apps
+        run: npm test -- tests/windows-capture-deps.test.ts
       - name: Install Linux packaging and native capture dependencies
         if: startsWith(matrix.target, 'linux-')
         run: >-
@@ -656,7 +671,7 @@ jobs:
           java-version: '17'
       - name: Set up Android Gradle
         if: matrix.target == 'android-universal'
-        uses: gradle/actions/setup-gradle@v6
+        uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
         with:
           gradle-version: '8.11.1'
           cache-provider: basic

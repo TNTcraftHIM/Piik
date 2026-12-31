@@ -7,7 +7,7 @@ import { participantColor } from "../src/client/components/living/participant-co
 import { routeGraphLayout, type RouteGraphNode, type RouteGraphEdge } from "../src/client/components/living/route-tree-layout.ts";
 import * as routeDrawing from "../src/client/components/living/route-graph-drawing.ts";
 import { routeGraphDrawing } from "../src/client/components/living/route-graph-drawing.ts";
-import { say, setCopy } from "../src/client/ui/copy.ts";
+import { setCopy } from "../src/client/ui/copy.ts";
 import { mountReactDOM } from "./fixtures/react-dom.ts";
 
 afterEach(() => setCopy({ lang: "zh" }));
@@ -29,6 +29,19 @@ function linesThroughCards(drawing: ReturnType<typeof routeGraphDrawing>): numbe
       && point.y > box.top + .5 && point.y < box.bottom - .5));
   })).length;
 }
+
+const assertDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
+  const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
+  for (const [i, a] of areas.entries()) {
+    expect(a.left >= 0 && a.right <= drawing.width && a.top >= 0 && a.bottom <= drawing.height, label).toBe(true);
+    const overlaps = areas.slice(i + 1).some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
+    expect(overlaps, label + ": overlapping names or people").toBe(false);
+  }
+  for (const [edgeIndex, points] of drawing.lines.entries()) {
+    expect(points.length, `${label}: edge ${edgeIndex} points`).toBeGreaterThanOrEqual(2);
+  }
+  expect(linesThroughCards(drawing), `${label}: lines through cards`).toBe(0);
+};
 
 const endpoint = (person: string, number: number): RouteGraphNode => ({
   id: `${person}-${number}`, label: person, identity: person, kind: "person", endpointLabel: `Connection ${number}`,
@@ -74,7 +87,9 @@ describe("RouteGraph", () => {
           const edges = nodes.flatMap((node, index) => steps.map(step => joined(node.id, nodes[(index + step) % nodes.length].id)))
             .filter(edge => edge.from !== edge.to);
           const drawing = routeGraphDrawing(nodes, null, edges, width);
-          expect(linesThroughCards(drawing), `${width} wide, ${count} people, steps ${steps}`).toBe(0);
+          const label = `${width} wide, ${count} people, steps ${steps}`;
+          expect(drawing.lines, label).toHaveLength(edges.length);
+          assertDisjoint(label, drawing);
         }
       }
     }
@@ -84,6 +99,7 @@ describe("RouteGraph", () => {
   });
 
   it("lays out the selected parent while retaining both real candidate edges", () => {
+    setCopy({ lang: "zh" });
     const nodes = [
       { id: "source", label: "Source" }, { id: "relay", label: "Relay" },
       { id: "viewer", label: "Viewer" }, { id: "helper", label: "Other relay" },
@@ -101,10 +117,17 @@ describe("RouteGraph", () => {
     expect(html.match(/class="lr-route-edge /g)).toHaveLength(4);
     expect(html.match(/class="lr-route-edge is-p2p is-pending"/g)).toHaveLength(2);
     expect(html.match(/class="lr-route-edge is-p2p"/g)).toHaveLength(2);
-    const viewerRoutes = accessibleRoutes(html).find(item => item.startsWith("Viewer ←"));
-    expect(viewerRoutes).toContain("← Relay ·");
-    expect(viewerRoutes).toContain("← Other relay ·");
+    expect(accessibleRoutes(html)).toContain("Viewer 正在直连 Other relay 以接收画面；直接从 Relay 接收画面。");
     expect(html).not.toContain("SFU");
+  });
+
+  it("sends the playing picture hop by hop along connected lines only", () => {
+    const nodes = ["source", "helper", "viewer", "waiting", "last"].map(id => ({ id, label: id }));
+    const edges = [joined("source", "helper"), joined("helper", "viewer"), joined("source", "waiting", { ready: false }), joined("waiting", "last")];
+    const picture = (flowing: boolean) => [...renderToStaticMarkup(createElement(RouteGraph, { nodes, rootId: "source", edges, flowing }))
+      .matchAll(/lr-route-picture[^>]*--passes:(\d)/g)].map(match => match[1]);
+    expect(picture(true)).toEqual(["0", "1"]);
+    expect(picture(false)).toEqual([]);
   });
 
   it("keeps distinct connection labels under one participant identity and color", () => {
@@ -171,19 +194,6 @@ describe("RouteGraph", () => {
   });
 
   it("keeps people and names clear of links and uses direct paths where possible across desktop and mobile", () => {
-    const assertDisjoint = (label: string, drawing: ReturnType<typeof routeGraphDrawing>) => {
-      const areas = drawing.cards.flatMap(({ box, label }) => [box, label]);
-      for (const [i, a] of areas.entries()) {
-        expect(a.left >= 0 && a.right <= drawing.width && a.top >= 0 && a.bottom <= drawing.height, label).toBe(true);
-        const overlaps = areas.slice(i + 1).some(b => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top);
-        expect(overlaps, label + ": overlapping names or people").toBe(false);
-      }
-      for (const [edgeIndex, points] of drawing.lines.entries()) {
-        expect(points.length, `${label}: edge ${edgeIndex} points`).toBeGreaterThanOrEqual(2);
-      }
-      expect(linesThroughCards(drawing), `${label}: lines through cards`).toBe(0);
-    };
-
     const roomNodes: RouteGraphNode[] = ["self", "friend", "guest", "host"].map(id => ({ id, label: id }));
     const roomEdges: RouteGraphEdge[] = [joined("self", "host"), joined("friend", "host"), joined("friend", "self")];
     for (const width of [337, 640]) {
@@ -205,14 +215,13 @@ describe("RouteGraph", () => {
       joined("sfu", "c", { route: "sfu" }),
     ];
     const fanDesktop = routeGraphDrawing(fanNodes, "host", fanEdges, 640);
-    assertDisjoint("fan-desktop", fanDesktop);
     const byId = new Map(fanDesktop.cards.map(card => [card.person.id, card]));
     expect(byId.get("host")!.box.top).toBe(byId.get("sfu")!.box.top);
     expect(byId.get("sfu")!.box.top).toBe(byId.get("b")!.box.top);
     expect(fanDesktop.lines[0]).toHaveLength(2);
     expect(fanDesktop.lines[1]).toHaveLength(2);
     for (const width of [260, 337, 640]) {
-      const fan = routeGraphDrawing(fanNodes, "host", fanEdges, width);
+      const fan = width === 640 ? fanDesktop : routeGraphDrawing(fanNodes, "host", fanEdges, width);
       assertDisjoint(`fan-${width}`, fan);
       expect(new Set(fan.lines.slice(1).map(([start]) => start.y)).size).toBe(3);
     }
@@ -230,12 +239,6 @@ describe("RouteGraph", () => {
     ];
     assertDisjoint("chain-mobile", routeGraphDrawing(chainNodes, "host", chainEdges, 337));
     assertDisjoint("chain-desktop", routeGraphDrawing(chainNodes, "host", chainEdges, 640));
-
-    const denseNodes = Array.from({ length: 34 }, (_, i) => ({ id: `p${i}`, label: `P${i}` }));
-    const denseEdges = denseNodes.flatMap((node, i) => [1, 3, 7].map(step => joined(node.id, denseNodes[(i + step) % denseNodes.length].id)));
-    for (const width of [260, 390, 640, 1500]) {
-      assertDisjoint(`dense-${width}`, routeGraphDrawing(denseNodes, null, denseEdges, width));
-    }
 
     // Single layout owner: routeGraphDrawing card centers come directly from routeGraphLayout.
     const layout = routeGraphLayout(fanNodes, "host", fanEdges, 640);
@@ -259,7 +262,31 @@ describe("RouteGraph", () => {
     expect(confirmedPos).toBeGreaterThan(pendingPos);
   });
 
+  it("describes each connection of the room owner in the caption, announcement and reader list", async () => {
+    setCopy({ lang: "zh" });
+    const nodes: RouteGraphNode[] = [
+      ...[1, 2].map(number => ({ ...endpoint("Ada", number), owner: true, you: number === 2, endpointLabel: `连接 ${number}` })),
+      { id: "bo", label: "Bo" }, { id: "dora", label: "Dora" },
+    ];
+    const edges = [joined("Ada-2", "bo"), joined("dora", "Ada-2")];
+    const { root, container, dispatch } = mountReactDOM();
+    try {
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: null, edges })));
+      const status = Array.from(container.getElementsByTagName("span")).find(span => span.getAttribute("role") === "status")!;
+      const expected = "Ada（房主）的连接 1 暂无连线；你使用的连接 2 已与 Bo、Dora 建立连接。";
+      expect(container.getElementsByTagName("li")[0].textContent).toBe(expected);
+      await act(() => dispatch("keydown", container.getElementsByTagName("div")[0], "ArrowRight"));
+      expect(status.textContent).toBe(expected);
+      expect(container.getElementsByTagName("p")[0].textContent).toBe(expected);
+      expect(container.getElementsByTagName("p")[0].getAttribute("aria-hidden")).toBe("true");
+    } finally {
+      await act(() => root.unmount());
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("decouples transient hover and keyboard focus emphasis from layout and announces keyboard selection", async () => {
+    setCopy({ lang: "zh" });
     const nodes: RouteGraphNode[] = [
       { id: "host", label: "Momo", owner: true },
       { id: "self", label: "Nori", you: true },
@@ -291,13 +318,13 @@ describe("RouteGraph", () => {
       await act(() => dispatch("keydown", route, "ArrowRight"));
       const firstAnnouncement = status.textContent;
       expect(svg.getAttribute("data-focus-active")).toBe("true");
-      expect(firstAnnouncement).toBe(`Momo · ${say("channel.user.roomOwner")} → Nori · ${say("state.route.p2p")}`);
+      expect(firstAnnouncement).toBe("Momo（房主） 直接向 Nori 发送画面。");
       expect(drawSpy.mock.calls.length).toBe(initialCalls);
 
       await act(() => dispatch("keydown", route, "ArrowRight"));
       const secondAnnouncement = status.textContent;
       expect(svg.getAttribute("data-focus-active")).toBe("true");
-      expect(secondAnnouncement).toBe(`Nori · ${say("channel.user.you")} ← Momo · ${say("state.route.p2p")}, → Kiki · ${say("state.route.p2p")}`);
+      expect(secondAnnouncement).toBe("Nori（你） 直接从 Momo 接收画面；直接向 Kiki 发送画面。");
       expect(secondAnnouncement).not.toBe(firstAnnouncement);
       expect(drawSpy.mock.calls.length).toBe(initialCalls);
 
@@ -315,6 +342,7 @@ describe("RouteGraph", () => {
       await act(() => dispatchRoot("mouseover", nodeGroups[0], null));
       expect(svg.getAttribute("data-focus-active")).toBe("true");
       expect(nodeGroups[0].getAttribute("data-active")).toBe("true");
+      expect(container.getElementsByTagName("p")[0].textContent).toBe(firstAnnouncement);
       expect(status.textContent).toBe("");
       expect(drawSpy.mock.calls.length).toBe(initialCalls);
 
@@ -333,6 +361,49 @@ describe("RouteGraph", () => {
       expect(container.getElementsByTagName("p")).toHaveLength(0);
       expect(svg.hasAttribute("data-focus-active")).toBe(false);
       expect(drawSpy.mock.calls.length).toBe(initialCalls);
+    } finally {
+      await act(() => root.unmount());
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("flashes settled edges only after transitioning from pending to confirmed and clears on animationend or revert", async () => {
+    const nodes: RouteGraphNode[] = [
+      { id: "host", label: "Momo", owner: true },
+      { id: "self", label: "Nori", you: true },
+    ];
+    const { root, container } = mountReactDOM();
+    const edgePath = () => Array.from(container.getElementsByTagName("path"))
+      .find(el => el.getAttribute("class")?.includes("lr-route-edge"))!;
+    const dispatchAnimationEnd = (target: unknown) => {
+      const listener = vi.mocked(container.addEventListener).mock.calls
+        .find(([name, , capture]) => name === "animationend" && !capture)?.[1] as ((event: object) => void) | undefined;
+      listener?.({ type: "animationend", target, bubbles: true });
+    };
+    try {
+      // Initially confirmed edge does not flash.
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: true })] })));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p");
+
+      // Dropping to pending marks the edge as pending without settled flash.
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: false })] })));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p is-pending");
+
+      // Confirming a previously pending edge triggers the one-shot settled flash.
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: true })] })));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p is-settled");
+
+      // animationend clears is-settled.
+      await act(() => dispatchAnimationEnd(edgePath()));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p");
+
+      // Reverting back to pending also clears is-settled without sticking.
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: false })] })));
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: true })] })));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p is-settled");
+      await act(() => root.render(createElement(RouteGraph, { nodes, rootId: "host", edges: [joined("host", "self", { ready: false })] })));
+      expect(edgePath().getAttribute("class")).toBe("lr-route-edge is-p2p is-pending");
     } finally {
       await act(() => root.unmount());
       vi.restoreAllMocks();

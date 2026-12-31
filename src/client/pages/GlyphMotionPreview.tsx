@@ -1,10 +1,10 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { AppHeader } from "../components/living/Header";
+import { PreviewHeader } from "./PreviewHeader";
 import { Btn, RangeSlider } from "../components/living/primitives";
 import { useAnchoredPopover } from "../components/living/use-anchored-popover";
 import { ChannelAction } from "../channel/components/ChannelAction";
 import { Glyph, type GlyphName } from "../ui/icons";
-import { replaySvgAnimations } from "../ui/animation";
+import { cssMilliseconds, replaySvgAnimations } from "../ui/animation";
 import { useCopy } from "../ui/copy";
 import "./glyph-motion-preview.css";
 
@@ -58,11 +58,11 @@ export function GlyphMotionPreview() {
     for (const animation of board.current?.getAnimations({ subtree: true }) ?? []) {
       const svg = (animation.effect as KeyframeEffect).target?.closest("svg");
       if (!svg) continue;
-      animation.pause(); animation.currentTime = parseFloat(getComputedStyle(svg).getPropertyValue("--glyph-duration")) * value / 100;
+      animation.pause(); animation.currentTime = cssMilliseconds(getComputedStyle(svg).getPropertyValue("--glyph-duration")) * value / 100;
     }
   };
-  return <div className="lr-app"><AppHeader appControl={null} diagnostics={false} />
-    <main className="lr-room gm-main"><header><h1>{zh ? "控件节奏与图标笔顺" : "Control timing and icon strokes"}</h1>
+  return <div className="lr-app"><PreviewHeader />
+    <main className="gm-main"><header><h1>{zh ? "控件节奏与图标笔顺" : "Control timing and icon strokes"}</h1>
       <p>{zh ? "相同图形与总时长，比较同时描画和语义笔顺。只在主动作或明确状态反馈时播放，普通图标保持静止。" : "Same shapes and total duration: compare simultaneous drawing with semantic stroke order. Primary actions and explicit state feedback draw; ordinary icons stay still."}</p></header>
       <dl className="gm-tokens" aria-label={zh ? "当前共享时长" : "Current shared durations"}>{motionTokens.map((token, index) =>
         <div key={token}><dt>{token}</dt><dd>{durations[index] || "—"}</dd></div>)}</dl>

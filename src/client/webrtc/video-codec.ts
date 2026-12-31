@@ -1,56 +1,43 @@
 
 export type BrowserVideoCodec = "h264" | "vp8";
-/** The sharer's format: Auto, a floor family, or a better picture tried for each viewer that can show it. */
-export type BrowserVideoCodecMode = "auto" | BrowserVideoCodec | BetterVideoCodec;
+/** Auto uses H.264, or VP8 where it cannot. A manual choice locks the sender to its family. */
+export type BrowserVideoCodecMode = "auto" | SenderVideoCodec;
 
-/**
- * The better pictures a floor's viewer may be offered, in the order they are tried. A Browser lists H265 for sending
- * where it has an encoder for it, which in Chromium is the hardware's, and its AV1 encoder is software: the
- * cheaper one to send comes first.
- */
+/** Formats a person can choose beyond the compatible ones, in the order the settings list them. */
 export const BETTER_VIDEO_CODECS = ["h265", "av1"] as const;
 export type BetterVideoCodec = typeof BETTER_VIDEO_CODECS[number];
 
-/** What a sender can be asked to encode: a floor family, or a better picture a viewer has to prove first. */
+/** Formats the Browser can be asked to send. */
 export type SenderVideoCodec = BrowserVideoCodec | BetterVideoCodec;
 
+/** What people read, wherever a format is named. */
+export const VIDEO_CODEC_NAMES: Record<SenderVideoCodec, string> = { h264: "H.264", vp8: "VP8", av1: "AV1", h265: "HEVC" };
+
 export interface BrowserVideoCodecPreference {
-  primary: BrowserVideoCodec;
+  primary: SenderVideoCodec;
+  /** Only the selected family and RTP repair formats may be offered. */
+  strict?: boolean;
   vp8Fallback: boolean;
-  /** The better pictures a viewer that shows the floor may be offered, in the order they are tried. */
-  better: readonly BetterVideoCodec[];
 }
 
 export const VP8_ONLY_VIDEO_CODEC: BrowserVideoCodecPreference = {
   primary: "vp8",
   vp8Fallback: false,
-  better: [],
 };
 
-/** The floor the page picked, with any chosen advanced format tried beside it: Auto keeps the compatible floor only. */
-export function automaticVideoCodecPreference(
-  codec: BrowserVideoCodec,
-  mode: "auto" | BetterVideoCodec = "auto",
-): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: codec === "h264", better: mode === "auto" ? [] : [mode] };
+export function automaticVideoCodecPreference(codec: BrowserVideoCodec): BrowserVideoCodecPreference {
+  return { primary: codec, vp8Fallback: codec === "h264" };
 }
 
-export function manualVideoCodecPreference(
-  codec: BrowserVideoCodec,
-): BrowserVideoCodecPreference {
-  return { primary: codec, vp8Fallback: false, better: [] };
+export function manualVideoCodecPreference(codec: SenderVideoCodec): BrowserVideoCodecPreference {
+  return { primary: codec, strict: true, vp8Fallback: false };
 }
 
 export function isBetterVideoCodec(mode: string): mode is BetterVideoCodec {
   return (BETTER_VIDEO_CODECS as readonly string[]).includes(mode);
 }
 
-/** H264 and VP8 name the floor; Auto and a better format leave the floor to the page. */
-export function pagePicksFloor(mode: BrowserVideoCodecMode): mode is "auto" | BetterVideoCodec {
-  return mode === "auto" || isBetterVideoCodec(mode);
-}
-
-/** The better formats this Browser can send, in the order they are tried. */
+/** Manual formats in the order shown in the picker. */
 export function sendableBetterVideoCodecs(): BetterVideoCodec[] {
   const all = videoCapabilities();
   return BETTER_VIDEO_CODECS.filter(family => all.some(codec => matchesVideoCodec(codec, family)));
@@ -63,9 +50,17 @@ const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/flexfec-03",
 ]);
 
+export function fmtpParameters(value = ""): string[] {
+  return value.split(";").map(part => part.trim().toLowerCase()).filter(Boolean);
+}
+
+export function h264ModeOne(value?: string): boolean {
+  return fmtpParameters(value).includes("packetization-mode=1");
+}
+
 export function matchesVideoCodec(codec: RTCRtpCodec, family: SenderVideoCodec): boolean {
   return codec.mimeType.toLowerCase() === "video/" + family
-    && (family !== "h264" || /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(codec.sdpFmtpLine ?? ""));
+    && (family !== "h264" || h264ModeOne(codec.sdpFmtpLine));
 }
 
 /** A floor's families in the order its sender prefers them: the chosen one, then the other. */
@@ -73,25 +68,29 @@ export function floorVideoCodecs(primary: BrowserVideoCodec): [BrowserVideoCodec
   return [primary, primary === "h264" ? "vp8" : "h264"];
 }
 
-export function switchableCodecPreferences(primary: BrowserVideoCodec) {
+export function switchableCodecPreferences(primary: SenderVideoCodec) {
   const all = videoCapabilities();
-  const [first, second] = floorVideoCodecs(primary).map(family => all.filter(codec => matchesVideoCodec(codec, family)));
+  const formats = (family: SenderVideoCodec) => all.filter(codec => matchesVideoCodec(codec, family));
+  const first = formats(primary);
   if (!first.length) return;
-  return [...first, ...second, ...repairCodecs(all)];
+  const alternatives = [...floorVideoCodecs("h264"), ...BETTER_VIDEO_CODECS].filter(family => family !== primary);
+  return [...first, ...alternatives.flatMap(formats), ...repairCodecs(all)];
 }
 
-/** A better picture's own sender: its family first, then what a floor negotiates, so the sender can return to a floor family in place. */
-export function betterCodecPreferences(floor: BrowserVideoCodec, family: BetterVideoCodec) {
-  const better = videoCapabilities().filter(codec => matchesVideoCodec(codec, family));
-  const floors = switchableCodecPreferences(floor);
-  return better.length && floors ? [...better, ...floors] : undefined;
+/** A fixed offer also accepts legacy H264 capabilities without FMTP. */
+function fixedCodecs(all: RTCRtpCodec[], family: SenderVideoCodec, vp8Fallback: boolean) {
+  const primary = family === "h264" ? h264ModeOneCodecs(all) : all.filter(codec => matchesVideoCodec(codec, family));
+  if (!primary.length) return;
+  if (vp8Fallback && family !== "vp8") {
+    const vp8 = all.filter(codec => matchesVideoCodec(codec, "vp8"));
+    if (!vp8.length) return;
+    primary.push(...vp8);
+  }
+  return [...primary, ...repairCodecs(all)];
 }
 
-/** A supply's own section: its family alone, fixed for as long as it is declared. */
-export function supplyCodecPreferences(family: BetterVideoCodec) {
-  const all = videoCapabilities();
-  const better = all.filter(codec => matchesVideoCodec(codec, family));
-  return better.length ? [...better, ...repairCodecs(all)] : undefined;
+export function lockedCodecPreferences(family: SenderVideoCodec, codecs = videoCapabilities()) {
+  return fixedCodecs(codecs, family, false);
 }
 
 /** The formats among these that carry a better picture, of whichever family. */
@@ -104,27 +103,24 @@ function videoCapabilities(): RTCRtpCodec[] {
   return typeof RTCRtpSender === "undefined" ? [] : RTCRtpSender.getCapabilities?.("video")?.codecs ?? [];
 }
 
-function vp8Codecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
-  return codecs.filter(
-    ({ mimeType }) => mimeType.toLowerCase() === "video/vp8",
-  );
+function h264ModeOneCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
+  return codecs.filter(({ mimeType, sdpFmtpLine }) => mimeType.toLowerCase() === "video/h264"
+    && (!sdpFmtpLine || h264ModeOne(sdpFmtpLine)));
 }
 
-function h264ModeOneCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
-  return codecs.filter(({ mimeType, sdpFmtpLine }) => {
-    if (mimeType.toLowerCase() !== "video/h264") {
-      return false;
-    }
-    return (
-      !sdpFmtpLine ||
-      /(?:^|;)\s*packetization-mode=1(?:;|$)/i.test(sdpFmtpLine)
-    );
-  });
+function receiveCapabilities(): RTCRtpCodec[] {
+  return typeof RTCRtpReceiver === "undefined" ? [] : RTCRtpReceiver.getCapabilities?.("video")?.codecs ?? [];
 }
 
 export function supportsH264Receive(): boolean {
-  return typeof RTCRtpReceiver !== "undefined" &&
-    h264ModeOneCodecs(RTCRtpReceiver.getCapabilities?.("video")?.codecs ?? []).length > 0;
+  return h264ModeOneCodecs(receiveCapabilities()).length > 0;
+}
+
+/** An absent capability list or repair payloads alone cannot establish incompatibility. */
+export function cannotReceiveVideoCodec(family: SenderVideoCodec): boolean {
+  const all = receiveCapabilities();
+  return all.some(codec => !REPAIR_CODEC_MIME_TYPES.has(codec.mimeType.toLowerCase()))
+    && !lockedCodecPreferences(family, all);
 }
 
 function repairCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
@@ -133,43 +129,19 @@ function repairCodecs(codecs: readonly RTCRtpCodec[]): RTCRtpCodec[] {
   );
 }
 
-function applyCodecs(
-  transceiver: RTCRtpTransceiver,
-  codecs: RTCRtpCodec[],
-): boolean {
-  if (typeof transceiver.setCodecPreferences !== "function") {
-    return false;
-  }
-  try {
-    transceiver.setCodecPreferences(codecs);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
+/** The formats actually offered also constrain the sender's encoding pool. */
 export function applyVideoCodecPreference(
   transceiver: RTCRtpTransceiver,
   preference: BrowserVideoCodecPreference,
-): boolean {
-  const codecs = videoCapabilities();
-  const vp8 = vp8Codecs(codecs);
-  if (
-    (preference.primary === "vp8" || preference.vp8Fallback) &&
-    vp8.length === 0
-  ) {
-    return false;
+): RTCRtpCodec[] | undefined {
+  const codecs = fixedCodecs(videoCapabilities(), preference.primary, !preference.strict && preference.vp8Fallback);
+  if (!codecs || typeof transceiver.setCodecPreferences !== "function") return;
+  try {
+    transceiver.setCodecPreferences(codecs);
+    return codecs;
+  } catch {
+    return;
   }
-  const h264 =
-    preference.primary === "h264" ? h264ModeOneCodecs(codecs) : [];
-  if (preference.primary === "h264" && h264.length === 0) {
-    return false;
-  }
-  return applyCodecs(transceiver, [
-    ...h264,
-    ...(preference.primary === "vp8" || preference.vp8Fallback ? vp8 : []),
-    ...repairCodecs(codecs),
-  ]);
 }
 
 /** Drop feedback for codecs excluded from the offer.

@@ -7,6 +7,7 @@ import { useCopy } from "../../ui/copy";
 import type { ChannelUser, ChannelUserSummary } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSurfaceDocument } from "../../ui/panel-window";
+import { textSearch } from "../../lib/text-search";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { Btn } from "../../components/living/primitives";
 import "./channel-mention-suggestions.css";
@@ -36,8 +37,8 @@ export function mentionQuery(text: string, start: number, end = start) {
 }
 
 export function matchingMentionUsers<T extends ChannelUserSummary>(users: readonly T[], query: string): T[] {
-  const search = query.normalize("NFC").toLowerCase();
-  return users.filter(user => memberName(user.id, user.name).normalize("NFC").toLowerCase().includes(search));
+  const find = textSearch(query);
+  return users.filter(user => find(memberName(user.id, user.name)));
 }
 
 /** The textarea retains focus and owns IME, Arrow/Enter/Escape and active-descendant. */
@@ -75,7 +76,7 @@ export function ChannelMentionSuggestions({ id, users, activeIndex, onActiveInde
     {!users.length && !loading && !error && <p role="status">{t("channel.mentionSuggestions.noMatchingUsers")}</p>}
     {(loading || error || hasMore) && <div className="c3-mention-more" onPointerDown={event => event.preventDefault()}>
       {loading && <p role="status">{t("channel.mentionSuggestions.findingPeople")}</p>}
-      {error && <p role="status">{t("channel.mentionSuggestions.loadFailed")}</p>}
+      {error && <p className="c3-settings-error" role="alert">{t("channel.mentionSuggestions.loadFailed")}</p>}
       {onMore && !loading && <Btn icon={error ? "refresh" : "arrowDown"} quiet size="compact"
         title={{ text: error ? t("common.retry") : t("channel.mentionSuggestions.morePeople") }}
         cap={{ text: error ? t("common.retry") : t("channel.mentionSuggestions.morePeople") }} onClick={onMore} />}

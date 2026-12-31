@@ -30,8 +30,9 @@ npx tsc -p crates/browser/tsconfig.json
 node crates/browser/check.mjs
 ```
 
-To build the standalone frontend, install cargo-about 0.9.3 and run the shared
-build entry point. It generates the adapter, Web/WASM notices and Vite bundle:
+To build the standalone frontend, install cargo-about 0.9.3 and both sets of
+[npm dependencies](../../docs/README.md#run-from-source). The shared build
+entry point generates the adapter, Web/WASM notices, Vite bundle and user guide.
 
 ```powershell
 node scripts/build-web.mjs

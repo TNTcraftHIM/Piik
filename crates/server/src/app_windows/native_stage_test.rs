@@ -28,6 +28,23 @@ pub(super) fn check(target: &mut EventLoop<ServiceEvent>, pages: &mut Pages, sit
     main.origins.borrow_mut().site = Some(url::Url::parse(site).unwrap().origin());
     main.content.load_url(&format!("{site}stage?page={page}&candidate={candidate}")).unwrap();
     main.window.set_visible(true);
+    let key = pages.pages.values().find(|entry| entry.id == page).unwrap().selected_view();
+    {
+        let selected = pages.pages.values().find(|entry| entry.id == page).unwrap();
+        let views = selected.views.borrow();
+        let player = &views[&key];
+        player.window.set_visible(true);
+        for active in [true, false, true] {
+            pages.fullscreen(key, active);
+            assert_eq!(player.window.fullscreen().is_some(), active);
+            let bounds = player.view.bounds().unwrap();
+            let scale = player.window.scale_factor();
+            assert_eq!(bounds.position.to_physical::<i32>(scale).y == 0, active);
+            if active {
+                assert_eq!(bounds.size.to_physical::<u32>(scale), player.window.inner_size());
+            }
+        }
+    }
 
     let mut theme = Theme::Light;
     let mut language = Language::En;
@@ -67,7 +84,11 @@ pub(super) fn check(target: &mut EventLoop<ServiceEvent>, pages: &mut Pages, sit
             if let Ok(result) = received.try_recv() {
                 dispatched = false;
                 let selected = pages.pages.values().find(|entry| entry.id == page).unwrap();
-                let actual = selected.views.borrow()[&selected.selected_view()].mounted.map(|(hwnd, _)| hwnd);
+                let actual = selected.views.borrow()[&selected.selected_view()].mounted;
+                if actual.is_some() {
+                    pages.fullscreen(key, true);
+                    assert!(selected.views.borrow()[&key].window.fullscreen().is_none());
+                }
                 passed = result == "true" && actual == expect_mount.then(|| main.window.hwnd());
             }
             if passed || Instant::now() >= deadline { *flow = ControlFlow::Exit; return; }
@@ -83,4 +104,9 @@ pub(super) fn check(target: &mut EventLoop<ServiceEvent>, pages: &mut Pages, sit
         eprintln!("native-stage {name} observed after {:?}", start.elapsed());
     }
     pages.release_mounts();
+    let selected = pages.pages.values().find(|entry| entry.id == page).unwrap();
+    let views = selected.views.borrow();
+    let player = &views[&key];
+    assert!(player.window.fullscreen().is_none());
+    assert!(player.view.bounds().unwrap().position.to_physical::<i32>(player.window.scale_factor()).y > 0);
 }

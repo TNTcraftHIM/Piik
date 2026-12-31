@@ -1,15 +1,12 @@
 //! One WGC capture publishes owned BGRA textures to independent encoding workers.
 use super::{
-    cadence::Cadence,
-    frames::{RawFrame, Shared},
+    frames::Shared,
     gpu,
     process::Encoding,
-    sdr::{Color, DisplayColor, Sdr},
     Control, EncodingExecution, FrameTiming, Frames, Settings, Target, TargetKind, VideoCodec,
 };
 use anyhow::{anyhow, ensure, Context as _, Result};
 use std::{
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
         atomic::{AtomicU32, Ordering},
         Arc,
@@ -17,40 +14,50 @@ use std::{
     thread,
 };
 use windows::{
-    core::Interface,
     Foundation::Metadata::ApiInformation,
     Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind},
     Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus,
     Win32::{
-        Foundation::{CloseHandle, FILETIME, HANDLE, HWND},
-        Graphics::{Direct3D11::*, Dxgi::Common::*},
+        Foundation::{CloseHandle, FILETIME, HWND},
+        Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED},
         System::Threading::{
-            CreateEventW, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+            GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
         },
-        UI::WindowsAndMessaging::{GetWindowThreadProcessId, InternalGetWindowText, IsWindow},
+        UI::WindowsAndMessaging::{GetWindowThreadProcessId, InternalGetWindowText, IsIconic, IsWindow},
     },
 };
 use windows_capture::{
-    capture::{
-        CaptureControl, CaptureControlError, Context, GraphicsCaptureApiError,
-        GraphicsCaptureApiHandler,
-    },
-    frame::Frame,
-    graphics_capture_api::{GraphicsCaptureApi, InternalCaptureControl},
+    graphics_capture_api::GraphicsCaptureApi,
     monitor::Monitor,
-    settings::{
-        CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-        MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings as WgcSettings,
-    },
+    settings::DrawBorderSettings,
     window::Window,
 };
 
+mod wgc;
+
+#[cfg(test)]
+type TestEncoder = Box<dyn Fn(Settings, VideoCodec, EncodingExecution) -> Result<Encoding> + Send + Sync>;
+
 pub struct Capture {
+    #[cfg(test)]
+    test_encoder: Option<TestEncoder>,
     frames: Frames,
     fps: Arc<AtomicU32>,
     thread: Option<thread::JoinHandle<Result<()>>>,
 }
 impl Capture {
+    #[cfg(test)]
+    pub(crate) fn with_test_encoders(
+        encode: impl Fn(Settings, VideoCodec, EncodingExecution) -> Result<Encoding> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Ok(Self {
+            test_encoder: Some(Box::new(encode)),
+            frames: Frames::new(FrameTiming::Source)?,
+            fps: Arc::new(AtomicU32::new(30)),
+            thread: Some(thread::spawn(|| Ok(()))),
+        })
+    }
+
     pub fn start(
         target: Target,
         fps: u32,
@@ -75,12 +82,18 @@ impl Capture {
             frames,
             fps,
             thread: Some(thread),
+            #[cfg(test)]
+            test_encoder: None,
         })
     }
     pub(crate) fn has_encoder(&self, codec: VideoCodec) -> bool {
         self.frames.has_encoder(codec).unwrap_or(false)
     }
     pub fn encode_with_execution(&self, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Encoding> {
+        #[cfg(test)]
+        if let Some(encode) = &self.test_encoder {
+            return encode(settings, codec, execution);
+        }
         self.frames
             .encode_with_execution(settings, codec, execution)
     }
@@ -88,6 +101,7 @@ impl Capture {
         self.frames.control()
     }
     pub async fn set_fps(&self, fps: u32) -> Result<()> {
+        ensure!(fps > 0, "capture fps must be positive");
         ensure!(!self.control().is_stopped(), "capture unavailable");
         self.fps.store(fps, Ordering::Relaxed);
         Ok(())
@@ -179,6 +193,28 @@ fn combine_catalogs(
     Ok(sources)
 }
 
+// A window on another desktop can pass the ordinary visibility check.
+fn cloaked(window: HWND) -> bool {
+    let mut cloaked = 0u32;
+    unsafe { DwmGetWindowAttribute(window, DWMWA_CLOAKED, (&raw mut cloaked).cast(), size_of::<u32>() as u32) }.is_ok()
+        && cloaked != 0
+}
+
+// Keep the process identity for audio exclusion even when its last window is cloaked.
+pub(super) fn cloaked_windows(sources: &[Target]) -> Vec<String> {
+    sources.iter().filter(|target| target.kind == TargetKind::Window
+        && target.source_id.parse::<usize>().is_ok_and(|id| cloaked(HWND(id as _))))
+        .map(|target| target.source_id.clone()).collect()
+}
+
+pub(super) fn can_preview(kind: TargetKind, id: std::num::NonZeroUsize) -> bool {
+    if kind != TargetKind::Window {
+        return true;
+    }
+    let window = HWND(id.get() as _);
+    !unsafe { IsIconic(window) }.as_bool() && !cloaked(window)
+}
+
 fn window_targets() -> Result<Vec<Target>> {
     let mut targets = Vec::new();
     for window in Window::enumerate()? {
@@ -232,8 +268,8 @@ fn display_targets() -> Result<Vec<Target>> {
 impl TryInto<windows_capture::settings::GraphicsCaptureItemType> for Target {
     type Error = anyhow::Error;
     fn try_into(self) -> Result<windows_capture::settings::GraphicsCaptureItemType> {
-        // windows-capture collapses every conversion error into ItemConvertFailed.
-        // Record only the operation and HRESULT before the worker loses that detail.
+        // The thumbnail worker can collapse a conversion failure to ItemConvertFailed.
+        // Record only the operation and HRESULT at the source boundary.
         let kind = self.kind;
         let mut stage = "validate_source";
         self.capture_item(&mut stage).inspect_err(|error| {
@@ -360,169 +396,45 @@ fn run(
     show_cursor: Option<bool>,
     runtime: tokio::runtime::Handle,
 ) -> Result<()> {
-    let border = border_settings(show_capture_border, &Control(shared.clone()), &runtime);
-    // WGC's default interval can throttle high-rate sources before our cadence.
-    // Leave the requested output rate to Cadence, including the 240 FPS ceiling.
-    let interval = if GraphicsCaptureApi::is_minimum_update_interval_supported().unwrap_or(false) {
-        MinimumUpdateIntervalSettings::Custom(std::time::Duration::from_millis(4))
-    } else {
-        MinimumUpdateIntervalSettings::Default
-    };
-    let cursor = match show_cursor {
-        Some(true) => CursorCaptureSettings::WithCursor,
-        Some(false) => CursorCaptureSettings::WithoutCursor,
-        None => CursorCaptureSettings::Default,
-    };
+    let _apartment = wgc::Apartment::enter()?;
+    let control = Control(shared.clone());
+    let border = border_settings(show_capture_border, &control, &runtime);
     let mut recovering = None;
-    while !shared.state.lock().unwrap().stop {
-        let mut display = DisplayColor::new(&target)?;
-        let color = display.resolve();
-        let capture = match Wgc::start_free_threaded(WgcSettings::new(
-            target.clone(),
-            cursor,
-            border,
-            SecondaryWindowSettings::Default,
-            interval,
-            DirtyRegionSettings::Default,
-            color.format(),
-            (shared.clone(), fps.clone(), display),
-        )) {
-            Ok(capture) => capture,
-            Err(error) => return Err(recovering.unwrap_or_else(|| error.into())),
-        };
-        let halt = capture.halt_handle();
-        let callback = capture.callback();
-        let thread = capture.into_thread_handle();
-        let removed = HANDLE(callback.lock().removed.as_raw_handle());
-        // Completion includes handler failures; device removal can happen while
-        // WGC is idle and therefore needs the platform's event, not frame polling.
-        let waited = shared.wait_for_stop_or(&[HANDLE(thread.as_raw_handle()), removed]);
-        let reason = unsafe { callback.lock().device.GetDeviceRemovedReason() };
-        let capture = CaptureControl::new(thread, halt, callback.clone());
-        let stopped = capture.stop().map_err(|error| match error {
-            CaptureControlError::GraphicsCaptureApiError(
-                GraphicsCaptureApiError::FrameHandlerError(error),
-            ) => error,
-            error => error.into(),
-        });
-        waited?;
-        let (delivered, format_changed) = {
-            let callback = callback.lock();
-            (callback.delivered, callback.format_changed)
-        };
-        drop(callback);
-        let result = reason.map_err(anyhow::Error::from).and(stopped);
-        if shared.state.lock().unwrap().stop {
-            return result;
-        }
-        if format_changed && result.is_ok() {
-            // Only WGC's pool format changes. Keep source, clock, encoders and
-            // routes; no frame from the old color format crosses this boundary.
-            continue;
-        }
+    while !control.is_stopped() {
+        let mut delivered = false;
+        let result = wgc::capture(&target, &fps, &shared, border, show_cursor, &mut delivered);
         if delivered {
             recovering = None;
         }
-        match result {
-            Err(error) if recovering.is_none() && gpu::device_lost(&error).is_some() => {
-                shared.device_lost(gpu::device_lost(&error).unwrap());
-                recovering = Some(error);
-            }
-            Err(error) => return Err(recovering.unwrap_or(error)),
-            Ok(()) => return Ok(()),
+        let Err(error) = result else { return Ok(()) };
+        let Some(reason) = gpu::device_lost(&error) else {
+            return Err(recovering.unwrap_or(error));
+        };
+        if recovering.is_some() || control.is_stopped() {
+            return Err(recovering.unwrap_or(error));
         }
+        shared.device_lost(reason);
+        recovering = Some(error);
     }
     Ok(())
 }
-struct Wgc {
-    shared: Arc<Shared>,
-    cadence: Cadence,
-    fps: Arc<AtomicU32>,
-    device: ID3D11Device4,
-    removed: OwnedHandle,
-    cookie: u32,
-    delivered: bool,
-    display: DisplayColor,
-    sdr: Sdr,
-    format_changed: bool,
+
+// The worker asks for a frame strictly newer than its last raw QPC. A
+// future timestamp would block that request even after WGC recovers.
+fn wgc_qpc(timestamp: i64, now: i64) -> i64 {
+    if timestamp > 0 && timestamp <= now { timestamp } else { now }
 }
-impl GraphicsCaptureApiHandler for Wgc {
-    type Flags = (Arc<Shared>, Arc<AtomicU32>, DisplayColor);
-    type Error = anyhow::Error;
-    fn new(ctx: Context<Self::Flags>) -> Result<Self> {
-        let sdr = Sdr::new(&ctx.device)?;
-        unsafe {
-            let _ = ctx
-                .device_context
-                .cast::<ID3D11Multithread>()?
-                .SetMultithreadProtected(true);
-        }
-        let device: ID3D11Device4 = ctx.device.cast()?;
-        let removed = unsafe { CreateEventW(None, true, false, None)? };
-        let removed = unsafe { OwnedHandle::from_raw_handle(removed.0) };
-        let cookie = unsafe { device.RegisterDeviceRemovedEvent(HANDLE(removed.as_raw_handle()))? };
-        Ok(Self {
-            shared: ctx.flags.0,
-            cadence: Cadence::new(ctx.flags.1.load(Ordering::Relaxed)),
-            fps: ctx.flags.1,
-            device,
-            removed,
-            cookie,
-            delivered: false,
-            display: ctx.flags.2,
-            sdr,
-            format_changed: false,
-        })
+
+#[test]
+fn invalid_wgc_time_cannot_strand_the_next_frame() {
+    let now = 60_000_000;
+    for bad in [i64::MIN, 0, now + 1_288_490_189_770_000, i64::MAX] {
+        let after = wgc_qpc(bad, now);
+        assert_eq!(after, now);
+        let mut cadence = super::cadence::Cadence::new(30);
+        assert!(cadence.accept(after));
+        let next = wgc_qpc(now + 333_333, now + 400_000);
+        assert!(next > after && cadence.accept(next));
     }
-    fn on_frame_arrived(
-        &mut self,
-        frame: &mut Frame,
-        control: InternalCaptureControl,
-    ) -> Result<()> {
-        if let Some(metrics) = &self.shared.capture_metrics {
-            metrics.callback();
-        }
-        let qpc = frame.timestamp()?.Duration;
-        {
-            let state = self.shared.state.lock().unwrap();
-            if state.stop {
-                control.stop();
-                return Ok(());
-            }
-        }
-        let color = self.display.resolve();
-        if color.format() != frame.color_format() {
-            self.format_changed = true;
-            control.stop();
-            return Ok(());
-        }
-        self.cadence.set_fps(self.fps.load(Ordering::Relaxed));
-        if !self.cadence.accept(qpc) {
-            if let Some(metrics) = &self.shared.capture_metrics {
-                metrics.cadence_skipped();
-            }
-            return Ok(());
-        }
-        let frame = self.copy(frame, qpc, color)?;
-        self.shared.publish(frame);
-        self.delivered = true;
-        Ok(())
-    }
-    fn on_closed(&mut self) -> Result<()> {
-        Ok(())
-    }
-}
-impl Drop for Wgc {
-    fn drop(&mut self) {
-        unsafe { self.device.UnregisterDeviceRemoved(self.cookie) };
-    }
-}
-impl Wgc {
-    fn copy(&mut self, frame: &Frame, qpc: i64, color: Color) -> Result<RawFrame> {
-        Ok(RawFrame {
-            texture: self.sdr.convert(frame.as_raw_texture(), color)?,
-            qpc,
-            color_space: DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709,
-        })
-    }
+    assert_eq!(wgc_qpc(now - 30_000_000, now), now - 30_000_000);
 }

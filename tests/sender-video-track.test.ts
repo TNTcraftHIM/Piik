@@ -80,6 +80,34 @@ describe("sender display-frame ownership", () => {
     expect(close).toHaveBeenCalledTimes(2);
   });
 
+  it("retires only the probe clone and its processor during a pending ICE write", async () => {
+    const p = platform(), source = new Track(), abort = new AbortController();
+    const close = vi.fn(), add = vi.fn(() => new Promise<void>(() => {}));
+    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/H264", sdpFmtpLine: "packetization-mode=1" }] }) });
+    vi.stubGlobal("RTCPeerConnection", class {
+      onicecandidate?: (event: { candidate: { candidate: string } }) => void;
+      close = close;
+      addIceCandidate = add;
+      addTransceiver() { return { setCodecPreferences() {} }; }
+      async createOffer() { return { type: "offer", sdp: "v=0" }; }
+      async setLocalDescription() {
+        for (const candidate of ["first", "second", ""]) this.onicecandidate?.({ candidate: { candidate } });
+      }
+      async setRemoteDescription() {}
+    });
+    const run = preferredVideoCodecForTrack(asTrack(source), abort.signal);
+    await vi.waitFor(() => expect(add).toHaveBeenCalledOnce());
+    abort.abort();
+    await expect(run).rejects.toMatchObject({ name: "AbortError" });
+    await flush();
+    expect(add).toHaveBeenCalledOnce();
+    expect(close).toHaveBeenCalledTimes(2);
+    expect(p.cancel).toHaveBeenCalledOnce();
+    expect(p.Generator.instances[0]!.readyState).toBe("ended");
+    expect(source.clone.mock.results[0]!.value.readyState).toBe("ended");
+    expect(source.stop).not.toHaveBeenCalled();
+  });
+
   it("cancels the processor when a sender retires during initial capture constraints", async () => {
     const p = platform(), source = new Track(), input = new Track(), ended = vi.fn();
     let finish!: () => void;

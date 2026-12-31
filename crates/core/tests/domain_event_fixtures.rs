@@ -124,6 +124,7 @@ fn native_reader_accepts_every_known_domain_event() {
         HostInput => emitted(&registered, |event| matches!(event, Event::HostInput { .. })),
         IncompatibleVersion => refused.as_ref(),
         InputState => &Event::InputState {
+            rerouting: vec![],
             registrations: vec![InputRegistration {
                 publication_id: Uuid::from_u128(3),
                 controller_session_id: peer_session,

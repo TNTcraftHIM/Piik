@@ -4,12 +4,6 @@ import { ReactionIcon } from "./RoomReaction";
 import { Tooltip } from "./Tooltip";
 import "./room-interactions.css";
 
-export interface InteractionParticipant { peerId: string; displayName: string }
-
-export function personReactionIds(reactionIds: readonly ReactionId[], person: InteractionParticipant, selfPeerId: string | null) {
-  return reactionIds.filter(reaction => !isThrow(reaction) || person.peerId !== selfPeerId);
-}
-
 export function RoomReactionGrid({ reactionIds, canSend, onSend, compact = false }: {
   reactionIds: readonly ReactionId[];
   canSend: boolean;

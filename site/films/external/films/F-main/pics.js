@@ -5,6 +5,7 @@
 // character, app or system; no words inside a picture. Every frame a pure function of film time (engine/ENGINE.md).
 import { s } from '../../engine/core.js';
 import { clamp, lerp, E, spring, ring, rng, TAU, blinkAt } from '../S-kit/kit.js';
+import { boiler, moved, outline } from '../S-kit/boil.js';
 import { PAPER, BLUE, PINK, YEL } from './look.js';
 import { T, B } from './story.js';
 import { mouse, pearlCat } from './eggs.js';
@@ -19,35 +20,38 @@ const rad = d => (d * Math.PI) / 180;
 const mod = (a, m) => ((a % m) + m) % m;
 
 /**
- * A picture's print in its own units (u, a hundredth of its height): a layer's fills lie under its line; a
- * shape is a paper knockout, its colour a little off register (multiply) and its blue line, which boils eight times
- * a second. layer(parent, true) gives the boil a wide margin, for small parts whose line a tight one would cut.
+ * A picture's print in its own units (u, a hundredth of its height): a layer's fills lie under its line; a shape is a
+ * paper knockout, its colour a little off register and its blue line, which boils eight times a second (S-kit/boil.js).
+ * On a small screen a unit is about a pixel: what the register and the boil move there is under the line, so a small
+ * picture prints each colour once, in register, and its lines stand.
  */
-export function printer(svg, lw) {
+export function printer(svg, lw, small = false) {
   const id = `fmPic${++UID}`;
   const defs = svg.querySelector(':scope > defs') || s('defs', {}, svg);
-  const turbs = [];
-  const boil = (fid, m) => {
-    const f = s('filter', { id: fid, x: `-${m}%`, y: `-${m}%`, width: `${100 + 2 * m}%`, height: `${100 + 2 * m}%` }, defs);
-    turbs.push(s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.18, numOctaves: 2, seed: 1, result: 'n' }, f));
-    s('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale: 0.6, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
-    return `url(#${fid})`;
+  const boil = small ? null : boiler({ freq: 0.18, scale: 0.6 });
+  const line = (tag, attrs, parent) => {
+    if (boil) return boil.line(tag, attrs, parent);
+    const { x, y, width, height, r, rx, ry, cx, cy, ...pens } = attrs, el = s('path', { ...pens, d: outline(tag, attrs) }, parent);
+    el.join = (tag2, a) => el.setAttribute('d', el.getAttribute('d') + outline(tag2, a));
+    return el;
   };
-  const tight = boil(id, 4), wide = boil(`${id}w`, 30);
-  let n0 = 0, nId = 0;
+  const pen = (w, colour) => ({ fill: 'none', stroke: colour, 'stroke-width': f2(w), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' });
+  let nId = 0, last = null;  // last: the line of the shapes drawn last, its layer and its width
   const P = {
     defs, lw,
     uid: () => `${id}x${++nId}`,
-    step(t) { const n = 1 + (Math.floor(t * 8) % 3); if (n !== n0) { for (const tb of turbs) tb.setAttribute('seed', n); n0 = n; } },
-    layer(parent, small = false) { const g = s('g', {}, parent); return { g, f: s('g', {}, g), l: s('g', { filter: small ? wide : tight }, g) }; },
+    step(t) { boil?.step(t); },
+    layer(parent) { const g = s('g', {}, parent); return { g, f: s('g', {}, g), l: s('g', {}, g) }; },
     shape(L, tag, attrs, colour, w = lw) {
-      s(tag, { ...attrs, fill: PAPER }, L.f);
-      const c = s(tag, { ...attrs, fill: colour, transform: `translate(0.42 0.3)${attrs.transform ? ` ${attrs.transform}` : ''}` }, L.f);
-      c.style.mixBlendMode = 'multiply';
-      if (w) s(tag, { ...attrs, fill: 'none', stroke: BLUE, 'stroke-width': f2(w), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, L.l);
-      return c;
+      if (!small) s(tag, { ...attrs, fill: PAPER }, L.f);
+      s(tag, { ...(small ? attrs : moved(tag, attrs, 0.42, 0.3)), fill: colour }, L.f);
+      if (!w) return;
+      // (neighbours in one pen are one stroke)
+      if (!attrs.transform && last?.l === L.l && last.w === w && L.l.lastChild === last.el) { last.el.join(tag, attrs); return; }
+      last = { l: L.l, w, el: line(tag, { ...attrs, ...pen(w, BLUE) }, L.l) };
+      if (attrs.transform) last = null;
     },
-    line(L, d, w = lw, colour = BLUE) { return s('path', { d, fill: 'none', stroke: colour, 'stroke-width': f2(w), 'stroke-linejoin': 'round', 'stroke-linecap': 'round' }, L.l); },
+    line(L, d, w = lw, colour = BLUE) { return line('path', { d, ...pen(w, colour) }, L.l); },
     clip(build) { const cid = P.uid(); build(s('clipPath', { id: cid }, defs)); return `url(#${cid})`; },
     /** A fill of small dots in staggered rows (wallpaper, a canvas grid). */
     dots(colour, gap, r) {
@@ -59,18 +63,21 @@ export function printer(svg, lw) {
   };
   return P;
 }
-/** A thing that moves: its fills and its line in a layer under one transform. */
-export function sprite(L) {
-  const sf = s('g', {}, L.f), sl = s('g', {}, L.l);
+/** What moves as one, its fills in f and its line in l, by the transform on each of `parts`. */
+function mover(f, l, parts) {
   let shown = null;
   return {
-    f: sf, l: sl, L: { f: sf, l: sl },
+    f, l, L: { f, l },
     set(tr, on = true) {
-      if (on !== shown) { const d = on ? '' : 'none'; sf.style.display = d; sl.style.display = d; shown = on; }
-      if (on) { sf.setAttribute('transform', tr); sl.setAttribute('transform', tr); }
+      if (on !== shown) { for (const g of parts) g.style.display = on ? '' : 'none'; shown = on; }
+      if (on) for (const g of parts) g.setAttribute('transform', tr);
     },
   };
 }
+/** A thing that moves in a layer with others: every fill of the layer lies under every line. */
+export function sprite(L) { const f = s('g', {}, L.f), l = s('g', {}, L.l); return mover(f, l, [f, l]); }
+/** A thing that moves in a layer of its own under `parent`. */
+export function solo(P, parent) { const { g, f, l } = P.layer(parent); return mover(f, l, [g]); }
 /** A cloud, its flat foot at y + 3k. */
 const cloudD = (x, y, k) => `M${f2(x - 5 * k)} ${f2(y + 3 * k)}a${f2(4 * k)} ${f2(4 * k)} 0 0 1 ${f2(3 * k)} ${f2(-6.5 * k)}a${f2(5.5 * k)} ${f2(5.5 * k)} 0 0 1 ${f2(10 * k)} ${f2(-1 * k)}a${f2(4 * k)} ${f2(4 * k)} 0 0 1 ${f2(4.5 * k)} ${f2(7.5 * k)}Z`;
 const heartD = k => `M0 ${f2(2.2 * k)}C${f2(-3.4 * k)} ${f2(-0.4 * k)} ${f2(-3 * k)} ${f2(-4 * k)} 0 ${f2(-2.3 * k)}C${f2(3 * k)} ${f2(-4 * k)} ${f2(3.4 * k)} ${f2(-0.4 * k)} 0 ${f2(2.2 * k)}Z`;
@@ -150,7 +157,7 @@ const tailLines = (P, L) => {
  */
 export function catVideo(svg, w, hh) {
   const u = hh / 100, W = w / u, small = w < 300;
-  const P = printer(svg, small ? 0.75 : 0.5);
+  const P = printer(svg, small ? 0.75 : 0.5, small);
   const LWC = small ? 0.9 : 0.7;
   const root = s('g', { transform: `scale(${u.toFixed(5)})` }, svg);
   // the cat and the box are drawn in their own units and shown CK and BK times larger; B2 is a box point in the room
@@ -235,19 +242,19 @@ export function catVideo(svg, w, hh) {
   };
   // the box, behind (in the box's units): the back flap, its dark inside, the left flap; the peeking cat inside it
   const boxBack = s('g', {}, root);
-  const bbL = P.layer(boxBack, true);
+  const bbL = P.layer(boxBack);
   P.shape(bbL, 'path', { d: `M${f2(bx - 10)} ${by - 28}L${f2(bx - 8)} ${by - 40}H${f2(bx + 19.5)}L${f2(bx + 22)} ${by - 28}Z` }, '#F2C592');
   P.shape(bbL, 'path', { d: `M${f2(bx - 16)} ${by - 24}L${f2(bx - 10)} ${by - 28}H${f2(bx + 22)}L${f2(bx + 16)} ${by - 24}Z` }, '#8A5A3C');
   P.shape(bbL, 'path', { d: `M${f2(bx - 16)} ${by - 24}L${f2(bx - 27)} ${by - 30}L${f2(bx - 21)} ${by - 34}L${f2(bx - 10)} ${by - 28}Z` }, '#F2C592');
-  const pkL = P.layer(boxBack, true);
+  const pkL = P.layer(boxBack);
   const pTail = tailLines(P, pkL);
   const pHead = sprite(pkL);
   const pFace = catHead(P, pHead.L, 0, LWC);
-  const pYarn = yarnBall(P.layer(boxBack, true));
+  const pYarn = yarnBall(P.layer(boxBack));
   pYarn.spin.set('rotate(25)');
   // the running cat: tail and legs behind its body, the head turned toward the yarn
   const catRoot = s('g', {}, root);
-  const cBack = P.layer(catRoot, true), cBody = P.layer(catRoot, true), cHead = P.layer(catRoot, true);
+  const cBack = P.layer(catRoot), cBody = P.layer(catRoot), cHead = P.layer(catRoot);
   const setTail = tailLines(P, cBack);
   const legs = [[-5.6, FUR_D], [8.4, FUR_D], [-7.2, FUR], [6.8, FUR]].map(([x, c]) => {
     const sp = sprite(cBack);
@@ -262,7 +269,7 @@ export function catVideo(svg, w, hh) {
   s('path', { d: 'M-10.4-9.5Q-10-12.5-7.8-13.6', fill: 'none', stroke: '#FFFFFF', 'stroke-width': 1.1, 'stroke-linecap': 'round', opacity: 0.5 }, belly);
   const head = sprite(cHead);
   const face = catHead(P, head.L, 1.8, LWC);
-  const yarn = yarnBall(P.layer(root, true));
+  const yarn = yarnBall(P.layer(root));
   // the box, in front: its side, its front with the tape and a heart, the front flap; the paws on its edge
   const boxFront = s('g', {}, root);
   const bfL = P.layer(boxFront);
@@ -272,7 +279,7 @@ export function catVideo(svg, w, hh) {
   P.shape(bfL, 'path', { d: `M${f2(bx - 16)} ${by - 24}H${f2(bx + 16)}L${f2(bx + 14.5)} ${by - 19.5}H${f2(bx - 14.5)}Z` }, '#F2C592');
   P.shape(bfL, 'path', { d: heartD(1.25), transform: `translate(${f2(bx - 9)} ${by - 9})` }, PINK, 0.45);
   P.line(bfL, `M${f2(bx + 9)} ${by - 5}v-6m-1.8 1.8 1.8-1.8 1.8 1.8`, 0.45);
-  const pawL = P.layer(boxFront, true);
+  const pawL = P.layer(boxFront);
   const paws = [-1, 1].map(() => {
     const sp = sprite(pawL);
     P.shape(sp.L, 'ellipse', { rx: 2.6, ry: 2 }, FUR, LWC);
@@ -282,7 +289,7 @@ export function catVideo(svg, w, hh) {
   });
   const boxTr = wob => `rotate(${f2(wob)} ${f2(bx + 3 * BK)} ${by}) translate(${f2(bx)} ${by}) scale(${BK}) translate(${f2(-bx)} ${-by})`;
   // the thread over the box's edge, hearts, speed lines, the box's rustle (in the room's units)
-  const fxL = P.layer(root, true);
+  const fxL = P.layer(root);
   const boxThread = P.line(fxL, '', 0.6, YARN);
   const hearts = [0, 1, 2].map(() => { const sp = sprite(fxL); P.shape(sp.L, 'path', { d: heartD(1.5) }, PINK, 0.5); return sp; });
   const speed = [0, 1, 2].map(() => P.line(fxL, '', 0.6));
@@ -426,7 +433,7 @@ const smileD = k => `M${SMILE.from[0] - 0.4 * k} ${f2(SMILE.from[1] - 0.6 * k)}Q
  */
 export function drawPic(svg, w, hh) {
   const u = hh / 100, W = w / u, small = w < 300;
-  const P = printer(svg, small ? 0.8 : 0.5);
+  const P = printer(svg, small ? 0.8 : 0.5, small);
   const root = s('g', { transform: `scale(${u.toFixed(5)})` }, svg);
   const ax = ART.tool + (W - ART.tool) / 2 - ART.w / 2, ay = (100 - ART.h) / 2;
   // the canvas with its faint grid; the tool strip: the pen in use, two more tools, her four colours
@@ -513,10 +520,10 @@ export function drawPic(svg, w, hh) {
   for (const x of [26.4, 34.2]) s('ellipse', { cx: x, cy: 28.2, rx: 1.8, ry: 1, fill: LISA.blush, opacity: 0.7 }, cheeks);
   const smile = s('path', { d: smileD(0), fill: 'none', stroke: LISA.ink, 'stroke-width': 0.6, 'stroke-linecap': 'round', pathLength: 1, 'stroke-dasharray': '1 1' }, A.f);
   // two doodled sparkles beside her once she smiles
-  const sparkL = P.layer(art, true);
+  const sparkL = P.layer(art);
   const sparkles = [[52, 14, 3.6], [9, 30, 2.6]].map(([x, y, k]) => { const sp = sprite(sparkL); P.shape(sp.L, 'path', { d: fourStar(k) }, YEL); return { sp, x, y }; });
   // her pen: the app's cursor, its tip on the smile, its body up and to the right
-  const penL = P.layer(art, true);
+  const penL = P.layer(art);
   const pen = sprite(penL);
   P.shape(pen.L, 'path', { d: 'M0 0L1.6 -4.6L4.6 -1.6Z' }, '#3A2F6B');
   P.shape(pen.L, 'path', { d: 'M1.6 -4.6L12.6 -15.6Q14.6 -17.6 16.6 -15.6Q18.6 -13.6 16.6 -11.6L4.6 -1.6Z' }, '#C9B3FF');
@@ -625,7 +632,7 @@ export function gullFly(parent, k = 1) {
  */
 function gullFront(P, L) {
   const sp = sprite(L);
-  const over = P.layer(L.g, true), head = sprite(over);
+  const over = P.layer(L.g), head = sprite(over);
   for (const sd of [-1, 1]) P.shape(sp.L, 'path', { d: `M${sd * 2.6} -5.6L${sd * -7.6} 2L${sd * -6} 3.1L${sd * 4.8} -3.4Z` }, PIER.tip, 0);
   const BODY = 'M0 -19.6C6.4 -19.6 9.6 -14 9.2 -8.6C8.8 -3 5 0 0 0C-5 0 -8.8 -3 -9.2 -8.6C-9.6 -14 -6.4 -19.6 0 -19.6Z';
   P.shape(sp.L, 'path', { d: BODY }, PIER.gull);
@@ -722,7 +729,7 @@ export function pierPic(svg, w, hh) {
   }
   const pic = s('svg', { x: f2(x0), y: 0, width: f2(pw), height: hh, viewBox: `0 0 ${f2(pw)} ${hh}`, style: 'overflow:hidden' }, svg);
   const u = hh / 100, W = pw / u, small = pw < 160;
-  const P = printer(pic, small ? 0.8 : 0.5);
+  const P = printer(pic, small ? 0.8 : 0.5, small);
   const root = s('g', { transform: `scale(${u.toFixed(5)})` }, pic);
   const grad = (stops, radial) => {
     const id = P.uid(), gr = s(radial ? 'radialGradient' : 'linearGradient', radial ? { id, ...radial } : { id, x1: 0, y1: 0, x2: 0, y2: 1 }, P.defs);
@@ -782,9 +789,9 @@ export function pierPic(svg, w, hh) {
     s('path', { d: grain, stroke: PIER.grain, 'stroke-width': 0.3, fill: 'none', opacity: 0.6 }, rail.f);
     s('ellipse', { cx: f2(0.58 * W), cy: pt + 2.8, rx: 1.3, ry: 0.55, fill: 'none', stroke: PIER.grain, 'stroke-width': 0.3, opacity: 0.6 }, rail.f);
   }
-  const coneL = P.layer(root, true);
+  const coneL = P.layer(root);
   const lost = lyingCone(P, coneL);
-  const landL = P.layer(root, true);
+  const landL = P.layer(root);
   const lander = gullFront(P, landL);
   const flare = s('g', {}, root);
   const fl = [SHOT.flare.to[0] * W - sun[0], SHOT.flare.to[1] - sun[1]];

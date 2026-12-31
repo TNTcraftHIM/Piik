@@ -33,6 +33,11 @@ pub const READ_WINDOW: usize = 16;
 pub const MAX_RANGES: usize = 320;
 /// Pending messages on the reliable control lane. Bulk writers keep reply cursors.
 pub const CONTROL_QUEUE: usize = MAX_RANGES * 4;
+/// Reserve one cancellation per outstanding pull within the same ordered queue.
+/// All frames already queued, including earlier cancellations, count against this limit.
+pub const fn control_queue_frames(cancel: bool) -> usize {
+    if cancel { CONTROL_QUEUE } else { CONTROL_QUEUE - MAX_RANGES }
+}
 pub const CONTROL_FRAME_BYTES: usize = 32768;
 /// The codes a read can end with, on the wire and at a local reader. Any other code a
 /// peer or an adapter gives is reported as `source_failed`, so nothing private to a
@@ -142,7 +147,7 @@ impl BytePlan {
             receiving: plan.receiving,
             content: ByteContent::Fixed {
                 size: plan.attachment.size,
-                sha256: plan.attachment.sha256.clone(),
+                sha256: plan.attachment.sha256.to_ascii_lowercase(),
             },
         }
     }
@@ -505,6 +510,7 @@ struct Exact {
     bytes: Vec<u8>,
 }
 struct Held {
+    arrival: u64,
     key: ByteKey,
     offset: u64,
     length: Option<usize>,
@@ -600,8 +606,8 @@ struct Engine {
     /// a pull sent to an upstream whose lane is closed is answered into that closed lane,
     /// and the range would then count as supplied and miss the lane's return.
     lost: BTreeSet<Uuid>,
-    /// The ranges opened so far.
-    opened: u64,
+    /// Relative order of arriving held pulls and newly opened ranges.
+    sequence: u64,
 }
 
 impl Engine {
@@ -655,6 +661,7 @@ impl Engine {
         &mut self,
         plans: Vec<BytePlan>,
         room_peers: Vec<(Uuid, Vec<String>)>,
+        retired: &BTreeSet<Uuid>,
     ) -> Vec<ByteEffect> {
         let room_peers: RoomPeers = room_peers
             .into_iter()
@@ -703,11 +710,12 @@ impl Engine {
                     }),
             );
         }
-        for ((key, ..), range) in &mut self.ranges {
+        self.ranges.retain(|(key, ..), range| {
             let scope = key.scope();
             let plan = kept(&scope);
             let planned = previous.contains_key(&scope);
             range.consumers.retain(|consumer, _| {
+                if matches!(consumer, Consumer::Local(id) if retired.contains(id)) { return false; }
                 let admitted = match consumer {
                     // A read before its plan waits for it.
                     Consumer::Local(_) => plan.map_or(!planned, |plan| plan.receiving),
@@ -733,28 +741,29 @@ impl Engine {
                     plan.is_some_and(|plan| !plan.origin && plan.upstream == Some(peer))
                 }
             };
-            if !supplied {
-                effects.extend(release(&self.room_peers, key, range.supplier));
+            if !supplied || range.consumers.is_empty() {
+                effects.extend(release(peers, key, range.supplier));
                 range.supplier = Supplier::Waiting;
                 range.partial = None;
             }
-        }
-        // Retire across the whole snapshot before any range takes a turn.
-        effects.extend(self.drop_consumers(|_, _| false));
-        effects.extend(self.dispatch_waiting());
-        // Rule 4: a plan now lists the peer of a held pull.
-        let admitted: Vec<_> = self
+            !range.consumers.is_empty()
+        });
+        // Rule 4: newly admitted pulls follow already open ranges in arrival order.
+        // Random peer and request IDs must not reorder the reader's pending window.
+        let mut admitted: Vec<_> = self
             .held
             .iter()
             .filter(|((peer, _), held)| self.admits(*peer, &held.key))
-            .map(|(slot, _)| *slot)
+            .map(|(slot, held)| (held.arrival, *slot))
             .collect();
-        for (peer, request_id) in admitted {
+        admitted.sort_unstable();
+        for (_, (peer, request_id)) in admitted {
             if let Some(held) = self.held.remove(&(peer, request_id)) {
                 let consumer = Consumer::Peer(peer, request_id);
-                effects.extend(self.open(held.key, held.offset, held.length, consumer));
+                self.queue_part(held.key, held.offset, held.length, consumer, None);
             }
         }
+        effects.extend(self.dispatch_waiting());
         effects
     }
 
@@ -794,9 +803,11 @@ impl Engine {
                 // Rule 4: the plan reaches two endpoints at different moments. The pull
                 // waits until a plan lists its peer, the peer cancels it, the peer's lane
                 // closes, or the pair loses the room.
+                self.sequence += 1;
                 self.held.insert(
                     slot,
                     Held {
+                        arrival: self.sequence,
                         key,
                         offset,
                         length,
@@ -975,19 +986,24 @@ impl Engine {
             .collect()
     }
 
-    /// Rule 8 for a closed lane: nothing can be sent to the peer, so nothing is.
-    fn peer_lost(&mut self, peer: Uuid) -> Vec<ByteEffect> {
+    /// A pull can still be in transit on the ordered control lane when the bulk lane closes.
+    fn peer_lost(&mut self, peer: Uuid, control_open: bool) -> Vec<ByteEffect> {
         self.lost.insert(peer);
         self.held.retain(|(holder, _), _| *holder != peer);
-        for range in self.ranges.values_mut() {
+        let mut effects = Vec::new();
+        for ((key, ..), range) in &mut self.ranges {
             if matches!(range.supplier, Supplier::Peer(supplier, _) if supplier == peer) {
+                if control_open {
+                    effects.extend(release(&self.room_peers, key, range.supplier));
+                }
                 range.supplier = Supplier::Waiting;
                 range.partial = None;
             }
         }
-        self.drop_consumers(
+        effects.extend(self.drop_consumers(
             |_, consumer| matches!(consumer, Consumer::Peer(consumer, _) if *consumer == peer),
-        )
+        ));
+        effects
     }
 
     fn peer_ready(&mut self, peer: Uuid) -> Vec<ByteEffect> {
@@ -1022,12 +1038,12 @@ impl Engine {
             range.consumers.insert(consumer, exact);
             return None;
         }
-        self.opened += 1;
+        self.sequence += 1;
         let range = Range {
             consumers: BTreeMap::from([(consumer, exact)]),
             supplier: Supplier::Waiting,
             partial: None,
-            opened: self.opened,
+            opened: self.sequence,
         };
         self.ranges.insert(extent.clone(), range);
         Some(extent)
@@ -1224,6 +1240,13 @@ enum Slot {
     Requested(Uuid),
     Received(Vec<u8>),
 }
+
+enum Admission {
+    Pending,
+    Receiving,
+    Suspended(ByteContent),
+}
+
 /// The file reader's state for one download. It keeps a window of extents on request
 /// from its write position, holds a completed extent until every earlier one is written,
 /// then hashes it and hands it to the sink: one write at a time, in file order.
@@ -1235,8 +1258,7 @@ struct Download {
     writing: Option<usize>,
     /// Extents after the one at the sink, by offset.
     extents: BTreeMap<u64, Slot>,
-    /// A plan has said this session receives the file. Losing that ends the download.
-    admitted: bool,
+    admission: Admission,
 }
 
 /// The engine and the file reader of one session. Every method returns the effects the
@@ -1258,7 +1280,30 @@ impl ByteDelivery {
         plans: Vec<BytePlan>,
         room_peers: Vec<(Uuid, Vec<String>)>,
     ) -> Vec<ByteEffect> {
-        let effects = self.engine.update(plans, room_peers);
+        self.update_retiring(plans, room_peers, Vec::new())
+    }
+
+    /// Retire every affected reader before returning credit under the new plans.
+    /// Each entry suspends the download when true and cancels it otherwise.
+    /// The owner cancels on expiry or calls start_download after fresh admission.
+    pub fn update_retiring(
+        &mut self,
+        plans: Vec<BytePlan>,
+        room_peers: Vec<(Uuid, Vec<String>)>,
+        retiring: Vec<(FileKey, bool)>,
+    ) -> Vec<ByteEffect> {
+        let mut retired = BTreeSet::new();
+        for (key, suspend) in retiring {
+            let extents = if suspend {
+                self.suspend_reads(&key)
+            } else {
+                self.downloads.remove(&key).map(|download| download.extents)
+            };
+            if let Some(extents) = extents {
+                retired.extend(Self::requested(extents));
+            }
+        }
+        let effects = self.engine.update(plans, room_peers, &retired);
         let mut effects = self.settle(effects);
         effects.extend(self.advance_all());
         effects
@@ -1321,9 +1366,14 @@ impl ByteDelivery {
         self.settle(effects)
     }
 
-    /// The lane to a peer closed. A send to a closed lane is reported here too.
+    /// The peer can no longer receive controls.
     pub fn peer_lost(&mut self, peer: Uuid) -> Vec<ByteEffect> {
-        self.engine.peer_lost(peer)
+        self.engine.peer_lost(peer, false)
+    }
+
+    /// Cancel outstanding pulls on the surviving control lane before retrying on a new bulk lane.
+    pub fn bulk_lost(&mut self, peer: Uuid) -> Vec<ByteEffect> {
+        self.engine.peer_lost(peer, true)
     }
 
     /// The lane to a peer opened.
@@ -1333,20 +1383,38 @@ impl ByteDelivery {
 
     /// The sink exists before starting. Admission may arrive in the next snapshot.
     pub fn start_download(&mut self, key: FileKey) -> Vec<ByteEffect> {
-        self.downloads.entry(key.clone()).or_insert(Download {
+        let download = self.downloads.entry(key.clone()).or_insert_with(|| Download {
             offset: 0,
             hash: Sha256::new(),
             writing: None,
             extents: BTreeMap::new(),
-            admitted: false,
+            admission: Admission::Pending,
         });
+        if let Admission::Suspended(content) = &download.admission {
+            let Some(plan) = self.engine.scopes.get(&ByteScope::File(key.clone())).filter(|p| p.receiving) else {
+                return Vec::new();
+            };
+            if &plan.content != content {
+                return self.fail_download(&key, "unavailable");
+            }
+            download.admission = Admission::Receiving;
+        }
         self.advance(&key)
+    }
+
+    // A write already handed to the sink still owns its one acknowledgement.
+    fn suspend_reads(&mut self, key: &FileKey) -> Option<BTreeMap<u64, Slot>> {
+        let download = self.downloads.get_mut(key)?;
+        if !matches!(download.admission, Admission::Receiving) { return None; }
+        let plan = self.engine.scopes.get(&ByteScope::File(key.clone()))?;
+        download.admission = Admission::Suspended(plan.content.clone());
+        Some(std::mem::take(&mut download.extents))
     }
 
     /// The person or the sink ended the download. Nothing is reported for it.
     pub fn cancel_download(&mut self, key: &FileKey) -> Vec<ByteEffect> {
         match self.downloads.remove(key) {
-            Some(download) => self.cancel_reads(download),
+            Some(download) => self.cancel_reads(download.extents),
             None => Vec::new(),
         }
     }
@@ -1363,14 +1431,19 @@ impl ByteDelivery {
         }
     }
 
-    fn cancel_reads(&mut self, download: Download) -> Vec<ByteEffect> {
-        let mut effects = Vec::new();
-        for slot in download.extents.into_values() {
-            if let Slot::Requested(request_id) = slot {
-                effects.extend(self.engine.cancel(request_id));
-            }
-        }
-        effects
+    fn requested(extents: BTreeMap<u64, Slot>) -> impl Iterator<Item = Uuid> {
+        extents.into_values().filter_map(|slot| match slot {
+            Slot::Requested(id) => Some(id),
+            Slot::Received(_) => None,
+        })
+    }
+
+    fn cancel_reads(&mut self, extents: BTreeMap<u64, Slot>) -> Vec<ByteEffect> {
+        // Return credit once, after removing the entire window. Otherwise a
+        // queued extent from this same window could be dispatched as we cancel.
+        let requests: BTreeSet<_> = Self::requested(extents).map(Consumer::Local).collect();
+        if requests.is_empty() { return Vec::new(); }
+        self.engine.drop_consumers(|_, consumer| requests.contains(consumer))
     }
 
     /// Turns the engine's results for a download's read into the file reader's effects.
@@ -1430,7 +1503,7 @@ impl ByteDelivery {
         } else {
             code
         };
-        let mut effects = self.cancel_reads(download);
+        let mut effects = self.cancel_reads(download.extents);
         effects.push(ByteEffect::DownloadFailed {
             key: key.clone(),
             code: code.into(),
@@ -1449,19 +1522,22 @@ impl ByteDelivery {
         let Some(download) = self.downloads.get_mut(key) else {
             return Vec::new();
         };
+        if matches!(download.admission, Admission::Suspended(_)) {
+            return Vec::new();
+        }
         let plan = self
             .engine
             .scopes
             .get(&ByteScope::File(key.clone()))
             .filter(|plan| plan.receiving);
         let Some(plan) = plan else {
-            return if download.admitted {
+            return if matches!(download.admission, Admission::Receiving) {
                 self.fail_download(key, "unavailable")
             } else {
                 Vec::new()
             };
         };
-        download.admitted = true;
+        download.admission = Admission::Receiving;
         let ByteContent::Fixed { size, sha256 } = &plan.content else {
             unreachable!("a file's plan has fixed content")
         };

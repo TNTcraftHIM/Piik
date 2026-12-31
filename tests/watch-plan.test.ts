@@ -6,7 +6,7 @@ const id = (value: number) => `00000000-0000-4000-8000-${String(value).padStart(
 function indexed(value: number, kind: "video" | "audio", size?: [number, number], duration = 60): WatchIndexedChoice {
   const candidate = { id: id(value), order: value, name: kind, hostname: "media.test", mimeType: `${kind}/mp4`, totalSize: 100 };
   return { candidate, inspection: { candidate,
-    metadata: { kind, codec: kind === "video" ? "avc1.640028" : "mp4a.40.2", duration, firstPTS: 0, timescale: 1000, language: "und",
+    metadata: { kind, codec: kind === "video" ? "avc1.640028" : "mp4a.40.2", duration, language: "und",
       ...(size ? { width: size[0], height: size[1] } : {}) },
     recipe: { choiceId: candidate.id, totalSize: 100, codec: "avc1.640028", timescale: 1000, mediaOffset: 40, initBase64: "aW5pdA==", segments: [[60, 1000]] } } };
 }

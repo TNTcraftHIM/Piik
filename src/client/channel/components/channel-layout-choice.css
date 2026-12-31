@@ -109,10 +109,10 @@
 .c3-layout-mini-message > span:first-child { width: 55%; background: color-mix(in srgb, var(--ink) 55%, transparent); }
 .c3-layout-mini-composer { margin-block-start: auto; height: 9em; border: 1px solid var(--mini-edge); border-radius: 3em; background: var(--surface-room); }
 
-.c3-layout-mini-bar { grid-area: bar; display: flex; align-items: center; justify-content: center; gap: 2em; padding-inline: 4em; border-top: 1px solid var(--line); }
+/* Its controls stand in the middle, as in the room. */
+.c3-layout-mini-bar { grid-area: bar; display: grid; grid-template-columns: 1fr auto auto auto 1fr; align-items: center; gap: 2em; padding-inline: 4em; border-top: 1px solid var(--line); }
 .c3-layout-mini-bar > i { width: 11em; height: 5.5em; border: .8em solid var(--mini-edge); border-radius: 9em; }
 .c3-layout-mini-bar > i:last-child { background: color-mix(in srgb, var(--ink) 12%, transparent); border-color: transparent; }
-.c3-layout-mini-bar > .c3-layout-mini-self { margin-inline-end: auto; }
 
 /* Full keeps rooms and chat beside the television; Minimal gives the television the room. */
 .c3-layout-mini[data-layout="full"] {

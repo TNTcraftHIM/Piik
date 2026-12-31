@@ -2,11 +2,21 @@ use base64ct::{Base64, Encoding};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
 use uuid::Uuid;
 
 use crate::{ProductVersion, PRODUCT_VERSION};
 
 pub const CHANNEL_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
+pub const WS_PING_INTERVAL: Duration = Duration::from_secs(5);
+// Must accommodate a valid CHANNEL_MESSAGE_BYTES (4 MiB) frame over residential/mobile uplinks (~2.2 Mbps).
+pub const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(16);
+const WS_PONG_GRACE: Duration = Duration::from_secs(5);
+// Derived from ping interval + worst-case max-frame write + pong RTT grace so a valid slow 4 MiB
+// write never leaves zero margin before the peer's Pong can arrive.
+pub const WS_READ_TIMEOUT: Duration = Duration::from_secs(
+    WS_PING_INTERVAL.as_secs() + WS_WRITE_TIMEOUT.as_secs() + WS_PONG_GRACE.as_secs(),
+);
 pub const ID_BYTES: usize = 128;
 /// Channel, room and screen source names and publication titles.
 pub const NAME_UTF16_LIMIT: usize = 64;
@@ -29,6 +39,8 @@ pub enum Command {
         snapshot_form: SnapshotForm,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         can_patch_state: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_page_room_removals: bool,
         #[serde(flatten)]
         version: ProductVersion,
         name: String,
@@ -43,6 +55,9 @@ pub enum Command {
         can_prepare_udp: bool,
         #[serde(default)]
         can_receive_video_layers: bool,
+        /// This endpoint preserves a screen's declared codec family when forwarding.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        can_forward_strict_video: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         can_receive_large_h264: bool,
         #[serde(default, deserialize_with = "nullable_patch", skip_serializing_if = "Option::is_none")]
@@ -65,6 +80,7 @@ pub enum Command {
         )]
         avatar: Option<Option<String>>,
     },
+    RemovableRooms { after: Option<String> },
     Profiles {
         ids: Option<Vec<Uuid>>,
         after: Option<Uuid>,
@@ -89,6 +105,10 @@ pub enum Command {
     },
     Conversation {
         packet: crate::conversation::ConversationPacket,
+    },
+    ConversationFanout {
+        packet: crate::conversation::ConversationPacket,
+        recipients: Vec<Uuid>,
     },
     Browse {
         room_id: String,
@@ -152,6 +172,7 @@ pub enum Command {
     AdmitRoom {
         room: crate::host::RoomSummary,
     },
+    RevokeRoomRestore { room_id: String },
     DeleteRoom {
         room_id: String,
         delete_data: bool,
@@ -271,6 +292,12 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         successor_watch_id: Option<Uuid>,
         publication_id: Uuid,
+    },
+    ReconcileScreen {
+        publication_id: Uuid,
+        binding_id: Uuid,
+        expected: ScreenDescription,
+        restore: ScreenDescription,
     },
     SetScreenDirectLimit {
         publication_id: Uuid,
@@ -402,7 +429,7 @@ impl Request {
             _ => return Err((None, "invalid_request_id")),
         };
         let limit = match object.get("type").and_then(Value::as_str) {
-            Some("conversation") => Some(crate::conversation::CONVERSATION_FRAME_BYTES),
+            Some("conversation" | "conversation_fanout") => Some(crate::conversation::CONVERSATION_FRAME_BYTES),
             Some("observe_files") => Some(CHANNEL_MESSAGE_BYTES),
             _ => None,
         };
@@ -535,7 +562,7 @@ fn short_wire_key(value: &str) -> bool {
 }
 
 /// A decorative key that can be published in a channel's room directory.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(try_from = "String")]
 pub struct RoomIcon(String);
 
@@ -636,11 +663,50 @@ pub enum DegradationPreference {
     MaintainFramerate,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StrictCodec {
+    H264,
+    Vp8,
+    Av1,
+    H265,
+}
+
+fn optional_strict_codec<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<StrictCodec>, D::Error> {
+    // An unfamiliar codec must not invalidate the enclosing publication or snapshot.
+    Ok(match Value::deserialize(d)? {
+        value @ Value::String(_) => StrictCodec::deserialize(value).ok(),
+        _ => None,
+    })
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VideoSettings {
     pub ceiling: VideoCeiling,
     pub degradation_preference: DegradationPreference,
+    #[serde(default, deserialize_with = "optional_strict_codec", skip_serializing_if = "Option::is_none")]
+    pub strict_codec: Option<StrictCodec>,
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScreenDescription {
+    pub source: ScreenSource,
+    #[serde(deserialize_with = "reconcile_settings")]
+    pub video_settings: VideoSettings,
+}
+
+// A snapshot may ignore an unfamiliar codec. A conditional write cannot compare it as Auto.
+fn reconcile_settings<'de, D: serde::Deserializer<'de>>(d: D) -> Result<VideoSettings, D::Error> {
+    let value = Value::deserialize(d)?;
+    let settings = VideoSettings::deserialize(&value).map_err(serde::de::Error::custom)?;
+    if value.get("strictCodec").is_some() && settings.strict_codec.is_none() {
+        return Err(serde::de::Error::custom("invalid_strict_codec"));
+    }
+    Ok(settings)
 }
 
 pub fn validate_video_settings(
@@ -665,6 +731,42 @@ pub fn validate_video_settings(
 
 #[cfg(test)]
 #[test]
+fn strict_codec_round_trips_known_names_and_ignores_unknown_publication_values() {
+    let mut input = serde_json::json!({
+        "type": "publish",
+        "publication": {
+            "id": Uuid::new_v4(), "roomId": "room", "kind": "screen",
+            "videoSettings": {
+                "ceiling": {
+                    "resolution": { "width": 1280, "height": 720 },
+                    "maxFramerate": 29.97, "maxBitrate": 2_500_000
+                },
+                "degradationPreference": "balanced"
+            }
+        }
+    });
+    for (token, expected) in [
+        (Value::from("h264"), Some(StrictCodec::H264)),
+        (Value::from("vp8"), Some(StrictCodec::Vp8)),
+        (Value::from("av1"), Some(StrictCodec::Av1)),
+        (Value::from("h265"), Some(StrictCodec::H265)),
+        (Value::from("future"), None),
+        (Value::Null, None),
+        (serde_json::json!({"h264": null}), None),
+    ] {
+        input["publication"]["videoSettings"]["strictCodec"] = token.clone();
+        let request = Request::parse(&input.to_string()).unwrap();
+        let Command::Publish { publication } = request.command else { panic!("expected publish") };
+        let settings = publication.video_settings.unwrap();
+        assert_eq!(settings.strict_codec, expected);
+        assert_eq!(settings.ceiling.max_framerate, 29.97);
+        let output = serde_json::to_value(publication).unwrap();
+        assert_eq!(output["videoSettings"].get("strictCodec"), expected.map(|_| &token));
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
     let valid = VideoCeiling {
         resolution: VideoResolution {
@@ -676,6 +778,7 @@ fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
     };
     let settings = |ceiling| VideoSettings {
         ceiling,
+        strict_codec: None,
         degradation_preference: DegradationPreference::Balanced,
     };
     assert_eq!(
@@ -738,6 +841,7 @@ fn video_settings_preserves_fractional_fps_and_rejects_invalid_source_facts() {
     let mut aggregate = serde_json::to_value(settings(valid)).unwrap();
     assert_eq!(aggregate["ceiling"]["maxFramerate"], 29.97);
     assert_eq!(aggregate["degradationPreference"], "balanced");
+    assert!(aggregate.get("strictCodec").is_none());
     assert_eq!(
         serde_json::from_value::<VideoSettings>(aggregate.clone()).unwrap(),
         settings(valid)
@@ -1054,7 +1158,7 @@ pub struct Description {
     pub sdp: Option<String>,
 }
 
-#[derive(Clone, Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Candidate {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1246,7 +1350,10 @@ impl TryFrom<String> for Permission {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum OfflineReason {
+    /// The writer can still resume its current binding.
     Disconnected,
+    /// The channel has retired the writer after its recovery window.
+    Expired,
     Stopped,
     Paused,
     Replaced,
@@ -1264,6 +1371,9 @@ impl OfflineReason {
 pub struct Room {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub history_lineage: Option<Uuid>,
+    /// A visible directory summary is waiting for the writer's first view of this session.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unanswered: bool,
     pub last_message_seq: u64,
     pub id: String,
     pub name: String,
@@ -1388,6 +1498,43 @@ pub struct RoomCapabilities {
 pub struct FileAvailability {
     pub observation_id: Uuid,
     pub available: Vec<bool>,
+}
+
+#[cfg(test)]
+#[test]
+fn conversation_fanout_uses_the_complete_conversation_frame_budget() {
+    use crate::conversation::CONVERSATION_FRAME_BYTES;
+    let other = Uuid::new_v4();
+    let mut frame = serde_json::json!({
+        "type":"conversation_fanout","requestId":"outer","recipients":[other],
+        "packet":{"roomId":"room\u{754c}","bindingId":Uuid::new_v4(),"sender":Uuid::new_v4(),
+            "recipient":Uuid::new_v4(),"requestId":"inner","notice":{"type":"message_deleted","messageSeq":1}}
+    }).to_string();
+    frame.push_str(&" ".repeat(CONVERSATION_FRAME_BYTES - frame.len()));
+    assert!(matches!(Request::parse(&frame).unwrap().command,
+        Command::ConversationFanout { recipients, .. } if recipients == [other]));
+    assert!(Request::parse_first(&frame).is_ok());
+    frame.push(' ');
+    assert_eq!(Request::parse(&frame).err(), Some((Some("outer".into()), "control_frame_too_large")));
+    assert!(matches!(*Request::parse_first(&frame).err().expect("oversized fanout"),
+        Event::Reply { request_id, result: ReplyResult::Error { code }, .. }
+            if request_id == "outer" && code == "control_frame_too_large"));
+}
+
+#[cfg(test)]
+#[test]
+fn conversation_fanout_is_absent_on_older_channels() {
+    let old = serde_json::json!({
+        "hostingMode":"lightweight","roomCreationPolicy":"ordinary","askUnnamedMemberName":false,
+        "userCount":1,"historyWindow":20,"id":Uuid::new_v4(),"name":"Room","icon":"room","rooms":[]
+    });
+    let mut channel: ChannelInfo = serde_json::from_value(old).unwrap();
+    assert!(!channel.conversation_fanout);
+    assert!(serde_json::to_value(&channel).unwrap().get("conversationFanout").is_none());
+    channel.conversation_fanout = true;
+    let current = serde_json::to_value(&channel).unwrap();
+    assert_eq!(current["conversationFanout"], true);
+    assert!(serde_json::from_value::<ChannelInfo>(current).unwrap().conversation_fanout);
 }
 
 #[cfg(test)]
@@ -1601,6 +1748,12 @@ pub struct FlowBinding {
 #[serde(from = "String", rename_all = "snake_case")]
 pub enum FlowState {
     Failed,
+    /// An explicit video result on this copy, independent of the underlying link.
+    CodecUnsupportedAv1,
+    CodecUnsupportedHevc,
+    CodecUnsupportedH264,
+    CodecUnsupportedVp8,
+    VideoUnavailable,
     CapacityUnavailable,
     /// The network toward this receiver holds the copy below what its sender has to send.
     Limited,
@@ -1623,23 +1776,53 @@ impl From<String> for FlowState {
             "forwardable" => Self::Forwardable,
             "decoded" => Self::Decoded,
             "switch_ready" => Self::SwitchReady,
-            _ => Self::Unknown,
+            _ => Self::VIDEO_FAILURES.iter().find(|(_, key, _)| value == *key)
+                .map_or(Self::Unknown, |(state, ..)| *state),
         }
     }
 }
 
 impl FlowState {
+    pub(crate) const VIDEO_UNAVAILABLE: &'static str = "video_unavailable";
+    const VIDEO_FAILURES: [(Self, &'static str, Option<StrictCodec>); 5] = [
+        (Self::CodecUnsupportedAv1, "codec_unsupported_av1", Some(StrictCodec::Av1)),
+        (Self::CodecUnsupportedHevc, "codec_unsupported_hevc", Some(StrictCodec::H265)),
+        (Self::CodecUnsupportedH264, "codec_unsupported_h264", Some(StrictCodec::H264)),
+        (Self::CodecUnsupportedVp8, "codec_unsupported_vp8", Some(StrictCodec::Vp8)),
+        (Self::VideoUnavailable, Self::VIDEO_UNAVAILABLE, None),
+    ];
+
+    pub(crate) fn video_failure(self) -> Option<(&'static str, Option<StrictCodec>)> {
+        Self::VIDEO_FAILURES.iter().find_map(|&(state, key, codec)| (state == self).then_some((key, codec)))
+    }
+
     pub(crate) fn permits_report(self, reporter: Uuid, sender: Uuid, receiver: Uuid) -> bool {
         match self {
             Self::CapacityUnavailable | Self::Limited | Self::Clear => reporter == sender,
             Self::Failed => reporter == sender || reporter == receiver,
-            _ => reporter == receiver,
+            _ => reporter == receiver || reporter == sender && self.video_failure().is_some(),
         }
     }
 
     pub(crate) fn read_proof<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Self>, D::Error> {
-        Ok(Option::<Self>::deserialize(d)?.filter(|state| *state != Self::Unknown))
+        Ok(Option::<Self>::deserialize(d)?.filter(|state| *state != Self::Unknown && state.video_failure().is_none()))
     }
+}
+
+#[test]
+fn explicit_video_results_are_optional_endpoint_reports_and_never_readiness_proofs() {
+    let [sender, receiver, other] = [1, 2, 3].map(Uuid::from_u128);
+    for (state, key, _) in FlowState::VIDEO_FAILURES {
+        let value = serde_json::to_value(state).unwrap();
+        assert_eq!(value, key);
+        assert_eq!(serde_json::from_value::<FlowState>(value.clone()).unwrap(), state);
+        assert_eq!(serde_json::from_value::<WaitingReason>(value).unwrap(), WaitingReason::Other(key.into()));
+        assert!(state.permits_report(sender, sender, receiver));
+        assert!(state.permits_report(receiver, sender, receiver));
+        assert!(!state.permits_report(other, sender, receiver));
+    }
+    let future = serde_json::json!({"type":"flow_state", "flowId":sender, "pairId":receiver, "state":"future_codec"});
+    assert!(Request::parse(&future.to_string()).unwrap().unknown_transport_notice());
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -1665,6 +1848,8 @@ pub struct UserSummary {
 pub struct ChannelInfo {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub room_invite_codes: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub conversation_fanout: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hosting_mode_change: Option<HostingModeChange>,
     pub hosting_mode: HostingMode,
@@ -1678,6 +1863,8 @@ pub struct ChannelInfo {
     pub can: Vec<Permission>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub removable_rooms: Vec<RemovableRoom>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removable_room_count: Option<usize>,
     pub user_count: usize,
     #[serde(default, skip_serializing_if = "is_zero_u64")]
     pub directory_version: u64,
@@ -1880,6 +2067,8 @@ pub struct ChatMessage {
 pub enum Event {
     InputState {
         registrations: Vec<crate::input::InputRegistration>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        rerouting: Vec<crate::input::InputReroute>,
     },
     Reply {
         #[serde(deserialize_with = "reply_id")]
@@ -1977,6 +2166,10 @@ impl Event {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case", rename_all_fields = "camelCase")]
 pub enum ReplyResult {
+    RemovableRooms {
+        rooms: Vec<RemovableRoom>,
+        next_cursor: Option<String>,
+    },
     Profiles { profiles: Vec<UserInfo>, total: usize, next_cursor: Option<Uuid> },
     RoomCreated { room: crate::host::RoomSummary },
     WatchReady { server_time: u64 },
@@ -2093,6 +2286,9 @@ pub struct WatchPlayback {
     pub timeline: WatchTimeline,
     pub position: f64,
     pub paused: bool,
+    /// The sharer is waiting for media. Only `paused` controls the room clock.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buffering: bool,
     pub rate: f64,
     pub anchor_time: u64,
 }
@@ -2111,7 +2307,8 @@ impl WatchPlayback {
     }
 
     pub(crate) fn validate_clock(&self) -> Result<(), &'static str> {
-        if !self.position.is_finite()
+        if (self.buffering && !self.paused)
+            || !self.position.is_finite()
             || self.position < 0.0
             || !self.rate.is_finite()
             || self.rate <= 0.0

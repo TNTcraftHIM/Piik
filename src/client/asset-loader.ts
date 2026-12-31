@@ -73,6 +73,8 @@ export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stal
   function loadMirror() {
     const style = add("link", { rel: "stylesheet", ...mirrored(config.entryStyle) });
     const unreachable = setTimeout(leave, MIRROR_REACH_MS);
+    // The stylesheet chooses the origin. A competing entry download can
+    // push it past the deadline and then continue alongside the fallback.
     // Nothing from the mirror has run yet, so the page's own copy takes over in place.
     function leave() {
       clearTimeout(unreachable);

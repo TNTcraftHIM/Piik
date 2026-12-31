@@ -43,6 +43,7 @@ impl IceServerUrl {
         // STUN/TURN URIs omit `//`; url owns authority, IPv6, port and query parsing.
         let url = url::Url::parse(&raw.replacen(':', "://", 1))?;
         let host = url.host_str().context("ICE URL has no host")?;
+        ensure!(url.port() != Some(0), "invalid ICE URL port");
         let secure = matches!(url.scheme(), "stuns" | "turns");
         let is_turn = match url.scheme() {
             "stun" | "stuns" => false,
@@ -127,21 +128,35 @@ impl Config {
     }
 }
 pub(super) fn urls(servers: &[IceServer]) -> Vec<IceServerUrl> {
+    // Only usable destinations spend the lookup budget. STUN ignores TURN credentials.
+    let mut seen = HashSet::new();
+    let mut unsupported = false;
+    let mut invalid = false;
     servers
         .iter()
         .flat_map(|server| server.urls.iter().map(move |raw| (server, raw)))
-        .take(super::super::MAX_ICE_CANDIDATES)
         .filter_map(|(server, raw)| match IceServerUrl::parse(raw, server) {
-            Ok(Some(url)) => Some(url),
+            Ok(Some(url)) => {
+                let account = url.is_turn.then_some((&server.username, &server.credential));
+                seen.insert((url.host.to_ascii_lowercase(), url.port, url.transport, account))
+                    .then_some(url)
+            }
             Ok(None) => {
-                log::warn!("Native transport: unsupported ICE server transport");
+                if !unsupported {
+                    log::warn!("Native transport: unsupported ICE server transport");
+                    unsupported = true;
+                }
                 None
             }
             Err(error) => {
-                log::warn!("Native ICE URL rejected: {error}");
+                if !invalid {
+                    log::warn!("Native ICE URL rejected: {error}");
+                    invalid = true;
+                }
                 None
             }
         })
+        .take(super::super::MAX_ICE_CANDIDATES)
         .collect()
 }
 
@@ -1003,7 +1018,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resumed_shared_socket_trickles_a_changed_mapping_without_replacing_the_rtc() -> Result<()> {
+    async fn resumed_shared_socket_observes_a_changed_mapping_without_replacing_the_rtc() -> Result<()> {
         use crate::peer::tests::support::{endpoint, exchange, open};
 
         const WAIT: Duration = Duration::from_secs(5);
@@ -1111,7 +1126,7 @@ mod tests {
         for (raw, is_turn, host, port) in [
             ("stun:localhost", false, "localhost", 3478),
             ("STUN:localhost:1234", false, "localhost", 1234),
-            ("stun:127.0.0.1:0", false, "127.0.0.1", 0),
+            ("stun:127.0.0.1:1", false, "127.0.0.1", 1),
             ("stun:[::1]", false, "::1", 3478),
             ("stun:[2001:db8::1]:1234", false, "2001:db8::1", 1234),
             ("turn:localhost", true, "localhost", 3478),
@@ -1150,12 +1165,52 @@ mod tests {
     }
 
     #[test]
+    fn only_distinct_usable_servers_spend_the_lookup_budget() -> Result<()> {
+        let limit = super::super::super::MAX_ICE_CANDIDATES;
+        let mut server = IceServer {
+            urls: (0..limit).map(|i| format!("stuns:unused-{i}.test")).collect(),
+            ..Default::default()
+        };
+        server.urls.extend(["stun:first.test".into(), "stun:first.test:3478".into()]);
+        server.urls.extend((0..limit).map(|i| format!("stun:usable-{i}.test")));
+        server.validate_configuration()?;
+        let usable = urls(&[server]);
+        assert_eq!(usable.len(), limit);
+        assert_eq!(usable[0].host, "first.test");
+        assert_eq!(usable[1].host, "usable-0.test");
+        assert_eq!(usable.last().unwrap().host, format!("usable-{}.test", limit - 2));
+        Ok(())
+    }
+
+    #[test]
+    fn repeated_ice_urls_keep_room_for_other_servers_and_distinct_turn_accounts() {
+        let mut repeated = IceServer {
+            urls: vec!["stun:first.test".into(); super::super::super::MAX_ICE_CANDIDATES],
+            ..Default::default()
+        };
+        repeated.urls.push("stun:second.test".into());
+        let turn = |name: &str| IceServer {
+            urls: vec!["turn:relay.test".into()],
+            username: name.into(),
+            credential: "test".into(),
+        };
+        let usable = urls(&[repeated, turn("first"), turn("first"), turn("second")]);
+        assert_eq!(usable.len(), 4);
+        assert_eq!(usable[0].host, "first.test");
+        assert_eq!(usable[1].host, "second.test");
+        assert_eq!(usable[2].username, "first");
+        assert_eq!(usable[3].username, "second");
+    }
+
+    #[test]
     fn shared_ice_configuration_preserves_browser_urls_and_requires_turn_credentials() -> Result<()> {
         let mut server = IceServer {
             urls: vec!["stun:[::1]:3478".into(), "stuns:example.test".into()],
             ..IceServer::default()
         };
         server.validate_configuration()?;
+        server.urls.push("stun:example.test:0".into());
+        assert!(server.validate_configuration().is_err());
         server.urls = vec!["turn:example.test".into(), "turns:example.test?transport=tcp".into()];
         for (username, credential) in [("", ""), ("u", ""), ("", "p"), ("u", "p")] {
             server.username = username.into();
@@ -1173,6 +1228,9 @@ mod tests {
             ("", false),
             ("stun:", false),
             ("stun://localhost", false),
+            ("stun:localhost:0", false),
+            ("stun:127.0.0.1:0", false),
+            ("stun:[::1]:0", false),
             ("stun:localhost:abc", false),
             ("stun:localhost:65536", false),
             ("stun:[::1]:123:", false),

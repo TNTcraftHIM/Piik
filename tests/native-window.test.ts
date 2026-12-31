@@ -169,7 +169,7 @@ test("integrated titlebar drag, maximize, system menu and touch work while a mod
     documentElement: root,
     fullscreenElement: null as unknown,
     addEventListener: vi.fn(),
-    querySelectorAll: (selector: string) => selector === "dialog:modal" ? modals : [header],
+    querySelectorAll: (selector: string) => selector.startsWith("dialog:modal") ? modals : [header],
   };
   vi.stubGlobal("Element", FakeElement);
   vi.stubGlobal("innerHeight", 760);
@@ -241,6 +241,9 @@ test("integrated titlebar drag, maximize, system menu and touch work while a mod
     { kind: "captionmove", dx: 30, dy: 10 },
     { kind: "captionmove", dx: 40, dy: 10 },
   ]);
+
+  // Beside a sheet that holds the page, the bar is out of reach and its press lands on the page itself.
+  expect(fire("mousedown", { button: 0, detail: 1, clientX: 120, clientY: 20, target: root }).preventDefault).toHaveBeenCalledOnce();
 
   // Fullscreen disables modal titlebar gestures too.
   page.fullscreenElement = {};

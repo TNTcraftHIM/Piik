@@ -23,13 +23,13 @@ function fail(message) {
   throw new Error(message);
 }
 
-function run(command, args, cwd, timeout) {
+function run(command, args, cwd, env) {
   const result = spawnSync(command, args, {
     cwd,
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
-    timeout,
+    env,
   });
   if (result.error) throw result.error;
   if (result.status !== 0) {
@@ -70,7 +70,10 @@ assertOutsideRepository(repositoryRoot, outputRoot);
 
 const revision = assertCleanRevision(repositoryRoot);
 const version = buildVersion(repositoryRoot, revision);
-if (values.web !== undefined) assertBuildInputRetained(values.web, join(repositoryRoot, "build", "app-package", target.id, "candidate"));
+const candidate = join(repositoryRoot, "build", "app-package", target.id, "candidate");
+const tunnelAsset = process.env.PIIK_CLOUDFLARED_ASSET;
+if (values.web !== undefined) assertBuildInputRetained(values.web, candidate);
+if (tunnelAsset) assertBuildInputRetained(tunnelAsset, candidate);
 const temporaryRoot = resetBuildWorkspace(repositoryRoot, "app-package", target.id, "candidate");
 let outputOwned = false;
 try {
@@ -83,7 +86,8 @@ try {
     "--with-tunnel",
     ...(values.web !== undefined ? ["--web", resolve(values.web)] : []),
   ];
-  run(process.execPath, assembleArguments, repositoryRoot);
+  run(process.execPath, assembleArguments, repositoryRoot,
+    tunnelAsset ? { ...process.env, PIIK_CLOUDFLARED_ASSET: resolve(tunnelAsset) } : process.env);
 
   mkdirSync(outputRoot, { recursive: false, mode: 0o700 });
   outputOwned = true;
@@ -93,7 +97,7 @@ try {
   const extractedRoot = join(temporaryRoot, "extracted");
   mkdirSync(extractedRoot);
   extractZip(archive, extractedRoot);
-  await checkAppPackageStatic(extractedRoot, target, revision);
+  await checkAppPackageStatic(extractedRoot, target, revision, version);
   await checkAppPackageRuntime(extractedRoot, target, version, revision, temporaryRoot, repositoryRoot);
   assertCleanRevision(repositoryRoot, revision);
   const digest = sha256(archive);

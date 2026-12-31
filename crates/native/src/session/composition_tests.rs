@@ -121,7 +121,7 @@ async fn restored_host_catalog_preserves_event_order_and_expired_carrier_authori
     let (sender, mut messages) = mpsc::channel(2);
     read_messages(&mut source, sender).await?;
     let (_carrier, ended) = watch::channel(Some(
-        Instant::now() - SIGNALING_IDLE_TIMEOUT - Duration::from_millis(1),
+        Instant::now() - CARRIER_DRAIN_TIMEOUT - Duration::from_millis(1),
     ));
     let mut stopping = Box::pin(std::future::pending::<()>());
     let mut writer = RecordedSink::default();
@@ -215,6 +215,18 @@ async fn changing_native_limit_rechecks_a_file_relay_and_reports_one_refusal() -
             )]
     );
     writer.messages.clear();
+    // Reapply the same snapshot. Only the personal allowance has changed.
+    for _ in 0..2 {
+        native.set_forwarding_limit(Some(1), Some(&mut writer)).await?;
+    }
+    let wakes: Vec<_> = writer.messages.iter()
+        .filter_map(|message| Request::parse(message.to_text().ok()?).ok())
+        .filter_map(|request| match request.command {
+            Command::ForwardingAvailable { room_id, kind } => Some((room_id, kind)),
+            _ => None,
+        })
+        .collect();
+    ensure!(wakes == [(plan.room_id.clone(), None)]);
     native.set_forwarding_limit(None, Some(&mut writer)).await?;
     ensure!(writer.messages.iter().all(|message| !message
         .to_text()
@@ -511,9 +523,9 @@ async fn capture_end_and_snapshot_preserve_a_pending_screen() -> Result<()> {
     }));
     let live = native.live.as_mut().unwrap();
     for publication_id in [pending, voice, remote] {
-        process_peer(
+        live.events.process(
             NativeEvent::CaptureEnded { publication_id, error: None },
-            &mut live.commands, &live.pairs, &live.room, &live.peers, &native.pending_captures, &mut writer,
+            &live.room, &live.peers, &native.pending_captures, &mut writer,
         ).await?;
     }
     ensure!(writer.messages.is_empty(), "an end retired a protected or unrelated publication");
@@ -618,9 +630,7 @@ fn session(core: &mut CoreBurst, state: Snapshot) -> Session {
                 snapshot: watch::channel(Some(state)).0,
             },
             peers: NativePeers::new(core.session, vec![], commands),
-            commands: received,
-            offline_candidates: Vec::new(),
-            pairs: BTreeSet::new(),
+            events: PeerEvents::new(received),
         }),
         hosting: None,
         opening: BTreeMap::new(),
@@ -801,6 +811,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         app_forwarding_seq: 0,
         snapshot_form: Default::default(),
         can_patch_state: false,
+        can_page_room_removals: false,
         version: piik_core::PRODUCT_VERSION,
         name: "Owned".into(),
         avatar: None,
@@ -808,6 +819,7 @@ async fn stored_room_commit_precedes_reply_and_stop_discards_queued_work() -> Re
         owner_key: None,
         session_id: None,
         can_use_peer_transport: true,
+        can_forward_strict_video: false,
         can_prepare_udp: false,
         can_receive_large_h264: false,
         can_receive_video_layers: false,
@@ -978,10 +990,30 @@ async fn receive_one_room(native: &mut Session, sink: &mut RecordedSink) -> Resu
 }
 
 #[tokio::test]
+async fn media_cleanup_does_not_compact_a_replacement_writer() -> Result<()> {
+    let (core, mut native, _dir, _ready, _welcome) = room_review_session()?;
+    let room = &core.room_ids[0];
+    native.live.as_mut().unwrap().room.rooms.retain(|id, _| id == room);
+    native.files.clear();
+    let (answer, result) = oneshot::channel();
+    native.clear_media(answer);
+    let rooms = &mut native.live.as_mut().unwrap().room.rooms;
+    let done = time::timeout(Duration::from_secs(3), rooms.finished.recv()).await?.context("clear")?;
+    ensure!(done.id == *room);
+    rooms.remove(room);
+    rooms.reserve(room, core.user);
+    native.finish_room(done, None).await?;
+    let report = time::timeout(Duration::from_secs(3), result).await??.map_err(anyhow::Error::msg)?;
+    ensure!(report.cleared_rooms == 1 && report.failed_rooms == 0 && report.compaction_failures == 1);
+    ensure!(!native.live.as_ref().unwrap().room.rooms.has_pending_turns());
+    native.release().await
+}
+
+#[tokio::test]
 async fn media_cleanup_clears_saved_copy_without_notifying_its_other_writer() -> Result<()> {
     use piik_core::{
         attachment::ImageRendition,
-        history::{HistoryRequest, HistoryResult, MessageDraft},
+        history::{HistoryRequest, HistoryResult, InlineImages, MessageDraft},
         storage::Storage,
         AttachmentDescriptor,
     };
@@ -1071,7 +1103,7 @@ async fn media_cleanup_clears_saved_copy_without_notifying_its_other_writer() ->
         .history(&HistoryRequest::Read {
             room_id: b.clone(),
             before: None,
-            inline_images: true,
+            inline_images: InlineImages::Full,
         })
         .map_err(anyhow::Error::msg)?
     else {
@@ -1079,6 +1111,46 @@ async fn media_cleanup_clears_saved_copy_without_notifying_its_other_writer() ->
     };
     ensure!(messages[0].message.inline_images.is_empty() && messages[0].message.text == "kept");
     ensure!(!native.live.as_ref().unwrap().room.rooms.contains_key(&b));
+    native.release().await
+}
+
+#[tokio::test]
+async fn open_and_snapshot_failures_return_codes_without_platform_details() -> Result<()> {
+    let (core, mut native, dir, _ready, _welcome) = room_review_session()?;
+    let mut sink = RecordedSink::default();
+    let id = Uuid::new_v4().to_string();
+    let policy = RoomState::new(id.clone(), "Fixture".into(), Default::default(),
+        core.user, RoomAccess::Private, true, None).unwrap();
+    let path = dir.path().join(format!("{id}.sqlite"));
+    // A directory in place of the lock file gives a real I/O failure even as root.
+    let lock = path.with_added_extension("lock");
+    std::fs::create_dir(&lock)?;
+    let (send, reply) = oneshot::channel();
+    native.open_room(create_from_fixture(&policy), send)?;
+    receive_one_room(&mut native, &mut sink).await?;
+    ensure!(matches!(reply.await?, Err(OpenRoomError::Operation(code)) if code == "storage_failed"));
+    ensure!(!native.live.as_ref().unwrap().room.rooms.contains_key(&id));
+    std::fs::remove_dir(&lock)?;
+
+    // Opening an existing directory as the SQLite file must not echo the SQLite path.
+    std::fs::create_dir(&path)?;
+    let (send, reply) = oneshot::channel();
+    native.open_room(create_from_fixture(&policy), send)?;
+    receive_one_room(&mut native, &mut sink).await?;
+    ensure!(matches!(reply.await?, Err(OpenRoomError::Operation(code)) if code == "storage_failed"));
+    std::fs::remove_dir(&path)?;
+
+    let host = HostedRoom::create(&path, policy.clone())?;
+    let (send, reply) = oneshot::channel();
+    native.open_room(create_from_fixture(&policy), send)?;
+    receive_one_room(&mut native, &mut sink).await?;
+    ensure!(matches!(reply.await?, Err(OpenRoomError::Operation(code)) if code == "room_storage_in_use"));
+    native.live.as_mut().unwrap().room.rooms.insert(id.clone(), host);
+    std::fs::write(dir.path().join("tmp"), b"occupied")?;
+    let (result, response) = oneshot::channel();
+    native.snapshot_room(SnapshotRoom { room_id: id, creator: None, own_credential: None, result }).await;
+    receive_one_room(&mut native, &mut sink).await?;
+    ensure!(matches!(time::timeout(Duration::from_secs(3), response).await??, Err(code) if code == "storage_failed"));
     native.release().await
 }
 
@@ -1391,8 +1463,8 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
     live.peers = NativePeers::with_input(core.session, vec![ice], commands, snapshot.subscribe(), None, None);
     let (updates, mut attempts) = watch::channel(Vec::new());
     live.peers.observe_preparation(updates).await?;
-    live.commands = events;
-    live.pairs.insert(view.pairs[0].id);
+    live.events.commands = events;
+    live.events.pairs.insert(view.pairs[0].id);
     live.peers.update(view.pairs.clone(), view.publications.clone(), vec![], vec![]).await?;
     let attempts_json = serde_json::to_value(&*attempts.wait_for(|rows| !rows.is_empty()).await?)?;
     ensure!(attempts_json.as_array().unwrap().len() == 1);
@@ -1427,6 +1499,47 @@ async fn streamless_preparation_snapshot_follows_room_publication_and_binding() 
 }
 
 #[tokio::test]
+async fn cancelled_candidate_write_preserves_only_unsent_current_ice() -> Result<()> {
+    let pair = Uuid::new_v4();
+    let mut candidates = PeerEvents::new(mpsc::channel(1).1);
+    candidates.pairs.insert(pair);
+    let event = |pair_id, generation: &str| NativeEvent::Command(Command::Signal {
+        pair_id,
+        payload: piik_core::wire::Signal {
+            picture: None, udp: None, description: None, tracks: None, resync: None, exchange_id: None,
+            candidate: Some(piik_core::wire::Candidate {
+                origin: None, candidate: Some("candidate:1 1 udp 1 192.0.2.1 50000 typ host".into()),
+                sdp_mid: Some("0".into()), sdp_m_line_index: None, username_fragment: Some(generation.into()),
+            }),
+        },
+    });
+    let mut sink = RecordedSink::default();
+    candidates.collect(event(pair, "sent"), Some(&mut sink)).await?;
+    candidates.collect(event(Uuid::new_v4(), "retired"), Some(&mut sink)).await?;
+    assert_eq!(sink.messages.len(), 1);
+    sink.block_after = Some(1);
+    {
+        let write = candidates.collect(event(pair, "closing"), Some(&mut sink));
+        assert!(futures_util::poll!(Box::pin(write)).is_pending());
+    }
+    candidates.collect(event(pair, "offline"), None).await?;
+    candidates.collect(event(pair, "closing"), None).await?;
+    candidates.offline.insert(pair);
+    sink.block_after = None;
+    candidates.collect(event(pair, "peer-offline"), Some(&mut sink)).await?;
+    assert_eq!(sink.messages.len(), 1);
+    assert!(candidates.take_ready().is_empty());
+    candidates.offline.remove(&pair);
+    let replay = candidates.take_ready();
+    assert!(candidates.take_ready().is_empty());
+    let generations: Vec<_> = replay.iter().map(|(_, signal)| {
+        signal.candidate.as_ref().unwrap().username_fragment.as_deref().unwrap()
+    }).collect();
+    assert_eq!(generations, ["closing", "offline", "peer-offline"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
     use piik_core::wire::{PairInfo, Request};
     let mut core = CoreBurst::new()?;
@@ -1448,13 +1561,13 @@ async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
     let (commands, events) = mpsc::channel(64);
     live.peers = NativePeers::with_input(core.session, vec![], commands, live.room.snapshot.subscribe(),
         None, Some(crate::peer::server_udp::ServerUdp::bind(&bindings)?));
-    live.commands = events;
-    live.pairs = plans.iter().map(|p| p.id).collect();
+    live.events.commands = events;
+    live.events.pairs = plans.iter().map(|p| p.id).collect();
     live.peers.update(plans.clone(), vec![], vec![], vec![]).await?;
     let mut expected = Vec::new();
     time::timeout(Duration::from_secs(5), async {
         while expected.len() < plans.len() * bindings.len() * 2 {
-            let event = session.live.as_mut().unwrap().commands.recv().await.context("peer ended")?;
+            let event = session.live.as_mut().unwrap().events.commands.recv().await.context("peer ended")?;
             if let NativeEvent::Command(Command::Signal { pair_id, payload }) = &event {
                 if let Some(ice) = &payload.candidate {
                     expected.push((*pair_id, ice.candidate.clone().unwrap()));
@@ -1465,22 +1578,54 @@ async fn resumed_pairs_replay_their_current_offline_candidates() -> Result<()> {
         anyhow::Ok(())
     }).await??;
 
+    // An interrupted Welcome must not take ICE while the peer input queue is full.
+    {
+        use futures_util::FutureExt;
+        let live = session.live.as_mut().unwrap();
+        let mut held = Vec::new();
+        while let Some(slot) = live.peers.reserve_resync().now_or_never() {
+            held.push(slot?);
+        }
+        assert!(!held.is_empty());
+        let mut sink = RecordedSink::default();
+        assert!(live.resync(&session.pending_captures, &mut sink).now_or_never().is_none());
+        assert_eq!(live.events.held.len(), expected.len());
+    }
     let retired = expected[0].0;
     state.pairs = plans.into_iter().filter(|p| p.id != retired).collect();
     expected.retain(|(id, _)| *id != retired);
+    // One peer returns after our Welcome. Its resync releases just its held batch.
+    let later = state.pairs[0].id;
+    let mut remote = state.sessions[0].clone();
+    remote.id = state.pairs[0].peer_id;
+    remote.online = false;
+    state.sessions.push(remote);
+    expected.sort_by_key(|(id, _)| *id == later);
     let mut sink = RecordedSink::default();
     session.route_event(welcome, &mut sink).await?;
+    let queued = &session.live.as_ref().unwrap().events.held;
+    assert_eq!(queued.len(), expected.iter().filter(|(id, _)| *id == later).count());
+    assert!(queued.iter().all(|(id, _)| *id == later));
+    for _ in 0..2 {
+        session.route_event(Event::Signal {
+            pair_id: later,
+            payload: piik_core::wire::Signal {
+                picture: None, udp: None, description: None, tracks: None, candidate: None,
+                resync: Some(true), exchange_id: None,
+            },
+        }, &mut sink).await?;
+    }
     let live = session.live.as_mut().unwrap();
     let written = sink.messages.iter().filter_map(|m| Request::parse(m.to_text().ok()?).ok())
         .map(|r| r.command);
-    let queued = std::iter::from_fn(|| live.commands.try_recv().ok()).filter_map(|e| match e {
+    let queued = std::iter::from_fn(|| live.events.commands.try_recv().ok()).filter_map(|e| match e {
         NativeEvent::Command(command) => Some(command), _ => None,
     });
     let replayed: Vec<_> = written.chain(queued).filter_map(|command| match command {
         Command::Signal { pair_id, payload } => Some((pair_id, payload.candidate?.candidate?)),
         _ => None,
     }).collect();
-    ensure!(live.offline_candidates.is_empty());
+    ensure!(live.events.held.is_empty());
     live.peers.close().await?;
     ensure!(replayed == expected, "replayed {} of {} current candidates", replayed.len(), expected.len());
     Ok(())
@@ -1504,9 +1649,9 @@ async fn a_resumed_session_does_not_send_a_refusal_for_its_lost_connection() -> 
     let carried = granted(Uuid::new_v4());
     {
         let live = native.live.as_mut().unwrap();
-        live.pairs.insert(carried.id);
+        live.events.pairs.insert(carried.id);
         live.peers.update(vec![carried.clone()], vec![], vec![], vec![]).await?;
-        while live.commands.try_recv().is_ok() {}
+        while live.events.commands.try_recv().is_ok() {}
     }
     // The resumed session's welcome keeps it and plans a new one.
     let renewed = PairInfo { udp_preparation: Some(UdpPreparation(Uuid::new_v4())), ..carried.clone() };
@@ -1515,7 +1660,7 @@ async fn a_resumed_session_does_not_send_a_refusal_for_its_lost_connection() -> 
     let mut sink = RecordedSink::default();
     native.route_event(welcome, &mut sink).await?;
     let live = native.live.as_mut().unwrap();
-    let queued = std::iter::from_fn(|| live.commands.try_recv().ok()).filter_map(|event| match event {
+    let queued = std::iter::from_fn(|| live.events.commands.try_recv().ok()).filter_map(|event| match event {
         NativeEvent::Command(command) => Some(command),
         _ => None,
     });
@@ -1687,7 +1832,7 @@ async fn private_app_transport_keeps_voice_and_file_until_their_last_grants_end(
     projection.pairs.clear();
     native.route_event(Event::State { state: projection }, &mut writer).await?;
     let live = native.live.as_ref().context("missing Native helper")?;
-    assert!(live.pairs.is_empty());
+    assert!(live.events.pairs.is_empty());
     assert!(live.peers.connection_metrics(room.into(), None).await?.is_empty(), "last grant left a transport alive");
     native.release().await
 }

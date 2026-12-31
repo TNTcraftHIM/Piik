@@ -81,6 +81,7 @@ mechanism of our own takes an accepted decision backed by primary evidence.
 | --- | --- |
 | Module boundaries, lifecycle, failure handling, review | [Engineering](./docs/standards/engineering.md) |
 | Interface, colour, motion and the shared cast | [Visual language](./docs/standards/visual-language.md) |
+| User-facing text and translations | [Product copy](./docs/standards/copy.md) and [Naming](./docs/standards/naming.md) |
 | Build identity, wire, storage and compatibility | [Versioning](./docs/standards/versioning.md) |
 | Branches, checks, pull requests, releases and review | [CONTRIBUTING](./CONTRIBUTING.md) |
 | Everything else | [Documentation owners](./docs/standards/documentation.md#owners) |

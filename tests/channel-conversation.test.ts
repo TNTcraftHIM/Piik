@@ -3,7 +3,8 @@ import { afterEach, expect, test, vi } from "vitest";
 import { ChannelConversation } from "../src/client/channel/conversation";
 import * as hosting from "../src/client/channel/hosting";
 import type { HostedRoom, PeerDelivery } from "../crates/browser/src/hosting-contract";
-import type { ChannelSnapshot, ConversationReply, ConversationPacket } from "../src/client/channel/protocol";
+import { noticeFanout, encodeChannelCommand, type ChannelSnapshot, type ConversationReply, type ConversationPacket } from "../src/client/channel/protocol";
+import { CHANNEL_EVENT_BYTES, CONVERSATION_FRAME_BYTES } from "../src/shared/core-limits";
 import { readFile } from "node:fs/promises";
 
 afterEach(() => vi.restoreAllMocks());
@@ -40,7 +41,7 @@ test("the Browser room host fans out Core-selected reactions and suppresses an a
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }), host: () => host,
     send: packet => { sent.push(packet); }, reply: vi.fn() });
-  await conversation.initialize();
+  conversation.initialize();
   const receive = async (command: object) => conversation.receive({
     roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "original-id", command,
   });
@@ -79,6 +80,58 @@ test("the Browser room host fans out Core-selected reactions and suppresses an a
   } finally { conversation.close(); }
 });
 
+test("the Browser room host hands a Domain that fans out one frame for as many readers as fit", async () => {
+  const state = conversationState("host", "source", "binding", "domain");
+  const readers = Array.from({ length: 11 }, () => crypto.randomUUID()), source = crypto.randomUUID();
+  let recipients = readers, data = "";
+  const copy = (packet: object) => new TextEncoder().encode(encodeChannelCommand({ type: "conversation", packet: packet as ConversationPacket })).byteLength;
+  const host = { broadcastRecipients: async () => recipients,
+    dispatchPeer: async ({ command: _command, ...request }: ConversationPacket) => {
+      const address = { ...request, sender: "host", recipient: source }, message = { text: "\u754c", inlineImages: { picture: { data } } };
+      return { replies: [{ ...address, record: { type: "confirmed", message } }], broadcast: { ...address, notice: { type: "live_message", message } } };
+    },
+  } as unknown as HostedRoom;
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
+    verify_conversation: (json: string) => JSON.stringify({ ...JSON.parse(json), role: "command" }),
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  // Every frame in the order it leaves: the readers it is for, and the recipient its packet names.
+  const sent: [string[], string][] = [];
+  let frame = 0;
+  const conversation = new ChannelConversation({ context: () => ({ sessionId: "host", state, connected: true }), host: () => host, reply: vi.fn(),
+    send: (packet, _requestId, named) => {
+      // It throws for a frame over the limit.
+      if (named) encodeChannelCommand({ type: "conversation_fanout", packet, recipients: named });
+      frame = copy(packet);
+      expect(frame * (named?.length ?? 1)).toBeLessThanOrEqual(CHANNEL_EVENT_BYTES);
+      sent.push([named ?? [packet.recipient], packet.recipient]);
+    } });
+  conversation.initialize();
+  const post = async () => {
+    sent.length = 0;
+    await conversation.receive({ roomId: "room", bindingId: "binding", sender: source, recipient: "host", requestId: "send", command: { type: "chat" } });
+    expect(sent.shift()).toEqual([[source], source]);
+    return sent;
+  };
+  const alone = readers.map(reader => [[reader], reader]);
+  try {
+    // A Domain from before the fan-out, and one that a reconnect replaced it with.
+    expect(await post()).toEqual(alone);
+    state.channel.conversationFanout = true;
+    expect(await post()).toEqual([[readers, source]]);
+    data = "A".repeat(700_000);
+    expect(await post()).toEqual([[readers.slice(0, 5), source], [readers.slice(5, 10), source], [[readers[10]], readers[10]]]);
+    // A notice that fills its frame has no room for names.
+    data += "A".repeat(CONVERSATION_FRAME_BYTES - frame);
+    expect(await post()).toEqual(alone);
+    expect(frame).toBe(CONVERSATION_FRAME_BYTES);
+    data = "";
+    recipients = readers.slice(0, 1);
+    expect(await post()).toEqual(alone.slice(0, 1));
+    recipients = [];
+    expect(await post()).toEqual([]);
+  } finally { conversation.close(); }
+});
+
 test("conversation uses Domain delivery without peers and checks sender, recipient and binding", async () => {
   const rust = await import("../crates/browser/pkg/piik_browser.js");
   await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
@@ -97,7 +150,7 @@ test("conversation uses Domain delivery without peers and checks sender, recipie
     host: () => undefined, reply: received, send: packet => { requests.push(packet); } });
   const owner = new ChannelConversation({ context: () => ({ sessionId: host, state, connected: true }),
     host: () => roomHost, reply: vi.fn(), send: packet => { replies.push(packet); } });
-  await Promise.all([owner.initialize(), reader.initialize()]);
+  owner.initialize(); reader.initialize();
   state.sessions = [{ id: host, userId: host, online: true, ...PRODUCT_VERSION },
     { id: sender, userId: sender, online: true, ...PRODUCT_VERSION }];
   try {
@@ -132,7 +185,7 @@ test("Web sends distinguish access, reachability and a cancelled reader", async 
   const history = { type: "history", roomId: room.id } as const;
 
   try {
-    await conversation.initialize();
+    conversation.initialize();
 
     state.channel.rooms = [{ ...room, reading: false }];
     pending.mockReturnValueOnce(false);
@@ -178,7 +231,7 @@ test("retiring a room during a conversation commit does not read or broadcast fr
     host: () => hosted, send, reply: vi.fn() });
   const address = { roomId: "room", bindingId: "binding", sender: "source", recipient: "host", requestId: "request" };
   try {
-    await conversation.initialize();
+    conversation.initialize();
     const received = conversation.receive({ ...address,
       command: { type: "react", nonce: 1, target: record.event!.target, reaction: "heart" } });
     await committing;
@@ -202,31 +255,151 @@ test("transient runtime initialization failures do not poison subsequent retries
     .mockResolvedValue({
       initializeRuntime,
     } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const loaded = vi.fn(), failed = vi.fn();
   const conversation = new ChannelConversation({
     context: () => ({ sessionId: "reader", state, connected: true }),
     host: () => undefined,
+    loaded, failed,
     send,
     reply: vi.fn(),
   });
+  const next = () => new Promise<unknown>(resolve => { failed.mockImplementationOnce(resolve); });
   try {
-    // Concurrent callers sharing the first rejected load both fail, and clear the poisoned slot.
-    const first = conversation.initialize();
-    const joined = conversation.initialize();
-    await expect(first).rejects.toThrow("room_runtime_unavailable");
-    await expect(joined).rejects.toThrow("room_runtime_unavailable");
+    // Attempts that begin during the first load share it. Its failure is reported once and leaves nothing to reuse.
+    const first = next();
+    conversation.initialize();
+    conversation.initialize();
+    await expect(first).resolves.toMatchObject({ message: "room_runtime_unavailable" });
     expect(load).toHaveBeenCalledTimes(1);
 
     // A failure during WASM runtime init also clears the slot so the next attempt can retry.
-    await expect(conversation.initialize()).rejects.toThrow("wasm_init_failed");
+    const second = next();
+    conversation.initialize();
+    await expect(second).resolves.toMatchObject({ message: "wasm_init_failed" });
     expect(load).toHaveBeenCalledTimes(2);
     expect(initializeRuntime).toHaveBeenCalledTimes(1);
 
     // Subsequent initialize retries cleanly and enables conversation sends.
-    await expect(conversation.initialize()).resolves.toBeUndefined();
+    conversation.initialize();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
     expect(load).toHaveBeenCalledTimes(3);
     expect(initializeRuntime).toHaveBeenCalledTimes(2);
+    expect(failed).toHaveBeenCalledTimes(2);
 
     await conversation.send({ type: "history", roomId: "room" }, "request-1");
     expect(send).toHaveBeenCalledOnce();
   } finally { conversation.close(); }
+});
+
+test("a throwing loaded callback fails its waiting sends and leaves initialization retryable", async () => {
+  const error = new Error("forwarding_budget_init_failed");
+  const failed = vi.fn(), send = vi.fn();
+  const loaded = vi.fn().mockImplementationOnce(() => { throw error; });
+  const runtime = { initializeRuntime: async () => {}, ForwardingBudget: class {} };
+  const load = vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue(runtime as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({
+    context: () => ({ sessionId: "reader", state: conversationState("host", "reader", "binding", "domain"), connected: true }),
+    host: () => undefined, loaded, failed, send, reply: vi.fn(),
+  });
+  try {
+    conversation.initialize();
+    await expect(conversation.send({ type: "history", roomId: "room" }, "first")).rejects.toBe(error);
+    expect(failed).toHaveBeenCalledExactlyOnceWith(error);
+    expect(send).not.toHaveBeenCalled();
+    expect(conversation.forwardingBudget()).toBeUndefined();
+    conversation.initialize();
+    await conversation.send({ type: "history", roomId: "room" }, "second");
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenCalledOnce();
+  } finally { conversation.close(); }
+});
+
+test.each(["resolve", "reject"])("a retired download cannot retry or settle a replacement on %s", async outcome => {
+  let finish!: () => void, release!: () => void;
+  const first = new Promise<void>((resolve, reject) => {
+    finish = () => outcome === "resolve" ? resolve() : reject(new Error("retired"));
+  });
+  const second = new Promise<void>(resolve => { release = resolve; });
+  const retry = vi.fn(), failed = vi.fn(), loaded = vi.fn();
+  const runtime = { retryRuntimeDownload: retry, initializeRuntime: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second) };
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue(runtime as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const conversation = new ChannelConversation({
+    context: () => ({ sessionId: null, state: null, connected: false }),
+    host: () => undefined, loaded, failed, send: vi.fn(), reply: vi.fn(),
+  });
+  try {
+    conversation.initialize();
+    await vi.waitFor(() => expect(runtime.initializeRuntime).toHaveBeenCalledOnce());
+    const old = conversation.retryDownload!;
+    conversation.close();
+    conversation.initialize();
+    await vi.waitFor(() => expect(runtime.initializeRuntime).toHaveBeenCalledTimes(2));
+    finish();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(loaded).not.toHaveBeenCalled();
+    expect(failed).not.toHaveBeenCalled();
+    old();
+    expect(retry).not.toHaveBeenCalled();
+    conversation.retryDownload!();
+    expect(retry).toHaveBeenCalledOnce();
+    release();
+    await vi.waitFor(() => expect(loaded).toHaveBeenCalledOnce());
+    expect(conversation.retryDownload).toBeUndefined();
+  } finally { finish(); release(); conversation.close(); }
+});
+
+test("a notice awaiting readers cannot cross sockets with the same session, host and binding", async () => {
+  const [writer, author, binding, first, last] = Array.from({ length: 5 }, () => crypto.randomUUID());
+  const state = conversationState(writer, author, binding, "domain");
+  state.channel.conversationFanout = true;
+  const context = { sessionId: writer, state, connected: true, socket: {} as WebSocket };
+  const request = { roomId: "room", bindingId: binding, sender: author, recipient: writer, requestId: "post" };
+  const address = { ...request, sender: writer, recipient: author };
+  let release!: () => void, entered!: () => void;
+  const waiting = new Promise<void>(resolve => { entered = resolve; });
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  const host = { broadcastRecipients: async () => { entered(); await delayed; return [first, last]; },
+    dispatchPeer: async () => ({ replies: [{ ...address, record: { type: "confirmed" } }],
+      broadcast: { ...address, notice: { type: "live_message", message: { text: "test" } } } }),
+  } as unknown as HostedRoom;
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {},
+    verify_conversation: (json: string) => JSON.stringify({ ...JSON.parse(json), role: "command" }),
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const send = vi.fn();
+  const conversation = new ChannelConversation({ context: () => ({ ...context }), host: () => host, send, reply: vi.fn() });
+  conversation.initialize();
+  try {
+    const post = () => conversation.receive({ ...request, command: { type: "chat" } });
+    const pending = post();
+    await waiting;
+    expect(send).toHaveBeenCalledTimes(1);
+    send.mockClear();
+    context.connected = false;
+    context.socket = {} as WebSocket;
+    context.connected = true;
+    release();
+    await pending;
+    expect(send).not.toHaveBeenCalled();
+    delete state.channel.conversationFanout;
+    await post();
+    expect(send.mock.calls.map(([packet]) => packet.recipient)).toEqual([author, first, last]);
+    send.mockClear();
+    state.channel.conversationFanout = true;
+    await post();
+    expect(send.mock.calls[1][2]).toEqual([first, last]);
+  } finally { conversation.close(); }
+});
+
+test("notice capacity reaches the Rust limits for the complete UTF-8 upload and expanded copies", () => {
+  const packet = { roomId: "room", bindingId: crypto.randomUUID(), sender: crypto.randomUUID(),
+    requestId: "test", recipient: crypto.randomUUID(), notice: { type: "live_message", message: { text: "界" } } };
+  const size = (obj: object) => new TextEncoder().encode(JSON.stringify(obj)).byteLength;
+  const single = () => size({ type: "conversation", packet });
+  const batch = () => size({ type: "conversation_fanout", packet, recipients: [] });
+  packet.notice.message.text += "a".repeat(Math.floor(CHANNEL_EVENT_BYTES / 5) - single());
+  expect(noticeFanout(packet)).toBe(5);
+  packet.notice.message.text += "a".repeat(CONVERSATION_FRAME_BYTES - batch() - 77);
+  expect(noticeFanout(packet)).toBe(2);
+  packet.notice.message.text += "a";
+  expect(noticeFanout(packet)).toBe(1);
 });

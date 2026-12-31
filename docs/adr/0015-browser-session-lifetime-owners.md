@@ -36,9 +36,10 @@ owner per lifetime. This decision applies that rule to the Browser session.
    publishes `derive(snapshot, owners)`.
 3. The view is output only. `pending` and every per-activity field are
    projections of owners. Edge detection compares raw snapshots.
-4. An operation's failure belongs to its caller. `action()` rejects and the
-   surface that started the operation shows the result. `view.error` keeps
-   connection and session facts only.
+4. `action()` runs one operation per key and rejects on failure. The caller
+   shows the result. For work no surface awaits, `background()` reports a
+   still-relevant failure through `view.error`, which also shows session and connection
+   errors. Starting work with the same key clears its previous notice.
 5. After an await, verify the resource and operation are still current before
    publishing success or failure. A newer request may supersede work within a live binding.
 6. Replacing the session identity for an archive or domain restore is done by

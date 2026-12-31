@@ -6,6 +6,12 @@ import { Glyph } from "../../ui/icons";
 
 type Position = { x: number; y: number };
 const KEYBOARD_STEP_PX = 10;
+/** How far one press of an arrow key moves a touch tool, or null for another key. */
+export function arrowKeyStep(key: string): { dx: number; dy: number } | null {
+  const dx = key === "ArrowLeft" ? -KEYBOARD_STEP_PX : key === "ArrowRight" ? KEYBOARD_STEP_PX : 0;
+  const dy = key === "ArrowUp" ? -KEYBOARD_STEP_PX : key === "ArrowDown" ? KEYBOARD_STEP_PX : 0;
+  return dx || dy ? { dx, dy } : null;
+}
 
 export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard, open, toggleOpen, onMove, readPosition, onPositionChange }: {
   right?: boolean; touchOnly?: boolean; keyboard: boolean; open: boolean; toggleOpen(): void; onMove(x: number, y: number): void;
@@ -111,11 +117,10 @@ export function RemoteDirectionPad({ right = false, touchOnly = false, keyboard,
       }}
       onPointerUp={finishDrag} onPointerCancel={finishDrag} onLostPointerCapture={finishDrag}
       onKeyDown={e => {
-        const dx = e.key === "ArrowLeft" ? -1 : e.key === "ArrowRight" ? 1 : 0;
-        const dy = e.key === "ArrowUp" ? -1 : e.key === "ArrowDown" ? 1 : 0;
-        if (!dx && !dy) return;
+        const step = arrowKeyStep(e.key);
+        if (!step) return;
         e.preventDefault();
-        const next = shift(dx * KEYBOARD_STEP_PX, dy * KEYBOARD_STEP_PX);
+        const next = shift(step.dx, step.dy);
         setDocked(false); setPosition(next); onPositionChange?.(next);
       }}
       onClick={e => {

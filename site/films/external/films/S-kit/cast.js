@@ -7,6 +7,7 @@
 // with antenna, feet and a wink. The head is a little larger than the product's (baby schema, kept restrained).
 import { s } from '../../engine/core.js';
 import { lerp, clamp } from './kit.js';
+import { boiler, moved } from './boil.js';
 
 let uid = 0;
 const id = p => `sk${p}${++uid}`;
@@ -27,11 +28,11 @@ export const CASTC = {
   riso: { tuan: '#4FCB7E', yuan: '#5E92F2', dian: '#B57CEB', cong: '#FF8A4C' },
 };
 export const GOLD = '#FFC93C', GOLD_D = '#D9982B';
-const BOIL = 5;  // the riso boil's displacement scale (user units): a line moves up to half of it
+const BOIL = 5;  // how far the riso boil moves a line in all (user units), half of it to a side
 
 // ---------------------------------------------------------------- painting a shape in a style
 /**
- * A painter for one style inside one SVG. Owns the shared defs (gradients, clip paths, the boil filter).
+ * A painter for one style inside one SVG. Owns the shared defs (gradients, clip paths) and the boil (boil.js).
  * shape(parent, tag, attrs, colour, opts) draws a filled shape the way the style draws it.
  */
 export function painter(svg, style, { ink = '#211A3C', line = '#2F4FA8', reg = [3.5, 2.5], paper = '#FCFCFA' } = {}) {
@@ -49,53 +50,7 @@ export function painter(svg, style, { ink = '#211A3C', line = '#2F4FA8', reg = [
     }
     return grads.get(c);
   };
-  // a shared boil filter: displacement by turbulence whose seed is stepped by the film (setBoil). Its region is a
-  // line's box +-10%: a line whose half width and the boil's reach do not fit in that margin is cut, and a straight
-  // line (a box without width or height) is not drawn at all, so fit() gives each such line a region of its own:
-  // percentages of its box (they follow a shape that changes, never under the shared 10%), or the box itself in user
-  // units when it has no width or height
-  let boil = null;
-  const lines = [], seeds = [];
-  if (style === 'riso') {
-    const fid = id('f');
-    const f = s('filter', { id: fid, x: '-10%', y: '-10%', width: '120%', height: '120%' }, defs);
-    boil = s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.035, numOctaves: 2, seed: 1, result: 'n' }, f);
-    s('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale: BOIL, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
-    boil.fid = `url(#${fid})`;
-    seeds.push(boil);
-  }
-  const fit = () => {
-    // the boxes are read from displayed copies in a sheet that is not seen: a line that is hidden, or in a scene that
-    // is not displayed yet, has no box. A line without a box (its shape comes later) keeps the shared region.
-    const sheet = s('svg', { width: 1, height: 1 }, document.body);
-    sheet.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;pointer-events:none';
-    const copies = lines.map(el => {
-      const copy = sheet.appendChild(el.cloneNode());
-      copy.removeAttribute('style');
-      copy.removeAttribute('display');
-      return copy;
-    });
-    const boxes = copies.map(copy => copy.getBBox());
-    sheet.remove();
-    lines.splice(0).forEach((el, k) => {
-      const b = boxes[k];
-      if (!b.width && !b.height) return;
-      const pad = parseFloat(el.getAttribute('stroke-width')) / 2 + BOIL / 2 + 1;
-      if (b.width * 0.1 >= pad && b.height * 0.1 >= pad) return;
-      const own = { id: id('f') };
-      if (b.width < 1 || b.height < 1) {
-        Object.assign(own, { filterUnits: 'userSpaceOnUse', x: b.x - pad, y: b.y - pad, width: b.width + 2 * pad, height: b.height + 2 * pad });
-      } else {
-        const px = Math.max(10, 100 * pad / b.width), py = Math.max(10, 100 * pad / b.height);
-        Object.assign(own, { x: `${-px}%`, y: `${-py}%`, width: `${100 + 2 * px}%`, height: `${100 + 2 * py}%` });
-      }
-      const f = s('filter', own, defs);
-      const turbulence = f.appendChild(boil.cloneNode());
-      f.appendChild(boil.nextElementSibling.cloneNode());
-      seeds.push(turbulence);
-      el.setAttribute('filter', `url(#${own.id})`);
-    });
-  };
+  const boil = style === 'riso' ? boiler({ freq: 0.035, scale: BOIL }) : null;
   const P = {
     style, ink, line, defs, reg,
     /** Draw a filled shape. opts.shade: flat shade offset [dx, dy] (flat only); opts.lineW: marker width (riso). */
@@ -120,26 +75,20 @@ export function painter(svg, style, { ink = '#211A3C', line = '#2F4FA8', reg = [
         // a paper knockout under the ink, as a printer would: an ink never overprints the shape behind it, only
         // the few pixels the register leaves outside the knockout do
         s(tag, { ...attrs, fill: paper }, g);
-        const fill = s(tag, { ...attrs, fill: colour, transform: `translate(${reg[0]} ${reg[1]})` }, g);
+        const fill = s(tag, { ...moved(tag, attrs, ...reg), fill: colour }, g);
         fill.style.mixBlendMode = 'multiply';
-        if (opts.lineW !== 0) lines.push(s(tag, { ...attrs, fill: 'none', stroke: line, 'stroke-width': opts.lineW ?? 2.4, 'stroke-linejoin': 'round', filter: boil.fid }, g));
+        if (opts.lineW !== 0) boil.line(tag, { ...attrs, fill: 'none', stroke: line, 'stroke-width': opts.lineW ?? 2.4, 'stroke-linejoin': 'round' }, g);
       }
       return g;
     },
     /** A detail line (eyes, mouth, antenna): ink in flat and soft, the marker in riso. */
     stroke(parent, d, w, colour) {
-      const el = s('path', { d, fill: 'none', stroke: colour || (style === 'riso' ? line : ink), 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', filter: style === 'riso' ? boil.fid : null }, parent);
-      if (style === 'riso') lines.push(el);
-      return el;
+      const attrs = { d, fill: 'none', stroke: colour || (boil ? line : ink), 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' };
+      return boil ? boil.line('path', attrs, parent) : s('path', attrs, parent);
     },
     dot(parent, attrs, colour) { return s(attrs.rx ? 'ellipse' : 'circle', { ...attrs, fill: colour || (style === 'riso' ? line : ink) }, parent); },
     /** Step the boil (riso): call once per frame with film time; the line redraws 8 times a second. */
-    setBoil(t) {
-      if (!boil) return;
-      if (lines.length) fit();  // the lines drawn since the last frame
-      const n = 1 + (Math.floor(t * 8) % 3);
-      if (boil.__n !== n) { for (const turbulence of seeds) turbulence.setAttribute('seed', n); boil.__n = n; }
-    },
+    setBoil(t) { boil?.step(t); },
   };
   return P;
 }

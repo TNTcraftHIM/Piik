@@ -131,6 +131,21 @@ room peer paths.
 The domain binds the packet sender to its authenticated WebSocket session.
 Receivers check the recipient, current room grants, host binding and operation
 role. Queued output rechecks current authority.
+
+When the current channel advertises `channel.conversationFanout`, a room
+writer can send one `conversation_fanout` frame for a `live_message` or a
+`reaction` with a live event. The requester's reply stays separate. The
+frame has no outer `requestId`. Its `recipients` list names at least two
+distinct reader sessions and excludes the requester. The writer limits each
+complete UTF-8 upload to 1 MiB. To bound the work of expanding it, the
+resulting individual `conversation` frames together may use at most 4 MiB.
+Without the capability or for a single reader, it sends ordinary `conversation` frames.
+
+The domain validates the writer, binding and whole list before expansion.
+Only named readers receive individual `conversation` events. Each copy keeps
+its own access check and queue budget. One refusal does not block other
+readers. A replacement socket never inherits a pending send or queued copy.
+
 Writer commits, send retries and history reads follow the
 [room-data model](./channel-storage-and-identity.md#confirmed-history).
 
@@ -146,8 +161,10 @@ its result; explicit failures do not wait for a projection.
 An unsupported host input settles its original waiter. If it also owns an
 uncovered read barrier, the domain requests the writer's ordinary synchronization;
 reads resume only after the writer supplies a covering projection.
-Confirmation follows the requester's current session and room permission facts;
-another participant leaving cannot invalidate it. Room entry uses that same
+During a private room departure, the affected account's sessions wait for the
+writer’s decision. Other authorized readers continue sending and receiving.
+A room-wide access change still suspends all readers. Confirmation follows
+the requester's current session and room permissions. Room entry uses that same
 authenticated session and confirmation boundary after the channel handshake.
 Domain and room data may reside on different devices; an App may compose both
 runtimes locally.
@@ -252,23 +269,34 @@ If the request was sent at local time $a$, the reply arrived at $z$, and it
 reported domain time $d$, the viewer uses $t=\mathrm{localNow}+d-(a+z)/2$.
 A late or reconnected viewer applies the latest anchor when its player and
 clock are ready. A viewer joining HLS on the media timeline hints the initial
-segment from the shared position. If the clock reply wins the race with the
-manifest, the viewer refines the hint before loading starts. A late reply
-still aligns the player at metadata without restarting the loader. For
-ordinary video, a known duration bounds the target.
+segment from the shared position. When hls.js parses the manifest, the viewer
+refreshes the hint before loading starts, using the shared clock if available
+to account for playback during the manifest request. A late clock reply
+still aligns the player at metadata without restarting the loader. When
+switching routes or retrying App playback, the current clock also guides
+the replacement's first segment. Playback stays with the incumbent until
+the replacement is ready. For ordinary video, a known duration bounds the target.
 Autoplay refusal leaves the viewer a local play action.
 [Playback clock](../../src/client/channel/watch-playback.ts)
 When the sharer's player waits for data, the room clock pauses at its measured
-position. Actual playback resumes the clock. A viewer's local buffering affects
+position. The optional `buffering: true` on a paused anchor explains that wait.
+An explicit pause or renewed playback replaces the anchor without the hint.
+Older peers can discard it. Only `paused` controls whether the clock advances.
+A viewer's local buffering affects
 only that viewer. Joining applies the initial position once for a given anchor.
 When the clock remains continuous across a pause and resume, a viewer with
 known buffer ranges keeps any pending read and follows the pause state.
 An explicit seek, end of media or manual sync can still select another range.
-Automatic drift correction, including recovery after buffering, waits until
-its target is locally buffered and the player can continue playback. Players
-that cannot report buffer ranges retain their one-shot recovery alignment.
-A viewer who seeks locally or resumes playback behind a moving target outside
-the buffer can choose Sync, including while the shared clock is paused.
+Automatic catch-up uses eight seconds of playback at the room's current rate
+as its reserve. A viewer can move within a full buffer when enough remains
+after the move, or when playback has buffered through the end. After a stall,
+a jump beyond the current range waits for a net gain of eight seconds from
+the first playable sample and another delivery after a full reserve. This
+keeps a single long segment from sending the player straight into another
+wait. A buffer that cannot grow enough may leave the viewer behind. Sync
+stays available for a manual move, including after a local seek or while
+the room clock is paused. A player without range information rejoins once
+when playback resumes.
 
 Standard live HLS uses the source's unambiguous Program Date Time as its shared
 position coordinate. The activity retains that coordinate after the playlist
@@ -278,13 +306,28 @@ expired shared position waits for the sharer to resume or choose Go live, rather
 than inventing its own target. The Piik HLS player owns these controls; a generic
 original webpage's local time cannot represent this program coordinate.
 The App returns one complete playlist snapshot per player reload. Room delivery
-frames that snapshot, and removed resources retire after their HLS grace.
+frames that snapshot. Updating the playlist starts the grace period for each
+segment that lost its last reference. Range reads check the requested entry's
+deadline. The next playlist update also clears expired entries.
 Within one selected source, the [App reader](../../crates/server/src/app_page/segments.rs)
 can share identical concurrent byte ranges of static HLS media segments.
-The last reader to cancel releases the request. The reader keeps at most
-32 MiB of completed ranges from the two most recently used segments in
-memory. Reuse requires a validated partial response, a strong ETag and
-explicit freshness. Cookies, redirects, varying responses and cache
+Readers still sharing a failed request receive the same failure. A later
+request can try again. The last reader to cancel releases the request.
+Each reader keeps up to 32 MiB of completed ranges in memory. A range
+occupies one 64 KiB slot even for a shorter read. When the slots fill,
+the least recently used range makes room for the next one. This lets a
+late viewer reuse a still-fresh range across segment boundaries.
+Reuse requires a validated response, a strong ETag and explicit freshness.
+If an origin [ignores a byte range](https://www.rfc-editor.org/rfc/rfc9110.html#section-14.2),
+a complete VOD segment fitting one requested window can be read through EOF.
+The same single-window read works for a standalone VOD [initialization map](https://www.rfc-editor.org/rfc/rfc8216.html#section-4.3.2.5)
+without a byte range or a declared response length. Maps stay outside the
+segment cache. If another use of the same HTTP resource conflicts with its
+role, that exception ends, including for reads still in flight. Queries
+distinguish resources. HTTP requests [omit fragments](https://www.rfc-editor.org/rfc/rfc9110.html#section-17.11).
+Only a reusable static segment within the 32 MiB budget can supply several
+windows from one full response. A nonzero cache miss still requires a
+partial response. Cookies, redirects, varying responses and cache
 restrictions opt out. Source retirement ends reuse. Live streams, including
 streams that later end, keys, initialization data and byte-range playlists
 stay outside this cache. [HLS end markers](https://www.rfc-editor.org/rfc/rfc8216#section-4.3.3.4)
@@ -293,9 +336,13 @@ determines when the bytes need another origin read.
 
 Low-latency sources with complete segments use ordinary segment playback.
 Partial-only windows, delta updates and missing or ambiguous PDT remain unsupported.
-Native-only HLS creation requires an inspected ended media playlist; an opaque or failed inspection retains the original-player/App-forward
-choice instead of assuming VOD. Explicit known files and declared ordinary
-viewer timelines retain their existing paths.
+HLS has one player, hls.js, which needs Media Source or its managed form.
+Safari has neither on iPhones before iOS 17.1, and some of those phones cannot
+update. They refuse HLS as unsupported, including ended playlists their video
+element could play alone: old browsers get no second playback path.
+An opaque or failed inspection retains the original-player/App-forward choice.
+Explicit known files and declared ordinary viewer timelines retain their
+existing paths.
 
 When a direct media URL has an uncertain timeline, the sharer can play it
 privately. Sharing can begin once the player reports a finite positive duration
@@ -310,9 +357,12 @@ The room validates the replacement and retains its subscribed viewers' pending
 handoffs in their session activity. Ordinary snapshots carry the original source
 and current successor across reconnection and consecutive replacements. Joining
 the successor, explicitly leaving, losing room access or retiring the session
-clears that intent. The Browser owns local playback and receiving-method choice;
-the successor requires ordinary room authorization. Old byte grants, media and
-input permission are not transferred.
+clears that intent. The Browser owns local playback and receiving-method choice.
+Each successor needs fresh room authorization for media, file delivery and
+input. During a brief loss of the room writer, a viewer can keep playing
+buffered content. The player can resume reading the same file from the same
+sharer session once the new activity admits the viewer. A different file,
+withdrawn access or a refused join retires the old player.
 After fresh admission, a producer can name its previous activity. This is a
 continuity hint, not authority over the old activity. A viewer follows only when
 its confirmed local viewing intent matches the previous kind, ID, room and
@@ -323,7 +373,7 @@ Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
 
-If the channel connection or room session drops, the App keeps a committed capture
+If the App loses its own channel session, it keeps a committed capture
 while the selecting page retains control of the App. The sharer can still stop
 capture locally. After fresh room admission, the App can publish the same
 device again under a new publication. A viewer with matching confirmed intent
@@ -341,6 +391,47 @@ or a different identity retires the source. Waiting voice remains visible and
 can be left; it is not presented as an admitted room member. This does not
 restore old subscriptions, remote-input grants or stopped capture devices.
 
+A room can accept a Browser source, codec or quality change before the
+reply is lost. The first snapshot after reconnecting can predate that
+change. Once pending edits settle, the Browser compares the room's
+description with its live capture. A mismatch triggers a conditional
+`reconcile_screen` for the description the Browser saw. Repeated snapshots
+on the same connection reuse that attempt, even if the writer was busy.
+A new connection, a different writer binding or a changed description
+allows a fresh check. An intervening edit keeps its own result.
+
+The channel checks the original writer binding. The writer rechecks access,
+ownership, source and video settings before applying the correction.
+An older channel or writer can return `unsupported`. The Browser never
+retries the correction as an unconditional `publish` or revives a stopped
+share.
+
+A temporary signaling loss with the same writer binding can retain the
+existing publications. When another page hosting a readable room loses
+or changes its binding, the Browser waits up to 20 seconds for the
+original room to return and confirm access. Only the
+affected room's confirmed sharing, voice and viewing intents can resume.
+The same user must remain in the original channel. The returning writer
+must confirm access to the same room with the same creator and a matching,
+verifiable `historyLineage` and admit each activity again. A directory summary
+can precede that answer, even for a readable public room. The channel marks
+an available summary `unanswered` until the writer sends this session's view.
+This grants no access and exposes no new rooms. The browser waits for the
+writer's projection before resuming. A channel processing the writer's Leave
+queues the binding change before settling that writer's outstanding requests.
+If a second reload interrupts the first projection, previously confirmed
+offline entries can remain listed with the same summary. They grant no read
+access. An unconfirmed binding cannot establish a new offline entry.
+
+The channel reports `disconnected` while a writer can return to its binding.
+When the channel retires that session it reports `expired`. This ends the wait
+without a second recovery window. A policy pause, replacement, room removal,
+access denial, different history or change of identity also ends the wait.
+Stop, Leave and closing a player cancel the corresponding intent.
+Closing or reloading the initiating page ends its
+activities. This wait covers neither the page's own writer nor App capture
+when only the room binding changes.
+
 An accepted, live Watch keeps its player and media under the same local owner.
 Fresh admission creates a new Watch ID with its predecessor and current playback
 state. Its local presentation remains mounted while the room is unavailable.
@@ -351,6 +442,12 @@ terminal rejection end the source and its current registration.
 
 A viewer's selected stage window can outlive its media. When a source stops,
 the window retains its title and sharer while playback resources retire.
+After the returning writer answers for the room, a missing share has up
+to another 20 seconds before its waiting card shows the share as ended.
+An ended card leaves the stage while a live picture is there. The viewer's
+choice to follow the share survives both changes, until the viewer starts
+another share by the same person in that room. This wait does not extend
+the room's recovery deadline for voice or file downloads.
 Explicitly closing the window or losing room access ends this local selection.
 Browsing another room preserves it. If the same screen publication returns
 in that channel and room under the same sharer, the viewer requests it once.
@@ -391,6 +488,16 @@ that URL. Source access stays with each viewer's platform account, while the
 existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
+
+For a local MP4 or WebM file, the selecting page owns the private preview.
+Only after confirmation and room admission does that page serve ranges of
+the original file through the existing Watch byte route. Reads require the
+current room, activity, provider session and selected resource. The filename,
+path and local preview URL stay out of the room announcement. Stopping or
+replacing the source or closing the page retires its reads. Reloading requires
+a new selection. Older viewers can use the existing file route if supported.
+WebM reception needs the secure service worker path. A successful local
+preview proves playback only on the selecting device.
 
 The sharer submits a video or webpage address. A directly entered playable media
 address can proceed to room confirmation. Supported embeds and media offers
@@ -433,6 +540,13 @@ player's load policy; the HLS loader performs only the retries delegated to it.
 MP4 reads use the player's cancellation signal without a separate per-range
 timeout/retry loop. Read failures return to the existing route selection. Seek,
 replacement and player retirement cancel the corresponding reads.
+
+When a browser ends a room file download with a network error after playback
+has started, the viewer can reopen the file locally. This requires the same
+source, a current subscription and an authorized upstream. The replacement
+inherits the room clock and local track choices. Only playback progress
+permits another automatic attempt. A seek or another copy of the same
+frame does not. The sharer and other viewers keep their players.
 
 When a discovered media URL loads in the sharer's Browser player, that player
 owns playback in the Piik stage. Prepare it before replacing the current share;
@@ -495,9 +609,26 @@ viewers. This consumes upload capacity and uses the activity's authorized paths 
 reliable DataChannels. Only the byte provider and its receivers add peer demand;
 origin playback continues to need only signaling. The activity retains its
 Browser control owner while the selected Native provider owns resource reads.
-Reads of observed webpage resources retain the successful request's final URL,
-Referer and User-Agent within that origin. A subsequent redirect to another
-origin makes that resource unavailable.
+A selected webpage reader starts from the successful request's final URL.
+File ranges, manifests, tracks and redirects share the selected media's
+address scope. For a direct hostname, the first response sets the scope
+before the reader follows a redirect. If the selected hostname later
+answers from a public address, the scope stays public for the rest of
+the read session. A separate public CDN does not change that scope. A public
+source can use public destinations. A private source can also use the
+private network. Loopback and link-local destinations require a local
+selection. The connector filters later DNS answers before dialing.
+The reader uses one system proxy snapshot for routing and response checks.
+For a proxied hostname, the reader checks literal destinations but leaves
+remote resolution to the proxy. A proxy's own address never grants access
+to a local source. See [Local Network Access](https://wicg.github.io/local-network-access/)
+for the distinction between a URL and its responding address.
+
+The reader uses the observed User-Agent and keeps page cookies and the full observed
+Referer at the original origin. A child or redirect outside that origin receives
+at most the referring origin, with no Referer on an HTTPS downgrade. Returning
+to the original origin in that redirect chain does not restore page credentials.
+A strong validator still belongs to the final resource URL that supplied it.
 Resource access and retirement follow that activity, and expose admitted
 resources rather than an arbitrary URL proxy. This streaming consumer retains
 its own resource semantics; it does not replace attachment hashes or persist
@@ -507,7 +638,11 @@ valid license.
 For clear static DASH, the approved Native page owns an immutable manifest
 catalog and opaque video/audio choices. The source selects complete logical
 tracks; the parser resolves only those tracks into the existing reader's admitted
-resources. Original URLs and request credentials remain Native-owned. The Browser's
+resources. When an active page requests `retainCatalog` on inspection and the
+App confirms `retainedOnStop`, stopping a preview releases the reader and keeps
+the completed choices for that document. Selecting again checks the current
+source before using the snapshot. Cancelling a staged candidate releases its
+choices. Original URLs and request credentials remain Native-owned. The Browser's
 DASH player reads the selected manifest and media through those resource IDs and
 owns container/MSE playback. Selection does not promise decoder support or grant
 access to another source. Dynamic, protected and externally expanded manifests
@@ -568,11 +703,27 @@ Each viewer has one selected input per publication. A
 replacement may receive frames within the same forwarding budget to prove it
 can take over before the old input is released.
 
-Temporary disconnection is an endpoint's current-socket observation; it does not
-erase the pair's earlier bilateral confirmation. The room can prepare an
-already confirmed alternate through the existing branch-switch owner. Recovery
-uses fresh decoded or forwarding proof and checks every candidate edge before
-commit. If the original path recovers first, its usable branch stays selected.
+A temporary disconnection is an observation on the reporting endpoint's
+current socket. The pair retains its bilateral confirmation. The room can
+prepare a replacement over already confirmed links and checks both ends of
+each candidate link before committing the branch.
+
+When both ends recover, discovery uses the current room's pair requests
+to notify its writer about waiting deliveries, including subscriptions
+made during the interruption. It also considers a returning direct link,
+pending trials and interrupted inputs. The writer chooses the route.
+For an ordinary change confined to media routes, only endpoints of
+changed pairs need snapshots. Changes to shared forwarding, linked
+outputs, control indicators or room access retain their wider audience.
+
+If either end reports a candidate link down, that link loses permission
+to replace a healthy picture. A late presentation report during the gap
+counts only as decode evidence. The viewer discards quality comparisons
+spanning the gap and withdraws permission before reporting recovery. The
+other links keep their evidence and the branch keeps its deadline. If the
+old path fails, a decoded alternative can still take over when reachable.
+If the original path recovers first, its usable branch stays selected.
+
 An independent candidate can survive terminal loss of the old ancestor while
 retaining its input identities and original deadline. Native distinguishes
 recoverable disconnection from expired send consent using the SDK's own state
@@ -634,9 +785,8 @@ Disabling the service withdraws its work without clearing room preferences;
 disabling a room's preference withdraws that room's service work.
 
 Forwarding grants only the assigned media and byte routes, not room management,
-conversation subscriptions or history access. Public-room Read alone does not
-make the service an ordinary relay candidate when assistance is disabled. An
-actual room host or explicitly active participant retains its normal duties.
+conversation subscriptions or history access. Neither public-room Read nor hosting the room
+bypasses the [Server forwarding settings](../../crates/server/README.md#server-forwarding).
 Required inter-participant delivery always needs the service's current registration.
 Connection details show pure service forwarding under **Server forwarding**.
 Current availability, saved permission and assigned
@@ -677,6 +827,14 @@ parents when demand, capacity or confirmed connectivity changes.
 
 Both stages belong to one publication. A viewer stays connecting until its selected path proves delivery.
 
+During initial screen preparation under peer-first routing, a newly confirmed
+direct pair can replace a two-hop path before either input proves readiness.
+The relay must serve only this viewer and have no viewing demand of its own.
+The viewer must be a leaf without an assigned helper. The direct path must
+pass admission after crediting the released source slot. It inherits the
+relay input's preparation deadline. A playing branch still requires the
+comparison above.
+
 Reconcile on relevant demand, connectivity or capacity changes. A new viewer adds
 a branch; stopping viewing removes only demand that no downstream still needs;
 a departed relay repairs only affected paths. Preserve healthy unrelated branches.
@@ -713,10 +871,17 @@ Source generation, current route and operation identity fence late callbacks;
 new work cannot inherit completion from a retired candidate.
 
 Screen preparation also has a finite lifetime when its shared connection is already
-connected. Each publication waits on one unproved frontier edge whose parent has
-the source; downstream nodes waiting for that parent are not blamed for missing
-frames. Reconciliation does not extend the current wait. Expiry retires that
-media attempt through the same plan, preserving unrelated flows and shared pairs.
+connected. Each selected input starts its own wait when the publication prepares
+first delivery and the sender has the source. A downstream receiver waiting for
+its parent does not spend that time. A temporarily disconnected ancestor
+suspends preparation downstream. Reconciliation and progress by another
+receiver preserve the deadline of an unchanged input. Replacing a connection
+starts a new wait even if the same endpoints reconnect.
+A deliberate pause cancels the waits. The publication exposes only the earliest
+deadline. One room turn retires all due, still unproved inputs, preserving later
+waits, unrelated delivery and shared pairs. Only expired edges are refused.
+First delivery takes priority over an optional comparison on a healthy branch.
+An interrupted direct retry over a working Server route keeps its quiet interval.
 Lower candidate quality keeps the change uncommitted under that same deadline;
 it is not evidence that the media path has failed. Transport, track and render
 failure retain their existing immediate retirement paths.
@@ -817,8 +982,9 @@ demonstrates forwarding, not unlimited inexpensive multi-hop video.
 
 A user needs an authorized path for the activity, not a direct connection to
 every other user. Joining or repairing a tree uses mature ICE/STUN handling and
-the retry rule below. Reachable participants serve as relays; there is
-no all-pairs probe or full mesh.
+the retry rule below. Reachable participants can relay traffic.
+Activities require no full mesh. Separate [channel standby probes](./channel-forwarding-plan.md#connectivity-and-route-lifetime)
+can connect every pair in a small group.
 The room can propose a missing connection across an activity's directed paths
 even when the physical graph is connected. The channel owns its admission and
 retention under the [forwarding procedure](./channel-forwarding-plan.md#one-channel-connection-graph).
@@ -866,8 +1032,11 @@ remain available for a configured local forwarding backend.
 When signaling resumes, the transport makes one finite fresh observation per
 surviving base socket on its current interface, using the configured STUN
 authorities and retaining fallback destinations. Shared sockets are observed
-once. Changed mappings become ordinary trickled candidates; they do not replace
-the RTC or restart ICE. A newer resume or transport retirement cancels obsolete
+once. This observation preserves the RTC and its ICE generation. Under
+[RFC 8838 §13](https://www.rfc-editor.org/rfc/rfc8838.html#section-13), Native can
+trickle a newly observed mapping only before pair nomination and before sending
+end-of-candidates for that stream. Losing connectivity does not reopen trickling
+in that generation. A newer resume or transport retirement cancels obsolete
 observation work. Explicit local pairs do not contact public STUN for this step.
 Selected-path send errors trigger a local source-address bind check on the
 existing transport observation cycle. An address-unavailable result retires that
@@ -902,6 +1071,15 @@ and exchange the complete usable endpoints measured on those sockets. Each side
 cycles through its peer's measured endpoints while checking for an authenticated
 return path. This mode excludes mappings from closed survey sockets. Filtering
 and reachability still require actual checks.
+
+The local diagnostic report lists initial STUN attempts in send order.
+`server` is the one-based position among the distinct configured STUN
+authorities, even if DNS answers arrive out of order. Equal `ip_group`
+values mean equal mapped IPs. Equal `endpoint_group` values also require
+the same port. Groups use the lowest matching server position in that
+survey and have no meaning across surveys. A row with null groups has no
+accepted reply. A null slot was unused. No row contains an address or port.
+The selected ICE pair records the actual connection separately.
 
 Without a usable mapping, initial STUN transactions run through the SDK's own
 retransmissions and terminal outcomes. Each authority's DNS lookup expires
@@ -938,7 +1116,10 @@ The physical connection and room control channel await their RTC outcomes while
 their grants remain current. Room media operations own their delivery deadlines.
 An ordinary connection ends preparation when the SDK confirms send consent on
 its current ICE generation's nominated UDP path and both candidates are host or
-server-reflexive. Otherwise preparation follows its own outcome and pair lifetime.
+server-reflexive. An adopted UDP socket also counts while the consented path
+matches both prepared endpoints, even when ICE reports a peer-reflexive mapping.
+A confirmed direct path clears an earlier unsuccessful preparation status.
+Otherwise preparation follows its own outcome and pair lifetime.
 The Driver's existing observation cycle also retires preparation whose concrete
 bound source the OS positively reports unavailable. It releases that candidate
 work and notifies the peer; ordinary candidates and demand-driven retry retain
@@ -966,8 +1147,11 @@ preparation on the existing RTC; equivalent projections leave it alone.
 Signaling loss withdraws old preparation authority; the resumed projection
 reconciles the new grant through that same owner.
 Signals and outcomes from a retired grant cannot cancel or replace current work.
-The Driver releases resources before sending a grant-scoped terminal notice;
-an active signal with no matching task receives a refusal rather than silence.
+The Driver checks direct paths in one read of the current RTC instances. It
+releases all preparations retired in the same observation before waiting to
+send their grant-scoped notices. On connection, it releases a superseded
+preparation before queuing the link update and sends the link update first.
+An active signal with no matching task receives a refusal.
 A side that declines a new grant, including because its direct path already
 works, sends that refusal without waiting for the other side to initiate.
 The [Native implementation](../../crates/native/src/peer/preparation.rs)
@@ -1009,8 +1193,11 @@ Native maps its actual default-gateway IPv4 socket using the
 [portmapper client](../../crates/native/README.md#rtc-dependency). Its
 background probe, protocol selection and renewal stay with that library;
 mapping does not delay ICE or replace IPv6 and STUN candidates. Mapped addresses
-use the existing candidate signaling. Shared sockets have one mapping producer;
-each connection accepts only mappings for its admitted local address. The last
+use the existing candidate signaling. While gateway discovery is pending, the
+producer retains a bounded set of distinct IPv4 addresses. Observing one again
+refreshes its eviction order without starting another lookup.
+Shared sockets have one mapping producer. Each connection accepts only
+mappings for its admitted local address. The last
 socket user retires the reader and mapping. Exclusive pair retirement cancels its
 address producer before waiting for unrelated delivery queues. Both paths join
 the watcher and request best-effort deactivation through the library lifecycle.
@@ -1034,7 +1221,9 @@ creator also replaces an opened bulk channel that closes while its connection,
 control channel and room grant remain. The replacement's actual Open event
 resumes waiting byte requests without a new room snapshot. Signaling
 resynchronization replays current connection, room data and media facts alongside
-unfinished negotiation. A local report does not confirm that the room received
+unfinished negotiation. Accepting a replacement track retires the previous
+receiver's reports for that flow and media kind before the new track sends
+its first packet. A local report does not confirm that the room received
 it. These events carry the state; there is no periodic probe protocol.
 
 A tree cannot connect two groups when no permitted, reachable edge joins them.
@@ -1073,8 +1262,10 @@ targets and release. Changing the focused picture never retargets an input grant
 Input follows the committed screen flow back to its source, using a separate
 encrypted logical DataChannel on the same peer connection. File readiness keeps
 its room data grant scope; input failure does not retire other consumers or affect
-domain-carried conversation. A failed route trial preserves current grants,
-while replacing the selected flow retires the affected grants and held input.
+domain-carried conversation. A failed route trial preserves current grants.
+Replacing the selected flow retires the old input path and releases held
+input. The [route change rule](../standards/remote-control.md#release-and-failure)
+governs whether the same Viewer can resume control on the new path.
 Native input uses
 the existing capture-source identity and page-owned capture lifetime. One App
 process owns the physical desktop executor across its approved origins; hosting a
@@ -1097,7 +1288,7 @@ current process registration.
 | An administration page closes while Server hosts | The explicitly running service continues. |
 | A Browser hosting runtime closes or expires, or its owner stops hosting | The room becomes unavailable; saved data remains. No automatic takeover or replacement. |
 | A manager removes a room | Retire its activities/bindings under the [room removal scope](./channel-storage-and-identity.md#room-creation-and-removal); other rooms keep leases. |
-| The same owner restarts saved room data | Restore identity/history, establish new live sessions; captures and calls require explicit activation. |
+| The same owner restarts saved room data | Restore identity and history. A page that remained open can request fresh admission for its own retained activities as described above. A closed page's sources stay stopped. |
 | A sharer stops/leaves, or a relay leaves | Retire the stopped publication or repair the departed relay's paths; keep unrelated flows and their transport leases. |
 | A file's sender leaves | An active download can wait for the sender’s file source to return. Readers can still use their own local copies. |
 | Room access is removed | Stop affected activities/new delivery; downloaded bytes cannot be recalled. |
@@ -1347,9 +1538,10 @@ work. Platform setup and license/dependency details belong to the
 
 ### Input And Sound Boundaries
 
-Playback output belongs to the current page. Piik-owned media elements and
-audio contexts share one device selection; embedded website players and
-independent webpage windows retain system output. Device changes use the
+Piik-owned media elements and audio contexts on a page share one device
+selection; embedded website players and independent webpage windows retain
+system output. The choice is saved in this Browser. A later page uses the
+system default until the Browser lists the saved device. Device changes use the
 [Audio Output Devices API](https://www.w3.org/TR/audio-output/) and preserve
 the previous choice if an active output refuses the change. Retired outputs
 cannot change a later selection.

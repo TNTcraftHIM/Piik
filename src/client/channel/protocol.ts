@@ -34,6 +34,10 @@ export const userSummarySchema = z.object({
   id, name: z.string(), version: z.string().regex(/^[a-f0-9]{64}$/), unlisted: z.boolean().optional(),
 });
 export const userSchema = userSummarySchema.extend({ avatar: identityImageSchema.nullable() });
+const removableRoomSchema = z.object({ id, name: z.string().optional(), icon: roomIconSchema.optional() });
+const removableRoomPageSchema = z.object({ rooms: z.array(removableRoomSchema), nextCursor: id.nullable() });
+export type RemovableRoomPage = z.infer<typeof removableRoomPageSchema>;
+
 export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
 /** The room's writer decides reading, management, moderation and leaving. The site decides the rest. */
@@ -42,6 +46,19 @@ export type Permission = "read" | "manage" | "moderate" | "leave" | "remove" | "
 const permissionsSchema = z.array(shortWireKey).default([]);
 export function can(subject: { can: readonly string[] } | null | undefined, permission: Permission): boolean {
   return !!subject?.can.includes(permission);
+}
+/** The room visible to this reader, including an offline room without a writer. */
+export function readableRoom<T extends { id: string; can: readonly string[] }>(rooms: readonly T[] | undefined, id: string | undefined): T | undefined {
+  return rooms?.find(room => room.id === id && can(room, "read"));
+}
+/** Whether the page shows this room as offline. What needs the room's writer asks whether it is available instead. */
+export function roomOffline(room: Pick<ChannelRoom, "available" | "returning">): boolean {
+  return !room.available && !room.returning;
+}
+/** Whether the room's writer refuses this person. A row also lacks the right to read before a new writer has answered:
+    it is then offline without a reason, or marked unanswered. */
+export function refusesReading(room: Pick<ChannelRoom, "can" | "available" | "offlineReason" | "unanswered">): boolean {
+  return !can(room, "read") && (room.available ? !room.unanswered : !!room.offlineReason);
 }
 export const roomSchema = z.object({
   id, name: z.string(), icon: roomIconSchema, picture: identityImageSchema.optional(), creatorId: id, access: z.enum(["public", "private"]),
@@ -56,6 +73,8 @@ export const roomSchema = z.object({
   /** Why an offline room is offline, when the channel knows: an open set, so an unfamiliar reason reads as offline. */
   offlineReason: shortWireKey.optional(),
   historyLineage: z.uuid().optional(),
+  /** The channel lists the room before its writer has answered for this session. */
+  unanswered: z.boolean().optional(),
   lastMessageSeq: z.number().int().nonnegative(),
   serviceRelay: z.object({ enabled: z.boolean(), available: z.boolean(), required: z.array(shortWireKey) }).optional(),
   capabilities: z.object({
@@ -67,6 +86,7 @@ export const roomSchema = z.object({
 export const roomSummarySchema = roomSchema.pick({ id: true, name: true, icon: true, creatorId: true, access: true, hidden: true, hasPassword: true, voiceBitrate: true, relayCapacity: true });
 export const screenSourceSchema = z.object({ kind: shortWireKey, name: z.string().nullable() });
 export type ScreenSource = z.infer<typeof screenSourceSchema>;
+export interface ScreenDescription { source: ScreenSource; videoSettings: VideoSettings }
 const viewSourceSchema = z.object({ kind: z.enum(["screen", "watch"]), id });
 export type ViewSource = z.infer<typeof viewSourceSchema>;
 export const viewSourceKey = ({ kind, id }: ViewSource) => `${kind}:${id}`;
@@ -114,9 +134,13 @@ export const messageSchema = z.object({
   reply: z.union([z.object({ seq: z.number().int().positive(), userId: id, archivedAuthorName: z.string().optional(), text: z.string().optional(), notify: z.boolean(), editedAt: z.number().int().nonnegative().safe().optional() }), z.object({ seq: z.number().int().positive(), notify: z.literal(false),
     userId: z.never().optional(), archivedAuthorName: z.never().optional(), text: z.never().optional(), editedAt: z.never().optional(),
   }).transform(({ seq, notify }) => ({ seq, notify }))]).optional(),
-  inlineImages: z.record(id, inlineImageSchema).optional(),
+  // A page of history can name a picture without its bytes.
+  inlineImages: z.record(id, inlineImageSchema.partial({ data: true })).optional(),
 });
-export const watchPlaybackSchema = z.object({ timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(), paused: z.boolean(), rate: z.number().positive(), anchorTime: z.number().int().nonnegative().safe() });
+export const watchPlaybackSchema = z.object({
+  timeline: z.enum(["media", "program"]), position: z.number().nonnegative().finite(),
+  paused: z.boolean(), buffering: z.boolean().optional(), rate: z.number().positive(), anchorTime: z.number().int().nonnegative().safe(),
+});
 export type WatchPlayback = z.infer<typeof watchPlaybackSchema>;
 export type WatchTimeline = WatchPlayback["timeline"];
 // A page opens only an absolute HTTP(S) address that carries no credentials, whoever names it.
@@ -170,7 +194,7 @@ export const watchBytePlanSchema = z.object({ roomId: id, activityId: z.uuid(), 
 export type WatchBytePlan = z.infer<typeof watchBytePlanSchema>;
 export type WatchViewing = "joined" | "preparing" | "active" | "failed";
 export const watchActivitySchema = z.preprocess(readPredecessor, z.object({ id, predecessor: viewSourceSchema.optional(), roomId: id, userId: id, sessionId: id, source: watchSourceSchema, playback: watchPlaybackSchema, viewers: z.array(z.object({ sessionId: id, state: shortWireKey })), byteSource: watchByteSourceSchema.optional() }));
-export type WatchActivity = z.infer<typeof watchActivitySchema>;
+export type WatchActivity = z.infer<typeof watchActivitySchema> & ReturningShare;
 const flowBindingSchema = z.object({ id, publicationId: id, selected: z.boolean(), inputFlowId: id.nullable(), presentation: z.boolean().optional() });
 const forwardingKinds = ["file", "voice", "screen"] as const;
 const screenCheck = z.discriminatedUnion("role", [
@@ -209,13 +233,16 @@ export const snapshotSchema = z.object({
   channel: z.object({
     id, name: z.string(), icon: identityIconSchema, ownerId: id.nullable(), rooms: z.array(roomSchema), historyWindow: z.number().int().positive(), userCount: z.number().int().nonnegative(), directoryVersion: z.number().int().nonnegative().optional(),
     roomInviteCodes: z.boolean().optional(), roomCreationPolicy: roomCreationPolicySchema, askUnnamedMemberName: z.boolean(), hostingMode: hostingModeSchema,
+    // This Domain sends one notice on to each reader the room's writer names with it.
+    conversationFanout: z.boolean().optional(),
     // For whoever manages the site while it has a room service: whether rooms can move to the other host now, or what holds them.
     hostingModeChange: z.string().optional(),
     can: permissionsSchema,
     // Keep the operator's inventory in the channel state, including the base for subsequent patches.
     managedRoomIds: z.array(id).default([]),
     // What the site lets this viewer remove and shows no row for: a name where the site holds one, else only the identifier.
-    removableRooms: z.array(z.object({ id, name: z.string().optional(), icon: roomIconSchema.optional() })).default([]),
+    removableRooms: z.array(removableRoomSchema).default([]),
+    removableRoomCount: z.number().int().nonnegative().safe().optional(),
   }),
   users: z.array(userSummarySchema),
   sessions: z.array(z.object({ id, userId: id, online: z.boolean(), helperSessionId: id.optional(), ...productVersionSchema.shape })),
@@ -291,9 +318,11 @@ export function checkDomainVersion(raw: unknown, localVersion: ProductVersion): 
     throw new DomainVersionMismatch(major > localVersion.major ? "participant" : "domain");
   if (raw.type === "incompatible_version") throw new Error("invalid_response");
 }
+const errorCode = z.string().transform(code => code || "operation_failed");
 const replyResultSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("done") }),
-  z.object({ type: z.literal("error"), code: z.string() }),
+  z.object({ type: z.literal("error"), code: errorCode }),
+  removableRoomPageSchema.extend({ type: z.literal("removable_rooms") }),
   profilePageSchema.extend({ type: z.literal("profiles") }),
   z.object({ type: z.literal("room_created"), room: roomSummarySchema }),
   z.object({ type: z.literal("watch_ready"), serverTime: z.number().int().nonnegative() }),
@@ -327,11 +356,16 @@ export const eventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("host_bound"), roomId: id, bindingId: id }),
   z.object({ type: z.literal("host_input"), roomId: id, input: z.object({ bindingId: id, hostSessionId: id }).passthrough() }),
   z.object({ type: z.literal("signal"), pairId: id, payload: receivedSignalSchema }),
-  z.object({ type: z.literal("error"), code: z.string(), roomId: id.optional() }),
+  z.object({ type: z.literal("error"), code: errorCode, roomId: id.optional() }),
 ]);
 
-export type ChannelSnapshot = z.infer<typeof snapshotSchema>;
-export type ChannelPublication = z.infer<typeof publicationSchema>;
+export type ChannelSnapshot = Omit<z.infer<typeof snapshotSchema>, "publications" | "watchActivities"> & {
+  publications: ChannelPublication[]; watchActivities: WatchActivity[] };
+export type ChannelPublication = z.infer<typeof publicationSchema> & ReturningShare;
+interface ReturningShare {
+  /** Set by this page: its room was lost a moment ago and has not listed it again, so it only looks as it did. */
+  returning?: true;
+}
 export interface MessageReactions { revision: number; counts: Record<string, number> }
 export interface MessageReactionSnapshot extends MessageReactions { messageId: string; messageSeq: number }
 export interface SourceReactionSnapshot extends MessageReactions { source: ViewSource }
@@ -348,7 +382,10 @@ export const fileKeyString = (key: ChannelFileKey) => JSON.stringify([key.roomId
 export type ChannelFilePlan = z.infer<typeof filePlanSchema>;
 export type ChannelUser = z.infer<typeof userSchema>;
 export type ChannelUserSummary = z.infer<typeof userSummarySchema>;
-export type ChannelRoom = z.infer<typeof roomSchema>;
+export type ChannelRoom = z.infer<typeof roomSchema> & {
+  /** Set by this page: the room was lost a moment ago, so it still looks as it did. */
+  returning?: true;
+};
 
 export type ConversationCommand = Extract<ChannelCommand, { type: "chat" | "history" | "history_seek" | "edit_message" | "delete_message" | "clear_history" | "react" | "interaction_ready" }>;
 
@@ -434,14 +471,45 @@ export class ChannelEventDecoder {
   }
 }
 export type DomainReplyResult = Extract<ChannelEvent, { type: "reply" }>["result"];
-export type ChannelReply = DomainReplyResult | Extract<ConversationReply["record"], { type: "confirmed" | "history_seek_result" | "history_page" }>;
+/** The reply each command waits for; `done` answers the others. */
+const replyTypes = {
+  create_room: "room_created", removable_rooms: "removable_rooms", profiles: "profiles", issue_room_code: "room_code",
+  room_invite: "invite", get_room_invite: "invite_state", room_topology: "topology", delete_room: "deleted",
+  start_watch: "watch_ready", join_watch: "watch_ready",
+} as const satisfies Partial<Record<ChannelCommand["type"], DomainReplyResult["type"]>>;
+/** Leaving a watched activity uses the command that joins it, and starts nothing the reply could describe. */
+export const replyType = (command: ChannelCommand): DomainReplyResult["type"] => command.type === "join_watch" && command.mode === null
+  ? "done" : replyTypes[command.type as keyof typeof replyTypes] ?? "done";
+/** What a command's caller reads from its checked reply. A room code is answered by the room it opens. */
+export type ReplyFor<C extends ChannelCommand> = C extends { type: "join_watch"; mode: null } ? void
+  : C extends { type: "enter_room_code" } ? { roomId?: string }
+  : C["type"] extends keyof typeof replyTypes ? Extract<DomainReplyResult, { type: (typeof replyTypes)[C["type"]] }> & { roomId?: string } : void;
+/** A writer's answer that joins the room's records, so it is received at its place among them. */
+export type WriterReply = Extract<ConversationReply["record"], { type: "confirmed" | "history_seek_result" | "history_page" }>;
+/** Sends a command and resolves with its reply. A command that does not name its room takes it from `roomId`. */
+export type ChannelRequest = <C extends ChannelCommand>(command: C, options?: {
+  roomId?: string; signal?: AbortSignal; bindingId?: string; begin?: (requestId: string) => void; liveness?: boolean; receive?: (record: WriterReply) => void;
+}) => Promise<ReplyFor<C>>;
 export const HISTORY_INLINE_IMAGES = "inlineImages";
+/** Each row's pictures by media type and size. A writer that does not know this part answers with the full one. */
+export const HISTORY_INLINE_IMAGE_INFO = "inlineImageInfo";
 export function encodeChannelCommand(command: ChannelCommand & { requestId?: string }): string {
   const frame = JSON.stringify(command);
-  const limit = command.type === "conversation" ? CONVERSATION_FRAME_BYTES : command.type === "observe_files" ? CHANNEL_EVENT_BYTES : undefined;
+  const limit = command.type === "conversation" || command.type === "conversation_fanout" ? CONVERSATION_FRAME_BYTES : command.type === "observe_files" ? CHANNEL_EVENT_BYTES : undefined;
   if (limit !== undefined && utf8.encode(frame).byteLength > limit)
     throw new Error("control_frame_too_large");
   return frame;
+}
+
+/** How many readers one fanned-out notice may name: its frame keeps to a conversation frame's limit, and the copies the
+ *  Domain makes of it to a Domain message's. */
+export function noticeFanout(packet: ConversationPacket): number {
+  const bytes = (value: object) => utf8.encode(JSON.stringify(value)).byteLength;
+  // Match Core's notice_batch_limit. Each UUID costs 39 bytes except the first comma.
+  const size = bytes(packet) - 2;
+  const single = size + bytes({ type: "conversation", packet: {} });
+  const batch = size + bytes({ type: "conversation_fanout", packet: {}, recipients: [] });
+  return Math.max(1, Math.floor(Math.min(CHANNEL_EVENT_BYTES / single, (CONVERSATION_FRAME_BYTES + 1 - batch) / 39)));
 }
 
 export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
@@ -499,12 +567,14 @@ export type ChannelCommand =
   | { type: "join_watch"; roomId: string; id: string; mode: WatchMode | null }
   | { type: "set_watch_byte_source"; roomId: string; id: string; byteSource: WatchByteSource | null }
   | { type: "stop_watch"; successorScreenId?: string; roomId: string; id: string }
-  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; canPatchState?: boolean; name: string; avatar?: string; credential?: string; ownerKey?: string; sessionId?: string })
+  | (ProductVersion & { type: "join"; snapshotForm?: "conversation"; canUsePeerTransport?: boolean; canForwardStrictVideo?: boolean; canPatchState?: boolean; canPageRoomRemovals?: boolean; name: string; avatar?: string; credential?: string; ownerKey?: string; sessionId?: string })
   | { type: "conversation"; packet: ConversationPacket }
+  | { type: "conversation_fanout"; packet: ConversationPacket; recipients: string[] }
   | { type: "set_profile"; name?: string; avatar?: string | null }
   | ({ type: "update_domain" } & Partial<DomainSettings>)
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }
   | { type: "set_hosting_mode"; mode: HostingMode }
+  | { type: "removable_rooms"; after?: string }
   | { type: "profiles"; ids?: string[]; after?: string; query?: string }
   | { type: "hide_offline_member"; userId: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
@@ -514,6 +584,7 @@ export type ChannelCommand =
   | { type: "cancel_room_creation"; roomId: string }
   | { type: "admit_room"; room: RoomSummary }
   | { type: "delete_room"; roomId: string; deleteData: boolean }
+  | { type: "revoke_room_restore"; roomId: string }
   | { type: "host_output"; roomId: string; output: unknown }
   | { type: "host_unsupported"; roomId: string; bindingId: string; revision: number }
   | { type: "host_stop"; roomId: string; bindingId: string }
@@ -543,6 +614,7 @@ export type ChannelCommand =
   | { type: "room_topology"; roomId: string; publicationId?: string }
   | { type: "revoke_room_access"; roomId: string; userId: string }
   | { type: "publish"; publication: { id: string; roomId: string; kind: "screen" | "voice"; videoSettings?: VideoSettings; source?: ScreenSource; previousId?: string } }
+  | { type: "reconcile_screen"; publicationId: string; bindingId: string; expected: ScreenDescription; restore: ScreenDescription }
   | { type: "set_screen_direct_limit"; publicationId: string; limit: number | null }
   | { type: "set_title"; publicationId: string; title: string | null }
   | { type: "unpublish"; successorWatchId?: string; publicationId: string }
@@ -558,7 +630,8 @@ export type ChannelCommand =
     | { kind: "needs_reference"; pairId: string; flowId: string; costBps: number }
     | { kind: "unavailable"; pairId: string; flowId: string }
     | { kind: "reference"; fits: boolean | null } }
-  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" | "limited" | "clear" }
+  | { type: "flow_state"; flowId: string; pairId: string; state: "failed" | "forwardable" | "decoded" | "switch_ready" | "capacity_unavailable" | "limited" | "clear"
+    | "codec_unsupported_av1" | "codec_unsupported_hevc" | "codec_unsupported_vp8" | "codec_unsupported_h264" | "video_unavailable" }
   | { type: "room_data_state"; roomId: string; pairId: string; ready: boolean }
   | { type: "leave" };
 export type ProfileUpdate = Omit<Extract<ChannelCommand, { type: "set_profile" }>, "type">;

@@ -42,7 +42,10 @@ export const videoCeilingSchema = z.object({
   maxBitrate: positiveUint32Schema,
 });
 export type VideoCeiling = z.infer<typeof videoCeilingSchema>;
-export const videoSettingsSchema = z.object({ ceiling: videoCeilingSchema, degradationPreference: degradationPreferenceSchema });
+export const videoSettingsSchema = z.object({
+  ceiling: videoCeilingSchema, degradationPreference: degradationPreferenceSchema,
+  strictCodec: z.enum(["h264", "vp8", "av1", "h265"]).optional().catch(undefined),
+});
 export type VideoSettings = z.infer<typeof videoSettingsSchema>;
 // Stored quality preferences use a closed shape.
 export const qualitySettingsSchema = videoCeilingSchema.extend({

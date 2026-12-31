@@ -258,6 +258,7 @@ impl TransitPolicy {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HostInput {
+    /// Placement of this writer. Server-owned rooms can coexist with lightweight participant rooms.
     pub hosting_mode: crate::wire::HostingMode,
     pub channel_owner_id: Uuid,
     pub now: u64,
@@ -400,13 +401,27 @@ impl RoomRecipient {
     }
 
     pub(crate) fn transits_bytes(&self) -> bool {
-        self.files
+        Self::relays_bytes(&self.files, &self.watch_bytes)
+    }
+
+    pub(crate) fn relays_bytes(files: &[crate::file_room::FilePlan], watches: &[crate::wire::WatchBytePlan]) -> bool {
+        files.iter().any(|file| file.upstream.is_some() && !file.downstream.is_empty())
+            || watches.iter().any(|plan| plan.upstream.is_some() && !plan.downstream.is_empty())
+    }
+
+    /// Sources requested by this receiver and whether a route is still missing.
+    pub(crate) fn byte_sources(&self) -> impl Iterator<Item = (Uuid, bool)> + '_ {
+        let files = self
+            .files
             .iter()
-            .any(|file| file.upstream.is_some() && !file.downstream.is_empty())
-            || self
-                .watch_bytes
-                .iter()
-                .any(|plan| plan.upstream.is_some() && !plan.downstream.is_empty())
+            .filter(|plan| plan.receiving)
+            .filter_map(|plan| Some((plan.source_id?, plan.upstream.is_none())));
+        let watch_sources = self
+            .watch_bytes
+            .iter()
+            .filter(|plan| plan.receiving)
+            .map(|plan| (plan.source.session_id, plan.upstream.is_none()));
+        files.chain(watch_sources)
     }
 
     /// This session receives or supplies the bytes of a file or of a watched video.
@@ -447,6 +462,14 @@ pub struct RoomProjection {
     pub flows: Vec<Flow>,
 }
 
+impl Flow {
+    /// The service supplies an intermediate hop, distinct from publishing or viewing this media.
+    pub(crate) fn through(&self, endpoint: Uuid, subscriptions: &[Uuid]) -> bool {
+        self.sender == endpoint && self.input_flow_id.is_some()
+            || self.receiver == endpoint && !subscriptions.contains(&self.publication_id)
+    }
+}
+
 impl RoomProjection {
     // Only required transit distinguishes the final hop to a subscribed helper's peer.
     pub(crate) fn media_receivers(&self, policy: TransitPolicy, helpers: &BTreeMap<Uuid, Uuid>)
@@ -457,7 +480,9 @@ impl RoomProjection {
             return receivers;
         }
         for publication in &self.publications {
-            if policy.media(publication.kind) == TransitMode::Required {
+            if policy.media(publication.kind) == TransitMode::Required
+                || publication.video_settings.is_some_and(|s| s.strict_codec.is_some())
+            {
                 receivers.insert(publication.id, BTreeSet::new());
             }
         }
@@ -514,6 +539,11 @@ impl RoomProjection {
         })
     }
 
+    pub(crate) fn selected_inputs(&self) -> BTreeMap<(Uuid, Uuid), &Flow> {
+        self.flows.iter().filter(|flow| flow.selected)
+            .map(|flow| ((flow.publication_id, flow.receiver), flow)).collect()
+    }
+
     /// Each physical pair has one demand entry. A waiting delivery can use a repair trial.
     pub(crate) fn requested_pairs(&self, policy: TransitPolicy, service: Option<Uuid>) -> BTreeMap<(Uuid, Uuid), PairDemand> {
         let publishers: BTreeMap<_, _> = self
@@ -522,12 +552,7 @@ impl RoomProjection {
             .filter(|publication| !publication.paused)
             .map(|publication| (publication.id, publication))
             .collect();
-        let selected: BTreeMap<_, _> = self
-            .flows
-            .iter()
-            .filter(|f| f.selected)
-            .map(|f| ((f.publication_id, f.receiver), f.sender))
-            .collect();
+        let selected = self.selected_inputs();
         let helpers = self.local_helpers();
         let mut pairs = BTreeMap::<_, PairDemand>::new();
         let mut request = |source: Uuid, receiver: Uuid, demand: PairDemand| {
@@ -558,26 +583,17 @@ impl RoomProjection {
                     if !waiting
                         && publication.kind == Kind::Screen
                         && policy.media(publication.kind) == TransitMode::Auto
-                        && Self::routed_via_service(*id, publication.session_id, upstream_receiver, &selected, service)
+                        && service.is_some_and(|server| server != publication.session_id
+                            && Self::selected_path_has(&selected, publication, upstream_receiver, |f| f.sender == server))
                     {
                         request(publication.session_id, upstream_receiver, PairDemand::direct_recovery());
                     }
                     // A playing fallback does not satisfy the local display leg.
                     request(upstream_receiver, receiver,
-                        PairDemand::direct(selected.get(&(*id, receiver)) != Some(&upstream_receiver)));
+                        PairDemand::direct(selected.get(&(*id, receiver)).map(|f| f.sender) != Some(upstream_receiver)));
                 }
             }
-            let files = view
-                .files
-                .iter()
-                .filter(|plan| plan.receiving)
-                .filter_map(|plan| Some((plan.source_id?, plan.upstream.is_none())));
-            let watch_sources = view
-                .watch_bytes
-                .iter()
-                .filter(|plan| plan.receiving)
-                .map(|plan| (plan.source.session_id, plan.upstream.is_none()));
-            for (source, waiting) in files.chain(watch_sources) {
+            for (source, waiting) in view.byte_sources() {
                 let receivers = BTreeSet::from([receiver]);
                 let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
                 policy.files.path(service).request(source, receiver, scope, waiting, &mut request);
@@ -586,27 +602,17 @@ impl RoomProjection {
         pairs
     }
 
-    fn routed_via_service(
-        publication: Uuid,
-        source: Uuid,
+    pub(crate) fn selected_path_has(
+        selected: &BTreeMap<(Uuid, Uuid), &Flow>,
+        publication: &PublicationInfo,
         mut node: Uuid,
-        selected: &BTreeMap<(Uuid, Uuid), Uuid>,
-        service: Option<Uuid>,
+        matches: impl Fn(&Flow) -> bool,
     ) -> bool {
-        let Some(server) = service.filter(|&server| server != source) else {
-            return false;
-        };
         for _ in 0..selected.len() {
-            let Some(&parent) = selected.get(&(publication, node)) else {
-                return false;
-            };
-            if parent == server {
-                return true;
-            }
-            if parent == source {
-                return false;
-            }
-            node = parent;
+            let Some(flow) = selected.get(&(publication.id, node)) else { return false; };
+            if matches(flow) { return true; }
+            if flow.sender == publication.session_id { return false; }
+            node = flow.sender;
         }
         false
     }
@@ -625,6 +631,106 @@ impl RoomProjection {
             .collect()
     }
 
+    // One physical trial per room. A receiver reporting a temporary interruption
+    // keeps its old input until the writer admits a switch and the viewer proves it.
+    pub(crate) fn screen_spare(
+        &self,
+        scope: &BTreeSet<Uuid>,
+        endpoints: &BTreeMap<Uuid, Endpoint>,
+        down: &BTreeSet<(Uuid, Uuid)>,
+        service: Option<Uuid>,
+        confirmed: impl Fn(Uuid, Uuid) -> bool,
+        available: impl Fn(Uuid, Uuid) -> bool,
+    ) -> Option<(Uuid, Uuid)> {
+        use crate::routes::{OutputClass, Plan, Readiness, RelayLimits};
+
+        if scope.is_empty() || self.relay_session_ids.is_empty() {
+            return None;
+        }
+        let mut damaged = BTreeMap::<_, Vec<_>>::new();
+        for flow in &self.flows {
+            if flow.selected && !flow.presentation && flow.proof == Some(FlowState::Decoded)
+                && down.contains(&(flow.receiver, flow.sender))
+                && scope.contains(&flow.sender) && scope.contains(&flow.receiver)
+                && confirmed(flow.receiver, flow.sender)
+            {
+                damaged.entry(flow.publication_id).or_default().push(flow);
+            }
+        }
+        if damaged.is_empty() {
+            return None;
+        }
+        let helpers = self.local_helpers();
+        let healthy = |a, b| !down.contains(&(a, b)) && !down.contains(&(b, a));
+        // A cut can affect many inputs of the same screen. Rebuild its projection
+        // once, and only when a proven relay is still reachable.
+        for screen in self.publications.iter().filter(|p| p.kind == Kind::Screen && !p.paused && scope.contains(&p.session_id)) {
+            let Some(roots) = damaged.get(&screen.id) else { continue; };
+            let tree = self.flows.iter().filter(|f| f.publication_id == screen.id);
+            let live = |f: &Flow| !f.presentation && scope.contains(&f.receiver) && scope.contains(&f.sender)
+                && healthy(f.sender, f.receiver) && confirmed(f.sender, f.receiver);
+            let relay = |id| Some(id) != service && self.relay_session_ids.contains(&id);
+            if tree.clone().any(|f| !f.selected)
+                || !tree.clone().any(|f| f.proof == Some(FlowState::Decoded) && relay(f.receiver) && live(f))
+            {
+                continue;
+            }
+            let viewers = self.views.iter().filter_map(|(&id, view)|
+                (view.reads() && view.subscriptions.contains(&screen.id)).then_some(id)
+            ).collect::<BTreeSet<_>>();
+            let mut plan = Plan::new(screen.session_id);
+            for flow in tree.clone() {
+                plan.parents.insert(flow.receiver, flow.sender);
+                if live(flow) {
+                    let proof = match flow.proof {
+                        Some(FlowState::Decoded) => Readiness::Decoded,
+                        Some(FlowState::Forwardable) => Readiness::Forwardable,
+                        _ => continue,
+                    };
+                    plan.mark_ready(flow.receiver, flow.sender, proof);
+                }
+            }
+            let mut limits = RelayLimits::room(endpoints, self.summary.relay_capacity, service,
+                self.views.iter().map(|(&id, v)| (id, v.relay_override)))
+                .for_publication(&helpers, &viewers, screen, endpoints);
+            for flow in self.flows.iter().filter(|f| f.publication_id != screen.id) {
+                let Some(other) = self.publications.iter().find(|p| p.id == flow.publication_id && p.kind == Kind::Screen) else { continue; };
+                if self.output_class(&helpers, other, flow) == OutputClass::Contribution {
+                    limits.shared.entry(flow.sender).or_default().insert(flow.receiver);
+                }
+            }
+            // A healthy last hop can still depend on a receiver-reported cut.
+            // Try the cut itself before reaching a viewer below it.
+            let downstream = tree.filter(|flow| {
+                live(flow) && flow.proof == Some(FlowState::Decoded)
+                    && plan.path_down(flow.sender, down)
+            });
+            for root in roots.iter().copied().chain(downstream) {
+                let target = root.receiver;
+                if !viewers.contains(&target) || helpers.contains_key(&target) { continue; }
+                for existing in [true, false] {
+                    if let Some(parent) = plan.candidate_parent_where(target, scope, &helpers, &limits, |p| {
+                        p != root.sender && relay(p) && plan.readiness(p) == Some(Readiness::Decoded)
+                            && healthy(target, p) && if existing { confirmed(p, target) } else { available(p, target) }
+                    }) {
+                        return Some(pair(parent, target));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn output_class(&self, helpers: &BTreeMap<Uuid, Uuid>, p: &PublicationInfo, flow: &Flow) -> crate::routes::OutputClass {
+        let consumes = self.views.get(&flow.receiver).is_some_and(|view| {
+            view.reads() && view.subscriptions.contains(&p.id)
+        });
+        let scope = crate::routes::ActivityScope::links(helpers);
+        let input = flow.input_flow_id.and_then(|id| self.flows.iter().find(|input| input.id == id))
+            .map(|input| input.sender);
+        scope.output_to(p.session_id, flow.sender, flow.receiver, input, consumes)
+    }
+
     pub(crate) fn collect_linked_outputs(
         &self,
         sender: Uuid,
@@ -637,12 +743,7 @@ impl RoomProjection {
 
         for flow in self.flows.iter().filter(|flow| flow.sender == sender) {
             let Some(p) = self.publications.iter().find(|p| p.id == flow.publication_id) else { continue; };
-            let consumers = self.views.get(&flow.receiver).filter(|view| {
-                view.reads() && view.subscriptions.contains(&p.id)
-            }).map(|_| flow.receiver).into_iter().collect();
-            let scope = ActivityScope::new(&helpers, &consumers);
-            let input = self.flows.iter().find(|input| Some(input.id) == flow.input_flow_id).map(|input| input.sender);
-            match scope.output(p.session_id, sender, flow.receiver, input) {
+            match self.output_class(&helpers, p, flow) {
                 OutputClass::Internal => { result.local_media.insert(flow.id); }
                 OutputClass::Origin if sender != p.session_id => { result.source_media.insert(flow.id); }
                 _ => {}
@@ -723,6 +824,7 @@ impl RoomProjection {
             watch_bytes: view.watch_bytes.clone(),
             room: Room {
                 history_lineage: (available && view.reads()).then_some(self.history_lineage),
+                unanswered: false,
                 last_message_seq: if view.reads() {
                     self.last_message_seq
                 } else {

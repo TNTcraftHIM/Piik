@@ -8,7 +8,7 @@ const DARK_THEME_QUERY = "(prefers-color-scheme: dark)";
 
 function detectTheme(): Theme {
   return typeof window !== "undefined" &&
-    window.matchMedia?.(DARK_THEME_QUERY).matches
+    window.matchMedia(DARK_THEME_QUERY).matches
     ? "dark"
     : "light";
 }

@@ -1,28 +1,46 @@
-import { act, createElement, createRef } from "react";
+import { act, createElement, useEffect, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { ChannelRoomTool } from "../src/client/channel/components/ChannelRoomTool";
+import { ChannelRoomTool, type RoomToolSurface } from "../src/client/channel/components/ChannelRoomTool";
+import type { OverlayMode } from "../src/client/channel/components/voice-overlay";
 import { setCopy, t } from "../src/client/ui/copy";
-import { mountReactDOM } from "./fixtures/react-dom";
+vi.stubGlobal("document", { oninput: null, createElement: () => ({ style: {} }) });
+vi.stubGlobal("window", { document });
+const { mountReactDOM } = await import("./fixtures/react-dom");
+vi.unstubAllGlobals();
 
+let nativeDocument: Document | null = null;
+let capturedPanel: { onDetachedTrigger?: () => void; className?: string } = {};
 vi.mock("../src/client/components/living/FloatingPanel", () => ({
-  FloatingPanel: ({ children }: { children?: React.ReactNode }) => createElement("div", { className: "mock-floating-panel" }, children),
+  FloatingPanel: ({ children, className, onNativeReady, onDetachedTrigger }: {
+    onDetachedTrigger?: () => void;
+    children?: React.ReactNode;
+    className?: string;
+    onNativeReady?: (owner: Document) => void;
+  }) => {
+    capturedPanel = { className, onDetachedTrigger };
+    useEffect(() => { if (nativeDocument) onNativeReady?.(nativeDocument); }, [onNativeReady]);
+    return createElement("div", { className: `mock-floating-panel ${className ?? ""}` }, children);
+  },
 }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
 
 afterEach(() => {
+  nativeDocument = null;
+  capturedPanel = {};
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
-function renderTool({ allowInlineTrigger, open = false, pip = false }: {
+function renderTool({ allowInlineTrigger, open = false, pip = false, mode }: {
   allowInlineTrigger?: boolean;
   open?: boolean;
   pip?: boolean;
+  mode?: OverlayMode;
 }) {
   setCopy({ lang: "en" });
-  const { container, root } = mountReactDOM();
+  const { container, root, dispatch } = mountReactDOM();
   Object.assign(window, {
-    top: window,
+    top: window, piikVoiceOverlay: !!nativeDocument,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
     ...(pip ? { documentPictureInPicture: { requestWindow: vi.fn() } } : {}),
@@ -40,38 +58,31 @@ function renderTool({ allowInlineTrigger, open = false, pip = false }: {
     return node;
   });
   const triggerHome = document.createElement("div");
-  const couch = createRef<HTMLDivElement>();
-  const conversation = createRef<HTMLDivElement>();
-  const voice = createRef<HTMLDivElement>();
 
-  act(() => {
-    root.render(createElement("div", null,
-      createElement("div", { ref: couch, className: "home-couch" }),
-      createElement("div", { ref: conversation, className: "home-chat" }),
-      createElement("div", { ref: voice, className: "home-voice" }),
+  function Tool({ sessionId }: { sessionId: string }) {
+    const [surface, onSurfaceChange] = useState<RoomToolSurface>({ open, document: open ? nativeDocument ?? document : null, mode });
+    return createElement("div", null,
       createElement(ChannelRoomTool, {
-        sessionId: "session-1",
+        sessionId,
         title: "Lounge",
-        home: { couch, conversation, voice },
         triggerHome,
         allowInlineTrigger,
-        surface: { open, document: open ? document : null },
-        onSurfaceChange: vi.fn(),
-        couch: createElement("span", null, "couch-content"),
-        conversation: createElement("span", null, "chat-content"),
-        voice: createElement("span", null, "voice-content"),
+        voiceRoomName: mode && "Lounge",
+        surface, onSurfaceChange,
+        children: shown => createElement("span", null, shown ? "chat-shown" : "chat-kept"),
+        voicePeople: createElement("span", null, "voice-people"),
+        voiceControls: createElement("span", null, "voice-controls"),
       }),
-    ));
-  });
-  return { container, root, triggerHome };
+    );
+  }
+  const render = (sessionId: string) => act(() => { root.render(createElement(Tool, { sessionId })); });
+  render("session-1");
+  return { container, root, triggerHome, dispatch, render };
 }
 
-it("hides the room tool trigger on phone when Document PiP is unavailable while keeping slots intact", () => {
-  const { container, root, triggerHome } = renderTool({ allowInlineTrigger: false, pip: false });
+it("hides the room tool trigger on phone when Document PiP is unavailable", () => {
+  const { root, triggerHome } = renderTool({ allowInlineTrigger: false, pip: false });
   expect(Array.from(triggerHome.getElementsByTagName("button"))).toHaveLength(0);
-  expect(container.textContent).toContain("couch-content");
-  expect(container.textContent).toContain("chat-content");
-  expect(container.textContent).toContain("voice-content");
   act(() => { root.unmount(); });
 });
 
@@ -87,14 +98,112 @@ it("keeps the desktop inline room tool trigger without Document PiP", () => {
   const { root, triggerHome } = renderTool({ allowInlineTrigger: true, pip: false });
   const buttons = Array.from(triggerHome.getElementsByTagName("button"));
   expect(buttons).toHaveLength(1);
-  expect(buttons[0]?.getAttribute("aria-label")).toBe(t("en", "channel.roomTool.roomPanel"));
+  expect(buttons[0]?.getAttribute("aria-label")).toBe(t("en", "channel.roomTool.openPanel"));
   act(() => { root.unmount(); });
 });
 
-it("keeps the return trigger visible if an inline room tool is already open", () => {
-  const { root, triggerHome } = renderTool({ allowInlineTrigger: false, open: true, pip: false });
-  const buttons = Array.from(triggerHome.getElementsByTagName("button"));
-  expect(buttons).toHaveLength(1);
-  expect(buttons[0]?.getAttribute("aria-label")).toBe(t("en", "channel.roomTool.returnRoomToPage"));
+it.each([false, true])("names the action that closes the actual room surface (detached %s)", detached => {
+  if (detached) nativeDocument = { defaultView: {} } as Document;
+  const { root, triggerHome } = renderTool({ allowInlineTrigger: false, open: true, pip: true });
+  const label = t("en", detached ? "channel.roomTool.closeWindow" : "channel.roomTool.closePanel");
+  expect(triggerHome.getElementsByTagName("button")[0]?.getAttribute("aria-label")).toBe(label);
+  act(() => { root.unmount(); });
+});
+
+it.each([
+  { detached: true, mode: "panel", people: false, controls: true },
+  { detached: true, mode: "editing", people: true, controls: true },
+  { detached: true, mode: "pinned", people: true, controls: false },
+  // The page shows its own voice controls beside a panel in it.
+  { detached: false, mode: "editing", people: true, controls: false },
+] as const)("a window apart from the page has the call's controls until it is pinned (detached $detached, $mode)", ({ detached, mode, people, controls }) => {
+  if (detached) nativeDocument = { defaultView: {} } as Document;
+  const { container, root } = renderTool({ open: true, pip: true, mode });
+  expect(container.textContent?.includes("voice-people")).toBe(people);
+  // Chat keeps its place while Voice shows.
+  expect(container.textContent).toContain(people ? "chat-kept" : "chat-shown");
+  expect(container.textContent?.includes("voice-controls")).toBe(controls);
+  act(() => { root.unmount(); });
+});
+
+function renderOverlay(perPixel: boolean) {
+  const bridge = Object.assign(vi.fn<(mode: string, opacity: number) => boolean>(() => true), { supportedModes: ["panel", "editing", "pinned", "panel-pinned"] as const });
+  nativeDocument = { defaultView: {
+    piikSetVoiceOverlay: bridge, piikVoiceOverlayTransparency: perPixel ? "per-pixel" : undefined,
+  } } as unknown as Document;
+  const tool = renderTool({ open: true, pip: true });
+  const settings = () => Array.from(tool.container.getElementsByTagName("div"))
+    .find(node => node.getAttribute("role") === "dialog" && node.getAttribute("aria-label") === t("en", "channel.roomTool.settings"));
+  return { ...tool, bridge, settings };
+}
+
+it("shows labeled pin control and live per-pixel transparency preview only when the overlay bridge exists", () => {
+  const { container, root, dispatch, settings } = renderOverlay(true);
+  const buttons = Array.from(container.getElementsByTagName("button"));
+  const pinTrigger = buttons.find(button => button.getAttribute("aria-label") === t("en", "channel.roomTool.settings"));
+  expect(pinTrigger?.textContent).toBe(t("en", "channel.roomTool.pin"));
+  expect(capturedPanel.className).not.toContain("is-see-through");
+
+  const dialog = settings()!;
+  const onToggle = vi.mocked(dialog.addEventListener).mock.calls.find(([name]) => name === "toggle")?.[1] as (event: object) => void;
+  expect(onToggle).toBeTypeOf("function");
+
+  act(() => { onToggle({ type: "toggle", target: dialog, currentTarget: dialog, newState: "open" }); });
+  expect(capturedPanel.className).toContain("is-see-through");
+
+  const transparent = () => Array.from(dialog.getElementsByTagName("button")).find(button => button.getAttribute("role") === "switch")!;
+  expect(transparent().getAttribute("aria-checked")).toBe("true");
+  act(() => { dispatch("click", transparent()); });
+  expect(transparent().getAttribute("aria-checked")).toBe("false");
+  expect(capturedPanel.className).not.toContain("is-see-through");
+  act(() => { dispatch("click", transparent()); });
+
+  act(() => { onToggle({ type: "toggle", target: dialog, currentTarget: dialog, newState: "closed" }); });
+  expect(capturedPanel.className).not.toContain("is-see-through");
+  act(() => { root.unmount(); });
+});
+
+it.each([true, false])("pins and unlocks from the main window (per-pixel %s)", perPixel => {
+  const { settings, root, dispatch, triggerHome, bridge } = renderOverlay(perPixel);
+  const label = () => triggerHome.getElementsByTagName("button")[0]?.getAttribute("aria-label");
+  try {
+    // The window can be pinned again after it is unlocked.
+    for (let time = 0; time < 2; time++) {
+      const dialog = settings()!;
+      const pin = Array.from(dialog.getElementsByTagName("button"))
+        .find(button => button.getAttribute("aria-label") === t("en", "channel.roomTool.pin"))!;
+      act(() => { dispatch("click", pin); });
+      expect(bridge).toHaveBeenCalledExactlyOnceWith("panel-pinned", perPixel ? 100 : 80);
+      expect(label()).toBe(t("en", "channel.roomTool.unlock"));
+      expect(capturedPanel.className).toContain("is-room-pinned");
+      expect(capturedPanel.className?.includes("is-see-through")).toBe(perPixel);
+
+      act(() => { capturedPanel.onDetachedTrigger!(); });
+      expect(bridge).toHaveBeenCalledTimes(2);
+      expect(bridge.mock.calls[1]![0]).toBe("panel");
+      expect(label()).toBe(t("en", "channel.roomTool.closeWindow"));
+      expect(capturedPanel.className).not.toContain("is-room-pinned");
+      expect(capturedPanel.className).not.toContain("is-see-through");
+      bridge.mockClear();
+    }
+  } finally { act(() => { root.unmount(); }); }
+});
+
+it("does not reuse the retired session's native readiness while the old surface is still reported", () => {
+  const { root, settings, render, bridge } = renderOverlay(true);
+  expect(settings()).toBeDefined();
+  nativeDocument = null;
+  render("session-2");
+  expect(settings()).toBeUndefined();
+  expect(bridge).not.toHaveBeenCalled();
+  act(() => { root.unmount(); });
+});
+
+it("omits the pin when no overlay bridge is present", () => {
+  const { container, root } = renderTool({ allowInlineTrigger: true, open: true, pip: true });
+  const buttons = Array.from(container.getElementsByTagName("button"));
+  expect(buttons.find(button => button.getAttribute("aria-label") === t("en", "channel.roomTool.settings"))).toBeUndefined();
+  expect(container.getElementsByTagName("input")).toHaveLength(0);
+  expect(capturedPanel.className).not.toContain("is-see-through");
   act(() => { root.unmount(); });
 });

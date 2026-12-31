@@ -9,14 +9,14 @@
 - In lightweight mode, the creator’s browser or App hosts the room and writes its records. In hosted mode, Piik Server hosts the room. A channel backup and a room backup cover different data.
 - Public App and channel releases need matching major versions. For 2.x, use the [v2.9.0 documentation](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0).
 - The public access automatic modes use Piik Tunnel (`piik-server tunnel`) or Cloudflare Tunnel (a temporary Quick Tunnel) for web and signaling traffic; neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
-- Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Use server forwarding** setting.
+- Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Allow server forwarding** setting.
 - Diagnostic exports are local and may be partial. **Redact** hides IP addresses, hostnames and ports by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
 
 ## User Guides (English)
 
 - [Documentation Home](https://piik.tv/docs/): Index of user and support guides.
 - [Get Started](https://piik.tv/docs/getting-started.html): Join a room, share with Piik App, invite with links or 6-digit codes, version compatibility.
-- [Share & Watch](https://piik.tv/docs/sharing.html): Screen/window/camera capture, pause/switch source, quality presets, hardware/software encoding, watch-together and OBS WHIP.
+- [Share & Watch](https://piik.tv/docs/sharing.html): Screen/window/camera capture, pause/switch source, quality presets, hardware/software encoding, watch-together and OBS WHIP. Auto video codec uses only H.264 or VP8. Select AV1 or HEVC manually. The App's Auto encoding method keeps the selected codec.
 - [Chat, Voice & Co-play](https://piik.tv/docs/room-tools.html): Markdown chat, room voice shortcuts, pop-out room window, Full/Minimal layout, leave private room, room backup/copy.
 - [Remote Control & Gamepads](https://piik.tv/docs/remote-control.html): Attended keyboard/mouse control, simultaneous co-play and Windows virtual gamepads.
 - [Piik App Reference](https://piik.tv/docs/app.html): Launch modes (`Public access` / `Local network`), Piik Tunnel, channel approvals, startup settings and data backups.
@@ -25,11 +25,38 @@
 - [Fixed Public Address with frp](https://piik.tv/docs/frp.html): SakuraFrp and self-hosted `frps` setup for App and Server.
 - [Server Deployment & Recovery](https://piik.tv/docs/deployment.html): Self-hosted `piik-server` upgrades, Docker Compose, Fly.io notes and recovery.
 
+## Support Agent Guidance
+
+- Give one low-cost, reversible next step at a time with its visible success signal, then wait for the result before branching.
+- Do not ask a question if every possible answer leads to the same next step; read screenshots, error text and prior turns before asking.
+- Match the user's goal: prioritize restoring the session quickly (`demo.piik.tv`, toggling a setting) over root-cause investigation unless the user asks to investigate.
+- Keep administrator, reverse-proxy and firewall checks inside admin branches; do not infer the other peer's state from one end, and close cleanly once resolved.
+
+## Symptom Routing (Canonical Public Anchors)
+
+Use the linked section below as the single source of steps (do not copy procedures into this index):
+
+- Public link failed / `1033` / `HTTP 429` (split rate-limit wait or switch to Piik Tunnel/`demo.piik.tv` vs. host App unreachable/`1033`) / friend cannot open link: [EN](https://piik.tv/docs/troubleshooting.html#public-address-will-not-open-or-shows-1033) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#public-address-will-not-open-or-shows-1033)
+- LAN or virtual LAN invitation won’t open: [EN](https://piik.tv/docs/troubleshooting.html#local-invitation-will-not-open) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#local-invitation-will-not-open)
+- Local HTTPS certificate warning: [EN](https://piik.tv/docs/troubleshooting.html#local-https-certificate-warning) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#local-https-certificate-warning)
+- Page opens, stuck on `Reconnecting to the channel` / `正在重新连接频道` (split by `Connection help` / `连接问题排查` result before admin proxy checks): [EN](https://piik.tv/docs/troubleshooting.html#the-page-opens-but-the-site-will-not-connect) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect)
+- In room and chat works, but shared picture or voice won’t connect: [EN](https://piik.tv/docs/troubleshooting.html#when-video-will-not-connect) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#when-video-will-not-connect)
+- Picture blurry, stuttering or stops: [EN](https://piik.tv/docs/troubleshooting.html#picture-blurs-stutters-or-stops) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#picture-blurs-stutters-or-stops)
+- No sound — first split room voice vs. shared picture sound:
+  - Can’t hear friends talking: [EN](https://piik.tv/docs/troubleshooting.html#cannot-hear-someone-speaking) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#cannot-hear-someone-speaking)
+  - Can hear friends, no game/video sound (`Share this application’s sound` / `分享这个应用的声音` for windows, `Share device audio` / `分享设备声音` for full screens): [EN](https://piik.tv/docs/troubleshooting.html#picture-but-no-source-sound) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#picture-but-no-source-sound)
+  - Echo or unwanted app audio: [EN](https://piik.tv/docs/troubleshooting.html#echo-or-unwanted-application-audio) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#echo-or-unwanted-application-audio)
+- Sharing won’t start after choosing a source / black capture: [EN](https://piik.tv/docs/troubleshooting.html#sharing-does-not-start-after-source-selection) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#sharing-does-not-start-after-source-selection)
+- Microphone or remote control blocked by permissions or insecure context: [EN](https://piik.tv/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#microphone-or-remote-controls-are-unavailable)
+- Piik App won’t start: [EN](https://piik.tv/docs/troubleshooting.html#app-startup-fails-or-no-page-opens) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#app-startup-fails-or-no-page-opens)
+- App and page versions incompatible: [EN](https://piik.tv/docs/troubleshooting.html#app-and-page-versions-are-incompatible) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#app-and-page-versions-are-incompatible)
+- Connection check (`More options → Report a problem → Connection check → Check` / `更多选项 → 反馈问题 → 连接自检 → 检查`) and redacted diagnostic reports: [EN](https://piik.tv/docs/troubleshooting.html#reporting-a-problem) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#reporting-a-problem)
+
 ## 用户指南（简体中文）
 
 - [文档中心](https://piik.tv/docs/zh/): 简体中文文档首页。
 - [开始使用](https://piik.tv/docs/zh/getting-started.html): 加入朋友房间、用 Piik App 分享、邀请链接与六位房间码、版本兼容说明。
-- [分享和观看画面](https://piik.tv/docs/zh/sharing.html): 选源分享、暂停与切源、画面细调与软硬编码、同步看网页视频及 OBS WHIP 推流。
+- [分享和观看画面](https://piik.tv/docs/zh/sharing.html): 选源分享、暂停与切源、画面细调与软硬编码、同步看网页视频及 OBS WHIP 推流。视频编码选自动时只用 H.264 或 VP8，AV1 和 HEVC 需手动选择。App 的编码方式选自动时，所选格式保持不变。
 - [和朋友聊天与语音](https://piik.tv/docs/zh/room-tools.html): 文字聊天、房间语音快捷键、房间小窗、完整/极简视图、退出私密房间及备份复制。
 - [远程控制与多人同乐](https://piik.tv/docs/zh/remote-control.html): 远程键鼠授权、多人同时控制及手柄设置。
 - [Piik App 使用说明](https://piik.tv/docs/zh/app.html): 运行模式（公网访问 / 局域网访问）、Piik 隧道、已授权频道、启动设置与数据备份。

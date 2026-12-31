@@ -1,0 +1,11 @@
+/* One address a line, its removal at the end. A removal being confirmed takes the line under it. */
+.lr-app-access { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.lr-app-access > p { margin: 0; }
+.lr-app-access > ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; margin: 8px 0 0; padding: 0; list-style: none; }
+.lr-app-access li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 40px; }
+.lr-app-access-site { display: grid; flex: 1 1 0; min-width: 8rem; }
+.lr-app-access-site > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lr-app-access-site > strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.lr-app-access-site > span { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-app-access li > .c3-inline-confirm { margin-inline-end: calc(-1 * var(--button-edge)); }
+.lr-app-access li > .c3-inline-confirm:has(.c3-inline-confirm-panel) { flex-basis: 100%; margin-inline-end: 0; }

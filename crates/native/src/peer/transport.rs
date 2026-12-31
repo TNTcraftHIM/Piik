@@ -1,8 +1,9 @@
 //! One owned sans-I/O pump. Room/flow policy and bounded producers remain outside it.
 use super::metrics::{SendRate, StreamCounters, TransportSendRates, VideoOutput};
-use super::{server_udp::ServerUdp, Event};
+use super::{mapping::Mapping, server_udp::ServerUdp, Event};
+use crate::data::Lane;
 use crate::diagnostics::{rtc_pair, OrdinaryRemoteCandidateOutcome, RtcPairEvent, TransportFailure};
-use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport};
+use crate::media::{MediaKind, RtpCodec, RtpCodecParameters, SourceClockReport, TrackKey};
 use crate::peer::{IceServer, PeerState};
 use anyhow::{anyhow, ensure, Context, Result};
 use futures_util::StreamExt;
@@ -54,6 +55,26 @@ impl Estimate {
         } else {
             None
         }
+    }
+}
+
+// ICE can label the adopted socket peer-reflexive when it learns its mapped address.
+fn direct_path(path: str0m::ConsentedSendPath, prepared: Option<(SocketAddr, SocketAddr)>) -> bool {
+    use str0m::CandidateKind::{Host, Relayed, ServerReflexive};
+    path.protocol == Protocol::Udp
+        && (matches!(path.local_kind, Host | ServerReflexive)
+            && matches!(path.remote_kind, Host | ServerReflexive)
+            || path.local_kind != Relayed && path.remote_kind != Relayed
+                && prepared == Some((path.source, path.destination)))
+}
+
+fn relayed(path: str0m::ConsentedSendPath) -> Option<bool> {
+    use str0m::CandidateKind::{Host, Relayed, ServerReflexive};
+    match (path.local_kind, path.remote_kind) {
+        (Relayed, _) | (_, Relayed) => Some(true),
+        (Host | ServerReflexive, Host | ServerReflexive) => Some(false),
+        // A peer-reflexive address alone does not identify the original candidate.
+        _ => None,
     }
 }
 
@@ -189,6 +210,7 @@ mod turn;
 mod udp_diagnostics;
 
 type Action = Box<dyn FnOnce(&mut Engine) + Send>;
+type ReadBatch = Box<dyn FnOnce(&HashMap<Uuid, Box<Engine>>) + Send>;
 enum Command {
     Add(
         Uuid,
@@ -198,14 +220,12 @@ enum Command {
     ),
     #[cfg(not(target_os = "android"))]
     RefreshedHosts(Uuid, Uuid, Vec<Candidate>, Arc<()>),
-    SharedMapped(Weak<UdpIo>, Option<Candidate>),
+    SharedMapped(Weak<UdpIo>, super::mapping::Publisher, Option<Candidate>),
     ObserveAfterResume(Vec<(Uuid, Uuid)>, netwatch::interfaces::State, Vec<discovery::IceServerUrl>),
     CancelResumeObservations,
     TurnReady(Uuid, Uuid),
     Adopt(Uuid, Uuid, super::preparation::Prepared, oneshot::Sender<Result<bool>>),
-    DiagnosticMetrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics, Option<str0m::ConsentedSendPath>)>>),
-    Metrics(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportMetrics)>>),
-    SendRates(Vec<(Uuid, Uuid)>, oneshot::Sender<Vec<(Uuid, TransportSendRates)>>),
+    Read(ReadBatch),
     Run(Uuid, Uuid, Action),
     Remove(Uuid, Uuid, oneshot::Sender<()>),
     Stop,
@@ -232,6 +252,7 @@ impl Drop for Socket {
 pub(super) struct UdpIo {
     socket: UdpSocket,
     state: noq_udp::UdpSocketState,
+    bound: SocketAddr,
     #[cfg(test)]
     read_fault: AtomicU8,
 }
@@ -250,7 +271,11 @@ impl UdpIo {
                 let _ = state.set_send_buffer_size((&socket).into(), SEND_BUFFER);
             }
         }
-        Ok(Self { socket, state, #[cfg(test)] read_fault: AtomicU8::new(0) })
+        Ok(Self { bound: socket.local_addr()?, socket, state, #[cfg(test)] read_fault: AtomicU8::new(0) })
+    }
+    fn serves(&self, source: SocketAddr) -> bool {
+        self.bound.port() == source.port() && self.bound.is_ipv4() == source.is_ipv4()
+            && (self.bound.ip().is_unspecified() || self.bound.ip() == source.ip())
     }
     fn local_addr(&self) -> std::io::Result<SocketAddr> {
         self.socket.local_addr()
@@ -266,7 +291,9 @@ pub(crate) struct Runtime {
     #[cfg(all(test, not(target_os = "android")))]
     pub(super) test_interfaces: Option<n0_watcher::Watchable<netwatch::interfaces::State>>,
     #[cfg(test)]
-    test_binds: Option<&'static [&'static str]>,
+    pub(super) test_binds: Option<&'static [&'static str]>,
+    #[cfg(test)]
+    pub(super) test_shared_host: Option<std::net::IpAddr>,
     #[cfg(test)]
     test_codecs: Option<str0m::format::CodecConfig>,
     #[cfg(test)]
@@ -279,12 +306,30 @@ pub(crate) struct Runtime {
 #[derive(Clone)]
 pub(crate) struct Transport {
     initial_candidates: Weak<()>,
+    trickle: Weak<Mutex<Option<String>>>,
     shared_v4: Option<Weak<UdpIo>>,
     pub(super) pair: Uuid,
     pub(super) turn_possible: bool,
     pub(super) instance: Uuid,
     tx: mpsc::Sender<Command>,
 }
+// Exercise Transport::close without a runtime, sockets or an external offer.
+#[cfg(all(test, feature = "capture"))]
+pub(super) fn external_close_gate() -> (Transport, impl std::future::Future<Output = Option<oneshot::Sender<()>>>) {
+    let (tx, mut rx) = mpsc::channel(1);
+    let (pair, instance) = (Uuid::new_v4(), Uuid::new_v4());
+    let transport = Transport {
+        initial_candidates: Weak::new(), trickle: Weak::new(), shared_v4: None,
+        pair, turn_possible: false, instance, tx,
+    };
+    (transport, async move {
+        match rx.recv().await {
+            Some(Command::Remove(id, generation, done)) if (id, generation) == (pair, instance) => Some(done),
+            _ => None,
+        }
+    })
+}
+
 pub(crate) struct AcceptedInput {
     pub answer: String,
     pub transport: Transport,
@@ -484,12 +529,12 @@ struct Outgoing {
 #[derive(Default)]
 struct VideoOutputState {
     frames: u64,
-    dimensions: Option<(u32, u32)>,
+    submitted_h264_idrs: crate::diagnostics::SubmittedH264Idrs,
     codec: Option<RtpCodec>,
     feed: Option<crate::media::video::WeakVideo>,
     reader: Option<std::sync::Weak<crate::media::video::Input>>,
     last_blocked: Option<crate::diagnostics::VideoBlockSample>,
-    last_submitted: Option<crate::diagnostics::VideoWriteSample>,
+    last_submitted: Option<crate::diagnostics::VideoSubmittedSample>,
 }
 
 impl Outgoing {
@@ -501,6 +546,7 @@ impl Outgoing {
             rid,
             output_elapsed_ms: crate::diagnostics::output_elapsed_ms(self.since, Instant::now()),
             admitted_video_aus: video.map_or(0, |video| video.frames),
+            submitted_h264_idrs: video.map(|video| video.submitted_h264_idrs).unwrap_or_default(),
             reader: video.and_then(|video| video.reader.as_ref())
                 .and_then(std::sync::Weak::upgrade)
                 .map(|reader| reader.admission_snapshot(self.since)),
@@ -521,35 +567,36 @@ const RECEIVE_EVENT_MEMORY: usize =
 struct QueuedChannelEvent {
     event: ChannelEvent,
     _memory: Option<OwnedSemaphorePermit>,
+    after_bulk: Option<watch::Receiver<()>>,
 }
 struct ChannelState {
     id: Option<ChannelId>,
     config: ChannelConfig,
     tx: mpsc::UnboundedSender<QueuedChannelEvent>,
+    pending_bulk: Option<watch::Receiver<()>>,
     low: Arc<Notify>,
     closed: Arc<AtomicBool>,
 }
 impl ChannelState {
-    fn push(&self, event: ChannelEvent, memory: &Arc<Semaphore>) -> Result<(), ()> {
-        let permit = if let ChannelEvent::Message(bytes) = &event {
+    fn push(&mut self, event: ChannelEvent, memory: &Arc<Semaphore>) -> Result<(), ()> {
+        let (permit, after_bulk) = if let ChannelEvent::Message(bytes) = &event {
             let charge = bytes
                 .capacity()
                 .checked_add(RECEIVE_EVENT_MEMORY)
                 .ok_or(())?;
             let charge = u32::try_from(charge).map_err(|_| ())?;
-            Some(
-                memory
-                    .clone()
-                    .try_acquire_many_owned(charge)
-                    .map_err(|_| ())?,
-            )
+            let permit = memory.clone().try_acquire_many_owned(charge).map_err(|_| ())?;
+            (Some(permit), self.pending_bulk.take())
         } else {
             // The SDK's fixed Open/Close lifecycle events retain their allowance
             // independently of data admission, in this same ordered FIFO.
-            None
+            (None, None)
         };
+        // Only the first message after the announcement waits. Later messages
+        // already follow it in the same bounded FIFO.
         self.tx
             .send(QueuedChannelEvent {
+                after_bulk,
                 event,
                 _memory: permit,
             })
@@ -606,6 +653,25 @@ pub(super) struct CarrierSupply {
     pub family: CarrierFamily,
 }
 
+// One accepted description can replace a track before its first RTP packet.
+// A stream can still be declared after its video stops (audio is independent).
+#[derive(Default)]
+pub(super) struct FloorTracks(HashMap<TrackKey, Vec<(Mid, String)>>);
+
+impl FloorTracks {
+    pub(super) fn supersedes(&self, key: TrackKey, mid: Mid, track: &str) -> bool {
+        self.0.get(&key).is_some_and(|tracks| {
+            !tracks.iter().any(|(m, id)| *m == mid && id == track)
+        })
+    }
+}
+
+pub(super) struct AcceptedMedia {
+    pub answer: Option<Description>,
+    pub floors: FloorTracks,
+    pub supplies: Vec<CarrierSupply>,
+}
+
 #[derive(Clone)]
 #[cfg_attr(test, derive(Debug))]
 struct RemoteMedia {
@@ -649,6 +715,7 @@ struct EgressMetric {
 
 pub(super) struct TransportMetrics {
     pub connection_id: Uuid,
+    pub relayed: Option<bool>,
     pub sample_timestamp_ms: Option<f64>,
     pub age_ms: Option<f64>,
     pub rtt_ms: Option<f64>,
@@ -673,9 +740,19 @@ impl HostRefresh {
         Self { stop: Some(stop), task }
     }
 }
+
+struct PreparedPath {
+    endpoints: (SocketAddr, SocketAddr),
+    reported: bool,
+    lifetime: Arc<()>,
+}
+
 pub(crate) struct Engine {
     // Each finite candidate provider holds one reference until its result is installed.
     initial_candidates: Arc<()>,
+    // Only the Engine opens a generation or closes it on nomination.
+    trickle: Arc<Mutex<Option<String>>>,
+    gathering: bool,
     ice_disconnected: bool,
     #[cfg(test)]
     test_drop_stun: bool,
@@ -690,10 +767,9 @@ pub(crate) struct Engine {
     #[cfg(test)]
     test_received_rtp: Option<mpsc::Sender<(u32, u32)>>,
     udp_send_failures: udp_diagnostics::UdpSendFailures,
-    source_error: Option<SocketAddr>,
+    source_error: Option<(SocketAddr, SocketAddr)>,
     stats_origin: Instant,
-    prepared_path: Option<(SocketAddr, SocketAddr)>,
-    prepared_selected_reported: bool,
+    prepared_path: Option<PreparedPath>,
     peer_stats: Option<PeerStats>,
     send_window: Option<SendRate>,
     send_since: Instant,
@@ -720,7 +796,7 @@ pub(crate) struct Engine {
     channels: HashMap<Uuid, ChannelState>,
     receive_memory: Arc<Semaphore>,
     tracks: HashMap<Mid, TrackState>,
-    clocks: HashMap<String, Arc<Mutex<Option<(SystemTime, Instant)>>>>,
+    clocks: HashMap<String, SenderClock>,
     sender_reports: HashMap<u32, (Mid, SourceClockReport, Instant)>,
     outputs: HashMap<Uuid, Outgoing>,
     pending: Option<SdpPendingOffer>,
@@ -749,49 +825,60 @@ impl Runtime {
         let _ = self.tx.send(Command::ObserveAfterResume(pairs, interfaces, urls)).await;
     }
 
-    pub(super) async fn connection_metrics(
+    /// Read current instances in one pump turn. A replaced connection cannot
+    /// supply the old connection's measurements or retire its preparation.
+    async fn read_batch<T: Send + 'static>(
         &self,
         requested: Vec<(Uuid, Uuid)>,
-    ) -> Result<Vec<(Uuid, TransportMetrics)>> {
-        if requested.is_empty() {
-            return Ok(Vec::new());
-        }
+        read: fn(Uuid, &Engine) -> Option<T>,
+    ) -> Result<Vec<T>> {
+        if requested.is_empty() { return Ok(Vec::new()); }
         let (done, reply) = oneshot::channel();
-        self.tx.send(Command::Metrics(requested, done)).await
-            .map_err(|_| anyhow!("transport closed"))?;
-        reply.await.context("transport metrics interrupted")
+        self.tx.send(Command::Read(Box::new(move |engines| {
+            let rows = requested.into_iter().filter_map(|(id, instance)| {
+                let engine = engines.get(&id).filter(|engine| engine.handle.instance == instance)?;
+                read(id, engine)
+            }).collect();
+            let _ = done.send(rows);
+        }))).await.map_err(|_| anyhow!("transport closed"))?;
+        reply.await.context("transport read interrupted")
+    }
+
+    pub(super) async fn connection_metrics(
+        &self, requested: Vec<(Uuid, Uuid)>,
+    ) -> Result<Vec<(Uuid, TransportMetrics)>> {
+        self.read_batch(requested, |id, engine| Some((id, engine.connection_metrics()))).await
     }
 
     pub(super) async fn diagnostic_metrics(
         &self, requested: Vec<(Uuid, Uuid)>,
     ) -> Result<Vec<(Uuid, TransportMetrics, Option<str0m::ConsentedSendPath>)>> {
-        if requested.is_empty() { return Ok(Vec::new()); }
-        let (done, reply) = oneshot::channel();
-        self.tx.send(Command::DiagnosticMetrics(requested, done)).await
-            .map_err(|_| anyhow!("transport closed"))?;
-        reply.await.context("transport diagnostics interrupted")
+        self.read_batch(requested, |id, engine| {
+            Some((id, engine.connection_metrics(), engine.rtc.consented_send_path()))
+        }).await
+    }
+
+    pub(super) async fn direct_paths(&self, requested: Vec<(Uuid, Uuid)>) -> Result<Vec<Uuid>> {
+        self.read_batch(requested, |id, engine| engine.selected_direct().then_some(id)).await
     }
 
     pub(super) async fn sender_rates(
         &self,
         requested: Vec<(Uuid, Uuid)>,
     ) -> Result<Vec<(Uuid, TransportSendRates)>> {
-        if requested.is_empty() {
-            return Ok(Vec::new());
-        }
-        let (done, reply) = oneshot::channel();
-        self.tx.send(Command::SendRates(requested, done)).await
-            .map_err(|_| anyhow!("transport closed"))?;
-        reply.await.context("transport rates interrupted")
+        self.read_batch(requested, |id, engine| {
+            (!engine.events.local()).then(|| (id, engine.sender_rates()))
+        }).await
     }
 
     pub fn new(fixed: Option<Arc<ServerUdp>>) -> Self {
-        Self::with_mapping(fixed, super::mapping::Mapping::start)
+        Self::with_mapping(fixed, Engine::bind_source, Mapping::start)
     }
 
     pub(super) fn with_mapping(
         fixed: Option<Arc<ServerUdp>>,
-        start_mapping: impl Fn(&Candidate, Transport) -> Option<super::mapping::Mapping>
+        bind_source: impl Fn(SocketAddr) -> std::io::Result<()> + Send + Sync + 'static,
+        start_mapping: impl Fn(&Candidate, Transport) -> Option<Mapping>
             + Send
             + 'static,
     ) -> Self {
@@ -815,8 +902,8 @@ impl Runtime {
                     return;
                 }
             };
-            let mut gateway: Option<super::mapping::Mapping> = None;
-            let mut mapped: Option<Candidate> = None;
+            let mut gateway: Option<Mapping> = None;
+            let unavailable = |ip| Engine::source_unavailable(SocketAddr::new(ip, 0), &bind_source);
             let mut readers = JoinSet::new();
             let mut sockets: Vec<Socket> = vec![];
             let mut engines: HashMap<Uuid, Box<Engine>> = HashMap::new();
@@ -849,21 +936,20 @@ impl Runtime {
                                 }
                             }
                             if engine.handle.shared_v4.is_some() {
-                                if gateway.as_ref().is_some_and(super::mapping::Mapping::finished) {
-                                    if let Some(mut retired) = gateway.take() { retired.close().await; }
-                                    mapped = None;
-                                }
+                                // A sibling can keep the wildcard socket alive across an interface
+                                // loss. Missing from one snapshot alone is not proof of loss.
+                                Mapping::refresh(&mut gateway, |m| {
+                                    m.lost(engine.shared_hosts.iter().map(SocketAddr::ip), unavailable)
+                                }).await;
                                 if let Some((config, _)) = &connectivity {
                                     for base in config.bases.iter().filter(|b| engine.handle.shares(&b.socket)) {
                                         let Ok(host) = Candidate::host(base.local, "udp") else { continue };
-                                        if let Some(mapping) = &gateway {
-                                            mapping.observe(&host);
-                                        } else {
-                                            gateway = start_mapping(&host, engine.handle.clone());
-                                        }
+                                        Mapping::observe_or_start(&mut gateway, &host, || {
+                                            start_mapping(&host, engine.handle.clone())
+                                        });
                                     }
                                 }
-                                if let Some(candidate) = &mapped {
+                                if let Some(candidate) = gateway.as_ref().and_then(|m| m.published.as_ref()) {
                                     engine.admit_gateway(candidate.clone());
                                 }
                             }
@@ -881,14 +967,17 @@ impl Runtime {
                         Some(Command::RefreshedHosts(id, instance, fresh, _source)) => {
                             if let Some(engine) = engines.get_mut(&id).filter(|e| e.handle.instance == instance) {
                                 let shared = engine.add_refreshed_host_candidates(fresh);
-                                for host in &shared {
-                                    if let Some(mapping) = &gateway {
-                                        mapping.observe(host);
-                                    } else {
-                                        gateway = start_mapping(host, engine.handle.clone());
-                                    }
+                                if !shared.is_empty() {
+                                    Mapping::refresh(&mut gateway, |m| {
+                                        m.lost(shared.iter().map(|host| host.addr().ip()), unavailable)
+                                    }).await;
                                 }
-                                if let Some(candidate) = &mapped {
+                                for host in &shared {
+                                    Mapping::observe_or_start(&mut gateway, host, || {
+                                        start_mapping(host, engine.handle.clone())
+                                    });
+                                }
+                                if let Some(candidate) = gateway.as_ref().and_then(|m| m.published.as_ref()) {
                                     if shared.iter().any(|host| host.addr() == candidate.local()) {
                                         engine.admit_gateway(candidate.clone());
                                     }
@@ -896,17 +985,13 @@ impl Runtime {
                                 engine.drain();
                             }
                         }
-                        Some(Command::SharedMapped(base,candidate)) => {
+                        Some(Command::SharedMapped(base,publisher,candidate)) => {
                             // A retired publisher can have queued a result before close joined it.
-                            if candidate.as_ref().is_some_and(|candidate| {
-                                gateway.as_ref().and_then(super::mapping::Mapping::base) != Some(candidate.local())
-                            }) {
-                                continue;
-                            }
+                            let Some(mapping) = gateway.as_mut().filter(|m| m.owns(&publisher)) else { continue };
                             if let Some(socket) = base.upgrade() {
+                                mapping.published = candidate;
                                 for engine in engines.values_mut().filter(|e| e.handle.shares(&socket)) {
-                                    mapped.clone_from(&candidate);
-                                    if let Some(candidate) = &candidate {
+                                    if let Some(candidate) = &mapping.published {
                                         engine.admit_gateway(candidate.clone());
                                         engine.drain();
                                     }
@@ -941,36 +1026,17 @@ impl Runtime {
                                 engine.sockets.push(socket.clone());
                                 add_reader(&mut readers, &mut sockets, socket, Some((id, instance)), network.clone());
                                 engine.rtc.add_remote_candidate(remote);
-                                engine.prepared_path = Some((local_addr, target.into()));
+                                engine.prepared_path = Some(PreparedPath {
+                                    endpoints: (local_addr, target.into()),
+                                    reported: false,
+                                    lifetime: Arc::new(()),
+                                });
                                 engine.drain();
                                 Ok(true)
                             })();
                             let _ = done.send(result);
                         }
-                        Some(Command::DiagnosticMetrics(requested, done)) => {
-                            let result = requested.into_iter().filter_map(|(id, instance)| {
-                                let engine = engines.get(&id).filter(|engine| engine.handle.instance == instance)?;
-                                Some((id, engine.connection_metrics(), engine.rtc.consented_send_path()))
-                            }).collect();
-                            let _ = done.send(result);
-                        }
-                        Some(Command::Metrics(requested, done)) => {
-                            let metrics = requested.into_iter().filter_map(|(id, instance)| {
-                                let engine = engines.get(&id)?;
-                                (engine.handle.instance == instance).then(|| (id, engine.connection_metrics()))
-                            }).collect();
-                            let _ = done.send(metrics);
-                        }
-                        Some(Command::SendRates(requested, done)) => {
-                            let rates = requested.into_iter().filter_map(|(id, instance)| {
-                                let engine = engines.get(&id)?;
-                                if engine.handle.instance != instance || engine.events.local() {
-                                    return None;
-                                }
-                                Some((id, engine.sender_rates()))
-                            }).collect();
-                            let _ = done.send(rates);
-                        }
+                        Some(Command::Read(read)) => read(&engines),
                         Some(Command::Run(id,instance,action))=>if let Some(engine)=engines.get_mut(&id).filter(|e|e.handle.instance==instance) { action(engine);engine.drain(); },
                         Some(Command::ObserveAfterResume(pairs, interfaces, urls)) => {
                             let mut bases = HashMap::new();
@@ -983,13 +1049,11 @@ impl Runtime {
                                 engines.get(id).is_some_and(|engine| engine.handle.instance == *instance
                                     && engine.handle.shares_ipv4() && engine.rtc.is_alive())
                             });
-                            if shared_survives && gateway.as_ref().is_some_and(|mapping| {
-                                mapping.finished() || !mapping.base().is_some_and(|base| {
-                                    addresses().any(|address| address.addr() == base.ip())
-                                })
-                            }) {
-                                if let Some(mut retired) = gateway.take() { retired.close().await; }
-                                mapped = None;
+                            if shared_survives {
+                                // Resume retries an unfinished lookup even if no base was ever selected.
+                                Mapping::refresh(&mut gateway, |m| m.selecting() || m.route_ip().is_none_or(|ip| {
+                                    !addresses().any(|addr| addr.addr() == ip) && unavailable(ip)
+                                })).await;
                             }
                             let mut shared = HashMap::new();
                             for (id, instance) in pairs {
@@ -1020,17 +1084,15 @@ impl Runtime {
                                     }
                                     engine.admit_resumed_candidate(host);
                                 }
-                                if let Some(candidate) = mapped.as_ref().filter(|_| engine.handle.shares_ipv4()) {
+                                if let Some(candidate) = gateway.as_ref().filter(|_| engine.handle.shares_ipv4()).and_then(|m| m.published.as_ref()) {
                                     engine.admit_gateway(candidate.clone());
                                 }
                                 engine.drain();
                             }
                             for (host, transport) in shared.into_values() {
-                                if let Some(mapping) = &gateway {
-                                    mapping.observe(&host);
-                                } else {
-                                    gateway = start_mapping(&host, transport);
-                                }
+                                Mapping::observe_or_start(&mut gateway, &host, || {
+                                    start_mapping(&host, transport)
+                                });
                             }
                             resume = (!bases.is_empty() && !urls.is_empty())
                                 .then(|| discovery::Resume::new(surviving, bases.into_values().collect(), urls));
@@ -1047,7 +1109,6 @@ impl Runtime {
                             let retire_shared = !engines.values().any(|e| e.handle.shared_v4.is_some());
                             if retire_shared {
                                 if let Some(mut mapping) = gateway.take() { mapping.close().await; }
-                                mapped = None;
                             }
                             let removed = |s: &Socket| s.owner == Some((id,instance)) || (fixed_run.is_none() && s.owner.is_none() && retire_shared);
                             let mut closing = HashSet::new();
@@ -1097,8 +1158,8 @@ impl Runtime {
                         for (id,engine) in &mut engines {
                             let admitted = match owner {
                                 Some(pair) => pair == (*id, engine.handle.instance),
-                                None => !engine.events.local() && engine.sockets.iter().any(|s| Arc::as_ptr(s) == packet.socket.as_ptr()),
-                            };
+                                None => !engine.events.local(),
+                            } && engine.sockets.iter().any(|s| Arc::as_ptr(s) == packet.socket.as_ptr());
                             if admitted && engine.receive(packet.at,packet.source,packet.destination,&packet.bytes) {
                                 engine.drain();break;
                             }
@@ -1148,6 +1209,8 @@ impl Runtime {
             test_interfaces: None,
             #[cfg(test)]
             test_binds: None,
+            #[cfg(test)]
+            test_shared_host: None,
             #[cfg(test)]
             test_codecs: None,
             #[cfg(test)]
@@ -1358,7 +1421,9 @@ impl Runtime {
         }
         let urls = discovery::urls(ice);
         let initial_candidates = Arc::new(());
+        let trickle = Arc::new(Mutex::new(None));
         let handle = Transport {
+            trickle: Arc::downgrade(&trickle),
             initial_candidates: Arc::downgrade(&initial_candidates),
             turn_possible: urls.iter().any(|url| url.is_turn),
             pair,
@@ -1442,6 +1507,11 @@ impl Runtime {
                     .filter(|i| i.is_up())
                     .map(|i| i.addrs()),
             )?;
+            #[cfg(test)]
+            let candidates = match self.test_shared_host.filter(|_| handle.shares(socket)) {
+                Some(ip) => vec![Candidate::host(SocketAddr::new(ip, local.port()), "udp")?],
+                None => candidates,
+            };
             for candidate in candidates {
                 let address = candidate.addr();
                 let Some(candidate) = rtc.add_local_candidate(candidate).cloned() else {
@@ -1472,12 +1542,15 @@ impl Runtime {
         });
         let shared_hosts = bases.iter().filter(|b| handle.shares(&b.socket)).map(|b| b.local).collect();
         let generation = rtc.direct_api().local_ice_credentials().ufrag;
+        *trickle.lock().unwrap() = Some(generation.clone());
         #[cfg(not(target_os = "android"))]
         let watch_bases = refresh.is_some() && urls.iter().any(|url| !url.is_turn);
         #[cfg(target_os = "android")]
         let watch_bases = false;
         let (new_bases, updates) = mpsc::channel(super::MAX_ICE_CANDIDATES);
         let engine = Engine {
+            trickle,
+            gathering: true,
             initial_candidates,
             ice_disconnected: false,
             #[cfg(test)]
@@ -1497,7 +1570,6 @@ impl Runtime {
             source_error: None,
             stats_origin,
             prepared_path: None,
-            prepared_selected_reported: false,
             peer_stats: None,
             send_window: None,
             send_since: stats_origin,
@@ -1601,8 +1673,10 @@ fn reader_finished(
     if let Some(index) = sockets.iter().position(|s| s.task.id() == task) {
         let reader = sockets.swap_remove(index);
         for engine in engines.values_mut() {
-            if engine.sockets.iter().any(|s| Arc::ptr_eq(s, &reader.socket)) {
-                engine.fail(TransportFailure::UdpReaderStopped);
+            if let Some(index) = engine.sockets.iter().position(|s| Arc::ptr_eq(s, &reader.socket)) {
+                if !engine.retire_unused_preparation(index, reader.owner) {
+                    engine.fail(TransportFailure::UdpReaderStopped);
+                }
             } else {
                 engine.retire_turn_endpoint(turn::Key::Udp(Arc::as_ptr(&reader.socket) as usize));
             }
@@ -1698,10 +1772,11 @@ impl Transport {
         self.call(|e| {
             let selected = e.peer_stats.as_ref().and_then(|stats| stats.selected_candidate_pair.as_ref())
                 .map(|pair| (pair.local.addr, pair.remote.addr));
+            let prepared = e.prepared_path.as_ref().map(|path| path.endpoints);
             Ok((format!("instance={} alive={} consent={} prepared={:?} selected={selected:?} next_sdk_wake_ms={}",
-                e.handle.instance, e.rtc.is_alive(), e.rtc.has_send_consent(), e.prepared_path,
+                e.handle.instance, e.rtc.is_alive(), e.rtc.has_send_consent(), prepared,
                 e.deadline.saturating_duration_since(Instant::now()).as_millis()),
-                selected.is_some() && selected == e.prepared_path))
+                selected.is_some() && selected == prepared))
         }).await
     }
     #[cfg(not(target_os = "android"))]
@@ -1835,14 +1910,14 @@ impl Transport {
         .await
     }
     pub async fn accept(&self, kind: String, sdp: String) -> Result<Option<Description>> {
-        self.accept_flows(kind, sdp, HashMap::new()).await
+        Ok(self.accept_flows(kind, sdp, HashMap::new()).await?.answer)
     }
-    pub async fn accept_flows(
+    pub(super) async fn accept_flows(
         &self,
         kind: String,
         sdp: String,
         bindings: HashMap<String, (Uuid, DeclaredFamily)>,
-    ) -> Result<Option<Description>> {
+    ) -> Result<AcceptedMedia> {
         self.call(move |e| {
             let parsed = SdpOffer::from_sdp_string(&sdp)?;
             let mut remote_media = HashMap::new();
@@ -1966,6 +2041,7 @@ impl Transport {
                     }
                 }
             }
+            let previous = e.rtc.direct_api().local_ice_credentials().ufrag;
             let answer = if kind == "offer" {
                 e.pending = None;
                 // Apply the owned receive intent without changing the reverse sending half.
@@ -1990,16 +2066,18 @@ impl Transport {
                 for &(mid, direction) in &publisher_directions {
                     changes.set_direction(mid, direction);
                 }
-                let answer = changes.accept_offer(parsed)?;
+                let accepted = changes.accept_offer(parsed);
+                e.update_trickle(previous);
+                let answer = accepted?;
                 Some(Description {
                     kind: "answer".into(),
                     sdp: Some(local_sdp(&answer)),
                 })
             } else {
                 let pending = e.pending.take().context("answer without pending offer")?;
-                e.rtc
-                    .sdp_api()
-                    .accept_answer(pending, SdpAnswer::from_sdp_string(&sdp)?)?;
+                let accepted = e.rtc.sdp_api().accept_answer(pending, SdpAnswer::from_sdp_string(&sdp)?);
+                e.update_trickle(previous);
+                accepted?;
                 None
             };
             if !e.events.local() {
@@ -2061,12 +2139,19 @@ impl Transport {
             {
                 e.emit(Event::Negotiate(e.handle.pair));
             }
-            Ok(answer)
-        })
-        .await
-    }
-    pub(super) async fn carrier_supplies(&self) -> Result<Vec<CarrierSupply>> {
-        self.call(|e| Ok(e.remote_media.iter().filter_map(|(mid, remote)| remote.supply(*mid)).collect())).await
+            let mut floors = FloorTracks::default();
+            let mut supplies = Vec::new();
+            for (&mid, remote) in &e.remote_media {
+                if let Some(supply) = remote.supply(mid) {
+                    supplies.push(supply);
+                } else if let (Some(flow), Some(media)) = (remote.flow_id, e.rtc.media(mid)) {
+                    if !media.disabled() {
+                        floors.0.entry((flow, media.kind())).or_default().push((mid, remote.id.clone()));
+                    }
+                }
+            }
+            Ok(AcceptedMedia { answer, floors, supplies })
+        }).await
     }
 
     pub(super) async fn set_carrier_receiving(&self, supply: CarrierSupply, receiving: bool) -> Result<bool> {
@@ -2122,15 +2207,6 @@ impl Transport {
     pub async fn remote_description(&self) -> bool {
         self.call(|e| Ok(e.remote)).await.unwrap_or(false)
     }
-    pub(super) async fn clear_gateway_observation(&self) {
-        if let Some(base) = &self.shared_v4 {
-            let _ = self
-                .tx
-                .send(Command::SharedMapped(base.clone(), None))
-                .await;
-        }
-    }
-
     fn shares(&self, socket: &Arc<UdpIo>) -> bool {
         self.shared_v4
             .as_ref()
@@ -2139,14 +2215,19 @@ impl Transport {
     pub(super) fn shares_ipv4(&self) -> bool {
         self.shared_v4.is_some()
     }
-    pub(super) async fn add_gateway_candidate(&self, candidate: Candidate) -> Result<()> {
+    pub(super) async fn update_gateway(
+        &self,
+        publisher: &super::mapping::Publisher,
+        candidate: Option<Candidate>,
+    ) -> Result<()> {
         if let Some(base) = &self.shared_v4 {
             return self
                 .tx
-                .send(Command::SharedMapped(base.clone(), Some(candidate)))
+                .send(Command::SharedMapped(base.clone(), publisher.clone(), candidate))
                 .await
                 .map_err(|_| anyhow!("transport closed"));
         }
+        let Some(candidate) = candidate else { return Ok(()) };
         self.call(move |e| {
             e.admit_gateway(candidate);
             Ok(())
@@ -2182,6 +2263,14 @@ impl Transport {
         .await
     }
 
+    // Check at the point of handoff. Never await with this lock.
+    pub(super) fn if_trickling(&self, ufrag: &str, send: impl FnOnce()) -> bool {
+        let Some(window) = self.trickle.upgrade() else { return false };
+        let current = window.lock().unwrap();
+        if current.as_deref() != Some(ufrag) { return false; }
+        send();
+        true
+    }
     pub(super) async fn current_candidate(&self, ufrag: String, linear: bool) -> bool {
         self.call(move |e| Ok(if linear { e.linear_current(&ufrag) } else {
             e.rtc.direct_api().local_ice_credentials().ufrag == ufrag
@@ -2213,6 +2302,7 @@ impl Transport {
                     id: None,
                     config,
                     tx,
+                    pending_bulk: None,
                     low,
                     closed,
                 },
@@ -2461,7 +2551,7 @@ impl Transport {
     /// `(false, None)` discards a superseded trial batch without counting it as sent.
     pub async fn write_feed_au(
         &self,
-        feed: Option<crate::media::video::Video>,
+        feed: Option<(crate::media::video::Video, bool)>,
         id: Uuid,
         rid: String,
         actual_codec: RtpCodec,
@@ -2482,6 +2572,7 @@ impl Transport {
                 return Ok((false, None));
             }
             let trial_input = out.picture.as_ref().and_then(|i| i.upgrade());
+            let (feed, keyframe) = feed.unzip();
             let scope = trial_input.as_deref().zip(feed.as_ref());
             let trial = match scope {
                 Some((input, feed)) => match input.permits_write(feed) {
@@ -2587,10 +2678,17 @@ impl Transport {
                     input.sent_trial_packet(feed, selected.rtp_codec);
                 }
                 let video = out.video_outputs.entry(rid).or_default();
+                let submitted = write(Instant::now());
+                video.submitted_h264_idrs.record(
+                    &actual_codec.mime_type, keyframe.unwrap_or(false), dimensions, submitted.au_payload_bytes,
+                );
                 video.codec = Some(actual_codec);
                 video.frames += 1;
-                video.last_submitted = Some(write(Instant::now()));
-                video.dimensions = dimensions;
+                video.last_submitted = Some(crate::diagnostics::VideoSubmittedSample {
+                    write: submitted,
+                    last_known_dimensions: dimensions,
+                    encoding_origin: feed.as_ref().map(|feed| feed.origin()),
+                });
                 match &feed {
                     Some(feed)
                         if video.feed.as_ref().is_some_and(|current| current.points_to(feed)) => {}
@@ -2614,8 +2712,18 @@ impl Transport {
 }
 
 impl Channel {
+    pub(super) fn belongs_to(&self, transport: &Transport) -> bool {
+        self.transport.instance == transport.instance
+    }
+    pub(super) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::Acquire)
+    }
     pub async fn poll(&self) -> Option<ChannelEvent> {
-        self.rx.lock().await.recv().await.map(|queued| queued.event)
+        let queued = self.rx.lock().await.recv().await?;
+        if let Some(mut pending) = queued.after_bulk {
+            let _ = pending.changed().await;
+        }
+        Some(queued.event)
     }
     pub async fn write(
         &self,
@@ -2665,6 +2773,26 @@ impl Channel {
         result
     }
 }
+#[cfg(all(test, feature = "capture"))]
+pub(super) fn interrupted_input_track(transport: &Transport, codec: RtpCodec) -> Track {
+    let track = Track {
+        transport: transport.clone(), flow_id: None, carrier_family: None, mid: "v".into(),
+        stream: "fixture".into(), id: "video".into(), kind: MediaKind::Video, rids: vec![],
+        first_ssrc: 1, first_codec: RtpCodecParameters { rtp_codec: codec, payload_type: 102 },
+        packets: Arc::new(tokio::sync::Mutex::new(mpsc::channel(1).1)),
+        encodings: Default::default(), reports: Default::default(),
+    };
+    // Only this synthetic track's report writer unwinds while holding its lock.
+    // The real receive_track -> Track::report call observes the poisoned lock.
+    let reports = &track.reports;
+    let interrupted: std::thread::Result<()> = std::panic::catch_unwind(|| {
+        let _guard = reports.lock().unwrap();
+        std::panic::resume_unwind(Box::new("fixture report writer"));
+    });
+    assert!(interrupted.is_err() && reports.is_poisoned());
+    track
+}
+
 impl Track {
     pub async fn poll(&self) -> Option<TrackEvent> {
         self.packets.lock().await.recv().await
@@ -2680,13 +2808,12 @@ impl Track {
         Arc::new(Mutex::new(self.reports.lock().unwrap().get(&ssrc).cloned()))
     }
     pub fn presentation(&self, timestamp: u32, ssrc: u32) -> Option<Instant> {
-        let reports = self.reports.lock().unwrap();
-        let (sr, at) = reports.get(&ssrc)?;
-        Some(crate::media::clock::advance(
-            *at,
+        let (sr, at) = self.reports.lock().unwrap().get(&ssrc)?.clone();
+        crate::media::clock::advance(
+            at,
             timestamp.wrapping_sub(sr.rtp_time) as i32 as i64,
             u64::from(self.first_codec.rtp_codec.clock_rate),
-        ))
+        )
     }
     pub async fn request_keyframe(&self, ssrc: u32) -> Result<()> {
         self.transport
@@ -2699,6 +2826,106 @@ impl Track {
             .await
     }
 }
+// All SSRCs in a stream share one mapping. A wall-clock step changes the
+// sender's epoch, but must not change the timeline already used by other
+// tracks, cached reports and forwarded frames.
+#[derive(Clone, Copy)]
+struct ReportAnchor {
+    remote: SystemTime,
+    local: Instant,
+}
+
+impl ReportAnchor {
+    // Compare elapsed times rather than report intervals. A long real pause
+    // is harmless, and RTCP delivery can jitter or arrive out of order.
+    const MAX_SKEW: Duration = Duration::from_secs(2);
+
+    fn project(self, report: Self) -> Option<Instant> {
+        let at = match report.remote.duration_since(self.remote) {
+            Ok(delta) => self.local.checked_add(delta)?,
+            Err(error) => self.local.checked_sub(error.duration())?,
+        };
+        let skew = at.max(report.local) - at.min(report.local);
+        (skew < Self::MAX_SKEW).then_some(at)
+    }
+
+    fn time_at(self, at: Instant) -> Option<SystemTime> {
+        if at >= self.local {
+            self.remote.checked_add(at - self.local)
+        } else {
+            self.remote.checked_sub(self.local - at)
+        }
+    }
+}
+
+struct SenderClock {
+    origin: ReportAnchor,
+    active: ReportAnchor,
+    pending: Option<ReportAnchor>,
+}
+
+impl SenderClock {
+    fn new(first: ReportAnchor) -> Self {
+        Self { origin: first, active: first, pending: None }
+    }
+
+    fn observe(&mut self, report: ReportAnchor, can_reanchor: bool) -> Option<(SystemTime, Instant)> {
+        let at = if let Some(at) = self.active.project(report) {
+            self.pending = None;
+            at
+        } else {
+            // If the RTP clock is late too, these can be queued reports. Moving
+            // the stream origin to their arrival would delay every live frame.
+            if !can_reanchor {
+                return None;
+            }
+            // Require a second, advancing report on the new timeline before
+            // publishing it. Keep the last good correlation in the meantime.
+            let projection = self.pending.and_then(|first| first.project(report).map(|at| (first, at)));
+            let Some((candidate, at)) = projection else {
+                self.pending = Some(report);
+                return None;
+            };
+            if report.remote <= candidate.remote || report.local <= candidate.local {
+                return None;
+            }
+            let at = at.min(report.local);
+            self.active = ReportAnchor { local: at, ..report };
+            self.pending = None;
+            at
+        };
+        Some((self.origin.time_at(at)?, at))
+    }
+}
+
+// A queued report and a clock reset can both arrive seconds behind the
+// expected wall clock. Only compare RTP timestamps on the same encoding
+// and within half a turn, while their ordering is unambiguous.
+fn can_reanchor(
+    previous: Option<&(Mid, SourceClockReport, Instant)>,
+    feedback: &str0m::media::SenderFeedback,
+) -> bool {
+    let time = feedback.sender_info.rtp_time;
+    let rate = time.frequency();
+    // Until the first RTP packet, str0m uses a placeholder frequency.
+    if rate == Frequency::SECONDS {
+        return false;
+    }
+    let Some((_, previous, at)) = previous.filter(|(mid, _, _)| *mid == feedback.mid) else {
+        return true;
+    };
+    let elapsed = feedback.received_at.saturating_duration_since(*at);
+    if elapsed.as_secs() >= i32::MAX as u64 / u64::from(rate.get()) {
+        return true;
+    }
+    let ticks = (time.numer() as u32).wrapping_sub(previous.rtp_time) as i32;
+    if ticks < 0 {
+        return false;
+    }
+    let media = str0m::media::MediaTime::new(ticks as u64, rate);
+    elapsed.saturating_sub(media.into()) < ReportAnchor::MAX_SKEW
+}
+
 fn ntp(time: SystemTime) -> u64 {
     let d =
         time.duration_since(UNIX_EPOCH).unwrap_or_default() + Duration::from_secs(2_208_988_800);
@@ -2743,6 +2970,7 @@ impl Engine {
 
     fn admit_resumed_candidate(&mut self, candidate: Candidate) {
         if let Some(candidate) = self.rtc.add_local_candidate(candidate).cloned() {
+            self.nat64_host(&candidate);
             self.emit(Event::ResumeCandidate(self.handle.pair, self.handle.instance, candidate));
         }
     }
@@ -2783,14 +3011,24 @@ impl Engine {
                     self.remember_shared_host(candidate.addr());
                     shared.push(candidate.clone());
                 }
-                if let Some(bootstrap) = self.nat64.as_mut().filter(|_| candidate.addr().is_ipv6()) {
-                    bootstrap.has_ipv6 = true;
-                    bootstrap.start_if_ready(&self.handle);
-                }
+                self.nat64_host(&candidate);
                 self.emit(Event::Candidate(self.handle.pair, candidate, None));
             }
         }
         shared
+    }
+    fn update_trickle(&mut self, previous: String) {
+        let current = self.rtc.direct_api().local_ice_credentials().ufrag;
+        if previous != current {
+            self.gathering = true;
+            *self.trickle.lock().unwrap() = Some(current);
+        }
+    }
+    fn finish_trickle(&mut self) {
+        if self.gathering {
+            self.gathering = false;
+            *self.trickle.lock().unwrap() = None;
+        }
     }
     fn linear_current(&mut self, ufrag: &str) -> bool {
         self.linear_enabled
@@ -2798,11 +3036,20 @@ impl Engine {
             && self.rtc.direct_api().local_ice_credentials().ufrag == ufrag
     }
     fn selected_direct(&self) -> bool {
-        use str0m::CandidateKind::{Host, ServerReflexive};
         self.rtc.consented_send_path().is_some_and(|path| {
-            path.protocol == Protocol::Udp && matches!(path.local_kind, Host | ServerReflexive)
-                && matches!(path.remote_kind, Host | ServerReflexive)
+            direct_path(path, self.prepared_path.as_ref().map(|p| p.endpoints))
         })
+    }
+
+    fn nat64_host(&mut self, candidate: &Candidate) {
+        if candidate.kind() == str0m::CandidateKind::Host && candidate.addr().is_ipv6()
+            && !candidate.addr().ip().is_loopback()
+        {
+            if let Some(bootstrap) = &mut self.nat64 {
+                bootstrap.has_ipv6 = true;
+                bootstrap.start_if_ready(&self.handle);
+            }
+        }
     }
 
     fn nat64_candidate(&mut self, candidate: Candidate) {
@@ -2815,6 +3062,7 @@ impl Engine {
         bootstrap.start_if_ready(&self.handle);
     }
     async fn close(&mut self) {
+        self.finish_trickle();
         #[cfg(not(target_os = "android"))]
         if let Some(mut watcher) = self.host_refresh.take() {
             watcher.stop.take();
@@ -2901,20 +3149,20 @@ impl Engine {
         }
         true
     }
+    fn selected_udp_path(&self) -> Option<(SocketAddr, SocketAddr)> {
+        let path = self.rtc.consented_send_path()?;
+        (path.protocol == Protocol::Udp).then_some((path.source, path.destination))
+    }
+
     fn send_failed(&mut self, source: SocketAddr, destination: SocketAddr, error: &std::io::Error) {
-        let report = self
-            .udp_send_failures
-            .record(source, destination, error, self.peer_stats.as_ref());
+        // A new nomination can precede its first PeerStats observation.
+        let selected = self.selected_udp_path();
+        let report = self.udp_send_failures.record(source, destination, error, selected);
         if error.kind() == std::io::ErrorKind::WouldBlock {
             return;
         }
-        if self
-            .peer_stats
-            .as_ref()
-            .and_then(|stats| stats.selected_candidate_pair.as_ref())
-            .is_some_and(|pair| pair.local.addr == source && pair.remote.addr == destination)
-        {
-            self.source_error = Some(source);
+        if selected == Some((source, destination)) {
+            self.source_error = selected;
         }
         if let Some(level) = report {
             log::log!(target: "piik.rtc", level, "Native str0m UDP send: {error}");
@@ -2927,18 +3175,36 @@ impl Engine {
     }
 
     fn check_source(&mut self) {
-        let Some(mut source) = self.source_error else {
+        let Some((source, destination)) = self.source_error else {
             return;
         };
+        if self.selected_udp_path() != Some((source, destination)) {
+            self.source_error = None;
+            return;
+        }
         if !PeerState::established(self.state.load(Ordering::Acquire)) {
             return;
         }
+        self.check_source_address(source);
+    }
+
+    pub(super) fn gateway_source_unavailable(ip: std::net::IpAddr) -> bool {
+        Self::source_unavailable(SocketAddr::new(ip, 0), Self::bind_source)
+    }
+
+    fn bind_source(source: SocketAddr) -> std::io::Result<()> {
+        std::net::UdpSocket::bind(source).map(drop)
+    }
+
+    fn source_unavailable(mut source: SocketAddr, bind: impl FnOnce(SocketAddr) -> std::io::Result<()>) -> bool {
         // A local bind also recognizes usable addresses outside interface enumeration
         // (e.g. a configured loopback alias). Other bind errors are inconclusive.
         source.set_port(0);
-        if std::net::UdpSocket::bind(source)
-            .is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
-        {
+        bind(source).is_err_and(|error| error.kind() == std::io::ErrorKind::AddrNotAvailable)
+    }
+
+    fn check_source_address(&mut self, source: SocketAddr) {
+        if Self::source_unavailable(source, Self::bind_source) {
             self.fail(TransportFailure::SendSourceUnavailable);
         }
     }
@@ -2960,6 +3226,7 @@ impl Engine {
     }
 
     fn fail(&mut self, reason: TransportFailure) {
+        self.finish_trickle();
         self.nat64.take();
         if matches!(self.state.load(Ordering::Acquire), state if state == PeerState::Failed as u8 || state == PeerState::Closed as u8)
         {
@@ -3009,6 +3276,28 @@ impl Engine {
             }
         }
     }
+    // Adoption registers one host candidate for each appended socket. Base sockets
+    // can be shared and have additional mappings. Their reader failure stays fatal.
+    fn retire_unused_preparation(&mut self, index: usize, owner: Option<(Uuid, Uuid)>) -> bool {
+        if index < self.base_socket_count || owner != Some((self.handle.pair, self.handle.instance)) {
+            return false;
+        }
+        let local = self.sockets[index].bound;
+        let Some(path) = self.rtc.consented_send_path() else { return false };
+        if path.protocol != Protocol::Udp || path.local_kind == str0m::CandidateKind::Relayed
+            || self.sockets[index].serves(path.source) || !self.sockets.iter().any(|s| s.serves(path.source))
+        {
+            return false;
+        }
+        let Ok(candidate) = Candidate::host(local, "udp") else { return false };
+        if !self.rtc.direct_api().invalidate_candidate(&candidate) {
+            return false;
+        }
+        self.sockets.remove(index);
+        self.drain();
+        true
+    }
+
     fn retire_turn_endpoint(&mut self, key: turn::Key) {
         if let Some(mut endpoint) = self.turn.remove(&key) {
             if let Some(relay) = endpoint.relay {
@@ -3068,6 +3357,11 @@ impl Engine {
         loop {
             match self.rtc.poll_output() {
                 Ok(Output::Timeout(at)) => {
+                    // A restart can retain send consent and stay Connected. Only the
+                    // current generation's nominated path closes its trickle window.
+                    if self.gathering && self.rtc.consented_send_path().is_some() {
+                        self.finish_trickle();
+                    }
                     if PeerState::established(self.state.load(Ordering::Acquire))
                         && !self.rtc.has_send_consent()
                     {
@@ -3128,13 +3422,7 @@ impl Engine {
                         }
                         continue;
                     }
-                    if let Some(socket) = self.sockets.iter().find(|s| {
-                        s.local_addr().is_ok_and(|a| {
-                            a.port() == packet.source.port()
-                                && a.is_ipv4() == packet.source.is_ipv4()
-                                && (a.ip().is_unspecified() || a.ip() == packet.source.ip())
-                        })
-                    }) {
+                    if let Some(socket) = self.sockets.iter().find(|s| s.serves(packet.source)) {
                         if let Err(error) = socket.state.try_send(
                             (&socket.socket).into(),
                             &noq_udp::Transmit {
@@ -3146,9 +3434,15 @@ impl Engine {
                             },
                         ) {
                             self.send_failed(packet.source, packet.destination, &error);
-                        } else if self.source_error == Some(packet.source) {
+                        } else if self.source_error == Some((packet.source, packet.destination)) {
                             self.source_error = None;
                         }
+                    } else if self.can_send_media()
+                        && matches!(packet.contents.first(), Some(20..=63 | 128..=191))
+                    {
+                        // RFC 7983 section 7. DTLS and RTP/RTCP need a live sender.
+                        // ICE probes can outlive a retired candidate.
+                        self.fail(TransportFailure::SendSourceUnavailable);
                     }
                 }
                 Ok(Output::Event(event)) => self.event(event),
@@ -3212,6 +3506,7 @@ impl Engine {
                 self.report_connection(PeerState::Connected);
             }
             RtcEvent::Closed => {
+                self.finish_trickle();
                 self.trace_pair(RtcPairEvent::TransportClosed);
                 self.nat64.take();
                 self.state.store(PeerState::Closed as u8, Ordering::Release);
@@ -3227,7 +3522,7 @@ impl Engine {
                     self.rtc.direct_api().close_data_channel(id);
                     return;
                 }
-                if let Some(channel) = self.channels.values().find(|c| c.id == Some(id)) {
+                if let Some(channel) = self.channels.values_mut().find(|c| c.id == Some(id)) {
                     let _ = channel.push(ChannelEvent::Open, &self.receive_memory);
                 } else {
                     // A remote DCEP open is announced once. Reset an unclaimed stream
@@ -3237,21 +3532,37 @@ impl Engine {
                         return;
                     };
                     let Ok(slot) = events.try_reserve() else {
-                        use crate::data::Lane;
                         if matches!(Lane::from_label(&label), Some(Lane::Control | Lane::Bulk)) {
                             self.overflow.store(true, Ordering::Release);
                         }
                         self.rtc.direct_api().close_data_channel(id);
                         return;
                     };
+                    // A pull can follow DCEP on the surviving control lane before
+                    // the driver installs the bulk lane. Preserve that order in
+                    // the control FIFO without routing messages through the driver.
+                    let installed = (Lane::from_label(&label) == Some(Lane::Bulk)).then(|| {
+                        let (done, pending) = watch::channel(());
+                        // Only the driver knows which of two competing control
+                        // channels it will keep. A later announcement supersedes
+                        // an unconsumed one in driver order.
+                        for control in self.channels.values_mut().filter(|c| {
+                            Lane::from_label(&c.config.label) == Some(Lane::Control)
+                                && !c.closed.load(Ordering::Acquire)
+                        }) {
+                            control.pending_bulk = Some(pending.clone());
+                        }
+                        done
+                    });
                     let token = Uuid::new_v4();
                     let (tx, rx) = mpsc::unbounded_channel();
                     let low = Arc::new(Notify::new());
                     let closed = Arc::new(AtomicBool::new(false));
-                    let state = ChannelState {
+                    let mut state = ChannelState {
                         id: Some(id),
                         config,
                         tx,
+                        pending_bulk: None,
                         low: low.clone(),
                         closed: closed.clone(),
                     };
@@ -3267,6 +3578,7 @@ impl Engine {
                             low,
                             closed,
                         }),
+                        installed,
                     ));
                 }
                 if let Some(mut channel) = self.rtc.channel(id) {
@@ -3274,7 +3586,7 @@ impl Engine {
                 }
             }
             RtcEvent::ChannelData(data) => {
-                if let Some(channel) = self.channels.values().find(|c| c.id == Some(data.id)) {
+                if let Some(channel) = self.channels.values_mut().find(|c| c.id == Some(data.id)) {
                     if channel
                         .push(ChannelEvent::Message(data.data), &self.receive_memory)
                         .is_err()
@@ -3284,7 +3596,7 @@ impl Engine {
                 }
             }
             RtcEvent::ChannelClose(id) => {
-                if let Some(c) = self.channels.values().find(|c| c.id == Some(id)) {
+                if let Some(c) = self.channels.values_mut().find(|c| c.id == Some(id)) {
                     c.closed.store(true, Ordering::Release);
                     c.low.notify_waiters();
                     let _ = c.push(ChannelEvent::Close, &self.receive_memory);
@@ -3318,7 +3630,6 @@ impl Engine {
                     ));
                 if previous_path != selected {
                     self.send_since = stats.timestamp;
-                    self.source_error = None;
                     if let Some((_, local, remote)) = selected {
                         self.trace_pair(RtcPairEvent::SelectedPair {
                             ipv6: local.is_ipv6(),
@@ -3327,12 +3638,14 @@ impl Engine {
                         });
                     }
                 }
-                if let Some((local, remote)) = self.prepared_path {
+                if let Some(path) = &mut self.prepared_path {
+                    let (local, remote) = path.endpoints;
                     let current = selected == Some((Protocol::Udp, local, remote));
-                    if self.prepared_selected_reported != current
-                        && self.emit(Event::PreparedPath(self.handle.pair, self.handle.instance, current))
-                    {
-                        self.prepared_selected_reported = current;
+                    if path.reported != current {
+                        let event = Event::PreparedPath(self.handle.pair, self.handle.instance, Arc::downgrade(&path.lifetime), current);
+                        if self.events.emit(event, &self.overflow) {
+                            path.reported = current;
+                        }
                     }
                 }
                 self.peer_stats = Some(stats.clone());
@@ -3364,7 +3677,7 @@ impl Engine {
                         let video = video
                             .map(|video| VideoOutput {
                                 frames: video.frames,
-                                dimensions: video.dimensions,
+                                dimensions: video.last_submitted.and_then(|sample| sample.last_known_dimensions),
                                 encoder: video.feed.as_ref().and_then(|feed| feed.upgrade())
                                     .and_then(|feed| feed.implementation()),
                             })
@@ -3405,7 +3718,7 @@ impl Engine {
                 }
             }
             RtcEvent::SenderFeedback(feedback) => {
-                let info = feedback.sender_info;
+                let info = &feedback.sender_info;
                 let ssrc = *info.ssrc;
                 // A pre-media SR has no RTP/capture correlation yet. Treating its
                 // zero RTP origin as the source clock can put the first AU far
@@ -3419,18 +3732,14 @@ impl Engine {
                 if remote.family.is_some() && !remote.receive_requested {
                     return;
                 }
-                let stream = remote.stream.clone();
-                let shared = self.clocks.entry(stream.clone()).or_default().clone();
-                let mut anchor = shared.lock().unwrap();
-                let (remote, local) = *anchor.get_or_insert((info.ntp_time, feedback.received_at));
-                let at = match info.ntp_time.duration_since(remote) {
-                    Ok(delta) => local + delta,
-                    Err(error) => local - error.duration(),
-                };
-                drop(anchor);
+                let report = ReportAnchor { remote: info.ntp_time, local: feedback.received_at };
+                let clock = self.clocks.entry(remote.stream.clone())
+                    .or_insert_with(|| SenderClock::new(report));
+                let fresh = can_reanchor(self.sender_reports.get(&ssrc), &feedback);
+                let Some((time, at)) = clock.observe(report, fresh) else { return };
                 let sr = SourceClockReport {
                     ssrc,
-                    ntp_time: ntp(info.ntp_time),
+                    ntp_time: ntp(time),
                     rtp_time: info.rtp_time.numer() as u32,
                 };
                 self.sender_reports
@@ -3490,7 +3799,6 @@ impl Engine {
                         return;
                     }
                     let (tx, rx) = mpsc::channel(4096);
-                    self.clocks.entry(remote.stream.clone()).or_default();
                     let track = Track {
                         transport: self.handle.clone(),
                         flow_id: remote.flow_id,
@@ -3791,6 +4099,7 @@ impl Engine {
         }
         TransportMetrics {
             connection_id: self.handle.instance,
+            relayed: self.rtc.consented_send_path().and_then(relayed),
             sample_timestamp_ms: self.peer_stats.as_ref().map(|stats| time(stats.timestamp)),
             age_ms: self.peer_stats.as_ref().map(|stats| age(stats.timestamp)),
             rtt_ms: self

@@ -7,6 +7,18 @@ Delivery readiness and published 2.x verification have separate records.
 
 ## Current Evidence
 
+- **Multi-page decode stall.** At `457034ee0`, 16 Chrome 160 pages shared a
+  Windows PC. Eight watched a synthetic 960 × 540 picture over loopback.
+  With the sender and each viewer in separate browser instances, all eight
+  kept playing in the final sample. First frames took 0.98 to 7.31 seconds.
+  With all pages in one instance, the first two HEVC inputs stopped showing
+  new frames as other viewers joined. Each jitter buffer released more than
+  440 frames over 22.5 seconds without a successful decode. Two more viewers
+  failed and four waited for capacity. These runs shared hardware, used
+  different routes and did not isolate the cause. In a separate eight-page
+  run at `c8a550467`, both H.264 handoffs wrote a keyframe first. See
+  [Browser encoding](./research/browser-local-encoding-pool.md#mechanisms-and-their-causes).
+
 - **Channel directory upgrade.** The released 3.1.0 Windows Server created
   disposable lightweight and hosted channels. The per-room SQLite build
   opened each at the same origin and restarted. Channel, creator and room
@@ -58,6 +70,17 @@ Delivery readiness and published 2.x verification have separate records.
   second edit, stopping and resuming reading, revocation and reconnect
   also preserved visibility.
 
+- **Profile saves.** A Windows SQLite check used one session with
+  room-scoped presence and 5, 540 or 5,409 offline rooms owned by
+  someone else. Across 40 name changes per size and session type,
+  p95 command time ranged from 1.01 to 1.10 ms. Each change wrote one
+  user row and no room rows. With full state, median time to prepare
+  the update rose from 1.4 to 21.65 microseconds in separate runs at the
+  smallest and largest directories. At 5,409 rooms, the first save
+  after a forced directory write failure took 7.45 ms with full state
+  and 9.09 ms with a conversation session. Each recovery ran once.
+  Timing excluded message encoding and network delivery.
+
 - **Repeated room updates.** On a four-vCPU Linux VM, 64 readers shared
   a private room and 32 other sessions stayed outside. One reader stopped
   and resumed reading. Across 144 changes per group, the median total
@@ -102,11 +125,29 @@ Delivery readiness and published 2.x verification have separate records.
   pairing, the viewer reloaded once after a local asset request failed.
   These local checks show recovery, without measuring uninterrupted playback.
 
-- **Pinned windows.** Chrome 160 with a simulated window bridge kept the
-  foreground opaque as the backing faded. An isolated WebView2 window
-  rendered transparent, translucent and opaque test pixels across two
-  pin and unlock cycles. The [desktop check](./todo.md#non-blocking-interface-refinement)
-  still needs overlapping applications and real pointer input.
+- **Pinned windows.** With WebView2 159.0.4402.78 on Windows, all 33 empty
+  points of the pinned panel followed both background colors in the
+  packaged App at `aea60d258`. None changed at `b1c3b4055`. Message text
+  kept its color at 0%, 1%, 80% and 100% backing opacity in dark mode and
+  in light mode with GPU acceleration disabled. `WindowFromPoint` found
+  the panel in preview and the window behind it when pinned. With a
+  simulated microphone, focus stayed in the active panel after joining
+  and leaving. The [desktop check](./todo.md#non-blocking-interface-refinement)
+  still needs physical clicks, microphone input and a readability check
+  over other applications.
+
+- **Concurrent screen recovery.** In a local Core simulation, a source
+  served 40 viewers with decoded pictures and 40 waiting for their first
+  frame. The test acknowledged newly opened connections after 100 ms and
+  marked the resulting pictures decoded. With 40 eligible relays, one
+  output each and no standby, the first batch restored 40 viewers, up from
+  one at `6e03f4c55`. The 40 working inputs kept their identities. Five
+  seconds after the first deadline both versions had recovered all viewers.
+  The distributed paths kept 120 connections instead of 81, including 40
+  original direct connections no longer carrying video. Across 360 cases varying relay count,
+  capacity, standby and endpoint order, first-batch coverage improved in
+  132 and stayed equal in 228. These are route decisions with simulated
+  confirmations. They do not measure network latency or decoded video quality.
 
 - **First WebRTC connection.** On one Windows machine, Chrome 160 spent
   826–836 ms in its first PeerConnection constructor. With
@@ -841,6 +882,17 @@ visible frame callback on the same track. Auto format, Auto execution and the
 2 Mbps ceiling were unchanged; admission used real SDK feedback. The source
 and guest remained visible in split screen, and the captured output was
 320×314. This establishes the software presentation path on that emulator.
+
+With matched App and Server builds at `56180680b`, manual H.264 failed to
+start with 2160p and 240 fps limits on an isolated API 35 x86_64 emulator.
+Changing only the preset to Light restored sharing without clearing data.
+An independent Chrome 124 guest on that emulator displayed changing frames
+over UDP. A separate 51-second Light run yielded 908 distinct source frame
+numbers at the viewer. HD with Auto also delivered H.264 followed by AV1.
+One HD start briefly showed a waiting message over a retained frame. Two
+instrumented retries kept the foreground picture through trial withdrawal
+or promotion. The cause of the earlier wait, physical-device VP8 failure,
+audio and performance across networks remain unverified.
 
 The delivered beta.144 control kept the selected software encoder's logical
 lifetime and cumulative limitation readings through a MediaCodec resize from

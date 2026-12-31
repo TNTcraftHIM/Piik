@@ -2,6 +2,7 @@ import { playbackOutput } from "../src/client/media/playback-output";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ViewerAudio, VoicePlaybackContext } from "../src/client/media/viewer-audio.ts";
+import { holdPictureAudio, observeScreenAudio, observeScreenPlayback, setPictureAudio } from "../src/client/media/screen-audio";
 
 class PlaybackVideo extends EventTarget {
   volume = 1;
@@ -319,6 +320,74 @@ describe("Viewer local audio", () => {
     expect(context.close).toHaveBeenCalledOnce();
   });
 
+  function pictureStream() {
+    const tracks: MediaStreamTrack[] = [];
+    return Object.assign(new EventTarget(), {
+      id: "reused",
+      getAudioTracks: () => [...tracks],
+      addTrack: (track: MediaStreamTrack) => tracks.push(track),
+      removeTrack: (track: MediaStreamTrack) => tracks.splice(tracks.indexOf(track), 1),
+    }) as unknown as MediaStream;
+  }
+
+  it.each([1, 1.5])("keeps the foreground sound until its player retires at level %s", level => {
+    const floor = pictureStream(), picture = pictureStream(), other = pictureStream();
+    const sound = Object.assign(new EventTarget(), audioTrack(), { readyState: "live" });
+    for (const input of [floor, picture, other]) setPictureAudio(input, [sound]);
+    const video = new PlaybackVideo();
+    video.srcObject = picture;
+    const playback = new ViewerAudio(video as unknown as HTMLVideoElement, vi.fn());
+    const release = observeScreenPlayback(picture, () => playback.bind(picture));
+    playback.setLevel(level);
+    const context = PlaybackContext.instances[0];
+    context?.start();
+    const done = vi.fn();
+    expect(holdPictureAudio(floor, other, done)).toBeUndefined();
+    expect(holdPictureAudio(floor, picture, done)).toBeDefined();
+    expect(picture.getAudioTracks()).toEqual([sound]);
+    if (level === 1) expect(video.muted).toBe(false);
+    else expect(context.sources[0].disconnect).not.toHaveBeenCalled();
+    playback.dispose();
+    release();
+    expect(done).toHaveBeenCalledOnce();
+    expect(picture.getAudioTracks()).toEqual([]);
+    expect(floor.getAudioTracks()).toEqual([sound]);
+    expect(sound.stop).not.toHaveBeenCalled();
+  });
+
+  it("moves boosted playback between borrowed tracks without changing the picture or stopping the inputs", () => {
+    const element = new PlaybackVideo();
+    const picture = pictureStream();
+    element.srcObject = picture;
+    const first = Object.assign(new EventTarget(), audioTrack(), { readyState: "live" });
+    const next = Object.assign(new EventTarget(), audioTrack(), { readyState: "live" });
+    const playback = new ViewerAudio(element as unknown as HTMLVideoElement, vi.fn());
+    const release = observeScreenAudio(picture, () => playback.bind(picture));
+    playback.setLevel(1.5);
+    const context = PlaybackContext.instances[0];
+    context.start();
+    setPictureAudio(picture, [first]);
+    setPictureAudio(picture, [next]);
+    expect(context.sources[0].disconnect).toHaveBeenCalledOnce();
+    expect(context.sources[1].stream.tracks).toEqual([next]);
+    expect(context.gain.gain.value).toBe(1.5);
+    expect(element.muted).toBe(true);
+    Object.assign(next, { readyState: "ended" });
+    next.dispatchEvent(new Event("ended"));
+    expect(context.sources[1].disconnect).toHaveBeenCalledOnce();
+    expect(context.gain.gain.value).toBe(0);
+    setPictureAudio(picture, [first]);
+    expect(context.gain.gain.value).toBe(1.5);
+    expect(element.srcObject).toBe(picture);
+    release();
+    setPictureAudio(picture, []);
+    expect(context.sources[2].disconnect).not.toHaveBeenCalled();
+    playback.dispose();
+    expect(context.sources[2].disconnect).toHaveBeenCalledOnce();
+    expect(first.stop).not.toHaveBeenCalled();
+    expect(next.stop).not.toHaveBeenCalled();
+  });
+
   it("falls back to ordinary audio if starting the context fails", async () => {
     const video = new PlaybackVideo();
     const audio = new ViewerAudio(video as unknown as HTMLVideoElement, vi.fn());
@@ -381,6 +450,94 @@ describe("Viewer local audio", () => {
     expect(PlaybackContext.instances[1].close).toHaveBeenCalledOnce();
     outputs[2].dispose();
     createGain.mockRestore();
+  });
+
+  it.each(["screen", "voice"] as const)("a rejected resume cannot override a pending retry on the same %s output", async owner => {
+    const element = new PlaybackVideo();
+    const audio = new ViewerAudio(element as unknown as HTMLMediaElement, vi.fn(), owner === "voice" ? new VoicePlaybackContext() : undefined);
+    try {
+      audio.bind(new AudioStream([audioTrack()]) as unknown as MediaStream);
+      audio.setLevel(1.75);
+      const context = PlaybackContext.instances[0];
+      context.start();
+      await Promise.resolve();
+      expect(context.gain.gain.value).toBe(1.75);
+      context.state = "suspended";
+      context.dispatchEvent(new Event("statechange"));
+      expect(element.muted).toBe(false);
+      expect(context.gain.gain.value).toBe(0);
+      let rejectOld!: () => void;
+      context.pendingResume = new Promise<void>((_, reject) => { rejectOld = reject; });
+      element.dispatchEvent(new Event("play"));
+      context.pendingResume = new Promise<void>(resolve => { context.resolveResume = resolve; });
+      audio.resume();
+      rejectOld();
+      await Promise.resolve();
+      expect(context.close).not.toHaveBeenCalled();
+      context.start();
+      await Promise.resolve();
+      expect(audio.snapshot).toEqual({ level: 1.75, muted: false, boostAvailable: true });
+      expect(context.gain.gain.value).toBe(1.75);
+      expect(element.muted).toBe(true);
+    } finally { audio.dispose(); }
+  });
+
+  it.each(["screen", "voice"] as const)("keeps %s listening intent through an output change and a suspended context", async owner => {
+    const select = vi.fn(async (_id: string) => {});
+    class Context extends PlaybackContext { setSinkId = select; }
+    vi.stubGlobal("AudioContext", Context);
+    const video = Object.assign(new PlaybackVideo(), { setSinkId: vi.fn(async (_id: string) => {}) });
+    const player = new ViewerAudio(video as unknown as HTMLMediaElement, vi.fn(), owner === "voice" ? new VoicePlaybackContext() : undefined);
+    try {
+      player.bind(new AudioStream([audioTrack()]) as unknown as MediaStream);
+      player.setLevel(1.75);
+      const context = PlaybackContext.instances[0];
+      context.start();
+      await playbackOutput.choose("first");
+      context.state = "suspended";
+      context.dispatchEvent(new Event("statechange"));
+      expect(video.muted).toBe(false);
+      expect(context.gain.gain.value).toBe(0);
+      let finish!: () => void;
+      select.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+      const changed = playbackOutput.choose("second");
+      await vi.waitFor(() => expect(finish).toBeDefined());
+      player.setMuted(true);
+      context.pendingResume = new Promise<void>(resolve => { context.resolveResume = resolve; });
+      player.resume();
+      finish();
+      await changed;
+      context.start();
+      await Promise.resolve();
+      expect(video.muted).toBe(true);
+      expect(context.gain.gain.value).toBe(0);
+      player.setMuted(false);
+      expect(context.gain.gain.value).toBe(1.75);
+      expect(video.muted).toBe(true);
+      expect(player.snapshot.level).toBe(1.75);
+      expect(select).toHaveBeenLastCalledWith("second");
+      expect(video.setSinkId).toHaveBeenLastCalledWith("second");
+    } finally { player.dispose(); await playbackOutput.choose(""); }
+  });
+
+  it("keeps recovered playback when an earlier resume fails late", async () => {
+    const video = new PlaybackVideo();
+    const audio = new ViewerAudio(video as unknown as HTMLVideoElement, vi.fn());
+    audio.bind(new AudioStream([audioTrack()]) as unknown as MediaStream);
+    audio.setLevel(2);
+    const context = PlaybackContext.instances[0];
+    const rejectFirst = context.rejectResume;
+    context.pendingResume = new Promise<void>(resolve => { context.resolveResume = resolve; });
+    audio.resume();
+    context.start();
+    await Promise.resolve();
+    rejectFirst();
+    await Promise.resolve();
+    expect(audio.snapshot).toEqual({ level: 2, muted: false, boostAvailable: true });
+    expect(video.muted).toBe(true);
+    expect(context.gain.gain.value).toBe(2);
+    expect(context.close).not.toHaveBeenCalled();
+    audio.dispose();
   });
 
   it("uses current preferences after resume and ignores completions after disposal", async () => {

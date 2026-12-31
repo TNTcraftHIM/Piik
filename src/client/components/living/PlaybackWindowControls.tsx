@@ -14,6 +14,14 @@ export function PlaybackWindowControls({ picture, canPlay, theaterMode, onToggle
   const { t } = useCopy();
   const group = useRef<HTMLSpanElement>(null);
   const [slots, setSlots] = useState(3);
+  const focused = useRef<Element | null>(null);
+  useLayoutEffect(() => {
+    const previous = focused.current;
+    focused.current = null;
+    if (previous && !previous.isConnected && previous.ownerDocument.activeElement === previous.ownerDocument.body) {
+      group.current?.querySelector<HTMLButtonElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+    }
+  }, [slots]);
   const count = 1 + Number(!fullscreen.active) + Number(fullscreen.supported);
   // Measure against the player, not the shrinking bar. Reserve a readable clock and the visible volume control.
   useLayoutEffect(() => {
@@ -27,22 +35,33 @@ export function PlaybackWindowControls({ picture, canPlay, theaterMode, onToggle
       const style = getComputedStyle(bar);
       const gap = parseFloat(getComputedStyle(row).columnGap) || 0;
       const others = [...bar.querySelectorAll("button")].filter(item =>
-        !row.contains(item) && !item.closest("[popover]") && item.offsetWidth);
-      const width = player.clientWidth - 2 * (parseFloat(style.paddingLeft) + parseFloat(style.getPropertyValue("--mini-controls-inset")));
+        !row.contains(item) && !item.closest("[popover], .lr-notice") && item.offsetWidth);
+      // A keyboard beside the picture leaves the bar the picture's column.
+      const column = parseFloat(getComputedStyle(player).gridTemplateColumns) || player.clientWidth;
+      const width = column - 2 * (parseFloat(style.paddingLeft) + parseFloat(style.getPropertyValue("--mini-controls-inset")));
       const reserved = others.reduce((sum, item) => sum + item.offsetWidth + gap, 0);
       const clock = bar.querySelector<HTMLElement>(".c3-watch-position");
       const volume = bar.querySelector<HTMLElement>(".c3-watch-inline-volume, .c3-mini-volume");
       const extra = (bar.querySelector<HTMLElement>(".c3-mini-space")?.offsetWidth ? 4 + gap : 0)
         + (clock ? Math.max(64, clock.querySelector<HTMLElement>(".c3-watch-status")?.offsetWidth ?? 0) + gap : 0)
         + (volume?.offsetWidth ? volume.offsetWidth + gap : 0);
+      const active = row.ownerDocument.activeElement;
+      focused.current = row.contains(active) ? active : null;
       setSlots(Math.max(1, Math.min(3, Math.floor((width - reserved - extra + gap) / (button.offsetWidth + gap)))));
     };
-    measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(player);
-    observer.observe(bar);
-    for (const item of bar.querySelectorAll(".c3-watch-shared, .c3-watch-local, .lr-remote-controls, .lr-chat-overlay-toggle")) observer.observe(item);
-    return () => observer.disconnect();
+    // Remote controls and watch actions can arrive after the bar has reached its maximum width.
+    const observe = () => {
+      observer.disconnect();
+      observer.observe(player);
+      observer.observe(bar);
+      for (const item of bar.querySelectorAll(".c3-watch-shared, .c3-watch-local, .c3-watch-resync, .lr-remote-controls, .lr-chat-overlay-toggle")) observer.observe(item);
+      measure();
+    };
+    const changes = new MutationObserver(observe);
+    changes.observe(bar.querySelector(".c3-watch-actions") ?? bar, { childList: true });
+    observe();
+    return () => { changes.disconnect(); observer.disconnect(); };
   }, [count, timelineControls]);
   const pipTitle = picture.failed ? "playback.pipFailed" : !picture.supported ? "playback.pipUnavailable"
     : picture.active ? "playback.exitPip" : !canPlay ? "playback.pipWaiting" : "playback.pip";

@@ -22,13 +22,12 @@ use tokio::sync::oneshot;
 fn confirm_quit(impact: QuitImpact, check: &QuitCheck, mtm: MainThreadMarker) -> bool {
     if !impact.rooms && !impact.sharing { return true; }
     let alert = NSAlert::new(mtm);
-    let labels: serde_json::Value = serde_json::from_str(include_str!("../../../src/client/ui/window-controls.json")).expect("window controls");
     let language = objc2_foundation::NSLocale::preferredLanguages().firstObject().map(|s| s.to_string()).unwrap_or_default();
     let code = if language.starts_with("zh-Hant") { "zh-Hant" } else { language.split('-').next().unwrap_or("en") };
-    let copy = labels["labels"].get(code).unwrap_or(&labels["labels"]["en"]);
+    let (copy, body) = crate::app::quit_copy(code, impact);
     let title = |key: &str| NSString::from_str(copy[key].as_str().expect("quit label"));
     alert.setMessageText(&title("quitQuestion"));
-    alert.setInformativeText(&title(if impact.rooms && impact.sharing { "quitBoth" } else if impact.rooms { "quitRooms" } else { "quitSharing" }));
+    alert.setInformativeText(&NSString::from_str(body));
     alert.addButtonWithTitle(&title("keepRunning"));
     alert.addButtonWithTitle(&title("quit"));
     alert.setShowsSuppressionButton(true);

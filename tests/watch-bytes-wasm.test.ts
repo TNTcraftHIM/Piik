@@ -162,7 +162,7 @@ test("a read waits in the engine for its plan and its supplier, then pulls once"
   } finally { viewer.reset(); source.core.free(); }
 });
 
-test("a read whose supplier's lane closes waits and is pulled again when the lane is ready", async () => {
+test.each([false, true])("a read waits for its supplier and retires the old pull when control survives (%s)", async controlSurvives => {
   const { viewer, viewerId, providerId, plan, pulls, content, read, source, setAnswer } = await viewerAndProvider();
   try {
     setAnswer(false);
@@ -171,14 +171,16 @@ test("a read whose supplier's lane closes waits and is pulled again when the lan
     const reading = read(0, 3);
     void reading.finally(() => { settled = true; });
     await vi.waitFor(() => expect(pulls).toHaveLength(1));
-    viewer.lane(providerId, false);
+    viewer.lane(providerId, false, () => controlSurvives);
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(settled).toBe(false); expect(pulls).toHaveLength(1);
+    expect(settled).toBe(false);
+    expect(pulls.map(pull => pull.type)).toEqual(controlSurvives ? ["pull", "cancel"] : ["pull"]);
+    if (controlSurvives) expect(pulls[1].requestId).toBe(pulls[0].requestId);
     setAnswer(true);
     viewer.lane(providerId, true);
     await expect(reading).resolves.toMatchObject({ bytes: content.slice(0, 3) });
-    expect(pulls.map(pull => pull.type)).toEqual(["pull", "pull"]);
-    expect(pulls[1].requestId).not.toBe(pulls[0].requestId);
+    expect(pulls.map(pull => pull.type)).toEqual(controlSurvives ? ["pull", "cancel", "pull"] : ["pull", "pull"]);
+    expect(pulls.at(-1)!.requestId).not.toBe(pulls[0].requestId);
   } finally { viewer.reset(); source.core.free(); }
 });
 
@@ -213,6 +215,39 @@ test.each(["abort", "deadline"] as const)("a read that ends by its %s cancels it
     expect(pulls.map(pull => pull.type)).toEqual(["pull", "cancel"]);
     expect(pulls[1].requestId).toBe(pulls[0].requestId);
     expect(vi.getTimerCount()).toBe(0);
+  } finally { viewer.reset(); source.core.free(); }
+});
+
+test("restoring a watch grant does not revive expired or cancelled reads", async () => {
+  const { viewer, viewerId, providerId, plan, pulls, content, read, source, setAnswer } = await viewerAndProvider();
+  vi.useFakeTimers();
+  const grant = (enabled: boolean) => viewer.update(viewerId, [enabled ? plan : { ...plan, upstream: null }],
+    [{ peerId: providerId, rooms: enabled ? ["owned"] : [] }]);
+  try {
+    grant(true);
+    setAnswer(false);
+    const controller = new AbortController();
+    const expired = expect(read(0, 3)).rejects.toThrow("watch_media_timeout");
+    const cancelled = expect(read(3, 3, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pulls).toHaveLength(2);
+
+    grant(false);
+    await vi.advanceTimersByTimeAsync(0);
+    controller.abort();
+    await cancelled;
+    expect(viewer.diagnosticReads()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(WATCH_MEDIA_RESPONSE_MS);
+    await expired;
+    expect(viewer.diagnosticReads()).toHaveLength(0);
+    expect(vi.getTimerCount()).toBe(0);
+
+    setAnswer(true);
+    grant(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pulls.map(p => p.type)).toEqual(["pull", "pull"]);
+    await expect(read(0, 3)).resolves.toMatchObject({ bytes: content.slice(0, 3) });
+    expect(new Set(pulls.map(p => p.requestId)).size).toBe(3);
   } finally { viewer.reset(); source.core.free(); }
 });
 
@@ -326,4 +361,134 @@ test("a download through a lane that closes and opens again resumes from its pos
     expect(written).toEqual(content);
     expect(pulls).toEqual([0, 65536, 131072, 196608, 65536, 131072, 196608]);
   } finally { holder.reset(); receiver.reset(); }
+});
+
+// Keep each synthetic slice pending until the test releases it, including after abort.
+async function localWatch(type = "video/mp4") {
+  const rust = await actualRuntime();
+  const [sessionId, viewerId, activityId, resourceId] = ids(4);
+  const key = { roomId: "room", activityId, resourceId };
+  const plan: WatchBytePlan = { roomId: "room", activityId, source: { sessionId, resourceId, format: "file" },
+    upstream: null, downstream: [viewerId], receiving: false };
+  const content = Uint8Array.from({ length: 65539 }, (_, i) => i % 251);
+  const file = new File([content], "private-name", { type });
+  const whole = vi.spyOn(file, "arrayBuffer");
+  const slices = vi.spyOn(file, "slice");
+  const pending: Slice[] = [];
+  class Slice {
+    result: ArrayBuffer | null = null;
+    onloadend?: () => void;
+    abort = vi.fn(() => this.onloadend?.());
+    data!: Blob;
+    readAsArrayBuffer(blob: Blob) { this.data = blob; pending.push(this); }
+    async finish(short = false) {
+      this.result = short ? new ArrayBuffer(0) : await this.data.arrayBuffer();
+      this.onloadend?.();
+    }
+  }
+  vi.stubGlobal("FileReader", Slice);
+  let held: File | undefined = file;
+  const watchFile = vi.fn((room: string, activity: string, resource: string) =>
+    room === key.roomId && activity === activityId && resource === resourceId ? held : undefined);
+  const frames: Uint8Array[] = [], failures: string[] = [];
+  const provider = new ByteDelivery({ send: async (_, kind, data) => {
+    if (kind === "control") failures.push(body(rust, data as string).code);
+    else for (const frame of framesOf(data as OutgoingFrames)) frames.push(frame);
+  }, drop: vi.fn() }, { ...noFiles, watchFile });
+  const update = (plans: WatchBytePlan[] = [plan]) => provider.update(sessionId, plans, [{ peerId: viewerId, rooms: ["room"] }]);
+  update();
+  const pull = (offset: number, length: number | null, resource = resourceId) => {
+    const requestId = crypto.randomUUID();
+    provider.control(viewerId, wire(rust, { kind: "watch", body: { type: "pull", requestId,
+      key: { ...key, resourceId: resource }, offset, length } }));
+    return requestId;
+  };
+  const cancel = (requestId: string) => provider.control(viewerId, wire(rust, {
+    kind: "watch", body: { type: "cancel", key, requestId },
+  }));
+  const close = () => { provider.reset(); vi.unstubAllGlobals(); };
+  return { rust, key, plan, provider, viewerId, content, file, slices, whole, watchFile, pending, frames, failures, update,
+    hold: (next?: File) => { held = next; }, pull, cancel, close };
+}
+
+test.each(["video/mp4", "video/webm"])("a Browser serves only the requested local watch windows (%s)", async type => {
+  const f = await localWatch(type);
+  const viewer = new f.rust.ByteDelivery(f.viewerId);
+  try {
+    viewer.update("[]", JSON.stringify([{ ...f.plan, upstream: f.plan.source.sessionId, downstream: [], receiving: true }]),
+      JSON.stringify([[f.plan.source.sessionId, ["room"]]]));
+    for (const offset of [0, 65536, 65539]) {
+      const [pull] = viewer.read(JSON.stringify({ kind: "watch", ...f.key }), crypto.randomUUID(), BigInt(offset), 65536);
+      f.provider.control(f.viewerId, wire(f.rust, pull.control));
+      await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+      await f.pending.shift()!.finish();
+      const replies = f.frames.splice(0).flatMap(frame => viewer.chunk(f.plan.source.sessionId, frame));
+      const bytes = f.content.slice(offset, offset + 65536);
+      expect(replies.find(e => e.type === "received")?.result).toEqual({
+        bytes, mediaType: type, totalSize: f.file.size, eof: offset + bytes.length === f.file.size,
+      });
+    }
+    expect(f.whole).not.toHaveBeenCalled();
+    expect(f.slices.mock.calls).toEqual([[0, 65536], [65536, 65539], [65539, 65539]]);
+  } finally { viewer.free(); f.close(); }
+});
+
+test("local watch rejects other resources, unsafe offsets and playlist requests before slicing", async () => {
+  const f = await localWatch();
+  try {
+    f.pull(0, 1, crypto.randomUUID());
+    f.pull(Number.MAX_SAFE_INTEGER + 1, 1);
+    f.pull(f.file.size + 1, 1);
+    f.pull(0, null);
+    await vi.waitFor(() => expect(f.failures).toHaveLength(4));
+    expect(f.failures).toContain("source_failed");
+    expect(f.slices).not.toHaveBeenCalled();
+    expect(f.frames).toEqual([]);
+  } finally { f.close(); }
+});
+
+test.each(["cancel", "reset", "withdraw", "provider", "resource", "revoke", "replace", "owner", "short"] as const)(
+  "no local watch data escapes after %s", async change => {
+    const f = await localWatch();
+    try {
+      const id = f.pull(7, 10);
+      await vi.waitFor(() => expect(f.pending).toHaveLength(1));
+      const [read] = f.pending;
+      if (change === "cancel") f.cancel(id);
+      if (change === "reset") f.provider.reset();
+      if (change === "withdraw") f.update([]);
+      if (change === "provider") f.update([{ ...f.plan, source: { ...f.plan.source, sessionId: crypto.randomUUID() } }]);
+      if (change === "resource") f.update([{ ...f.plan, source: { ...f.plan.source, resourceId: crypto.randomUUID() } }]);
+      if (change === "revoke") f.provider.update(f.plan.source.sessionId, [f.plan], [{ peerId: f.viewerId, rooms: [] }]);
+      if (change === "replace") f.hold(new File([f.content], f.file.name, { type: f.file.type }));
+      if (change === "owner") f.hold();
+      if (["cancel", "reset", "withdraw", "provider", "resource", "revoke"].includes(change))
+        await vi.waitFor(() => expect(read.abort).toHaveBeenCalledOnce());
+      await read.finish(change === "short");
+      expect(f.frames).toHaveLength(0);
+      if (change === "replace" || change === "owner" || change === "short") expect(f.failures).toContain("source_failed");
+    } finally { f.close(); }
+  });
+
+test("cancelling one local window leaves its sibling intact", async () => {
+  const f = await localWatch();
+  try {
+    const id = f.pull(4, 20);
+    f.pull(24, 20);
+    await vi.waitFor(() => expect(f.pending).toHaveLength(2));
+    f.cancel(id);
+    await vi.waitFor(() => expect(f.pending[0].abort).toHaveBeenCalledOnce());
+    expect(f.pending[1].abort).not.toHaveBeenCalled();
+    await f.pending[1].finish();
+    expect(f.frames.length).toBeGreaterThan(0);
+  } finally { f.close(); }
+});
+
+test.each(["", "text/html", "video/ogg"])("an unaccepted watch MIME type %s cannot supply a range", async type => {
+  const f = await localWatch(type);
+  try {
+    f.pull(0, 1);
+    await vi.waitFor(() => expect(f.failures).toEqual(["source_failed"]));
+    expect(f.slices).not.toHaveBeenCalled();
+  } finally { f.close(); }
 });

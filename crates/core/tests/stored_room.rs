@@ -36,6 +36,7 @@ fn input(owner: Uuid, actor: Uuid, action: impl FnOnce(RequestContext) -> HostAc
                         helper_session_id: None, linked_forwarding_limit: None,
                         member: Member { user_id: session },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -545,7 +546,7 @@ fn deleting_room_policy_and_history_is_one_commit_and_keeps_other_stores() {
         "history failure rolled back policy deletion"
     );
     assert!(
-        matches!(retained.history(&HistoryRequest::Read { room_id: "deleted".into(), before: None, inline_images: true }).unwrap(), HistoryResult::Page { messages, .. } if messages.len() == 1)
+        matches!(retained.history(&HistoryRequest::Read { room_id: "deleted".into(), before: None, inline_images: piik_core::history::InlineImages::Full }).unwrap(), HistoryResult::Page { messages, .. } if messages.len() == 1)
     );
     connection
         .execute_batch("DROP TRIGGER reject_delete")
@@ -562,7 +563,7 @@ fn deleting_room_policy_and_history_is_one_commit_and_keeps_other_stores() {
     ));
     assert!(retained.load().unwrap().is_none());
     assert!(
-        matches!(retained.history(&HistoryRequest::Read { room_id: "deleted".into(), before: None, inline_images: true }).unwrap(), HistoryResult::Page { messages, .. } if messages.is_empty())
+        matches!(retained.history(&HistoryRequest::Read { room_id: "deleted".into(), before: None, inline_images: piik_core::history::InlineImages::Full }).unwrap(), HistoryResult::Page { messages, .. } if messages.is_empty())
     );
     assert!(Storage::open(&sibling_path)
         .unwrap()
@@ -1677,6 +1678,86 @@ fn embedded_descriptions_commit_with_chat_and_lookup_requires_room_read() {
         drop(backup);
         std::fs::remove_file(frozen).unwrap();
     }
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn a_late_file_offer_serves_only_live_authorized_requests_for_committed_history() {
+    let path = std::env::temp_dir().join(format!("piik-late-offer-{}.sqlite", Uuid::new_v4()));
+    let [owner, reader, cancelled, revoked] = std::array::from_fn(|_| Uuid::new_v4());
+    let mut room = policy("room", owner, RoomAccess::Private);
+    room.grants.extend([reader, cancelled, revoked]);
+    let mut host = StoredRoomHost::create(&path, room).unwrap();
+    let attachment = json!({"id":Uuid::new_v4(), "name":"file.bin", "size":3,
+        "mediaType":"application/octet-stream", "sha256":piik_core::attachment::sha256_hex(b"abc")});
+    let message = sent(peer(&mut host, owner, owner, ConversationCommand::Chat {
+        nonce: "file".into(), text: String::new(), mentions: vec![], reply: None,
+        attachments: vec![serde_json::from_value(attachment.clone()).unwrap()],
+        inline_images: Default::default(),
+    })).message.message;
+
+    // Keep every endpoint and edge live, so only cancellation or revocation removes a reader.
+    let dispatch = |host: &mut StoredRoomHost, mut turn: HostInput| {
+        for id in [reader, cancelled, revoked] {
+            turn.endpoints.insert(id, Endpoint {
+                member: Member { user_id: id }, ..turn.endpoints[&owner].clone()
+            });
+            turn.confirmed_pairs.insert((owner.min(id), owner.max(id)));
+        }
+        host.dispatch(turn).unwrap()
+    };
+    let run = |host: &mut StoredRoomHost, actor, value: Value| {
+        let command = Request::parse(&value.to_string()).unwrap().command;
+        dispatch(host, input(owner, actor, |context| HostAction::Command { context, command }))
+    };
+    let receive = |enabled: bool| json!({"type":"file_receive", "roomId":"room",
+        "messageSeq":message.seq, "attachmentId":attachment["id"], "enabled":enabled});
+    let offer = |available: bool| json!({"type":"file_offer", "roomId":"room",
+        "messageSeq":message.seq, "attachmentId":attachment["id"], "sha256":attachment["sha256"], "available":available});
+    let mut wrong = receive(true);
+    wrong["attachmentId"] = json!(Uuid::new_v4());
+    assert!(matches!(run(&mut host, reader, wrong).reply.unwrap().result,
+        RoomResult::Error { code } if code == "attachment_unavailable"));
+    for id in [reader, cancelled, revoked] {
+        let waiting = run(&mut host, id, receive(true));
+        assert!(matches!(waiting.reply.unwrap().result, RoomResult::Done));
+        assert!(matches!(waiting.projection.views[&id].files.as_slice(),
+            [file] if file.receiving && file.source_id.is_none() && file.upstream.is_none()));
+    }
+    assert!(matches!(run(&mut host, cancelled, receive(false)).reply.unwrap().result, RoomResult::Done));
+    let removed = dispatch(&mut host, input(owner, owner, |context| HostAction::Revoke {
+        context, target: Member { user_id: revoked },
+    }));
+    assert!(matches!(removed.reply.unwrap().result, RoomResult::Done));
+    assert!(matches!(run(&mut host, revoked, receive(true)).reply.unwrap().result, RoomResult::Error { .. }));
+    let live = run(&mut host, owner, offer(true));
+    assert!(matches!(live.reply.unwrap().result, RoomResult::Done));
+    let views = &live.projection.views;
+    assert!(matches!(views[&reader].files.as_slice(),
+        [file] if file.receiving && file.upstream == Some(owner) && file.source_id == Some(owner)));
+    assert_eq!(views[&owner].files[0].downstream, vec![reader]);
+    assert!(views[&cancelled].files.is_empty());
+    assert!(views.get(&revoked).is_none_or(|view| view.files.is_empty()));
+
+    // Withdraw the only copy and delete while the valid reader is waiting again.
+    let withdrawn = run(&mut host, owner, offer(false));
+    assert!(matches!(withdrawn.reply.unwrap().result, RoomResult::Done));
+    assert!(matches!(withdrawn.projection.views[&reader].files.as_slice(),
+        [file] if file.receiving && file.source_id.is_none()));
+    let deletion = ConversationRequest {
+        address: ConversationAddress { room_id: "room".into(), binding_id: owner, sender: owner,
+            recipient: owner, request_id: "delete".into() },
+        command: ConversationCommand::DeleteMessage { message_seq: message.seq, message_id: message.id },
+    };
+    let removed = host.dispatch_peer(&ConversationPacket::from_message(&deletion).unwrap(), 2).unwrap();
+    assert!(matches!(removed.result, Ok(ConversationResult::History(HistoryResult::MessageDeleted { .. }))));
+    assert!(removed.projection_update.unwrap().projection.views[&reader].files.is_empty());
+    for (actor, request) in [(owner, offer(true)), (reader, receive(true))] {
+        let late = run(&mut host, actor, request);
+        assert!(matches!(late.reply.unwrap().result, RoomResult::Error { code } if code == "attachment_unavailable"));
+        assert!(late.projection.views.values().all(|view| view.files.is_empty()));
+    }
+    drop(host);
     std::fs::remove_file(path).unwrap();
 }
 

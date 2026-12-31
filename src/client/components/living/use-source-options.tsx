@@ -9,31 +9,31 @@ import { appSourceTab, type SourceTab } from "./CaptureSourceTabs";
 import type { NativeSourceList } from "./NativeSourceList";
 import { HelpButton, SwitchItem } from "./primitives";
 
-export function RenderEndpointSelect({ devices, value, disabled, onChange, onRefresh }: {
-  devices: { id: string; label: string }[] | null; value?: string; disabled?: boolean;
+export function RenderEndpointSelect({ devices, value, disabled, busy, failed, onChange, onRefresh }: {
+  devices: { id: string; label: string }[] | null; value?: string; disabled?: boolean; busy?: boolean; failed?: boolean;
   onChange: (id?: string) => void; onRefresh: () => void;
 }) {
   return <AudioDeviceSelect output label="host.sourcePicker.renderEndpoint" value={value ?? ""}
-    list={{ status: devices === null ? "failed" : "ready", devices: devices ?? [] }}
+    list={{ status: busy ? "loading" : failed || devices === null ? "failed" : "ready", devices: devices ?? [] }}
     disabled={disabled} onChange={id => onChange(id || undefined)} onRefresh={onRefresh} />;
 }
 
 /** The chosen source's own options: what the capture shows, and where its sound comes from. */
-export type SourceOptions = { picture: ReactNode; sound: ReactNode };
+export type SourceOptions = { native: boolean; picture: ReactNode; sound: ReactNode };
 
 /** The options of the App's sources in the open tab: whether their sound is shared and where it comes from, and what
     their picture shows. A switch reports its change on its own; a commit takes the current values into its selection. */
 export function useSourceOptions({ nativeSources, tab, sources, split, disabled, soundCarrier, initial, onOptions, onRefresh }: {
   nativeSources: NativeSourceList;
-  tab: SourceTab | undefined;
+  tab: SourceTab;
   /** The App's sources the open tab lists. */
   sources: readonly NativeCaptureTarget[];
   /** The options stand beside the sources, so the sound switch joins them rather than staying beside the commit. */
   split: boolean;
   disabled: boolean;
-  soundCarrier?: (target: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => string | undefined;
+  soundCarrier: (target: NativeCaptureTarget, options?: Pick<NativeCaptureSelection, "renderEndpointId" | "excludeAudio">) => string | undefined;
   initial: { audio: boolean; showCaptureBorder: boolean; showCursor?: boolean; renderEndpointId?: string; excludeAudio?: NativeCaptureTarget };
-  onOptions?: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
+  onOptions: (change: { audio?: boolean; showCaptureBorder?: boolean; showCursor?: boolean }) => void;
   onRefresh: () => void;
 }) {
   const { t } = useCopy();
@@ -51,7 +51,7 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
       ? nativeSources.processAudio
       : nativeSources.systemAudio);
   const audioOptions = { renderEndpointId, excludeAudio };
-  const carriers = new Map(sources.map(target => [target, supportsAudio(target) ? soundCarrier?.(target, audioOptions) : undefined]));
+  const carriers = new Map(sources.map(target => [target, supportsAudio(target) ? soundCarrier(target, audioOptions) : undefined]));
   const windowSound = tab === "window" && sources.some(target => target.kind === "window");
   const computerCarrier = !windowSound ? sources.map(target => carriers.get(target)).find(Boolean) : undefined;
   const anyNativeAudio = sources.some(target => supportsAudio(target) && !carriers.get(target));
@@ -66,9 +66,7 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
   const showExclusion = showDevices && anyNativeAudio && !renderEndpointId && (canExcludeAudio || excludeAudio);
   const borderHint = t("host.sourcePicker.showCaptureBorderHint");
   const audioHint = t(anyNativeAudio ? "host.sourcePicker.audioHint" : "host.sourcePicker.audioUnavailable");
-  const audioLabel = t(windowSound
-    ? soundCarrier ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.windowAudio"
-    : soundCarrier ? "host.sourcePicker.shareComputerSound" : "host.sourcePicker.systemAudio");
+  const audioLabel = t(windowSound ? "host.sourcePicker.shareApplicationSound" : "host.sourcePicker.shareComputerSound");
   const selection = (target: NativeCaptureTarget): NativeCaptureSelection => ({
     target, audio: shareAudio && supportsAudio(target) && !carriers.get(target),
     showCaptureBorder: supportsCaptureBorder && showCaptureBorder,
@@ -77,25 +75,26 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
     renderEndpointId: target.kind === "display" ? renderEndpointId : undefined,
   });
   const sourceOptions = nativeTab && nativeSources.kind === "ready";
-  const more = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor || outputs !== undefined || !!showExclusion);
-  const soundSwitch = !sourceOptions ? null : computerCarrier ? <p className="lr-source-picker-status" role="status">
+  // Each occupied window already names the share carrying its application sound.
+  const soundSwitch = !sourceOptions || (windowSound && sources.every(target => carriers.get(target))) ? null
+    : computerCarrier ? <p className="lr-source-picker-status" role="status">
     {t("screen.computerSoundInUse", { title: computerCarrier })}
   </p> : sources.length > 0 ? <div className="lr-source-picker-option is-sound" data-tooltip-controls>
-    <span aria-hidden="true"><Glyph name="speaker" size={19} /></span>
+    <Glyph name="speaker" size={19} />
     <SwitchItem checked={shareAudio && anyNativeAudio} disabled={!anyNativeAudio}
-      onChange={value => { setShareAudio(value); onOptions?.({ audio: value }); }}
+      onChange={value => { setShareAudio(value); onOptions({ audio: value }); }}
       label={audioLabel} note={audioHint} help={anyNativeAudio && <HelpButton label={audioLabel} text={audioHint} />} />
   </div> : null;
   const pictureOptions = sourceOptions && (supportsCaptureBorder || supportsCaptureCursor) ? <>
     {supportsCaptureBorder && <div className="lr-source-picker-option">
-      <span aria-hidden="true"><Glyph name="window" size={19} /></span>
-      <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions?.({ showCaptureBorder: value }); }}
+      <Glyph name="window" size={19} />
+      <SwitchItem checked={showCaptureBorder} onChange={value => { setShowCaptureBorder(value); onOptions({ showCaptureBorder: value }); }}
         label={t("host.sourcePicker.showCaptureBorder")} note={borderHint}
         help={<HelpButton label={t("host.sourcePicker.showCaptureBorder")} text={borderHint} />} />
     </div>}
     {supportsCaptureCursor && <div className="lr-source-picker-option">
       <Glyph name="mouse" size={19} />
-      <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions?.({ showCursor: value }); }} disabled={disabled} label={t("host.sourcePicker.showCursor")} />
+      <SwitchItem checked={showCursor ?? true} onChange={value => { setShowCursor(value); onOptions({ showCursor: value }); }} disabled={disabled} label={t("host.sourcePicker.showCursor")} />
     </div>}
   </> : null;
   // What the sound is taken from stays with the sound switch. A narrow panel keeps that switch beside the commit.
@@ -107,6 +106,7 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
   </div> : null;
   const soundOptions = (split && soundSwitch) || devices ? <>{split && soundSwitch}{devices}</> : null;
   const groups: SourceOptions = {
+    native: nativeTab,
     picture: pictureOptions && <div className="lr-source-picker-options">{pictureOptions}</div>,
     sound: soundOptions && <div className="lr-source-picker-options">{soundOptions}</div>,
   };
@@ -116,11 +116,7 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
     /** The chosen application to leave out of the computer's sound can no longer be left out, so no screen may start. */
     exclusionUnavailable,
     selection,
-    /** The source has options beyond the sound switch, which a narrow panel keeps on its second page. */
-    more,
     soundSwitch,
-    pictureOptions,
-    soundOptions,
     groups,
   };
 }

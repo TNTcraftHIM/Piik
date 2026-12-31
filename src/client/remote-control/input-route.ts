@@ -3,7 +3,8 @@ export type InputPacket = { id?: string; epoch?: string; data?: string; closed?:
 type InputScope = { publicationId: string; pairId: string; flowId: string };
 export type InputTransport = Pick<RTCDataChannel, "readyState" | "bufferedAmount" | "close" | "addEventListener" | "removeEventListener"> & {
   send(data: string): void;
-  diagnosticScope?: InputScope;
+  readonly route?: InputScope;
+  readonly routeChanging?: boolean;
 };
 
 const MAX_QUEUED_BASE64_CHARS = 8192;
@@ -20,7 +21,7 @@ export class EncryptedInput extends EventTarget implements InputTransport {
   private inbound = Promise.resolve();
   private incomingBase64Chars = 0;
   constructor(private readonly identity: InputIdentity, private readonly counter: { sent: bigint }, private readonly transmit: (packet: InputPacket) => void,
-    epoch = crypto.randomUUID().replaceAll("-", ""), readonly diagnosticScope?: InputScope) {
+    epoch = crypto.randomUUID().replaceAll("-", ""), readonly route?: InputScope) {
     super();
     this.epoch = epoch;
     this.key = crypto.subtle.importKey("raw", Uint8Array.from(identity.secret.match(/../g)!, b => parseInt(b, 16)), "AES-GCM", false, ["encrypt", "decrypt"]);
@@ -60,6 +61,13 @@ export class EncryptedInput extends EventTarget implements InputTransport {
       this.dispatchEvent(new MessageEvent("message", { data: new TextDecoder().decode(plain) }));
     }).catch(() => { /* Unauthenticated relay data has no input meaning. */ })
       .finally(() => { this.incomingBase64Chars -= data.length; });
+  }
+  private changing = false;
+  get routeChanging(): boolean { return this.changing; }
+  closeForRouteChange(): void {
+    if (this.readyState !== "open") return;
+    this.changing = true;
+    this.close();
   }
   close(): void {
     if (this.readyState === "closed") return;

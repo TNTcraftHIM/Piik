@@ -7,7 +7,7 @@ export class PreviewInput extends EventTarget implements InputTransport {
   bufferedAmount = 0;
   private listeners = new Set<() => void>();
   private password = "";
-  private state: RemoteInputState = { state: "ready", mode: "ask", platform: "windows", capabilities: ["text"] };
+  private state: RemoteInputState = { state: "ready", mode: "ask", platform: "windows", capabilities: ["text", "remoteControl"] };
   getSnapshot = () => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   private publish(next: RemoteInputState): void {

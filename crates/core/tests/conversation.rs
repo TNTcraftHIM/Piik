@@ -449,9 +449,11 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
         &json!({"type":"host_register","installation":network.installation(&room),"room":summary,"resumeBinding":address.binding_id}).to_string(),
     ).unwrap();
     let resume = network.authority.handle(owner, register, 108);
-    refused(&mut network, owner, reader, &private_reply, "room_busy");
-    network.deliver(resume);
-    relay(&mut network, owner, reader, &private_reply);
+    let waiting = network.command(owner, json!({"type":"conversation","packet":private_reply}));
+    assert!(waiting.events.is_empty());
+    let resumed = network.deliver(resume);
+    assert!(resumed.events.iter().any(|(target, event)| *target == reader && matches!(event,
+        Event::Conversation { packet } if packet.address == private_reply.address)));
 
     // A policy command that fails still produces a covering read projection.
     let owner_user = network.policy(&room).creator_id;
@@ -459,6 +461,11 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
     assert!(own_revoke.events.iter().any(|(_, event)| matches!(event,
         Event::Error { room_id: Some(_), code } if code == "forbidden")));
     relay(&mut network, owner, reader, &private_reply);
+    let link = network.state(reader).pairs.iter().find(|p| p.peer_id == owner_session).unwrap().id;
+    for socket in [owner, reader] {
+        network.command(socket, json!({"type":"link_state","pairId":link,"state":"connected"}));
+    }
+    let edge = (owner_session.min(reader_session), owner_session.max(reader_session));
     let revoke = piik_core::wire::Request::parse(
         &json!({"type":"revoke_room_access","roomId":room,"userId":reader_user}).to_string(),
     ).unwrap();
@@ -467,6 +474,7 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
         Event::HostInput { input, .. } => Some(input),
         _ => None,
     }).unwrap();
+    assert!(input.confirmed_pairs.contains(&edge), "the pair was live before revocation");
     let revoked = network.host_turn(&room, input);
     assert!(!revoked.projection.views[&reader_session].reads());
 
@@ -474,13 +482,21 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
     // removal of the reader's grant already took effect at the room writer.
     let leave = piik_core::wire::Request::parse(r#"{"type":"leave"}"#).unwrap();
     let cover = network.authority.handle(outsider, leave, 111);
+    let update = cover.events.iter().find_map(|(_, event)| match event {
+        Event::HostInput { room_id, input } if room_id == &room => Some(input),
+        _ => None,
+    }).expect("departure must cover the old projection");
+    assert!(!update.confirmed_pairs.contains(&edge), "pending read policy reused the revoked route");
+    rejected(&mut network, reader, &packet, "room_busy");
     let output = piik_core::wire::Request::parse(
         &json!({"type":"host_output","roomId":room,"output":revoked}).to_string(),
     ).unwrap();
     let stale = network.authority.handle(owner, output, 112);
     assert!(!stale.events.iter().any(|(_, event)| matches!(event, Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
-    refused(&mut network, owner, reader, &private_reply, "room_busy");
-    network.deliver(cover);
+    let waiting = network.command(owner, json!({"type":"conversation","packet":private_reply}));
+    assert!(waiting.events.is_empty());
+    let covered = network.deliver(cover);
+    assert!(!covered.events.iter().any(|(target, event)| *target == reader && matches!(event, Event::Conversation { .. })));
     refused(&mut network, owner, reader, &private_reply, "room_access_required");
     rejected(&mut network, reader, &packet, "room_access_required");
     network.command(
@@ -496,12 +512,217 @@ fn conversation_uses_domain_carriage_without_payload_grants_or_a_second_confirma
 }
 
 #[test]
+fn fanout_keeps_the_writers_readers_but_rechecks_each_socket_after_revocation() {
+    use piik_core::conversation::ReactionTarget;
+
+    let mut net = RoomNetwork::new();
+    let [host, author, reader, revoked, moving, leaving] = std::array::from_fn(|_| Uuid::new_v4());
+    let [writer, requester, kept, lost, gone] = [host, author, reader, revoked, leaving].map(|socket| join(&mut net, socket));
+    let (resumed, credential) = net.command(moving, json!({"type":"join","name":"Moving"}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, credential, .. } => Some((session_id, credential)),
+            _ => None,
+        }).unwrap();
+    let room = net.create(host, RoomAccess::Private, false);
+    let key = net.command(host, json!({"type":"room_invite","roomId":room,"requestId":"invite"}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Reply { result: ReplyResult::Invite { key }, .. } => Some(key),
+            _ => None,
+        }).unwrap();
+    for socket in [host, author, reader, revoked, moving, leaving] {
+        if socket != host {
+            net.command(socket, json!({"type":"enter_room","roomId":room,"inviteKey":key}));
+        }
+        net.command(socket, json!({"type":"browse","roomId":room,"active":true}));
+        assert!(net.state(socket).channel.rooms.iter().any(|r| r.id == room && r.reading));
+    }
+    let target = net.policy(&room).creator_id;
+    let (records, reaction) = net.peer_request(author, &room, ConversationCommand::React {
+        nonce: 1, target: ReactionTarget::Person { user_id: target }, reaction: "heart".into(),
+    }).delivery().unwrap();
+    let mut packet = json!(reaction.unwrap());
+    packet["futurePacket"] = json!(true);
+    packet["notice"]["event"]["futureField"] = json!(42);
+    let batch = |packet: &serde_json::Value, recipients: &[Uuid]| {
+        json!({"type":"conversation_fanout","packet":packet,"recipients":recipients})
+    };
+    let reject = |net: &mut RoomNetwork, socket, value: serde_json::Value| {
+        let effects = net.command(socket, value);
+        assert!(matches!(effects.events.as_slice(), [(to, Event::Error { .. })] if *to == socket));
+    };
+    let recipients = [writer, kept];
+    for invalid in [vec![], vec![writer], vec![writer, kept, writer], vec![writer, kept, requester]] {
+        reject(&mut net, host, batch(&packet, &invalid));
+    }
+    reject(&mut net, author, batch(&packet, &recipients));
+    reject(&mut net, host, batch(&json!(records[0]), &recipients));
+    let mut replay = packet.clone();
+    replay["notice"]["event"] = json!(null);
+    reject(&mut net, host, batch(&replay, &recipients));
+    let mut unknown = packet.clone();
+    unknown["notice"]["event"]["target"] = json!({"type":"future_target","payload":"kept"});
+    let forwarded = net.command(host, batch(&unknown, &recipients));
+    assert_eq!(forwarded.events.len(), 2);
+    for (_, event) in forwarded.events {
+        let Event::Conversation { packet } = event else { panic!("expected an individual notice") };
+        assert_eq!(json!(packet)["notice"], unknown["notice"]);
+    }
+    for notice in [json!({"type":"live_message"}), json!({"type":"message_deleted", "messageSeq":1})] {
+        let mut invalid = packet.clone();
+        invalid["notice"] = notice;
+        reject(&mut net, host, batch(&invalid, &recipients));
+    }
+
+    // A reading browser writer is a recipient too. Never expand the list to other readers.
+    let left = net.authority.disconnect(leaving, 100);
+    net.deliver(left);
+    let delivered = net.command(host, batch(&packet, &[gone, writer, kept]));
+    assert_eq!(delivered.events.len(), 2);
+    for (socket, session) in [(host, writer), (reader, kept)] {
+        let mut expected = packet.clone();
+        expected["recipient"] = json!(session);
+        assert!(delivered.events.iter().any(|(to, event)| *to == socket
+            && matches!(event, Event::Conversation { packet } if json!(packet) == expected)));
+    }
+
+    let (records, live) = net.peer_request(author, &room, ConversationCommand::Chat {
+        text: "before revoke".into(), nonce: "once".into(), mentions: vec![],
+        reply: None, inline_images: Default::default(), attachments: vec![],
+    }).delivery().unwrap();
+    let confirmation = ConversationPacket::from_message(&records[0]).unwrap();
+    relay(&mut net, host, author, &confirmation);
+    let live = json!(live.unwrap());
+    let user = net.state(host).sessions.iter().find(|s| s.id == lost).unwrap().user_id;
+    let revoke = json!({"type":"revoke_room_access","roomId":room,"userId":user});
+    let pending = net.authority.handle(host, Request::parse(&revoke.to_string()).unwrap(), 101);
+    assert!(pending.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+    let delivered = net.command(host, batch(&live, &[lost, resumed, kept, writer]));
+    let mut expected = std::collections::BTreeMap::from([(host, writer), (reader, kept), (moving, resumed)]);
+    for (to, event) in delivered.events {
+        let Event::Conversation { packet } = event else { panic!("expected a live message") };
+        let mut addressed = live.clone();
+        addressed["recipient"] = json!(expected.remove(&to).expect("unexpected or duplicate notice"));
+        assert_eq!(json!(packet), addressed);
+    }
+    assert!(expected.is_empty());
+
+    let disconnect = net.authority.disconnect(moving, 102);
+    let next = Uuid::new_v4();
+    let resume = json!({"type":"join","name":"Moving","credential":credential,"sessionId":resumed,
+        "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true});
+    let welcome = net.authority.handle(next, Request::parse(&resume.to_string()).unwrap(), 103);
+    assert!(welcome.events.iter().any(|(to, e)| *to == next
+        && matches!(e, Event::Welcome { session_id, .. } if *session_id == resumed)));
+    for turn in [pending, disconnect, welcome] {
+        assert!(!net.deliver(turn).events.iter().any(|(_, event)| matches!(event, Event::Conversation { .. })));
+    }
+    assert!(!net.state(revoked).channel.rooms.iter().any(|r| r.id == room && r.reads()));
+    let policy = net.policy(&room);
+    net.restore_room(host, policy);
+    reject(&mut net, host, batch(&live, &recipients));
+}
+
+#[test]
+fn conversation_goes_on_while_the_writer_has_not_answered_a_departure() {
+    let mut network = RoomNetwork::new();
+    let [owner, reader, observer, leaver, second] = std::array::from_fn(|_| Uuid::new_v4());
+    let [owner_session, reader_session, observer_session] = [owner, reader, observer].map(|id| join(&mut network, id));
+    let (leaver_session, credential) = network.command(leaver, json!({"type":"join","name":"Leaving"}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, credential, .. } => Some((session_id, credential)),
+            _ => None,
+        }).unwrap();
+    let sibling = network.command(second, json!({"type":"join","name":"Leaving","credential":credential}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, .. } => Some(session_id),
+            _ => None,
+        }).unwrap();
+    assert_ne!(leaver_session, sibling);
+    let room = network.create(owner, RoomAccess::Private, false);
+    let key = network.command(owner, json!({"type":"room_invite","roomId":room,"requestId":"invite"}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Reply { result: ReplyResult::Invite { key }, .. } => Some(key),
+            _ => None,
+        }).unwrap();
+    for connection in [owner, reader, observer, leaver, second] {
+        if connection != owner && connection != second {
+            network.command(connection, json!({"type":"enter_room","roomId":room,"inviteKey":key}));
+        }
+        network.command(connection, json!({"type":"browse","roomId":room,"active":true}));
+        assert!(network.state(connection).channel.rooms.iter().any(|r| r.id == room && r.reading));
+    }
+    let state = network.state(reader);
+    let binding_id = state.channel.rooms.iter().find(|r| r.id == room).unwrap().delivery.as_ref().unwrap().binding_id;
+    let leaving_user = state.sessions.iter().find(|s| s.id == leaver_session).unwrap().user_id;
+    let chat = |sender, nonce: &str| ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress { room_id: room.clone(), binding_id, sender, recipient: owner_session, request_id: "chat".into() },
+        command: ConversationCommand::Chat {
+            text: "hello".into(), nonce: nonce.into(), mentions: vec![], reply: None,
+            inline_images: Default::default(), attachments: vec![],
+        },
+    }).unwrap();
+
+    // The leaver's own confirmation is on its way when the departure is asked for.
+    let last = relay(&mut network, leaver, owner, &chat(leaver_session, "last"));
+    let last = ConversationPacket::from_message(&network.conversation(&room, &last).replies().unwrap()[0]).unwrap();
+    let leave = json!({"type":"revoke_room_access","roomId":room,"userId":leaving_user,"requestId":"leave"});
+    let pending = network.authority.handle(leaver, Request::parse(&leave.to_string()).unwrap(), 100);
+    let input = pending.events.into_iter().find_map(|(to, event)| match event {
+        Event::HostInput { room_id, input } if to == owner && room_id == room => Some(input),
+        _ => None,
+    }).unwrap();
+    // The person leaving and their other device are suspended together.
+    for (socket, session) in [(leaver, leaver_session), (second, sibling)] {
+        rejected(&mut network, socket, &chat(session, "pending"), "room_busy");
+    }
+    let held = network.command(owner, json!({"type":"conversation", "packet":last}));
+    assert!(held.events.is_empty());
+
+    // The writer handles the departure first. Only its output to the Domain is delayed.
+    let output = network.host_turn(&room, input);
+    assert!(!network.policy(&room).grants.contains(&leaving_user));
+    let recipients: Vec<_> = output.projection.views.iter()
+        .filter(|(_, view)| view.reading && view.reads())
+        .map(|(&session, _)| session)
+        .filter(|&session| session != owner_session && session != reader_session)
+        .collect();
+    assert_eq!(recipients, [observer_session]);
+    let asked = relay(&mut network, reader, owner, &chat(reader_session, "meanwhile"));
+    let (replies, notice) = network.conversation(&room, &asked).delivery().unwrap();
+    assert!(matches!(replies[0].content(), ConversationRecord::Confirmed { inserted: true, .. }));
+
+    // Deliver the control result before the later confirmation and live notice.
+    let settled = network.command(owner, json!({"type":"host_output","roomId":room,"output":output}));
+    assert!(settled.events.iter().any(|(to, event)| *to == leaver && matches!(event,
+        Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "leave")));
+    relay(&mut network, owner, reader, &ConversationPacket::from_message(&replies[0]).unwrap());
+    let commands = piik_core::conversation::notice_commands(&notice.unwrap(), recipients, true).unwrap();
+    let [command] = commands.as_slice() else { panic!("one remaining observer") };
+    let delivered = network.command(owner, json!(command));
+    assert!(matches!(delivered.events.as_slice(), [(to, Event::Conversation { .. })] if *to == observer));
+    for (socket, session) in [(leaver, leaver_session), (second, sibling)] {
+        assert!(!network.state(socket).channel.rooms.iter().any(|r| r.id == room && r.reads()));
+        rejected(&mut network, socket, &chat(session, "after"), "room_access_required");
+    }
+    refused(&mut network, owner, leaver, &last, "room_access_required");
+}
+
+#[test]
 fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
+    check_chat_across_read_revalidation(false);
+    check_chat_across_read_revalidation(true);
+}
+
+fn check_chat_across_read_revalidation(reconnect: bool) {
     let mut network = RoomNetwork::new();
     let owner = Uuid::new_v4();
     let reader = Uuid::new_v4();
     let observer = Uuid::new_v4();
-    let observer_session = join(&mut network, observer);
+    let (observer_session, credential) = network.command(observer, json!({"type":"join","name":"Reader"}))
+        .events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, credential, .. } => Some((session_id, credential)),
+            _ => None,
+        }).unwrap();
     let owner_session = join(&mut network, owner);
     let reader_session = join(&mut network, reader);
     let room = network.create(owner, RoomAccess::Public, false);
@@ -559,6 +780,23 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let change = json!({"type":"revoke_room_access","roomId":room,"userId":owner_user});
     let covering = network.authority.handle(owner, piik_core::wire::Request::parse(&change.to_string()).unwrap(), 102);
     assert!(covering.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    if reconnect {
+        // The observer's queued notices must not consume the requester's last reply slot.
+        for i in 1..255 {
+            let mut notice = live.clone();
+            notice.address.request_id = format!("notice-{i}");
+            assert!(network.command(owner, json!({"type":"conversation","packet":notice})).events.is_empty());
+        }
+        // One notice slot remains. The first copy survives rejection of its sibling.
+        let mut batch = live.clone();
+        batch.address.recipient = reader_session;
+        let partial = network.command(owner, json!({
+            "type":"conversation_fanout","packet":batch,"recipients":[owner_session, observer_session]
+        }));
+        assert!(matches!(partial.events.as_slice(), [(to, Event::Error { code, .. })]
+            if *to == owner && code == "room_busy"));
+        rejected(&mut network, owner, &live, "room_busy");
+    }
     let blocked = network.command(owner, json!({"type":"conversation","packet":confirmed,"requestId":"writer-send"}));
     assert!(!blocked.events.iter().any(|(_, event)| matches!(event, Event::Conversation { .. })));
     let mut forged = confirmed.clone();
@@ -568,15 +806,50 @@ fn committed_chat_crossing_read_revalidation_reaches_its_online_requester() {
     let mut stale = replies[0].clone();
     stale.address.binding_id = Uuid::new_v4();
     rejected(&mut network, owner, &ConversationPacket::from_message(&stale).unwrap(), "invalid_conversation_scope");
-    let fanout = network.command(owner, json!({"type":"conversation","packet":live}));
-    assert!(fanout.events.is_empty());
+    if !reconnect {
+        let fanout = network.command(owner, json!({"type":"conversation","packet":live}));
+        assert!(fanout.events.is_empty());
+    }
+    let held_state = network.authority.export_state();
+    let snapshot = serde_json::to_string(&held_state).unwrap();
+    assert!(!snapshot.contains("committed before permission check"));
+    assert!(!snapshot.contains(&observer_session.to_string()));
+    if reconnect {
+        let disconnect = network.authority.disconnect(observer, 103);
+        let new_socket = Uuid::new_v4();
+        let resume = network.authority.handle(new_socket, Request::parse(&json!({
+            "type":"join","name":"Reader","credential":credential,"sessionId":observer_session,
+            "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,
+            "canUsePeerTransport":true
+        }).to_string()).unwrap(), 104);
+        assert!(resume.events.iter().any(|(to,event)| *to == new_socket && matches!(event,
+            Event::Welcome { session_id, .. } if *session_id == observer_session)));
+        let mut delivered = Vec::new();
+        for turn in [covering, disconnect, resume] {
+            for (to,event) in network.deliver(turn).events {
+                if let Event::Conversation { packet } = event {
+                    delivered.push((to, packet.address));
+                }
+            }
+        }
+        let mut local = live.address;
+        local.recipient = owner_session;
+        assert_eq!(delivered, [(owner, local), (reader, confirmed.address)]);
+        return;
+    }
     let after = network.deliver(covering);
     assert!(after.events.iter().any(|(connection, event)| *connection == owner && matches!(event,
         Event::Error { room_id: Some(_), code } if code == "forbidden")));
     assert!(network.state(reader).channel.rooms.iter().any(|r| r.id == room && r.reads() && r.available));
-    assert!(matches!(blocked.events.as_slice(),
-        [(target, Event::Reply { room_id: Some(room_id), request_id: id, result: ReplyResult::Error { code } })]
-            if *target == reader && room_id == &room && code == "room_busy" && id == &retry.address.request_id));
+    network.authority.disconnect(observer, 103);
+    let gone = network.command(owner, json!({"type":"conversation","packet":live}));
+    assert!(gone.events.is_empty());
+    assert!(blocked.events.is_empty());
+    let delivered: Vec<_> = after.events.iter().filter_map(|(target, event)| match event {
+        Event::Conversation { packet } => Some((*target, packet.address.clone())),
+        _ => None,
+    }).collect();
+    assert_eq!(delivered, [(reader, confirmed.address), (observer, live.address)]);
 }
 
 #[test]
@@ -720,7 +993,7 @@ fn unsupported_read_policy_recovers_through_one_writer_sync() {
     wire["action"] = json!({"type":"future_read_policy"});
     let older: HostInput = serde_json::from_value(wire).unwrap();
     assert!(older.action.is_unsupported());
-    let unsupported = json!({"type":"host_unsupported","roomId":room,"bindingId":binding,"revision":revision});
+    let unsupported = json!(older.unsupported_rejection(&room).unwrap());
     let answer = handle(&mut network, unsupported.clone());
     assert!(answer.events.iter().any(|(_, e)| matches!(e, Event::Reply {
         request_id, result: ReplyResult::Error { code }, ..
@@ -735,8 +1008,14 @@ fn unsupported_read_policy_recovers_through_one_writer_sync() {
 
     assert_eq!(answer.events.iter().filter(|(_, e)| matches!(e, Event::HostInput { input, .. }
         if matches!(input.action, HostAction::Sync) && input.binding_id == binding && input.revision > revision)).count(), 1);
-    network.deliver(answer);
-    relay(&mut network, reader, owner, &history);
+    let synced = network.deliver(answer);
+    assert!(!synced.events.iter().any(|(_, e)| matches!(e, Event::Conversation { .. } | Event::Error { .. })));
+    let request = relay(&mut network, reader, owner, &history);
+    let rows = network.conversation(&room, &request).replies().unwrap();
+    assert_eq!(rows.len(), 1);
+    let delivered = relay(&mut network, owner, reader, &ConversationPacket::from_message(&rows[0]).unwrap());
+    assert_eq!(delivered.address.request_id, history.address.request_id);
+    assert!(matches!(rows[0].content(), ConversationRecord::HistoryPage { .. }));
     assert_eq!(active_flow(&network), flow);
     assert_eq!(audience(&network), piik_core::wire::AudienceState::Active);
 }

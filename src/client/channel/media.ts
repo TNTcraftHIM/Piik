@@ -1,53 +1,78 @@
-import { observePicture, samePictureAttempt } from "./picture-proof";
+import { keepPlaying, type SoundCount, type SoundCounts } from "../media/live-sound";
+import { liveAudioTrack } from "../media/viewer-playback";
+import { panelVideoRows, readRtcSample, rememberVideoQp, videoProgressProbe } from "../lib/debug-webrtc";
+import { observePicture, samePictureAttempt, watchPictureWithdrawal } from "./picture-proof";
 import type { PictureSignal } from "./protocol";
-import type { LaneData } from "./byte-delivery";
+import { voiceKey } from "./room-recovery";
+import type { ControlAdmission, LaneData } from "./byte-delivery";
 import { currentCandidateGeneration } from "../webrtc/linear-ice-candidate";
 import { observeDecodedFrameProof } from "../media/decoded-frame-proof";
-import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, type LimitedWindow, type StatsAccumulator } from "../webrtc/stats";
+import { holdPictureAudio, observeScreenAudio, setPictureAudio } from "../media/screen-audio";
+import { collectConnectionMetrics, collectTrackConnectionMetrics, createStatsAccumulator, decodedVideoFrameSamples, decodedVideoMimeType, type LimitedWindow, type StatsAccumulator } from "../webrtc/stats";
 import { P2pQualityProbe } from "../media/candidate-quality-probe";
 import { VIEWER_QUALITY_EVIDENCE_INTERVAL_MS } from "../../shared/protocol";
-import { CHANNEL_EVENT_BYTES } from "../../shared/core-limits";
+import { CHANNEL_EVENT_BYTES, QUALITY_EVIDENCE_MS, SCREEN_PREPARE_MS } from "../../shared/core-limits";
 import { hasPeerTransport } from "../webrtc/availability";
-import type { ChannelCommand, ChannelPair, ChannelSignal, ChannelSnapshot } from "./protocol";
+import type { ChannelCommand, ChannelPair, ChannelPublication, ChannelSignal, ChannelSnapshot } from "./protocol";
 import type { ChannelMediaMetric, ChannelMediaMetrics, ChannelScreenInput, ScreenPresentation, ScreenBufferStatus, ReceiveStage } from "./types";
 import { ChannelTransport, configuredScreenCopyCost, type OutgoingMedia, type ReplayCandidates } from "./transport";
 import { applyCaptureProfile, QUALITY_PROFILES, screenAudioBitrate, screenContentHint, type QualityProfile } from "../media/quality";
-import { automaticVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference } from "../webrtc/video-codec";
-import { preferredVideoCodecForTrack } from "../webrtc/video-codec-preflight";
+import { automaticVideoCodecPreference, manualVideoCodecPreference, VP8_ONLY_VIDEO_CODEC, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import { preferredVideoCodecForTrack, verifyManualVideoCodec } from "../webrtc/video-codec-preflight";
 import { BrowserEncodingPool } from "../media/browser-encoding-pool";
-import { debugError, debugEvent } from "../lib/debug";
-import { appendSenderRates, sampleSenderRates, type SenderRates, type SenderRateSample } from "./sender-rates";
-import { waitForConnectionOperation } from "../webrtc/connection-operation";
+import { browserDebugProbes, debugError, debugEvent } from "../lib/debug";
+import { appendSenderRates, externalScreenCopies, sampleSenderRates, type SenderRates, type SenderRateSample } from "./sender-rates";
+import { sampleRtcStats, waitForConnectionOperation } from "../webrtc/connection-operation";
 
 interface Peer {
   plan: ChannelPair;
   transport: ChannelTransport;
   inputs: Map<string, MediaInput>;
-  picture?: { binding: PictureSignal; stream: MediaStream; floor: MediaInput;
-    proof: ReturnType<typeof observePicture>; foreground: boolean; pendingAck: boolean };
+  relayFailures?: Map<string, { input: MediaInput; strict?: SenderVideoCodec; reported: boolean }>;
+  picture?: { binding: PictureSignal; stream: MediaStream; video: MediaStreamTrack; receiver: RTCRtpReceiver; floor: MediaInput;
+    proof: ReturnType<typeof observePicture>; foreground: boolean; pendingAck: boolean; releaseAudio?: () => void };
   roomDataReady: Set<string>;
 }
 
 interface MediaInput {
   audioSource?: MediaStream;
+  releaseAudio?: () => void;
+  returningAudio?: { stream: MediaStream; finish: () => void };
   stream: MediaStream;
   video: MediaStreamTrack | undefined;
   audio: MediaStreamTrack | undefined;
   receiver: RTCRtpReceiver | undefined;
   ready: boolean;
+  decodedWhileDisconnected?: boolean;
   shown?: boolean;
   presentationReady?: boolean;
-  qualityApproved?: boolean;
+  qualityApprovedUntil?: number;
   switchReady?: boolean;
-  failed?: boolean;
+  strict?: SenderVideoCodec;
+  // Decode history follows the receiver and track, even through Auto or a new stream wrapper.
+  decodedBefore?: boolean;
+  /** An established outgoing copy can follow an Auto replacement while this receiver proves itself. */
+  previousRelayVideo?: MediaStreamTrack;
+  changingUntil?: number;
+  failed?: true | "video_unavailable";
   incumbent?: MediaInput;
   stopQuality?: () => void;
   stopProof?: () => void;
   release?: () => void;
-  codec?: BrowserVideoCodecPreference;
-  codecProbe?: AbortController;
+  relay?: {
+    controller: AbortController;
+    strict?: SenderVideoCodec;
+    codec?: BrowserVideoCodecPreference;
+    refused?: "format" | "unavailable";
+  };
   lastDecodeSample?: { framesDecoded: number; observedAtMs: number };
   metrics?: Map<string, StatsAccumulator>;
+  viewerProgress?: ReturnType<typeof videoProgressProbe>;
+}
+
+function pictureForInput(peer: Peer, flowId: string, input: MediaInput) {
+  const picture = peer.picture;
+  return picture?.binding.flowId === flowId && picture.floor === input ? picture : undefined;
 }
 
 export type VoicePlaybackObservation =
@@ -69,6 +94,10 @@ export interface ReceiverHistory {
 
 export class CaptureQualityRollbackError extends AggregateError {}
 
+function unsupportedState(codec?: SenderVideoCodec) {
+  return codec ? `codec_unsupported_${codec === "h265" ? "hevc" : codec}` as const : "video_unavailable";
+}
+
 const isStandby = (plan: ChannelPair) => !plan.rooms.length && !plan.incoming.length && !plan.outgoing.length;
 
 // Cap both sides of a signaling interruption, including many tiny candidates.
@@ -88,25 +117,34 @@ interface InitialStandby {
 
 export class ChannelMedia {
   private initial?: InitialStandby;
-  // A null runtime records a failed acquisition for a still-admitted pair.
+  private signalingSuspended = false;
+  // A null runtime records that a pair still in the plan has failed. A new attempt comes as a new pair.
   private peers = new Map<string, Peer | null>();
   private publications: ChannelSnapshot["publications"] = [];
   private subscriptions: ChannelSnapshot["subscriptions"] = [];
+  private localOutputs?: readonly string[];
   // A selected flow can outlive a failed acquisition of its transport.
   private plans: ChannelPair[] = [];
   private rooms: ChannelSnapshot["channel"]["rooms"] = [];
-  private local = new Map<string, { stream: MediaStream; profile?: QualityProfile; codec?: BrowserVideoCodecPreference; paused?: boolean }>();
+  /** The voices of rooms that lost their writer a moment ago. Their players and senders wait, silent, for the same voice
+   *  under the ID of the new writer. */
+  private readonly returning = new Map<string, { shown: ChannelPublication; inputId: string }>();
+  private local = new Map<string, { stream: MediaStream; lifetime: AbortController; profile?: QualityProfile; codec?: BrowserVideoCodecPreference;
+    paused?: boolean; editingCodec?: (peer: Peer, flowId: string) => boolean }>();
   private streams = new Map<string, MediaStream>();
   private screenInputs = new Map<string, ChannelScreenInput[]>();
   private receiveStages = new Map<string, ReceiveStage | null>();
-  private relayMedia = new Map<string, { tracks: MediaStreamTrack[]; player: HTMLMediaElement }>();
+  // A receiver can keep its RTP counters across an MSID change, even when
+  // the old input has already retired before the replacement track arrives.
+  private receiverFlows = new WeakMap<RTCRtpReceiver, string>();
+  private relayMedia = new Map<string, { tracks: MediaStreamTrack[]; player: HTMLMediaElement; leave(): void }>();
   private videoPool = new BrowserEncodingPool();
   private senderRateSamples = new Map<ChannelTransport, SenderRateSample>();
 
   constructor(private send: (command: ChannelCommand) => void,
     private changed: (streams: ReadonlyMap<string, MediaStream>, screenInputs: ReadonlyMap<string, readonly ChannelScreenInput[]>) => void,
     private data?: (peer: string, kind: "control" | "chunk", data: string | Uint8Array) => void,
-    private dataState?: (peer: string, ready: boolean) => void,
+    private dataState?: (peer: string, ready: boolean, canCancel?: () => boolean) => void,
     private input?: (pairId: string, channel: RTCDataChannel | null) => void,
     private buffering?: { target(): number | null; isLocalScreen?(publicationId: string): boolean; changed(status: ScreenBufferStatus): void },
     private receiverHistory?: () => ReceiverHistory | undefined) {}
@@ -123,8 +161,11 @@ export class ChannelMedia {
       const publication = this.publications.find(publication => publication.id === publicationId);
       if (!publication) continue;
       const viewerScreen = publication.kind === "screen" && !this.buffering?.isLocalScreen?.(publication.id);
+      const tracks = input.stream.getTracks();
+      // Prime the candidate before it takes over playback from the current picture.
+      const trial = pictureForInput(peer, id, input);
       for (const receiver of peer.transport.pc.getReceivers()) {
-        if (!input.stream.getTracks().includes(receiver.track)) continue;
+        if (receiver.track !== trial?.video && !tracks.includes(receiver.track)) continue;
         if (!("jitterBufferTarget" in receiver)) {
           if (viewerScreen && status !== "failed") status = "unsupported";
           continue;
@@ -142,7 +183,8 @@ export class ChannelMedia {
   }
 
   setLocal(id: string, stream: MediaStream, profile?: QualityProfile, codec?: BrowserVideoCodecPreference, paused = this.local.get(id)?.paused): void {
-    this.local.set(id, { stream, profile, codec, paused });
+    this.takeLocal(id);
+    this.local.set(id, { stream, lifetime: new AbortController(), profile, codec, paused });
     this.refresh();
   }
 
@@ -157,46 +199,82 @@ export class ChannelMedia {
     this.refresh();
   }
 
-  configureLocalCodec(id: string, codec: BrowserVideoCodecPreference): Promise<void> {
+  async configureLocalCodec(id: string, codec: BrowserVideoCodecPreference, publish?: () => Promise<void>): Promise<void> {
     const local = this.local.get(id);
     if (!local) throw new Error("capture_unavailable");
-    local.codec = codec;
-    // Each pair learns what the choice allows before it changes a sender's codec.
-    this.refresh();
-    const updates = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
+    if (local.editingCodec) throw new Error("operation_pending");
+    const previous = local.codec ?? VP8_ONLY_VIDEO_CODEC;
+    const current = () => this.local.get(id) === local;
+    const outputs = [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
-      .map(flow => peer.transport.configureVideoCodec(flow.id, codec.primary, codec.better)));
-    return Promise.all(updates).then(results => {
-      if (results.some(outcomes => outcomes.some(outcome => outcome !== "applied"))) throw new Error("capture_codec_not_negotiated");
-    });
+      .map(flow => ({ peer, flowId: flow.id })));
+    // A viewer joining during the edit must start with the committed family.
+    local.editingCodec = (peer, flowId) => outputs.some(output => output.peer === peer && output.flowId === flowId);
+    const owns = ({ peer, flowId }: typeof outputs[number]) => this.peers.get(peer.plan.id) === peer &&
+      peer.plan.outgoing.some(flow => flow.id === flowId && flow.publicationId === id && flow.inputFlowId === null);
+    const apply = async ({ peer, flowId }: typeof outputs[number], next: BrowserVideoCodecPreference) =>
+      peer.transport.configureVideoCodec(flowId, next.primary, next.vp8Fallback, !!next.strict, local.lifetime.signal);
+    const results = await Promise.allSettled(outputs.map(output => apply(output, codec)));
+    try {
+      if (!current()) throw new DOMException("Capture replaced", "AbortError");
+      for (const [index, result] of results.entries()) {
+        if (!owns(outputs[index])) continue;
+        if (result.status === "rejected") throw result.reason;
+        if (result.value.some(outcome => outcome !== "applied")) throw new Error("capture_codec_not_negotiated");
+      }
+      await publish?.();
+      if (!current()) throw new DOMException("Capture replaced", "AbortError");
+      local.codec = codec;
+    } catch (error) {
+      if (current()) await Promise.all(results.map(async (result, index) => {
+        const output = outputs[index];
+        if (!owns(output)) return;
+        if (result.status === "fulfilled" && !result.value.some(outcome => outcome === "applied" || outcome === "unverified")) return;
+        try {
+          const restored = await apply(output, previous);
+          if (restored.some(outcome => outcome !== "applied")) throw new Error("capture_codec_not_negotiated");
+        } catch (failure) {
+          debugError("webrtc", "codec-rollback-failed", failure, { publicationId: id, flowId: output.flowId });
+        }
+      }));
+      throw error;
+    } finally {
+      local.editingCodec = undefined;
+      if (current()) this.refresh();
+    }
   }
 
-  async configureLocal(id: string, profile: QualityProfile, publish?: () => Promise<void>): Promise<void> {
+  async configureLocal(id: string, profile: QualityProfile, publish?: (signal: AbortSignal) => Promise<void>): Promise<void> {
     const local = this.local.get(id);
     if (!local?.profile) throw new Error("capture_unavailable");
     const previous = local.profile;
-    const current = () => this.local.get(id) === local;
-    const senders = (settings: QualityProfile) => [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
+    const { signal } = local.lifetime;
+    const capture = (next: QualityProfile, from: QualityProfile) =>
+      waitForConnectionOperation(signal, () => applyCaptureProfile(local.stream, next, from));
+    const senders = (settings: QualityProfile, restoring = false) => [...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
       .filter(flow => flow.publicationId === id && flow.inputFlowId === null)
-      .map(flow => peer.transport.configureVideo(flow.id, settings)));
+      .map(flow => peer.transport.configureVideo(flow.id, settings, restoring)));
     try {
-      await applyCaptureProfile(local.stream, profile);
-      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      await capture(profile, previous);
+      signal.throwIfAborted();
       const applied = await Promise.allSettled(senders(profile));
       const failure = applied.find(result => result.status === "rejected");
       if (failure?.status === "rejected") throw failure.reason;
-      if (!current()) throw new DOMException("Capture cancelled", "AbortError");
+      signal.throwIfAborted();
       local.profile = profile;
       this.refresh();
-      await publish?.();
+      signal.throwIfAborted();
+      await publish?.(signal);
     } catch (error) {
-      if (current()) {
+      if (!signal.aborted) {
         local.profile = previous;
-        const restored = await Promise.allSettled([applyCaptureProfile(local.stream, previous), ...senders(previous)]);
-        const failures = restored.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-        if (failures.length) throw new CaptureQualityRollbackError([error, ...failures],
+        const [source, ...outputs] = await Promise.allSettled([capture(previous, profile), ...senders(previous, true)]);
+        signal.throwIfAborted();
+        if (source.status === "rejected") throw new CaptureQualityRollbackError([error, source.reason],
           error instanceof Error ? error.message : "operation_failed", { cause: error });
-        if (current()) this.refresh();
+        // One viewer's sender does not end the share. Where it took the new settings, the refresh sends the old ones again.
+        for (const output of outputs) if (output.status === "rejected") debugError("webrtc", "quality-rollback-failed", output.reason, { publicationId: id });
+        this.refresh();
       }
       throw error;
     }
@@ -229,11 +307,17 @@ export class ChannelMedia {
 
   hasLocal(id: string): boolean { return this.local.has(id); }
 
-  takeLocal(id: string): boolean { return this.local.delete(id); }
+  // A retained stream can outlive its publication. Cancel the old owner's
+  // waits even when the capture itself is moving to a new session.
+  takeLocal(id: string): void {
+    const local = this.local.get(id);
+    this.local.delete(id);
+    local?.lifetime.abort();
+  }
 
   removeLocal(id: string): void {
     const stream = this.local.get(id)?.stream;
-    this.local.delete(id);
+    this.takeLocal(id);
     this.refresh();
     // Only the capture owner stops tracks. Forwarders close their sender, never the source.
     stream?.getTracks().forEach(track => track.stop());
@@ -283,11 +367,48 @@ export class ChannelMedia {
     }
   }
 
-  update(sessionId: string, state: ChannelSnapshot, connected = true): void {
+  private voicePlans(state: ChannelSnapshot, settling: (roomId: string) => boolean): ChannelPair[] {
+    for (const old of this.publications) {
+      if (old.kind !== "voice" || !settling(old.roomId) || state.publications.some(({ id }) => id === old.id)) continue;
+      const key = voiceKey(old);
+      if (!this.returning.has(key) || this.selectedInput(old.id)?.input.ready) this.returning.set(key, { shown: old, inputId: old.id });
+    }
+    if (!this.returning.size) return state.pairs;
+
+    // A writer can go away again after naming a voice but before its audio arrives.
+    const owners = new Map<string, string | undefined>();
+    for (const publication of state.publications) {
+      const owner = publication.kind === "voice" ? voiceKey(publication) : undefined;
+      owners.set(publication.id, owner);
+      const voice = owner && this.returning.get(owner);
+      if (voice) voice.shown = publication;
+    }
+    const waiting = new Set<string>();
+    for (const [key, { shown, inputId }] of this.returning) {
+      const taken = (id: string) => owners.has(id) && owners.get(id) !== key;
+      if (taken(inputId) || taken(shown.id) || !settling(shown.roomId) || !state.sessions.some(({ id }) => id === shown.sessionId)) {
+        this.returning.delete(key);
+      } else if (!owners.has(inputId)) waiting.add(inputId);
+    }
+    return !waiting.size ? state.pairs : state.pairs.map(pair => ({ ...pair, incoming: [...pair.incoming,
+      ...this.plans.find(({ id }) => id === pair.id)?.incoming.filter(flow => waiting.has(flow.publicationId)) ?? []] }));
+  }
+
+  /** `settling`: whether the room lost its writer, or has it back, only a moment ago. */
+  update(sessionId: string, state: ChannelSnapshot, connected = true, settling: (roomId: string) => boolean = () => false): void {
+    // A relay probe can finish while the socket is down, before a sender exists.
+    // Let the first connected plan report only failures that still apply.
+    if (connected && this.signalingSuspended) {
+      for (const peer of this.peerRuntimes()) {
+        for (const failure of peer.relayFailures?.values() ?? []) failure.reported = false;
+      }
+      this.signalingSuspended = false;
+    }
     this.rooms = state.channel.rooms;
+    this.plans = this.voicePlans(state, settling);
     this.publications = state.publications;
     this.subscriptions = state.subscriptions;
-    this.plans = state.pairs;
+    this.localOutputs = state.linkedOutputs?.localMedia;
     if (!connected) this.cancelStandby();
     const pending = this.initial;
     if (pending) {
@@ -341,23 +462,30 @@ export class ChannelMedia {
               const picture = peer.picture;
               const held = picture && samePictureAttempt(picture.binding, binding);
               if (promoted) {
-                if (held) { picture.proof.stop(); peer.picture = undefined; }
-                this.promotePicture(peer, binding.flowId, promoted);
+                if (held) this.releasePicture(peer, picture);
+                this.prove(peer, binding.flowId, promoted, { picture: held ? picture : undefined });
               } else if (held) this.dropPicture(peer);
               else return;
               this.refresh();
             },
             retire: flowId => this.retire(plan.id, flowId),
-            outgoingFailed: flowId => {
-              if (this.peers.get(plan.id)?.plan.outgoing.some(flow => flow.id === flowId)) {
-                this.send({ type: "flow_state", flowId, pairId: plan.id, state: "failed" });
+            outgoingUnsupported: (flowId, codec) => {
+              const current = this.peers.get(plan.id);
+              if (current?.transport === transport && current.plan.outgoing.some(flow => flow.id === flowId)) {
+                this.send({ type: "flow_state", flowId, pairId: plan.id, state: unsupportedState(codec) });
+              }
+            },
+            outgoingFailed: (flowId, state) => {
+              const current = this.peers.get(plan.id);
+              if (current?.transport === transport && current.plan.outgoing.some(flow => flow.id === flowId)) {
+                this.send({ type: "flow_state", flowId, pairId: plan.id, state: state ?? "failed" });
               }
             },
             data: (kind, data) => {
               const current = this.peers.get(plan.id);
               if (current?.transport === transport && (kind === "control" || current.plan.rooms.length)) this.data?.(plan.peerId, kind, data);
             },
-            dataState: ready => this.dataState?.(plan.peerId, ready),
+            dataState: (ready, canCancel) => this.dataState?.(plan.peerId, ready, canCancel),
             input: channel => this.input?.(plan.id, channel),
             connected: () => {
               const current = this.peers.get(plan.id);
@@ -365,15 +493,13 @@ export class ChannelMedia {
             },
             connectionStateChanged: () => this.publishChanges(),
             disconnected: () => {
-              if (this.peers.get(plan.id)?.transport === transport) {
-                this.send({ type: "link_state", pairId: plan.id, state: "disconnected" });
-              }
+              const current = this.peers.get(plan.id);
+              if (current?.transport === transport) this.reportDisconnected(current);
             },
             failed: released => {
               const current = this.peers.get(plan.id);
               if (current?.transport !== transport) return;
-              this.closePeer(current);
-              this.send({ type: "link_state", pairId: plan.id, state: "failed" });
+              this.failPair(plan.id, current);
               this.refresh(released);
             },
             roomData: ready => {
@@ -382,10 +508,9 @@ export class ChannelMedia {
             },
           });
         } catch (error) {
-          this.peers.set(plan.id, null);
           debugError("webrtc", "peer-create-failed", error, { sessionId, pairId: plan.id, peerId: plan.peerId,
             incoming: plan.incoming.map(flow => flow.id), outgoing: plan.outgoing.map(flow => flow.id) });
-          this.send({ type: "link_state", pairId: plan.id, state: "failed" });
+          this.failPair(plan.id);
           continue;
         }
         peer = { plan, transport, inputs: new Map(), roomDataReady: new Set() };
@@ -402,17 +527,15 @@ export class ChannelMedia {
       } catch (error) {
         // Browser RTC setup is a pair failure, not an invalid Domain frame.
         debugError("webrtc", "peer-channels-failed", error, { sessionId, pairId: plan.id, peerId: plan.peerId });
-        released = this.closePeer(peer) || released;
-        this.send({ type: "link_state", pairId: plan.id, state: "failed" });
+        released = this.failPair(plan.id, peer) || released;
         continue;
       }
       if (peer.transport.isRoomDataReady()) this.reportRoomData(peer, true);
       if (peer.picture) {
         const attempt = peer.picture, flow = plan.incoming.find(f => f.id === attempt.binding.flowId && f.selected);
         if (!flow || !this.subscriptions.includes(flow.publicationId) || this.publications.find(p=>p.id===flow.publicationId)?.paused
-          || plan.incoming.some(f=>f.publicationId===flow.publicationId && !f.selected)
-          || [...this.peerRuntimes()].some(p=>p.plan.outgoing.some(f=>f.inputFlowId===flow.id))) {
-          this.dropPicture(peer, !!flow);
+          || this.pictureFlowInUse(flow)) {
+          this.dropPicture(peer, flow ? "failed" : undefined);
         }
       }
       for (const [flowId, input] of peer.inputs) {
@@ -421,10 +544,13 @@ export class ChannelMedia {
           peer.inputs.delete(flowId);
         } else {
           const flow = plan.incoming.find(flow => flow.id === flowId)!;
-          if (this.publications.find(publication => publication.id === flow.publicationId)?.paused) {
+          const paused = this.publications.find(publication => publication.id === flow.publicationId)?.paused;
+          if (!flow.selected || paused || !this.subscriptions.includes(flow.publicationId)) input.returningAudio?.finish();
+          if (paused) {
             input.stopProof?.(); input.stopProof = undefined;
-            input.stopQuality?.(); input.ready = false;
-            input.codecProbe?.abort(); input.codecProbe = undefined;
+            input.stopQuality?.(); input.ready = false; input.decodedWhileDisconnected = false;
+            input.previousRelayVideo = undefined;
+            if (!input.relay?.codec) { input.relay?.controller.abort(); input.relay = undefined; }
           } else this.prove(peer, flowId, input.stream);
         }
       }
@@ -454,7 +580,13 @@ export class ChannelMedia {
       }
       this.startStandby();
     }
-    this.peers.get(pairId)?.transport.signal(payload);
+    const peer = this.peers.get(pairId);
+    if (peer && payload.resync) this.reportPresented(peer);
+    peer?.transport.signal(payload);
+  }
+
+  replayIce(pairId: string, replay: ReplayCandidates): void {
+    this.peers.get(pairId)?.transport.replayIce(replay);
   }
 
   currentLocalCandidate(pairId: string, candidate: RTCIceCandidateInit): boolean {
@@ -462,20 +594,32 @@ export class ChannelMedia {
     return !!peer && currentCandidateGeneration(peer.transport.pc, candidate, "localDescription");
   }
 
+  suspendSignaling(): void {
+    this.signalingSuspended = true;
+    this.cancelStandby();
+  }
+
+  private reportPresented(peer: Peer): void {
+    const picture = peer.picture;
+    if (picture?.foreground && !picture.pendingAck && picture.video.readyState === "live"
+      && picture.stream.getVideoTracks().includes(picture.video) && peer.transport.pc.getReceivers().includes(picture.receiver)) {
+      this.send({ type: "signal", pairId: peer.plan.id, payload: { picture: { ...picture.binding, state: "presented" } } });
+    }
+  }
+
   resync(candidates?: (pairId: string) => ReplayCandidates | undefined): void {
     for (const [pairId, peer] of this.peers) {
-      if (!peer || ["failed", "closed"].includes(peer.transport.pc.connectionState)) {
+      if (!peer) {
         this.send({ type: "link_state", pairId, state: "failed" });
       } else {
         peer.roomDataReady.clear();
         if (peer.transport.pc.connectionState === "connected") this.reportConnected(peer);
         else {
-          if (peer.transport.pc.connectionState === "disconnected") {
-            this.send({ type: "link_state", pairId: peer.plan.id, state: "disconnected" });
-          }
+          if (peer.transport.pc.connectionState === "disconnected") this.reportDisconnected(peer);
           for (const [id, input] of peer.inputs) this.reportInput(peer, id, input);
         }
         peer.transport.resync(candidates?.(pairId));
+        this.reportPresented(peer);
       }
     }
   }
@@ -484,10 +628,10 @@ export class ChannelMedia {
     return [...this.peerRuntimes()].some(peer => peer.plan.peerId === peerId && peer.transport.isFileDataReady(roomId));
   }
 
-  sendData(peerId: string, kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void> {
+  sendData(peerId: string, kind: "control" | "chunk", data: LaneData, labels?: readonly string[], control?: ControlAdmission): Promise<void> {
     const peer = [...this.peerRuntimes()].find(peer => peer.plan.peerId === peerId && peer.plan.rooms.length);
     if (!peer) return Promise.reject(new Error("peer_data_unavailable"));
-    return peer.transport.sendData(kind, data, labels).catch(error => {
+    return peer.transport.sendData(kind, data, labels, control).catch(error => {
       // Retiring this exact pair already notified the delivery owner. A late
       // send rejection must not retire a replacement to the same participant.
       if (this.peers.get(peer.plan.id) === peer) throw error;
@@ -506,9 +650,25 @@ export class ChannelMedia {
   private receive(pairId: string, flowId: string, stream: MediaStream): void {
     const peer = this.peers.get(pairId);
     if (!peer?.plan.incoming.some(flow => flow.id === flowId)) return;
-    if (peer.inputs.get(flowId)?.audioSource === stream) return;
+    const input = peer.inputs.get(flowId);
+    // The audio MSID may be recreated with an old video track. It supplies only
+    // sound until the promoted stream is no longer mapped to this flow.
+    if (input?.audioSource && input.audioSource.id === stream.id && peer.transport.hasRemoteStream(flowId, input.stream)) {
+      if (input.audioSource === stream) return;
+      input.releaseAudio?.();
+      input.audioSource = stream;
+      input.releaseAudio = this.followPictureAudio(stream, input.stream);
+      this.refresh();
+      return;
+    }
     this.prove(peer, flowId, stream);
     this.refresh();
+  }
+
+  // The snapshot includes routes whose peers have not been updated yet.
+  private pictureFlowInUse(flow: ChannelPair["incoming"][number]): boolean {
+    return this.plans.some(plan => plan.incoming.some(other => other.publicationId === flow.publicationId && !other.selected)
+      || plan.outgoing.some(other => other.inputFlowId === flow.id));
   }
 
   private preparePicture(pairId: string, binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, formats: readonly RTCRtpCodecParameters[]): boolean {
@@ -520,65 +680,91 @@ export class ChannelMedia {
       });
       return false;
     };
-    if (!peer || !floor?.video || floor.failed) return decline("floor-not-ready");
-    if (!flow || !this.subscriptions.includes(flow.publicationId)
-      || this.publications.find(p => p.id === flow.publicationId)?.paused) return decline("flow-unavailable");
-    if ([...this.peerRuntimes()].some(p => p.plan.outgoing.some(f => f.inputFlowId === flow.id))
-      || peer.plan.incoming.some(f => f.publicationId === flow.publicationId && !f.selected)) return decline("flow-in-use");
+    if (!peer || !floor?.video || floor.failed || floor.strict) return decline("floor-not-ready");
+    const publication = this.publications.find(p => p.id === flow?.publicationId);
+    if (!flow || !this.subscriptions.includes(flow.publicationId) || publication?.paused) return decline("flow-unavailable");
+    if (this.pictureFlowInUse(flow)) return decline("flow-in-use");
     if (!this.ownsInput(peer, flow.id, floor)) return decline("obsolete-binding");
-    if (stream.id !== binding.streamId || floor.stream === stream || stream.getVideoTracks().length !== 1
-      || stream.getVideoTracks()[0] !== receiver.track || stream.getAudioTracks().length) return decline("invalid-trial-tracks");
+    if (stream.id !== binding.streamId || floor.stream === stream || receiver.track.readyState !== "live" || stream.getVideoTracks().length !== 1
+      || stream.getVideoTracks()[0] !== receiver.track) return decline("invalid-trial-tracks");
+    if (floor.returningAudio?.stream === stream) floor.returningAudio.finish();
+    if (stream.getAudioTracks().length) return decline("invalid-trial-tracks");
     if (peer.picture && samePictureAttempt(peer.picture.binding,binding)) return true;
     this.dropPicture(peer);
-    const owns = () => this.peers.get(pairId) === peer && peer.inputs.get(flow.id) === floor
-      && peer.picture?.stream === stream && samePictureAttempt(peer.picture.binding,binding)
-      && peer.plan.incoming.some(f=>f.id===flow.id && f.selected) && this.subscriptions.includes(flow.publicationId)
-      && this.ownsInput(peer,flow.id,floor) && receiver.track.readyState === "live";
-    const picture = {binding,stream,floor,foreground:false,pendingAck:false,proof: {composited() {},stop() {}}};
+    const video = receiver.track;
+    const attached = () => video.readyState === "live" && stream.getVideoTracks().includes(video);
+    const retained = () => peer.picture === picture && attached();
+    const owns = () => retained() && peer.transport.pc.getReceivers().includes(receiver)
+      && peer.plan.incoming.some(f => f.id === flow.id && f.selected) && this.subscriptions.includes(flow.publicationId)
+      && this.ownsInput(peer, flow.id, floor);
+    const picture: NonNullable<Peer["picture"]> = {
+      binding, stream, video, receiver, floor, foreground: false, pendingAck: false,
+      proof: { setComposited() {}, stop() {} },
+    };
     peer.picture = picture;
-    picture.proof = observePicture(receiver,mid,formats,owns,() => {
-      if (!owns()) return;
-      peer.picture!.foreground = true;
-      peer.picture!.pendingAck = true;
-      for (const track of floor.stream.getAudioTracks()) if (!stream.getAudioTracks().includes(track)) stream.addTrack(track);
+    const withdraw = (reason: "failed" | "returning") => {
+      if (peer.picture !== picture) return;
+      this.dropPicture(peer, reason);
       this.refresh();
-    });
+    };
+    const detached = () => { if (!attached()) withdraw("failed"); };
+    stream.addEventListener("removetrack", detached);
+    video.addEventListener("ended", detached);
+    const stopWithdrawal = watchPictureWithdrawal(peer.transport.pc, floor.video.id, video.id,
+      () => picture.foreground && owns(), () => withdraw("returning"));
+    const ceiling = publication?.videoSettings?.ceiling;
+    const comparison = ceiling && { floorTrack: floor.video.id, maxFramerate: ceiling.maxFramerate, read: () => sampleRtcStats(peer.transport.pc) };
+    const proof = observePicture(receiver, mid, formats, retained, () => {
+      if (!owns()) return;
+      picture.foreground = true;
+      picture.pendingAck = true;
+      picture.releaseAudio = this.followPictureAudio(floor.stream, stream);
+      this.refresh();
+    }, comparison, check => peer.transport.afterRemoteTracks(check));
+    picture.proof = {
+      setComposited: proof.setComposited,
+      stop() {
+        proof.stop();
+        stopWithdrawal();
+        stream.removeEventListener("removetrack", detached);
+        video.removeEventListener("ended", detached);
+      },
+    };
     this.refresh();
     return true;
   }
 
-  /** A withdrawn picture gives its borrowed audio tracks back to the original stream. */
-  private dropPicture(peer: Peer, report = false): void {
-    const picture = peer.picture;
-    if (!picture) return;
-    picture.proof.stop();
-    peer.picture = undefined;
-    for (const track of picture.stream.getAudioTracks()) picture.stream.removeTrack(track);
-    if (report) this.send({ type: "signal", pairId: peer.plan.id, payload: { picture: { ...picture.binding, state: "failed" } } });
+  private followPictureAudio(source: MediaStream, picture: MediaStream): () => void {
+    // Both callers refresh once after installing the initial audio binding.
+    let installed = false;
+    const release = observeScreenAudio(source, tracks => {
+      setPictureAudio(picture, tracks);
+      if (installed) this.refreshScreenBufferTarget();
+    });
+    installed = true;
+    return release;
   }
 
-  /** The sender can commit a presented picture after local playback has already rejected it. */
-  private promotePicture(peer: Peer, flowId: string, stream: MediaStream): void {
-    const floor = peer.inputs.get(flowId);
-    this.prove(peer, flowId, stream);
-    const current = peer.inputs.get(flowId);
-    if (!floor || current === floor || current?.stream !== stream) return;
-    const original = floor.audioSource ?? floor.stream;
-    const sync = () => {
-      const live = original.getAudioTracks().filter(track => track.readyState === "live");
-      for (const track of stream.getAudioTracks()) if (!live.includes(track)) stream.removeTrack(track);
-      for (const track of live) if (!stream.getAudioTracks().includes(track)) stream.addTrack(track);
-    };
-    current.audioSource = original;
-    sync();
-    original.addEventListener("addtrack", sync);
-    original.addEventListener("removetrack", sync);
-    const release = current.release;
-    current.release = () => {
-      original.removeEventListener("addtrack", sync);
-      original.removeEventListener("removetrack", sync);
-      release?.();
-    };
+  private releasePicture(peer: Peer, picture: NonNullable<Peer["picture"]>): void {
+    peer.picture = undefined;
+    picture.proof.stop();
+    picture.releaseAudio?.();
+  }
+
+  /** A withdrawn picture gives its borrowed audio tracks back to the original stream. */
+  private dropPicture(peer: Peer, report?: "failed" | "returning"): void {
+    const picture = peer.picture;
+    if (!picture) return;
+    this.releasePicture(peer, picture);
+    const { floor, stream } = picture;
+    // The floor is decoding, but its player still needs to composite a frame.
+    if (report === "returning" && !picture.pendingAck) {
+      floor.returningAudio?.finish();
+      const finish = holdPictureAudio(floor.stream, stream, () => { delete floor.returningAudio; });
+      if (finish) floor.returningAudio = { stream, finish };
+    }
+    if (floor.returningAudio?.stream !== stream) setPictureAudio(stream, []);
+    if (report) this.send({ type: "signal", pairId: peer.plan.id, payload: { picture: { ...picture.binding, state: "failed" } } });
   }
 
   private retire(pairId: string, id: string): void {
@@ -591,22 +777,56 @@ export class ChannelMedia {
     this.refresh();
   }
 
-  private prove(peer: Peer, id: string, stream: MediaStream): void {
+  private prove(peer: Peer, id: string, stream: MediaStream, promotion?: { picture: Peer["picture"] }): void {
     if (!peer.transport.hasRemoteStream(id, stream)) return;
-    const publicationId = peer.plan.incoming.find(flow => flow.id === id)?.publicationId;
-    const publication = this.publications.find(publication => publication.id === publicationId);
+    const flow = peer.plan.incoming.find(flow => flow.id === id);
+    const publication = this.publications.find(publication => publication.id === flow?.publicationId);
     const kind = publication?.kind;
     if (!kind) return;
     const video = kind === "screen" ? stream.getVideoTracks().find(track => track.readyState !== "ended") : undefined;
-    const audio = kind === "voice" ? stream.getAudioTracks().find(track => track.readyState === "live") : undefined;
+    // A strict offer can lose just its video section in the answer. Keep the
+    // share's audio mounted without treating it as proof of the picture.
+    const audio = kind === "voice" || (!video && publication.videoSettings?.strictCodec)
+      ? liveAudioTrack(stream) : undefined;
     const track = video ?? audio;
     const receiver = video ? peer.transport.pc.getReceivers().find(candidate => candidate.track === video) : undefined;
     const previous = peer.inputs.get(id);
-    const input: MediaInput = previous && previous.stream === stream && previous.video === video && previous.audio === audio && previous.receiver === receiver
-      ? previous : { stream, video, audio, receiver, ready: false };
+    const strict = publication.videoSettings?.strictCodec;
+    const same = previous && previous.stream === stream && previous.video === video && previous.audio === audio
+      && previous.receiver === receiver ? previous : undefined;
+    // Unlocking adds no new decode requirement to an already proven input.
+    // Keep its picture, but never use the old lock to approve a switch or start another encoder.
+    if (same?.strict && !strict && same.ready && !same.failed && flow?.selected && !publication.paused
+      && !promotion && video?.readyState === "live" && receiver && peer.transport.pc.connectionState === "connected") {
+      same.strict = undefined;
+      same.changingUntil = undefined;
+      same.stopQuality?.();
+      same.qualityApprovedUntil = undefined;
+      same.switchReady = same.presentationReady = false;
+      same.relay?.controller.abort();
+      same.relay = undefined;
+    }
+    const input: MediaInput = same && same.strict === strict
+      ? same : { stream, video, audio, receiver, strict, ready: false };
     if (input !== previous) {
+      if (receiver && previous?.receiver === receiver && previous.video === video && !previous.failed) {
+        input.decodedBefore = previous.ready || previous.decodedBefore;
+        if (strict && input.decodedBefore) {
+          input.changingUntil = previous.strict === strict ? previous.changingUntil : performance.now() + SCREEN_PREPARE_MS;
+        }
+      }
+      if (!strict && !promotion && flow?.selected && !publication.paused && video && receiver
+        && previous?.ready && !previous.failed && !previous.strict && previous.video !== video
+        && previous.stream.id === stream.id && previous.relay && !previous.relay.refused
+        && peer.transport.pc.connectionState === "connected") {
+        input.previousRelayVideo = previous.video;
+      }
       previous?.release?.();
-      if (peer.picture?.binding.flowId === id && peer.picture.floor !== input) this.dropPicture(peer, true);
+      if (peer.picture?.binding.flowId === id && peer.picture.floor !== input) this.dropPicture(peer, "failed");
+      // A new codec proof on the same picture still follows the original sound stream.
+      if (previous?.stream === stream) input.audioSource = previous.audioSource;
+      else if (promotion) input.audioSource = previous?.audioSource ?? previous?.stream;
+      input.releaseAudio = input.audioSource && this.followPictureAudio(input.audioSource, stream);
       peer.inputs.set(id, input);
       if (track) this.observeReceiver(peer.plan.id, id, { stage: "associated" });
       const changed = () => {
@@ -617,11 +837,13 @@ export class ChannelMedia {
       stream.addEventListener("removetrack", changed);
       track?.addEventListener("ended", changed);
       input.release = () => {
+        input.releaseAudio?.();
+        input.returningAudio?.finish();
         if (input.lastDecodeSample !== undefined) {
           this.observeReceiver(peer.plan.id, id, { stage: "last_decode_sample", ...input.lastDecodeSample });
           delete input.lastDecodeSample;
         }
-        input.codecProbe?.abort();
+        input.relay?.controller.abort();
         input.stopProof?.();
         input.stopQuality?.();
         stream.removeEventListener("removetrack", changed);
@@ -641,11 +863,30 @@ export class ChannelMedia {
     if (publication?.paused || input.ready || input.stopProof || input.failed) return;
     const owned = () => this.ownsInput(peer, id, input);
     const ready = () => {
-      if (!owned()) return true;
-      if (peer.transport.pc.connectionState !== "connected") return false;
-      input.ready = true;
-      if (video) this.observeReceiver(peer.plan.id, id, { stage: "decoded" });
+      if (!owned()) return false;
       input.stopProof = undefined;
+      if (peer.transport.pc.connectionState !== "connected") {
+        if (video) input.decodedWhileDisconnected = true;
+        return true;
+      }
+      input.decodedWhileDisconnected = false;
+      input.ready = true;
+      input.changingUntil = undefined;
+      // A new upstream can arrive before the old one retires. Never fall back two writers
+      // if that upstream leaves during a second recovery.
+      if (this.returning.size && kind === "voice" && peer.plan.incoming.some(flow => flow.id === id && flow.selected)) {
+        const voice = this.returning.get(voiceKey(publication));
+        if (voice && voice.inputId !== publication.id) {
+          const old = voice.inputId;
+          voice.inputId = publication.id;
+          for (const prior of this.peerRuntimes()) for (const flow of prior.plan.incoming) {
+            if (flow.publicationId !== old) continue;
+            prior.inputs.get(flow.id)?.release?.();
+            prior.inputs.delete(flow.id);
+          }
+        }
+      }
+      if (video) this.observeReceiver(peer.plan.id, id, { stage: "decoded" });
       this.reportInput(peer, id, input);
       this.refresh();
       return true;
@@ -655,20 +896,57 @@ export class ChannelMedia {
       return;
     }
     if (!video || !receiver) return;
+    const reused = previous?.receiver === receiver || this.receiverFlows.get(receiver) === id;
+    this.receiverFlows.set(receiver, id);
+    // Only the exact presented trial has proved this picture. Its counters can
+    // restart at zero on commit and stay there while the screen is still.
+    const picture = promotion?.picture;
+    if (picture?.foreground && !picture.pendingAck && picture.floor === previous && picture.stream === stream
+      && picture.video === video && picture.receiver === receiver && !strict) {
+      input.shown = true;
+      ready();
+      return;
+    }
+    if (input.decodedWhileDisconnected) { ready(); return; }
+    // A live lock can reach the same receiver ahead of its new codec's first frame.
+    // Buffered pictures must neither prove the new lock nor retire it prematurely.
     const baseline = peer.transport.frameBaseline(id);
+    let report: RTCStatsReport;
+    const progress = videoProgressProbe("decode-progress");
     input.stopProof = observeDecodedFrameProof({
-      owns: owned,
-      requireProgress: baseline === null || previous?.receiver === receiver,
+      // Preserve the sampling history while a remote description is being applied.
+      owns: () => peer.inputs.get(id) === input,
+      requireProgress: !!promotion || baseline === null || reused,
       baseline,
       readFramesDecoded: async () => {
-        const samples = decodedVideoFrameSamples(await receiver.getStats());
+        report = await sampleRtcStats(receiver);
+        const samples = decodedVideoFrameSamples(report, strict ? { trackIdentifier: video.id } : null);
+        if (!owned()) return samples;
+        progress(report, samples);
         // A receiver can have several inbound rows. Keep an unambiguous counter for teardown.
-        if (owned() && samples.length === 1 && samples[0].framesDecoded !== null) {
+        if (samples.length === 1 && samples[0].framesDecoded !== null) {
           input.lastDecodeSample = { framesDecoded: samples[0].framesDecoded, observedAtMs: Date.now() };
         }
         return samples;
       },
-      onProof: ready,
+      onProof: row => {
+        if (!owned()) return false;
+        if (strict) {
+          const mime = decodedVideoMimeType(report, row);
+          // A missing link or repair payload says nothing about the decoded picture.
+          if (!mime || !/^video\/(av1|h265|h264|vp8|vp9)$/.test(mime)) return "wait-for-progress";
+          if (mime !== "video/" + strict) {
+            if (input.changingUntil !== undefined && performance.now() < input.changingUntil) return "wait-for-progress";
+            debugEvent("channel", "decoded-codec-mismatch", { pairId: peer.plan.id, flowId: id, expected: strict, observed: mime.slice(6) });
+            input.failed = "video_unavailable";
+            input.release?.();
+            this.reportInput(peer, id, input);
+            this.refresh();
+            return true;
+          }
+        }
+        return ready();
+      },
     });
   }
 
@@ -686,22 +964,53 @@ export class ChannelMedia {
     const kind = this.publications.find(publication => publication.id === flow?.publicationId)?.kind;
     if (!flow || !kind || !this.ownsInput(peer, flowId, input)) return;
     let state: Extract<ChannelCommand, { type: "flow_state" }>["state"];
-    if (input.failed) state = "failed";
+    if (input.failed === "video_unavailable") {
+      if (!flow.selected) return;
+      state = input.failed;
+    } else if (input.failed) state = "failed";
     else {
-      if (!input.ready || peer.transport.pc.connectionState !== "connected") return;
+      // A trial that lost its link can still withdraw a prior switch permission.
+      if (!input.ready || (peer.transport.pc.connectionState !== "connected" && (flow.selected || !input.switchReady))) return;
       state = kind === "screen" ? "decoded" : "forwardable";
       input.switchReady = false;
-      input.qualityApproved = false;
+      input.qualityApprovedUntil = undefined;
     }
     this.send({ type: "flow_state", flowId, pairId: peer.plan.id, state });
   }
 
+  private reportDisconnected(peer: Peer): void {
+    this.send({ type: "link_state", pairId: peer.plan.id, state: "disconnected" });
+    let revoked = false;
+    for (const flow of peer.plan.incoming) {
+      const input = peer.inputs.get(flow.id);
+      if (flow.selected || !input || input.failed) continue;
+      // Invalidate an outstanding quality read as well as its last verdict.
+      input.stopQuality?.();
+      input.qualityApprovedUntil = undefined;
+      if (input.switchReady) {
+        this.reportInput(peer, flow.id, input);
+        revoked = true;
+      }
+    }
+    if (revoked) this.publishScreenInputs("replay");
+  }
+
   private reportConnected(peer: Peer): void {
+    // A writer can switch on the connected report. Replay only the trial
+    // withdrawals first, including those that signaling loss may have hidden.
+    const trials = new Set<string>();
+    for (const flow of peer.plan.incoming) {
+      const input = peer.inputs.get(flow.id);
+      if (flow.selected || !input?.ready || input.failed || !input.video) continue;
+      this.reportInput(peer, flow.id, input);
+      trials.add(flow.id);
+    }
     this.send({ type: "link_state", pairId: peer.plan.id, state: "connected" });
     for (const [id, input] of peer.inputs) {
-      this.reportInput(peer, id, input);
+      if (!trials.has(id)) this.reportInput(peer, id, input);
       this.prove(peer, id, input.stream);
     }
+    if (trials.size) this.publishScreenInputs("refresh");
   }
 
   private selectedInput(publicationId: string): { peer: Peer; flowId: string; input: MediaInput } | null {
@@ -726,7 +1035,8 @@ export class ChannelMedia {
       const peer = this.peers.get(plan.id), input = peer?.inputs.get(flow.id);
       const route = { peerId: plan.peerId, flowId: flow.id };
       if (input?.failed) return;
-      if (input?.ready || input?.shown) return { step: "ready", ...route };
+      if (input?.ready || (input?.shown && !input.strict))
+        return { step: "ready", ...route, ...(peer!.transport.pc.connectionState === "disconnected" && { interrupted: true as const }) };
       switch (peer?.transport.pc.connectionState) {
         case "new": case "connecting": return { step: "connecting", ...route };
         case "connected": return { step: "connected", ...route };
@@ -745,7 +1055,7 @@ export class ChannelMedia {
       const previous = this.receiveStages.get(publication.id);
       // Mounting the video for an arriving track keeps the age of the same step and flow.
       stages.set(publication.id, previous?.step === stage.step && previous.flowId === stage.flowId && previous.peerId === stage.peerId
-        ? previous : { ...stage, since: performance.now() });
+        && previous.interrupted === stage.interrupted ? previous : { ...stage, since: performance.now() });
     }
     if (!mediaChanged && stages.size === this.receiveStages.size && [...stages].every(([id, stage]) => this.receiveStages.get(id) === stage)) return;
     this.receiveStages = stages;
@@ -766,15 +1076,15 @@ export class ChannelMedia {
       const input = peer.inputs.get(flowId);
       const picture = peer.picture;
       if (picture?.binding.flowId === flowId && picture.stream === stream) {
-        if (state === "prepared") picture.proof.composited();
+        if (state === "prepared" || state === "waiting") picture.proof.setComposited(state === "prepared");
         if (state === "shown" && picture.foreground && picture.pendingAck) {
           picture.pendingAck = false;
           this.observeReceiver(peer.plan.id, flowId, { stage: "presented" });
-          this.send({type:"signal",pairId:peer.plan.id,payload:{picture:{...picture.binding,state:"presented"}}});
+          this.reportPresented(peer);
         }
         if (state === "failed") {
           this.observeReceiver(peer.plan.id, flowId, { stage: "playback_error", code });
-          this.dropPicture(peer, true);
+          this.dropPicture(peer, "failed");
           this.refresh();
         }
         return;
@@ -782,7 +1092,7 @@ export class ChannelMedia {
       if (!flow || !input || input.stream !== stream || input.failed || !this.subscriptions.includes(flow.publicationId)
         || !this.ownsInput(peer, flowId, input)) continue;
       if (state === "shown") {
-        if (flow.selected && !input.shown) {
+        if (flow.selected && !input.shown && (!input.strict || input.ready)) {
           input.shown = true;
           this.observeReceiver(peer.plan.id, flowId, { stage: "presented" });
           this.publishChanges();
@@ -794,6 +1104,10 @@ export class ChannelMedia {
         input.release?.();
         this.reportInput(peer, flowId, input);
         this.refresh();
+      } else if (!flow.selected && input.switchReady && state === "waiting") {
+        input.presentationReady = false;
+        this.reportInput(peer, flowId, input);
+        this.publishScreenInputs("replay");
       } else if (!flow.selected && !input.switchReady) {
         input.presentationReady = state === "prepared";
         this.switchReady(peer, flowId, input);
@@ -804,7 +1118,8 @@ export class ChannelMedia {
 
   private switchReady(peer: Peer, flowId: string, input: MediaInput): void {
     const flow = peer.plan.incoming.find(flow => flow.id === flowId && !flow.selected);
-    if (input.failed || !input.ready || !input.qualityApproved || !input.presentationReady
+    if (input.failed || !input.ready || !input.presentationReady
+      || input.qualityApprovedUntil === undefined || performance.now() >= input.qualityApprovedUntil
       || !flow || !this.subscriptions.includes(flow.publicationId) || !this.ownsInput(peer, flowId, input) || this.selectedInput(flow.publicationId)?.input !== input.incumbent
       || peer.transport.pc.connectionState !== "connected") return;
     const alreadyReady = input.switchReady;
@@ -814,14 +1129,14 @@ export class ChannelMedia {
   }
 
   private compareCandidate(peer: Peer, flowId: string, publicationId: string, input: MediaInput): void {
-    if (input.failed || !input.ready || !input.video || !input.receiver) return;
+    if (input.failed || !input.ready || !input.video || !input.receiver || peer.transport.pc.connectionState !== "connected") return;
     const current = this.selectedInput(publicationId);
     if (!current?.input.video || !current.input.receiver) return;
     if (input.stopQuality && input.incumbent === current.input) return;
     input.stopQuality?.();
     if (input.switchReady) this.reportInput(peer, flowId, input);
     input.incumbent = current.input;
-    input.qualityApproved = false;
+    input.qualityApprovedUntil = undefined;
     const probe = new P2pQualityProbe(), candidateStats = createStatsAccumulator(), currentStats = createStatsAccumulator();
     const video = input.video, incumbentVideo = current.input.video;
     let lastCurrentTimestamp: number | null = null, lastCandidateTimestamp: number | null = null;
@@ -838,6 +1153,7 @@ export class ChannelMedia {
     input.stopQuality = stop;
     const poll = async () => {
       if (!owns()) { stop(); return; }
+      const sampledAt = performance.now();
       const samples = await Promise.all([
           collectConnectionMetrics(current.peer.transport.pc, "receive", currentStats, { trackIdentifier: incumbentVideo.id }),
           collectConnectionMetrics(peer.transport.pc, "receive", candidateStats, { trackIdentifier: video.id }),
@@ -852,78 +1168,149 @@ export class ChannelMedia {
           lastCurrentTimestamp = incumbent.sampleTimestampMs; lastCandidateTimestamp = candidate.sampleTimestampMs;
           const result = probe.observe(current.peer.transport.pc.connectionState === "connected" && peer.transport.pc.connectionState === "connected"
             ? incumbent : null, candidate);
-          input.qualityApproved = result === "approved";
+          input.qualityApprovedUntil = result === "approved" ? sampledAt + QUALITY_EVIDENCE_MS : undefined;
         }
       } else {
         // Missing observation remains pending under the room's operation deadline.
-        input.qualityApproved = false;
+        input.qualityApprovedUntil = undefined;
         probe.reset();
       }
-      // Only new quality evidence renews readiness; unchanged stats expire at the room owner.
-      if (fresh) {
-        if (input.qualityApproved) this.switchReady(peer, flowId, input);
-        else if (input.switchReady) { this.reportInput(peer, flowId, input); this.refresh(); }
+      // Duplicate samples cannot renew readiness or keep the player's controls blocked past expiry.
+      if (input.qualityApprovedUntil !== undefined && performance.now() < input.qualityApprovedUntil) {
+        if (fresh) this.switchReady(peer, flowId, input);
+      } else if (input.switchReady) {
+        this.reportInput(peer, flowId, input);
+        this.refresh();
       }
       if (owns()) timer = setTimeout(() => { timer = null; void poll(); }, VIEWER_QUALITY_EVIDENCE_INTERVAL_MS);
     };
     void poll();
   }
 
+  // All children of this input share one proof. A new lock invalidates even a still-running Auto probe.
+  private relayCodec(source: Peer, flowId: string, input: MediaInput, strict: SenderVideoCodec | undefined,
+    paused: boolean, hint: string): MediaInput["relay"] {
+    if (input.relay && input.relay.strict !== strict) {
+      input.relay.controller.abort();
+      input.relay = undefined;
+    }
+    if (strict && (!input.ready || input.strict !== strict)) return;
+    if (input.relay || !input.ready || paused || !input.video) return input.relay;
+    const relay: NonNullable<MediaInput["relay"]> = { controller: new AbortController(), strict };
+    input.relay = relay;
+    const { signal } = relay.controller;
+    const selected = strict
+      ? verifyManualVideoCodec(input.video, strict, signal, hint).then(() => manualVideoCodecPreference(strict))
+      : preferredVideoCodecForTrack(input.video, signal, hint).then(value => automaticVideoCodecPreference(value));
+    const settle = (apply: () => void) => source.transport.afterRemoteTracks(() => {
+      if (signal.aborted || !this.ownsInput(source, flowId, input)) return;
+      apply();
+      this.refresh();
+      // Each current assignment now owns its refusal. A later assignment can
+      // retry an inconclusive probe without restarting it on every refresh.
+      if (relay.refused === "unavailable" && input.relay === relay) input.relay = undefined;
+    });
+    void selected.then(value => settle(() => {
+      relay.codec = value;
+      input.previousRelayVideo = undefined;
+    }), error => settle(() => {
+      input.previousRelayVideo = undefined;
+      relay.refused = error instanceof Error && error.message === "capture_unavailable" ? "unavailable" : "format";
+      debugEvent("channel", "relay-encode-probe-failed", { pairId: source.plan.id, flowId, requested: strict ?? "auto", reason: relay.refused });
+    }));
+    return relay;
+  }
+
   private refresh(released = false): void {
     this.refreshScreenBufferTarget();
     const streams = new Map([...this.local].map(([id, local]) => [id, local.stream]));
     const relayMedia = new Map<string, MediaStreamTrack[]>();
-    for (const publication of this.publications) {
-      if (this.local.has(publication.id)) continue;
-      const current = this.selectedInput(publication.id);
-      if (!current) continue;
-      streams.set(publication.id, current.input.stream);
+    const relayDemand = new Set<MediaInput>();
+    for (const { shown, inputId } of this.returning.values()) {
+      const input = this.selectedInput(inputId)?.input;
+      if (input?.audio?.readyState === "live") streams.set(shown.id, input.stream);
     }
+    for (const publication of this.publications) {
+      if (streams.has(publication.id)) continue;
+      const stream = this.selectedInput(publication.id)?.input.stream;
+      if (stream) streams.set(publication.id, stream);
+    }
+    const returning = this.returning.size ? new Set(this.returning.keys()) : undefined;
     const outgoingByPeer = new Map<ChannelTransport, Map<string, OutgoingMedia>>();
     for (const peer of this.peerRuntimes()) {
       const outgoing = new Map<string, OutgoingMedia>();
+      let relayFailures: Peer["relayFailures"];
       for (const flow of peer.plan.outgoing) {
         const publication = this.publications.find(publication => publication.id === flow.publicationId);
         if (!publication) continue;
         const local = flow.inputFlowId === null ? this.local.get(flow.publicationId) : undefined;
+        if (local?.editingCodec && !local.editingCodec(peer, flow.id)) continue;
         const profile = this.outgoingProfile(publication, local?.profile);
         let stream = local?.stream;
+        let pendingInput = false;
         let codec = local?.codec ?? VP8_ONLY_VIDEO_CODEC;
         if (flow.inputFlowId !== null) for (const source of this.peerRuntimes()) {
-          if (!source.plan.incoming.some(input => input.id === flow.inputFlowId && input.publicationId === flow.publicationId)) continue;
+          const upstream = source.plan.incoming.find(input => input.id === flow.inputFlowId && input.publicationId === flow.publicationId);
+          if (!upstream) continue;
           const input = source.inputs.get(flow.inputFlowId);
           if (input && !input.failed) {
+            // A callback on another pair can refresh the room between removing a
+            // video and installing its replacement. Keep just this assignment
+            // unchanged until receive/retire projects the settled input.
+            const binding = source.transport.remoteStreamState(flow.inputFlowId, input.stream);
+            if (binding === "withdrawn") break;
+            const strict = publication.videoSettings?.strictCodec;
+            const failed = peer.relayFailures?.get(flow.id);
+            const priorFailure = !publication.paused && failed?.input === input && failed.strict === strict ? failed : undefined;
+            if (!priorFailure && input.video && !publication.paused) relayDemand.add(input);
+            if (input.video && upstream.selected && flow.selected && !publication.paused
+              && input.strict === strict
+              && (binding === "updating" || input.stream.getVideoTracks().find(track => track.readyState === "live") !== input.video)) {
+              const prior = this.relayMedia.get(flow.inputFlowId);
+              if (prior) relayMedia.set(flow.inputFlowId, prior.tracks);
+              if (priorFailure) (relayFailures ??= new Map()).set(flow.id, priorFailure);
+              pendingInput = true;
+              break;
+            }
             const tracks = input.stream.getTracks().filter(track => track.readyState !== "ended");
             if (tracks.length) relayMedia.set(flow.inputFlowId, tracks);
-            stream = publication.kind !== "screen" || input.codec ? input.stream : undefined;
-            if (publication.kind === "screen" && input.ready && !publication.paused && input.video && !input.codec && !input.codecProbe) {
-              const probe = input.codecProbe = new AbortController();
-              void preferredVideoCodecForTrack(input.video, probe.signal, screenContentHint(profile?.degradationPreference, profile?.displaySource)).then(value => {
-                if (input.codecProbe !== probe || probe.signal.aborted || !this.ownsInput(source, flow.inputFlowId!, input)) return;
-                input.codec = automaticVideoCodecPreference(value);
-                this.refresh();
-              }).catch(() => {});
-            }
-            if (input.codec) codec = input.codec;
+            if (publication.kind === "screen") {
+              const relay = priorFailure ? undefined : this.relayCodec(source, flow.inputFlowId, input, strict,
+                publication.paused, screenContentHint(profile?.degradationPreference, profile?.displaySource));
+              if (relay?.codec) {
+                stream = input.stream;
+                codec = !relay.strict && upstream.selected && flow.selected && !publication.paused
+                  ? peer.transport.followRelayAuto(flow.id, stream, relay.codec, relay.controller.signal, () => this.refresh())
+                  : relay.codec;
+              } else if (priorFailure || relay?.refused) {
+                const failure = priorFailure ?? { input, strict, reported: false };
+                (relayFailures ??= new Map()).set(flow.id, failure);
+                if (!failure.reported && !this.signalingSuspended) {
+                  failure.reported = true;
+                  this.send({ type: "flow_state", flowId: flow.id, pairId: peer.plan.id, state: "capacity_unavailable" });
+                }
+              } else if (upstream.selected && flow.selected && !publication.paused && !strict
+                && source.transport.pc.connectionState === "connected" && (relay || input.previousRelayVideo)) {
+                const negotiated = peer.transport.negotiatedRelayCodec(flow.id, input.stream, input.previousRelayVideo);
+                if (negotiated) { codec = negotiated; stream = input.stream; }
+              }
+            } else stream = input.stream;
           }
           break;
         }
-        // A better picture is for a viewer that goes on with this flow under a choice that tries one. It is offered once
-        // the viewer has proved this picture, while the pair compares no other route.
-        const better = !local?.codec?.better.length || publication.kind !== "screen" || !flow.selected || (local.paused ?? publication.paused) ? undefined
-          : peer.plan.outgoing.every(other => other.selected)
-            && publication.audience.some(viewer => viewer.sessionId === peer.plan.peerId && viewer.state === "active") ? "offer" : "hold";
-        outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null,
-          profile, better, fixedVideoCodec: flow.inputFlowId !== null,
+        outgoing.set(flow.id, { kind: publication.kind, stream: stream ?? null, pendingInput,
+          voice: publication.kind === "voice" ? voiceKey(publication) : undefined,
+          profile, fixedVideoCodec: flow.inputFlowId !== null,
           audioBitrate: local?.profile?.maxAudioBitrate, codec, paused: local?.paused ?? publication.paused,
           voiceBitrate: this.rooms.find(room => room.id === publication.roomId)?.voiceBitrate });
       }
+      peer.relayFailures = relayFailures;
       outgoingByPeer.set(peer.transport, outgoing);
-      released = peer.transport.setOutgoing(outgoing) || released;
+      released = peer.transport.setOutgoing(outgoing, false, returning) || released;
     }
     // All pairs share this participant's actual resources. Failure rollback
     // does not report a release; only normal retirement permits another try.
-    if (released) for (const [transport, outgoing] of outgoingByPeer) transport.setOutgoing(outgoing, true);
+    if (released) for (const [transport, outgoing] of outgoingByPeer) transport.setOutgoing(outgoing, true, returning);
     for (const sample of this.senderRateSamples.values()) {
       for (const [id, output] of sample.outputs) {
         if (output.senders.some(sender => sender.lifetime.aborted)) sample.outputs.delete(id);
@@ -931,20 +1318,36 @@ export class ChannelMedia {
     }
     this.syncRelayMedia(relayMedia);
     const streamsChanged = streams.size !== this.streams.size || [...streams].some(([id, stream]) => this.streams.get(id) !== stream);
+    if (streamsChanged) this.streams = streams;
+    this.publishScreenInputs("refresh", streamsChanged, relayDemand);
+  }
+
+  private publishScreenInputs(mode: "refresh" | "replay", streamsChanged = false, relayDemand?: ReadonlySet<MediaInput>): void {
     const screenInputs = new Map<string, ChannelScreenInput[]>();
     for (const peer of this.peerRuntimes()) for (const flow of peer.plan.incoming) {
       const publication = this.publications.find(publication => publication.id === flow.publicationId);
       if (publication?.kind !== "screen") continue;
       const input = peer.inputs.get(flow.id);
       if (!input || input.failed) continue;
-      if (!flow.selected && !this.subscriptions.includes(flow.publicationId)) { input.stopQuality?.(); continue; }
+      // Only refresh() sees all downstream assignments. A refused viewer can still
+      // need the playback sink without needing an encoder probe.
+      if (relayDemand && input.relay && !input.relay.codec && !input.relay.refused && !relayDemand.has(input)) {
+        input.relay.controller.abort();
+        input.relay = undefined;
+        input.previousRelayVideo = undefined;
+      }
+      const watched = this.subscriptions.includes(flow.publicationId);
+      if (mode === "refresh") {
+        if (!flow.selected && !watched) input.stopQuality?.();
+        else if (flow.selected || publication.paused) { input.stopQuality?.(); input.incumbent = undefined; }
+        else this.compareCandidate(peer, flow.id, flow.publicationId, input);
+      }
+      if (!flow.selected && !watched) continue;
       const values = screenInputs.get(flow.publicationId) ?? [];
-      const picture = peer.picture?.binding.flowId === flow.id ? peer.picture : undefined;
+      const picture = pictureForInput(peer, flow.id, input);
       if (!picture?.foreground) values.push({ flowId: flow.id, stream: input.stream, selected: flow.selected, switchReady: !!input.switchReady });
       if (picture) values.push({ flowId: flow.id, stream: picture.stream, selected: picture.foreground, switchReady: picture.foreground });
       screenInputs.set(flow.publicationId, values);
-      if (flow.selected || publication.paused) { input.stopQuality?.(); input.incumbent = undefined; }
-      else this.compareCandidate(peer, flow.id, flow.publicationId, input);
     }
     let inputsChanged = screenInputs.size !== this.screenInputs.size;
     for (const [id, inputs] of screenInputs) {
@@ -956,7 +1359,6 @@ export class ChannelMedia {
       })) screenInputs.set(id, previous);
       else inputsChanged = true;
     }
-    if (streamsChanged) this.streams = streams;
     if (inputsChanged) this.screenInputs = screenInputs;
     this.publishChanges(streamsChanged || inputsChanged);
   }
@@ -965,10 +1367,12 @@ export class ChannelMedia {
     for (const [id, binding] of this.relayMedia) {
       const tracks = needed.get(id);
       if (tracks?.length === binding.tracks.length && tracks.every((track, index) => track === binding.tracks[index])) continue;
+      this.relayMedia.delete(id);
+      binding.player.onerror = binding.player.onloadedmetadata = null;
+      binding.leave();
       binding.player.pause();
       binding.player.srcObject = null;
       binding.player.remove();
-      this.relayMedia.delete(id);
     }
     for (const [id, tracks] of needed) if (!this.relayMedia.has(id)) {
       // Received media needs a playback consumer independent of local watching.
@@ -976,15 +1380,38 @@ export class ChannelMedia {
       const player = video ? document.createElement("video") : new Audio();
       if (video) (player as HTMLVideoElement).playsInline = true;
       player.autoplay = true; player.hidden = true; player.muted = true;
-      player.srcObject = new MediaStream(tracks);
-      this.relayMedia.set(id, { tracks, player });
+      const whole = new MediaStream(tracks);
+      const play = (stream: MediaStream) => {
+        player.srcObject = stream;
+        void player.play().catch(error => {
+          if (this.relayMedia.get(id)?.player === player && error?.name !== "AbortError") {
+            debugError("webrtc", "relay-play-failed", error, { flowId: id, kind: video ? "video" : "audio" });
+          }
+        });
+      };
+      const sound = keepPlaying(player, whole, play);
+      player.onerror = () => { if (player.error && liveAudioTrack(player.srcObject as MediaStream)) sound.broken(); };
+      player.onloadedmetadata = () => sound.ready();
+      this.relayMedia.set(id, { tracks, player, leave: sound.leave });
       document.body.append(player);
-      void player.play().catch(error => {
-        if (this.relayMedia.get(id)?.player === player && error?.name !== "AbortError") {
-          debugError("webrtc", "relay-play-failed", error, { flowId: id, kind: video ? "video" : "audio" });
-        }
-      });
+      play(whole);
     }
+  }
+
+  /** What arrived of these received sounds and what the page's output took. A browser that counts neither is left out. */
+  async soundCounts(tracks: ReadonlySet<string>): Promise<SoundCounts> {
+    const counts = new Map<string, SoundCount | undefined>();
+    await Promise.all([...this.peerRuntimes()].map(async ({ transport: { pc } }) => {
+      if (!pc.getReceivers().some(receiver => tracks.has(receiver.track.id))) return;
+      const stats = await sampleRtcStats(pc).catch(() => null);
+      for (const row of stats?.values() ?? []) if (row.type === "inbound-rtp" && row.kind === "audio" && tracks.has(row.trackIdentifier)) {
+        const { trackIdentifier, id, ssrc, packetsReceived: arrived, jitterBufferEmittedCount: taken } = row;
+        // Multiple inbound rows can overlap during a source change. None represents the track alone.
+        counts.set(trackIdentifier, !counts.has(trackIdentifier) && Number.isFinite(arrived) && Number.isFinite(taken)
+          ? { pc, id, ssrc, arrived, taken } : undefined);
+      }
+    }));
+    return counts;
   }
 
   async voiceActivity(roomId: string): Promise<ReadonlyMap<string, number>> {
@@ -999,7 +1426,7 @@ export class ChannelMedia {
     const samples = await Promise.all([...this.peerRuntimes()].map(async peer => {
       const bindings = peer.transport.pc.connectionState === "connected" ? incoming(peer) : [];
       if (!bindings.length) return null;
-      const stats = await peer.transport.pc.getStats().catch(() => null);
+      const stats = await sampleRtcStats(peer.transport.pc).catch(() => null);
       return stats ? { peer, bindings, stats } : null;
     }));
     for (const sample of samples) {
@@ -1015,6 +1442,16 @@ export class ChannelMedia {
       }
     }
     return levels;
+  }
+
+  /** Live video senders with a first RTP counter, including those too new to have a rate. */
+  videoSendSamples(newSendersOnly = false): ReadonlySet<string> {
+    const sent = new Set<string>();
+    for (const sample of this.senderRateSamples.values()) for (const [id, output] of sample.outputs) {
+      if (newSendersOnly && output.continued) continue;
+      if ([...output.video.values()].some(counter => (counter.bytes ?? 0) > 0)) sent.add(id);
+    }
+    return sent;
   }
 
   async senderRates(localOutputs: ReadonlySet<string>, signal?: AbortSignal): Promise<SenderRates | null> {
@@ -1061,11 +1498,15 @@ export class ChannelMedia {
     return active;
   }
 
+  forgetScreenLimit(pairId: string, flowId: string): void {
+    this.peers.get(pairId)?.transport.forgetScreenLimit(flowId);
+  }
+
   /** The window each selected screen copy this page sends to another runtime vouches for, for the shared run rule. */
   screenCopyLimits(localOutputs: ReadonlySet<string>): Promise<Array<[pairId: string, flowId: string, window: LimitedWindow | null]>> {
-    const screens = new Set(this.publications.filter(publication => publication.kind === "screen" && !publication.paused).map(publication => publication.id));
+    const external = externalScreenCopies(this.publications, localOutputs);
     return Promise.all([...this.peerRuntimes()].flatMap(peer => peer.plan.outgoing
-      .filter(flow => flow.selected && !flow.presentation && !localOutputs.has(flow.id) && screens.has(flow.publicationId))
+      .filter(external)
       .map(async (flow): Promise<Array<[string, string, LimitedWindow | null]>> => {
         const window = await peer.transport.screenLimited(flow.id);
         return this.peers.get(peer.plan.id) === peer && peer.plan.outgoing.some(current => current.id === flow.id
@@ -1104,20 +1545,28 @@ export class ChannelMedia {
     return stream ? configuredScreenCopyCost(stream, profile, local?.profile?.maxAudioBitrate, pair.canReceiveVideoLayers, !local) : undefined;
   }
 
-  async connectionMetrics(roomId: string, publicationId?: string): Promise<ChannelMediaMetrics> {
+  async connectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelMediaMetrics> {
     const inScope = (publication: ChannelSnapshot["publications"][number]) => publication.roomId === roomId
       && (publication.kind === "voice" || publicationId === undefined || publication.id === publicationId);
     const requested = new Set(this.publications.filter(inScope).map(publication => publication.id));
+    const screensAtStart = this.screenInputs;
+    const subscriptionsAtStart = this.subscriptions;
     const samples = await Promise.allSettled([...this.peerRuntimes()].map(async (peer): Promise<ChannelMediaMetric[]> => {
-      const current = () => this.peers.get(peer.plan.id) === peer
+      const current = () => !signal?.aborted && this.peers.get(peer.plan.id) === peer
         && [...peer.plan.incoming, ...peer.plan.outgoing].some(flow => flow.selected && requested.has(flow.publicationId));
       if (!current()) return [];
-      const report = await peer.transport.pc.getStats().catch(error => { if (current()) throw error; return null; });
+      const external = (flow: ChannelPair["outgoing"][number]) =>
+        flow.selected && !flow.presentation && !this.localOutputs?.includes(flow.id) && requested.has(flow.publicationId);
+      const senders = browserDebugProbes ? new Map(peer.plan.outgoing.filter(external)
+        .map(flow => [flow.id, peer.transport.senderProgress(flow.id)])) : undefined;
+      const report = await readRtcSample(peer.transport.pc).catch(error => { if (current()) throw error; return null; });
       if (!report || !current()) return [];
+      rememberVideoQp(peer.transport.pc, report);
       const plan = peer.plan;
       const publications = new Map(this.publications.filter(inScope).map(publication => [publication.id, publication]));
       const incoming = plan.incoming.filter(flow => flow.selected && publications.has(flow.publicationId));
       const outgoing = plan.outgoing.filter(flow => flow.selected && publications.has(flow.publicationId));
+      if (senders) for (const flow of outgoing) if (!external(flow)) senders.delete(flow.id);
       const sample = (flowId: string, direction: "send" | "receive", metrics: ChannelMediaMetric["metrics"]): ChannelMediaMetric => {
         const flow = (direction === "send" ? outgoing : incoming).find(flow => flow.id === flowId)!;
         return { pairId: plan.id, peerId: plan.peerId, flowId, publicationId: flow.publicationId, direction,
@@ -1126,14 +1575,30 @@ export class ChannelMedia {
       return [
         ...incoming.flatMap(flow => {
           const input = peer.inputs.get(flow.id);
+          if (!input) return [];
           const kind = publications.get(flow.publicationId)!.kind === "screen" ? "video" : "audio";
-          const track = kind === "video" ? input?.video : input?.stream.getAudioTracks()[0];
-          if (!input || !track) return [];
-          return collectTrackConnectionMetrics(report, "receive", input.metrics ??= new Map(), {
-            kind, trackIdentifier: track.id, audioTrackIdentifier: input.stream.getAudioTracks()[0]?.id ?? null,
-          }).map(metrics => sample(flow.id, "receive", metrics));
+          // A report spanning a picture switch cannot describe either playback interval.
+          if (kind === "video" && screensAtStart !== this.screenInputs) {
+            const selected = (screens: typeof screensAtStart) => screens.get(flow.publicationId)
+              ?.find(screen => screen.flowId === flow.id && screen.selected)?.stream;
+            if (selected(screensAtStart) !== selected(this.screenInputs)) return [];
+          }
+          const picture = pictureForInput(peer, flow.id, input);
+          const video = picture?.foreground ? picture.video : input.video;
+          const audio = kind === "audio" ? input.audio : liveAudioTrack(input.stream);
+          const track = kind === "video" ? video : audio;
+          if (!track) return [];
+          const readings = collectTrackConnectionMetrics(report, "receive", input.metrics ??= new Map(), {
+            kind, trackIdentifier: track.id, audioTrackIdentifier: audio?.id ?? null,
+          });
+          if (browserDebugProbes && kind === "video" && input.ready
+            && subscriptionsAtStart.includes(flow.publicationId) && this.subscriptions.includes(flow.publicationId)) {
+            const progress = input.viewerProgress ??= videoProgressProbe("viewer-progress");
+            progress(report, panelVideoRows(report, readings));
+          }
+          return readings.map(metrics => sample(flow.id, "receive", metrics));
         }),
-        ...peer.transport.outgoingMetrics(report, new Set(outgoing.map(flow => flow.id)))
+        ...peer.transport.outgoingMetrics(report, new Set(outgoing.map(flow => flow.id)), senders)
           .map(({ flowId, metrics }) => sample(flowId, "send", metrics)),
       ];
     }));
@@ -1166,6 +1631,13 @@ export class ChannelMedia {
     }
   }
 
+  private failPair(pairId: string, peer?: Peer): boolean {
+    const released = !!peer && this.closePeer(peer);
+    this.peers.set(pairId, null);
+    this.send({ type: "link_state", pairId, state: "failed" });
+    return released;
+  }
+
   private closePeer(peer: Peer): boolean {
     this.senderRateSamples.delete(peer.transport);
     this.dropPicture(peer);
@@ -1175,10 +1647,15 @@ export class ChannelMedia {
   }
 
   reset(): void {
+    this.signalingSuspended = false;
     this.cancelStandby();
     this.senderRateSamples = new Map();
     this.plans = [];
+    this.rooms = [];
+    this.publications = [];
+    this.returning.clear();
     this.subscriptions = [];
+    this.localOutputs = undefined;
     for (const peer of this.peerRuntimes()) this.closePeer(peer);
     this.peers.clear();
     this.videoPool.dispose();

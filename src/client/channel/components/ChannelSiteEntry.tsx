@@ -12,7 +12,7 @@ import { GuideLink } from "../../components/GuideLink";
 import { currentSiteResponds } from "../site-health";
 import { launcherReturn } from "../../native/activation";
 import { Btn } from "../../components/living/primitives";
-import { WaitingGame } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
 import "./channel-room-controls.css";
 
 export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSite: boolean; defaultOpen?: boolean }) {
@@ -74,8 +74,11 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
   const reloadRequired = channel.error === "page_update_required" || channel.error === "room_runtime_unavailable";
   const browserBlocked = channel.error === "webassembly_unavailable" || channel.error === "secure_context_required";
   const updateRequired = channel.error === "domain_update_required";
+  const ownerLinkRefused = channel.error === "launch_unconfirmed" || channel.error === "invalid_owner_key";
+  // The same link is refused again. After a launch, an identity saved in this browser can join in its place.
+  const reopen = ownerLinkRefused && !(channel.error === "launch_unconfirmed" && channel.canReplaceAttempt());
   const nonNetworkError = reloadRequired || browserBlocked
-    || updateRequired || channel.error === "invalid_credential";
+    || updateRequired || ownerLinkRefused || channel.error === "invalid_credential";
   const title = t(restoring ? "channel.backupControls.restoreBackup" : !connecting ? "channel.siteEntry.connectionFailed" : retried ? "channel.previewPage.reconnecting" : "channel.siteEntry.connecting");
   return <main className="c3-site-entry" aria-labelledby="c3-site-entry-title">
     <PageStatus titleId="c3-site-entry-title" title={title} scene={!connecting && nonNetworkError ? "warning" : "signal-failed"} waiting={connecting ? <WaitingGame /> : undefined}
@@ -89,10 +92,9 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
       <p className="c3-site-entry-address">{location.host}</p>
       {connecting && !showFailure && !slow && <WaitingCaption />}
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? t("common.waitingLong") : title}</p>}
-      {/* A long wait may be an attempt the network left open with no one at the other end, so it can be started again
-          beside the wait, unless a new one could not be admitted. After a failure the same button leads. */}
-      {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && <>
+      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? <>{t("common.waitingLong")}<WaitingGameInvite /></> : title}</p>}
+      {/* A pending attempt can be replaced only before a one-time Join could have been spent. */}
+      {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && !reopen && <>
         {updateRequired && <GuideLink topic="appVersion" />}
         <Btn icon="refresh" tone={connecting ? undefined : "primary"} size={connecting ? "compact" : undefined}
           title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}

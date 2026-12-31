@@ -37,6 +37,14 @@ impl Mix {
         self.inputs[index].clear();
         self.anchors[index] = None;
     }
+    // A mixed frame carries only one input's timestamp. Check both inputs
+    // before sample alignment can move old PCM into a new publication.
+    pub(super) fn push_after(&mut self, index: usize, frame: AudioFrame, start: Option<Instant>) {
+        if start.is_none_or(|at| frame.presentation_time >= at) {
+            self.push(index, frame);
+        }
+    }
+
     pub(super) fn push(&mut self, index: usize, frame: AudioFrame) {
         let aligned = self.anchors[index]
             .as_ref()
@@ -252,6 +260,28 @@ mod tests {
         assert!(mix.pop(false, 1.0).is_none());
         mix.push(0, frame(at, 20, [0.2, 0.4]));
         assert!(mix.pop(false, 1.0).is_none());
+    }
+
+    #[test]
+    fn reattachment_checks_each_input_before_alignment() {
+        let epoch = Instant::now();
+        let start = Some(epoch + Duration::from_millis(100));
+        let mut mix = Mix::default();
+        let mut early = frame(epoch, 101, [0.0, 0.25]);
+        early.presentation_time -= Duration::from_millis(2);
+        // Adjacent mic blocks can straddle approval even though their
+        // positions on the sample clock put the second one at 101 ms.
+        mix.push_after(1, frame(epoch, 81, [0.0, 0.1]), start);
+        mix.push_after(0, frame(epoch, 101, [0.5, 0.0]), start);
+        mix.push_after(1, early, start);
+        mix.push_after(0, frame(epoch, 121, [0.5, 0.0]), start);
+        mix.push_after(1, frame(epoch, 121, [0.0, 0.75]), start);
+        let first = mix.pop(true, 1.0).unwrap();
+        assert_eq!(first.presentation_time, epoch + Duration::from_millis(101));
+        assert!(first.samples.chunks_exact(2).all(|pair| pair == [0.5, 0.0]));
+        let second = mix.pop(true, 1.0).unwrap();
+        assert_eq!(second.sample_position, 960);
+        assert!(second.samples.chunks_exact(2).all(|pair| pair == [0.5, 0.75]));
     }
 
     #[test]

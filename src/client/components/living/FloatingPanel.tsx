@@ -1,7 +1,7 @@
 import { observeSheetSwipe, placePhoneSheet } from "./phone-sheet";
 import { PHONE_WIDTH } from "../../lib/workspace-metrics";
 import { DRAG_ACTIVATION_DISTANCE_PX } from "../../ui/control-timing";
-import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type ReactNode, type RefObject } from "react";
+import { useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
@@ -11,35 +11,41 @@ import { usePanelWindow, panelWindowAPI, SurfaceDocument } from "../../ui/panel-
 import { Btn } from "./primitives";
 import "./floating-panel.css";
 
-// Tool panels open at their content's height, bounded by the viewport; the room tool opens a square window.
-const COMPACT_SIZE = { width: 304, height: undefined };
-const PANEL_SIZE = { width: 420, height: undefined };
-const DIRECT_WINDOW_SIZE = { width: PANEL_SIZE.width, height: PANEL_SIZE.width };
+// A tool panel opens at its content's height, bounded by the viewport, and fits over the chat column; the room tool opens a square window.
+const TOOL_SIZE = { width: 304, height: undefined }, TOOL_MIN = { width: 264, height: 240 };
+const WINDOW_SIZE = { width: 420, height: 420 }, WINDOW_MIN = { width: 320, height: 360 };
+
+/** A panel leaves the room's header in reach. */
+function panelTop(owner: Document, top: number): number {
+  const header = owner.fullscreenElement ? null : owner.querySelector("[data-workspace-header]")?.getBoundingClientRect();
+  return Math.max(top + 12, (header?.bottom ?? 0) + 8);
+}
+
 type PanelGesture = "move" | "resize";
 type PanelChange = { x: number; y: number } | { rect: DOMRect; dx: number; dy: number };
 
 /** Native visibility owns the shell; content owns its session, draft and reading position. */
-export interface PanelWindowControl { close(): void }
-export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn = false, windowControl, id, trigger, title, compact = false, anchorOnOpen = false, detachable = false, directWindow = false, detachedAction = directWindow ? "return" : "focus", className = "", style, children, onOpenChange }: {
-  id: string; trigger: string | RefObject<HTMLElement | null>; title: string; compact?: boolean; className?: string; style?: CSSProperties;
+export interface PanelWindowControl { close(): void; focus?(): void }
+export function FloatingPanel({ onDetachedTrigger, onNativeReady, windowControl, id, trigger, title, anchorOnOpen = false, detachable = false, directWindow = false, autoOpen = false, className = "", children, onOpenChange }: {
+  id: string; trigger: string | RefObject<HTMLElement | null>; title: string; className?: string;
   onDetachedTrigger?: () => void;
   onNativeReady?: (owner: Document) => void;
-  closeOnReturn?: boolean;
   windowControl?: RefObject<PanelWindowControl | null>;
   anchorOnOpen?: boolean;
   detachable?: boolean;
   directWindow?: boolean;
-  detachedAction?: "focus" | "return";
+  autoOpen?: boolean;
   children: ReactNode; onOpenChange?: (open: boolean, ownerDocument: Document) => void;
 }) {
   const { t } = useCopy();
   const [open, setOpen] = useState(false);
   const panelRef = useRef<HTMLElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const [sheet, setSheet] = useState(false);
   const returnedClosed = useRef(false);
   const opening = useRef(false);
   const panelWindow = usePanelWindow(detachable || directWindow, owner => {
-    if ((directWindow || closeOnReturn) && owner === document) {
+    if (directWindow && owner === document) {
       returnToPage(owner);
     }
   }, onNativeReady);
@@ -47,10 +53,16 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
   const movable = !sheet && !detached;
   useImperativeHandle(windowControl, () => ({
     close: panelWindow.close,
+    focus: () => {
+      if (bodyRef.current) bodyRef.current.scrollTop = 0;
+      if (detached) surfaceDocument?.defaultView?.focus();
+      else if (panelRef.current && !panelRef.current.matches(":popover-open")) panelRef.current.showPopover();
+    },
   }));
-  const defaultSize = compact ? COMPACT_SIZE : directWindow ? DIRECT_WINDOW_SIZE : PANEL_SIZE;
-  const position = useRef({ x: 1, y: 1 });
-  const preferredSize = useRef(defaultSize);
+  const [defaultSize, minSize] = directWindow ? [WINDOW_SIZE, WINDOW_MIN] : [TOOL_SIZE, TOOL_MIN];
+  // A panel that no control anchors opens at the top right, under the header, and stays where it is put.
+  const position = useRef({ x: 1, y: 0 });
+  const preferredSize = useRef<{ width: number; height: number } | null>(null);
   const placePanel = useRef<((change?: PanelChange) => void) | null>(null);
   const gesture = useRef<{ pointerId: number; x: number; y: number; rect: DOMRect; kind: PanelGesture } | null>(null);
   const suppressDragClick = useRef(false);
@@ -72,7 +84,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     if (opening.current || panelWindow.opening) return;
     opening.current = true;
     try {
-      await panelWindow.open(DIRECT_WINDOW_SIZE);
+      await panelWindow.open(WINDOW_SIZE);
       const panel = panelRef.current;
       // A refused request keeps the in-page panel usable.
       if (panel?.ownerDocument === document) panel.showPopover();
@@ -92,15 +104,14 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
 
   useLayoutEffect(() => {
     const invoker = getTrigger();
-    if ((!directWindow && !detached) || !invoker) return;
+    // Auto-open panels already forward every trigger to their window control.
+    if (autoOpen || (!directWindow && !detached) || !invoker) return;
     const toggleWindow = (event: MouseEvent) => {
       if (detached) {
         event.preventDefault();
         if (handleDetachedTrigger()) return;
-        if (detachedAction === "return") {
-          if (!directWindow && !closeOnReturn) returnToPage(document);
-          panelWindow.close();
-        } else surfaceDocument?.defaultView?.focus();
+        if (directWindow) panelWindow.close();
+        else surfaceDocument?.defaultView?.focus();
         return;
       }
       if (panelRef.current?.matches(":popover-open")) {
@@ -114,7 +125,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     };
     invoker.addEventListener("click", toggleWindow);
     return () => invoker.removeEventListener("click", toggleWindow);
-  }, [directWindow, closeOnReturn, detachedAction, trigger, detached, surfaceDocument, panelWindow.opening, panelWindow.open, panelWindow.close]);
+  }, [autoOpen, directWindow, trigger, detached, surfaceDocument, panelWindow.opening, panelWindow.open, panelWindow.close]);
 
   useLayoutEffect(() => {
     const panel = panelRef.current;
@@ -135,6 +146,13 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     owner.addEventListener("fullscreenchange", hideOutsideFullscreen);
     return () => owner.removeEventListener("fullscreenchange", hideOutsideFullscreen);
   }, [surfaceDocument]);
+
+  useLayoutEffect(() => {
+    if (!autoOpen) return;
+    const panel = panelRef.current;
+    if (!panel || panel.ownerDocument !== document) return;
+    if (!panel.matches(":popover-open") && !returnedClosed.current) panel.showPopover();
+  }, [autoOpen]);
 
   const dismiss = useEffectEvent(() => {
     const panel = panelRef.current!;
@@ -180,9 +198,9 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         placePhoneSheet(panel);
         return;
       }
-      panel.style.maxWidth = "";
+      panel.style.maxWidth = panel.style.minHeight = "";
       const bounds = surfaceViewport(panel.ownerDocument);
-      const left = bounds.left + 12, top = bounds.top + 12;
+      const left = bounds.left + 12, top = panelTop(panel.ownerDocument, bounds.top);
       const right = bounds.right - 12, bottom = bounds.bottom - 12;
       const maxWidth = Math.max(0, right - left), maxHeight = Math.max(0, bottom - top);
       let point = change && "x" in change ? change : undefined;
@@ -191,14 +209,14 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
         // The bottom-right corner resizes and the top-left holds; viewport changes only constrain the
         // rendered size, while deliberate resizing writes the room UI preference. A panel shorter or
         // narrower than the minimum keeps its size on that side rather than jumping to it.
-        const w = Math.min(left + maxWidth - rect.left, Math.max(Math.min(compact ? 264 : 320, maxWidth, rect.width), rect.width + dx));
-        const h = Math.min(top + maxHeight - rect.top, Math.max(Math.min(compact ? 240 : 360, maxHeight, rect.height), rect.height + dy));
+        const w = Math.min(left + maxWidth - rect.left, Math.max(Math.min(minSize.width, maxWidth, rect.width), rect.width + dx));
+        const h = Math.min(top + maxHeight - rect.top, Math.max(Math.min(minSize.height, maxHeight, rect.height), rect.height + dy));
         preferredSize.current = { width: w, height: h };
         point = { x: rect.left, y: rect.top };
       }
-      panel.style.width = `${Math.min(preferredSize.current.width, maxWidth)}px`;
+      panel.style.width = `${Math.min(preferredSize.current?.width ?? defaultSize.width, maxWidth)}px`;
       panel.style.maxHeight = `${maxHeight}px`;
-      const preferredHeight = preferredSize.current.height;
+      const preferredHeight = preferredSize.current?.height ?? defaultSize.height;
       panel.style.height = preferredHeight === undefined ? "auto" : `${Math.min(preferredHeight, maxHeight)}px`;
       const freeX = Math.max(0, maxWidth - panel.offsetWidth), freeY = Math.max(0, maxHeight - panel.offsetHeight);
       // Coordinates preserve the chosen corner after movement or content changes;
@@ -211,6 +229,7 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
     };
     const resize = () => place();
     placePanel.current = place;
+    panel.style.minHeight = "";
     place();
     // Contextual palettes start beside their invoker, then use the same free
     // movement owner. Retargeting an open palette must not undo a user's drag.
@@ -239,11 +258,11 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
       removeSwipe();
       observer.disconnect();
     };
-  }, [open, trigger, compact, anchorOnOpen, detached]);
+  }, [open, trigger, anchorOnOpen, detached, defaultSize, minSize]);
 
   const panel = <SurfaceDocument.Provider value={surfaceDocument}>
     <section id={id} ref={panelRef} popover="manual" role="dialog" tabIndex={-1} className={`lr-floating-surface lr-floating-panel ${className}`}
-      style={style ? { ...defaultSize, ...style } : defaultSize}
+      style={defaultSize}
       aria-label={title}
       onPointerDownCapture={() => { suppressDragClick.current = false; }}
       onPointerMove={event => {
@@ -295,16 +314,16 @@ export function FloatingPanel({ onDetachedTrigger, onNativeReady, closeOnReturn 
           <b>{title}</b></span>
         <span id={`${id}-move-hint`} className="visually-hidden">{t("floating.moveHint")}</span>
         {detachable && !directWindow && !detached && panelWindowAPI(typeof window === "undefined" ? null : window) &&
-          <Btn icon="pip" size="dense" quiet className="lr-popover-close" title="floating.detach"
+          <Btn icon="pip" size="compact" quiet className="lr-popover-close" title="floating.detach"
             disabled={panelWindow.opening} busy={panelWindow.opening} textTooltip hintPlace="below"
             onClick={() => { void panelWindow.open(); }} />}
-        {!detached && <Btn icon="x" size="dense" quiet className="lr-popover-close" title="common.close" textTooltip hintPlace="below" onClick={() => {
+        {!detached && <Btn icon="x" size="compact" quiet className="lr-popover-close" title="common.close" textTooltip hintPlace="below" onClick={() => {
           panelRef.current?.hidePopover();
           focusTrigger();
         }} />}
       </header>
-      <div className="lr-floating-body lr-floating-scroll">
-        {panelWindow.failed && <p className={directWindow ? "lr-floating-note" : "lr-floating-error"} role="status">{directWindow
+      <div ref={bodyRef} className="lr-floating-body lr-floating-scroll">
+        {panelWindow.failed && <p className={directWindow ? "lr-floating-note" : "lr-floating-note c3-settings-error"} role={directWindow ? "status" : "alert"}>{directWindow
           ? t("floating.openedInPage")
           : t("floating.detachFailed")}</p>}
         {children}

@@ -3,7 +3,7 @@ use super::Channel;
 use crate::StandbyScope;
 use crate::host::{RoomProjection, TransitPolicy};
 use crate::routes::{ConfirmedTails, DeliveryFrontier, PairDemand, TransitMode};
-use crate::identity::{Endpoint, Identity};
+use crate::identity::{Endpoint, Identity, LinkedForwardingLimit};
 use crate::transport::{pair, DiscoveryEdge, Interest, TransportBook};
 use crate::remote::RemoteRoom;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -76,12 +76,22 @@ type Pair = (Uuid, Uuid);
 // candidates. A newly connected tail must not replace that spare with another
 // waiter's still-unproved direct leg. Depth and endpoints break the remaining ties.
 type CrossingRank = (bool, bool, bool, Option<u64>, usize, Pair);
+
+struct Offer {
+    rank: CrossingRank,
+    frontier: usize,
+    to: Uuid,
+    terminal: bool,
+    edge: DiscoveryEdge,
+    prefix: Rc<BTreeSet<Pair>>,
+    tail: BTreeSet<Pair>,
+}
+
 fn path_segments(
-    prefix: &BTreeSet<Pair>,
+    mut segments: BTreeSet<Pair>,
     mut at: Uuid,
     tail: &BTreeMap<Uuid, Uuid>,
 ) -> BTreeSet<Pair> {
-    let mut segments = prefix.clone();
     while tail[&at] != at {
         let next = tail[&at];
         segments.insert(pair(at, next));
@@ -90,10 +100,34 @@ fn path_segments(
     segments
 }
 pub(super) type Repairs = BTreeMap<(String, DiscoveryEdge), Repair>;
+
+/// Rooms that may use this returning link, during this reconciliation only.
+pub(super) struct Recovery {
+    pub pair: Pair,
+    pub rooms: BTreeSet<String>,
+}
+
+impl Recovery {
+    fn consider(&mut self, room: &RoomProjection, requested: &BTreeMap<Pair, PairDemand>, down: &BTreeSet<Pair>) {
+        // A missing route can use a bridge even when neither end is the publisher.
+        // A relayed viewer may get its direct path back. Trials and interrupted
+        // inputs still need the writer to compare their complete upstream paths.
+        if requested.values().any(|d| d.waiting())
+            || !room.flows.is_empty() && requested.contains_key(&self.pair)
+            || room.flows.iter().any(|f| !f.selected || down.contains(&(f.receiver, f.sender)))
+        {
+            self.rooms.insert(room.summary.id.clone());
+        }
+    }
+}
+
 #[derive(Default)]
 struct DiscoveryPlan {
+    service: Option<Uuid>,
+    linked: std::cell::OnceCell<BTreeMap<Uuid, LinkedForwardingLimit>>,
     retained: BTreeSet<(String, DiscoveryEdge)>,
     relevant_failures: BTreeSet<DiscoveryEdge>,
+    unclaimed_failures: Vec<DiscoveryEdge>,
     interests: BTreeMap<DiscoveryEdge, Interest>,
     completions: Vec<(DiscoveryEdge, BTreeSet<Pair>)>,
     required_retries: BTreeSet<DiscoveryEdge>,
@@ -172,7 +206,7 @@ impl DiscoveryPlan {
             }
             choices.sort_by_key(|entry| entry.0);
             for (_, edge, index, prefix, to) in choices {
-                let prefix = path_segments(&prefix, to, &tails[index]);
+                let prefix = path_segments((*prefix).clone(), to, &tails[index]);
                 if book.try_completion(&edge, &prefix, Interest::Activity, now, changed) {
                     repair.trial = Some(edge);
                     repair.segments = prefix
@@ -324,12 +358,14 @@ impl Discovery<'_> {
         links: &BTreeSet<Pair>,
         interest: Interest,
         plan: &mut DiscoveryPlan,
-    ) {
-        for pair in crate::connectivity::standby(peers, links, |pair| {
+    ) -> BTreeMap<Uuid, usize> {
+        let standby = crate::connectivity::standby(peers, links, interest == Interest::Channel, |pair| {
             self.transports.rejected(&self.proposal(pair))
-        }) {
+        });
+        for pair in standby.pairs {
             plan.keep(self.proposal(pair), interest);
         }
+        standby.components
     }
     fn proposal(&self, endpoints: Pair) -> DiscoveryEdge {
         DiscoveryEdge::current(endpoints, self.identity).unwrap()
@@ -410,10 +446,10 @@ impl Discovery<'_> {
         projection: &RoomProjection,
         scope: &BTreeSet<Uuid>,
         requested: &BTreeMap<Pair, PairDemand>,
+        plan: &DiscoveryPlan,
     ) -> BTreeMap<Pair, (DiscoveryEdge, BTreeSet<Pair>)> {
-        let mut suggestions = BTreeMap::new();
-        let mut chosen = BTreeMap::<Pair, CrossingRank>::new();
-        for frontier in &projection.delivery_frontiers {
+        let mut chosen = BTreeMap::<Pair, Offer>::new();
+        for (index, frontier) in projection.delivery_frontiers.iter().enumerate() {
             let source = frontier.source;
             if !scope.contains(&source) {
                 continue;
@@ -448,25 +484,128 @@ impl Discovery<'_> {
                 let best = entering
                     .iter()
                     .filter(|((to, leaf), _)| tail.contains_key(to) && (!*leaf || *to == target))
-                    .filter_map(|(&(to, _), options)| {
+                    .filter_map(|(&(to, terminal), options)| {
                         options
                             .iter()
                             .find(|(_, e, _)| e.endpoints != direct)
-                            .map(|(r, e, prefix)| (r, e, prefix, to))
+                            .map(|(r, e, prefix)| (r, e, prefix, to, terminal))
                     })
-                    .min_by_key(|(r, _, _, _)| **r);
-                if let Some((r, edge, prefix, at)) = best {
-                    if chosen.get(&direct).is_some_and(|old| old <= r) {
+                    .min_by_key(|(r, ..)| **r);
+                if let Some((r, edge, prefix, at, terminal)) = best {
+                    if chosen.get(&direct).is_some_and(|old| old.rank <= *r) {
                         continue;
                     }
-                    let segments = path_segments(prefix, at, &tail);
-                    chosen.insert(direct, *r);
-                    suggestions.insert(direct, (edge.clone(), segments));
+                    chosen.insert(direct, Offer {
+                        rank: *r, frontier: index, to: at, terminal,
+                        edge: edge.clone(), prefix: prefix.clone(),
+                        tail: path_segments(BTreeSet::new(), at, &tail),
+                    });
                 }
+            }
+        }
+        // Keep the winning entrance and terminal rule. Balance only distinct new
+        // bridges, so a shared tail still gets one attempt and one upstream path.
+        let mut bridges = BTreeMap::new();
+        for (direct, offer) in chosen {
+            bridges.entry(offer.edge.endpoints).or_insert_with(Vec::new).push((direct, offer));
+        }
+        let limits = if bridges.len() > 1 { self.bridge_limits(projection, plan) } else { None };
+        let mut assigned = BTreeMap::new();
+        let mut suggestions = BTreeMap::new();
+        for group in bridges.into_values() {
+            let alternate = self.balance_bridge(&group, projection, scope, limits.as_ref(), &mut assigned);
+            for (direct, offer) in group {
+                let (edge, prefix) = alternate.clone().unwrap_or((offer.edge, offer.prefix));
+                let mut segments = offer.tail;
+                segments.extend(prefix.iter().copied());
+                suggestions.insert(direct, (edge, segments));
             }
         }
         suggestions
     }
+
+    // Only compare limits when distinct attempts also count distinct recipients
+    // in one activity. A mix of known and automatic limits can make a later
+    // waiter lose its only path, even if the earlier choice looks better.
+    fn bridge_limits(&self, room: &RoomProjection, plan: &DiscoveryPlan) -> Option<BTreeMap<Uuid, usize>> {
+        let [frontier] = room.delivery_frontiers.as_slice() else { return None };
+        if !frontier.terminal_bridges.is_empty() { return None; }
+        let source_helper = room.views.get(&frontier.source)?.helper_session_id;
+        let linked = plan.linked.get_or_init(|| super::shared_forwarding::Groups::endpoint_limits(self.identity));
+        if !linked.is_empty() {
+            let mut owners = BTreeSet::new();
+            for &id in frontier.before.keys().chain(&frontier.after) {
+                if !owners.insert(linked.get(&id).map_or(id, |group| group.owner)) {
+                    return None;
+                }
+            }
+        }
+        let mut limits = BTreeMap::new();
+        for &id in frontier.before.keys().filter(|&&id| id != frontier.source) {
+            let view = room.views.get(&id)?;
+            if !view.reads() || (room.allow_service_relay && plan.service == Some(id))
+                || source_helper == Some(id) || view.helper_session_id == Some(frontier.source)
+            {
+                return None;
+            }
+            let limit = room.relay_override(id, linked).or(room.summary.relay_capacity)?;
+            limits.insert(id, limit as usize);
+        }
+        Some(limits)
+    }
+
+    fn balance_bridge(
+        &self,
+        group: &[(Pair, Offer)],
+        projection: &RoomProjection,
+        scope: &BTreeSet<Uuid>,
+        limits: Option<&BTreeMap<Uuid, usize>>,
+        assigned: &mut BTreeMap<Uuid, BTreeSet<Uuid>>,
+    ) -> Option<(DiscoveryEdge, Rc<BTreeSet<Pair>>)> {
+        let (_, offer) = group.first()?;
+        let (true, true, true, None, depth, (a, b)) = offer.rank else { return None };
+        let frontier = &projection.delivery_frontiers[offer.frontier];
+        let to = offer.to;
+        let mut parent = if a == to { b } else { a };
+        if parent == frontier.source { return None; }
+        let mut best = None;
+        let load = |from| {
+            let attempts = assigned.get(&from).map_or(0, BTreeSet::len);
+            let full = limits.and_then(|limits| limits.get(&from)).is_some_and(|&max| attempts >= max);
+            (full, attempts)
+        };
+        // A bridge shared across activities keeps each activity's authorized path.
+        let mut rank = load(parent);
+        if rank != (false, 0) && group.iter().all(|(_, o)| o.frontier == offer.frontier) {
+            for other in frontier.parents_for(to, offer.terminal) {
+                if !scope.contains(&other) || other == frontier.source { continue; }
+                let other_rank = load(other);
+                if other_rank >= rank { continue; }
+                let key = pair(other, to);
+                if self.transports.has_pair(key) || self.confirmed.contains(&key) {
+                    continue;
+                }
+                let Some(edge) = DiscoveryEdge::current(key, self.identity) else { continue };
+                if self.transports.rejected(&edge) {
+                    continue;
+                }
+                let Some(path) = confirmed_prefix(&self.confirmed, scope, frontier, other) else {
+                    continue;
+                };
+                if path.len() == depth {
+                    parent = other;
+                    best = Some((edge, Rc::new(path)));
+                    rank = other_rank;
+                    if rank == (false, 0) {
+                        break;
+                    }
+                }
+            }
+        }
+        assigned.entry(parent).or_default().insert(to);
+        best
+    }
+
     fn repair(
         &self,
         projection: &RoomProjection,
@@ -477,19 +616,18 @@ impl Discovery<'_> {
         plan: &mut DiscoveryPlan,
     ) {
         let before = plan.advised.len();
-        let mut suggestions = self.room_suggestions(projection, scope, requested);
+        let mut suggestions = self.room_suggestions(projection, scope, requested, plan);
         // A terminal direct failure opens one room-local recovery trial.
         for (&pair @ (source, viewer), request) in requested {
             let allowed =
                 |id| id == viewer || id == source || projection.relay_session_ids.contains(&id);
-            plan.relevant_failures.extend(
-                self.transports
-                    .failures()
-                    .filter(|edge| {
-                        allowed(edge.endpoints.0) && allowed(edge.endpoints.1) && self.current(edge)
-                    })
-                    .cloned(),
-            );
+            plan.unclaimed_failures.retain(|edge| {
+                if allowed(edge.endpoints.0) && allowed(edge.endpoints.1) {
+                    plan.relevant_failures.insert(edge.clone());
+                    return false;
+                }
+                true
+            });
             if !scope.contains(&viewer) || !scope.contains(&source) {
                 continue;
             }
@@ -711,13 +849,21 @@ impl Discovery<'_> {
 }
 impl Channel {
     pub(super) fn reconcile_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64) -> BTreeSet<Pair> {
+        self.plan_transports(endpoints, now, None)
+    }
+
+    pub(super) fn plan_transports(&mut self, endpoints: &BTreeMap<Uuid, Endpoint>, now: u64,
+        mut recovery: Option<&mut Recovery>) -> BTreeSet<Pair> {
         let service = self.service_transit;
         let discovery = Discovery {
             identity: &self.identity,
             transports: &self.transports,
             confirmed: self.transports.confirmed_pairs(&self.identity).collect(),
         };
-        let mut plan = DiscoveryPlan::default();
+        let mut plan = DiscoveryPlan {
+            service: service.map(|endpoint| endpoint.session_id),
+            ..DiscoveryPlan::default()
+        };
         let online: BTreeSet<_> = endpoints
             .iter()
             .filter_map(|(&id, endpoint)| endpoint.online_peer().then_some(id))
@@ -726,14 +872,36 @@ impl Channel {
         let channel_standby = peer_standby && self.standby_scope == StandbyScope::Channel;
         let prepare_alternatives = self.standby_scope != StandbyScope::Activity;
         let both_online = |(a, b): Pair| online.contains(&a) && online.contains(&b);
-        if channel_standby {
+        // A current online failure is already retained across all rooms when
+        // peer standby is allowed. Only the rest need per-demand evidence.
+        for edge in self.transports.failures().filter(|edge| discovery.current(edge)) {
+            if peer_standby && both_online(edge.endpoints) {
+                plan.relevant_failures.insert(edge.clone());
+            } else {
+                plan.unclaimed_failures.push(edge.clone());
+            }
+        }
+        let down = std::cell::LazyCell::new(|| {
+            self.transports.disconnected_pairs(&self.identity).collect::<BTreeSet<_>>()
+        });
+        // Only standby excludes the current writer without a service grant.
+        // Its own shares and data transfers still use the full online scope.
+        let writer = self.server_writer().filter(|_| self.room_writer != service);
+        let mut standby = online;
+        if let Some(id) = writer { standby.remove(&id); }
+        let components = channel_standby.then(|| {
             discovery.retain_existing(
                 discovery.confirmed.iter().copied(),
                 self.transports.pending_edges().map(|edge| edge.endpoints),
-                &online, Interest::Channel, &mut plan,
+                &standby, Interest::Channel, &mut plan,
             );
-            discovery.standby(&online, &discovery.confirmed, Interest::Channel, &mut plan);
-        }
+            // A recovering edge stays allocated but cannot bridge two live components.
+            let mut live = std::borrow::Cow::Borrowed(&discovery.confirmed);
+            for &(a, b) in &*down {
+                live.to_mut().remove(&pair(a, b));
+            }
+            discovery.standby(&standby, &live, Interest::Channel, &mut plan)
+        });
         let pending = std::cell::LazyCell::new(|| {
             self.transports.pending_edges().map(|edge| edge.endpoints).collect::<BTreeSet<_>>()
         });
@@ -742,61 +910,47 @@ impl Channel {
             .values()
             .filter(|room| Self::host_online(&self.identity, room))
         {
-            let Some(projection) = room.projection() else {
+            let Some((binding, projection)) = room.projected_binding() else {
                 continue;
             };
             let selected_service = service.filter(|_| projection.allow_service_relay).map(|s| s.session_id);
             let requested = projection.requested_pairs(self.transit_policy, selected_service);
             let mut demand: BTreeSet<_> = requested.keys().copied().collect();
-            let mut scope = room.planning_sessions(service, None);
-            scope.retain(|id| online.contains(id));
-            // While the host acknowledges a failed pair, only carry existing uses
-            // from that projection. Other invalidations wait for fresh room grants.
-            if let Some(binding) = room
-                .binding()
-                .filter(|binding| scope.is_empty() && binding.awaiting_pair_failure())
-            {
-                for &pair in discovery.confirmed.intersection(&demand) {
-                    plan.retain_direct(&discovery, pair, requested[&pair].waiting());
+            let mut scope = RemoteRoom::projected_sessions(binding, projection, service, None);
+            if let Some(link) = recovery.as_deref_mut() {
+                if binding.read_policy_current() && scope.contains(&link.pair.0) && scope.contains(&link.pair.1) {
+                    link.consider(projection, &requested, &down);
                 }
-                let retained_scope = RemoteRoom::projected_sessions(
-                    binding,
-                    projection,
-                    service,
-                    None,
-                );
-                discovery.carry(
-                    projection,
-                    &demand,
-                    &retained_scope,
-                    &self.repairs,
-                    &mut plan,
-                );
             }
+            scope.retain(|id| endpoints.get(id).is_some_and(Endpoint::online_peer));
             let graph = scoped_pairs(&discovery.confirmed, &scope);
-            // A suspended projection can retain in-flight delivery but cannot open new links.
             if peer_standby && self.standby_scope == StandbyScope::Room {
-                let retained = room.binding().filter(|_| scope.is_empty())
-                    .map(|binding| RemoteRoom::projected_sessions(binding, projection, service, None));
-                let peers = retained.as_ref().unwrap_or(&scope);
-                let retained_graph = retained.as_ref().map(|ids| scoped_pairs(&discovery.confirmed, ids));
                 discovery.retain_existing(
-                    retained_graph.as_ref().unwrap_or(&graph).iter().copied(),
-                    scoped_pairs(&pending, peers),
-                    &online, Interest::Room, &mut plan,
-                );
-            } else if scope.is_empty() && self.standby_scope == StandbyScope::Activity {
-                discovery.retain_existing(
-                    discovery.confirmed.intersection(&demand).copied(),
-                    demand.iter().copied(),
-                    &online, Interest::Delivery, &mut plan,
+                    graph.iter().copied(), scoped_pairs(&pending, &scope),
+                    &standby, Interest::Room, &mut plan,
                 );
             }
-            if peer_standby && self.standby_scope != StandbyScope::Activity {
-                discovery.standby(&scope, &graph, Interest::Room, &mut plan);
+            for &key in graph.intersection(&demand) {
+                plan.retain_direct(&discovery, key, requested[&key].waiting());
             }
-            for &pair in graph.intersection(&demand) {
-                plan.retain_direct(&discovery, pair, requested[&pair].waiting());
+            if !binding.routes_current() || !binding.read_policy_current() {
+                // Preserve only attempts already running on these sockets. New
+                // admissions must wait for the writer's covering projection.
+                for key in scoped_pairs(&pending, &scope) {
+                    let edge = discovery.proposal(key);
+                    if let Some(interest) = discovery.transports.pending_interest(&edge) {
+                        plan.keep(edge, interest);
+                    }
+                }
+                discovery.carry(projection, &demand, &scope, &self.repairs, &mut plan);
+                // Still claim failure cooldowns, without admitting new work.
+                scope.clear();
+            } else if peer_standby && self.standby_scope != StandbyScope::Activity {
+                let mut peers = std::borrow::Cow::Borrowed(&scope);
+                if let Some(id) = writer.filter(|id| scope.contains(id)) {
+                    peers.to_mut().remove(&id);
+                }
+                discovery.standby(&peers, &graph, Interest::Room, &mut plan);
             }
             discovery.repair(
                 projection,
@@ -806,16 +960,25 @@ impl Channel {
                 &mut self.repairs,
                 &mut plan,
             );
+            if scope.is_empty() { continue; }
+            if self.transit_policy.screen != TransitMode::Required && !projection.flows.is_empty() && !down.is_empty() {
+                if let Some(key) = projection.screen_spare(
+                    &scope, endpoints, &down, selected_service,
+                    |a, b| discovery.confirmed.contains(&pair(a, b)),
+                    |a, b| {
+                        let edge = discovery.proposal(pair(a, b));
+                        self.transports.pending(&edge) || (!self.transports.has_pair(edge.endpoints)
+                            && !self.transports.rejected(&edge))
+                    },
+                ) {
+                    plan.keep(discovery.proposal(key), Interest::Spare);
+                }
+            }
             // Anticipatory bridges need standby retention. Without it, confirming
             // an unused bridge drops it and immediately exposes the same gap.
             if prepare_alternatives {
                 discovery.ordinary(&scope, &graph, &demand, &mut plan);
             }
-        }
-        if peer_standby {
-            let eligible = |edge: &DiscoveryEdge| discovery.current(edge) && both_online(edge.endpoints);
-            // Remember rejected socket generations independently of permission to start new attempts.
-            plan.relevant_failures.extend(self.transports.failures().filter(|edge| eligible(edge)).cloned());
         }
         self.repairs.retain(|key, _| plan.retained.contains(key));
         plan.relevant_failures
@@ -854,7 +1017,8 @@ impl Channel {
             let room = self.remote.get(id)?;
             Some((
                 room.projection()?,
-                room.planning_sessions(service, None).intersection(&online).copied().collect(),
+                room.planning_sessions(service).into_iter()
+                    .filter(|id| endpoints.get(id).is_some_and(Endpoint::online_peer)).collect(),
             ))
         });
         for (direct, missing, segments) in plan.spare {
@@ -865,8 +1029,8 @@ impl Channel {
                 self.transports.try_completion(&missing, &segments, Interest::Spare, now, &mut changed);
             }
         }
-        if channel_standby {
-            self.transports.grow_idle(&online, &self.identity, &mut changed);
+        if let Some(components) = components {
+            self.transports.grow_idle(&standby, &components, &self.identity, &mut changed);
         }
         changed
     }
@@ -876,6 +1040,292 @@ impl Channel {
 mod tests {
     use super::*;
     use crate::identity::{Admission, PeerCapabilities};
+
+    fn shared_tail_offers(arcs: &[(usize, usize)], pending: bool) -> Vec<(usize, usize)> {
+        configured_tail_offers(arcs, pending, |_, _, _, _| {})
+    }
+
+    fn configured_tail_offers(
+        arcs: &[(usize, usize)],
+        pending: bool,
+        configure: impl FnOnce(&mut Identity, &mut RoomProjection, &mut DiscoveryPlan, [Uuid; 7]),
+    ) -> Vec<(usize, usize)> {
+        use crate::{access::RoomState, room::RoomRuntime, wire::RoomAccess};
+        let mut identity = Identity::new(String::new());
+        let mut peers = join(&mut identity, ["a", "b", "w", "x", "y", "z", "source"]);
+        peers.sort();
+        let [a, b, _, _, _, _, source] = peers;
+        let after = &peers[2..6];
+        let endpoints = identity.endpoints();
+        let room = RoomRuntime::new(RoomState::new(
+            "r".into(), "Room".into(), Default::default(), endpoints[&source].member.user_id,
+            RoomAccess::Public, false, None,
+        ).unwrap());
+        let mut projection = room.projection(&endpoints, Uuid::nil());
+        projection.relay_session_ids = [a, b].into();
+        let mut confirmed = BTreeSet::from([pair(source, a), pair(source, b)]);
+        let mut suffix = vec![0; 2];
+        for &(i, j) in arcs {
+            projection.relay_session_ids.insert(after[i]);
+            confirmed.insert(pair(after[i], after[j]));
+            let bit = i * after.len() + j;
+            suffix[bit / 8] |= 1 << (bit % 8);
+        }
+        // A and B can each reach every waiter. The source has no spare output.
+        projection.delivery_frontiers.push(DeliveryFrontier {
+            source,
+            before: [(a, source), (b, source), (source, source)].into(),
+            after: after.to_vec(),
+            waiting: after.iter().copied().collect(),
+            suffix,
+            bridges: vec![0xff, 0],
+            ..Default::default()
+        });
+        let requested = after.iter().map(|&t| (pair(source, t), PairDemand::routed(true))).collect();
+        let mut book = TransportBook::default();
+        if pending {
+            let edge = DiscoveryEdge::current(pair(b, after[0]), &identity).unwrap();
+            book.reconcile_with_standby(
+                [], [], &[(edge, Interest::Activity)].into(), &[],
+                &Default::default(), &Default::default(), &Default::default(), 1,
+            );
+        }
+        let mut plan = DiscoveryPlan::default();
+        configure(&mut identity, &mut projection, &mut plan, peers);
+        let discovery = Discovery { identity: &identity, transports: &book, confirmed };
+        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &plan);
+        after.iter().map(|&t| {
+            let (from, to) = offers[&pair(source, t)].0.endpoints;
+            (peers.binary_search(&from).unwrap(), after.binary_search(&to).unwrap())
+        }).collect()
+    }
+
+    fn publish_screen(room: &mut crate::room::RoomRuntime, ep: &BTreeMap<Uuid, Endpoint>, sender: Uuid) -> Uuid {
+        let publication = Uuid::new_v4();
+        room.publish(ep[&sender].member, sender, publication, crate::wire::Kind::Screen,
+            Some(crate::wire::VideoSettings {
+                strict_codec: None,
+                degradation_preference: crate::wire::DegradationPreference::Balanced,
+                ceiling: crate::wire::VideoCeiling {
+                    resolution: crate::wire::VideoResolution { width: 640, height: 480 },
+                    max_framerate: 30., max_bitrate: 1_000_000,
+                },
+            }), Some(Default::default()), None).unwrap();
+        publication
+    }
+
+    #[test]
+    fn capacity_refusal_should_reach_a_fresh_relay_after_retiring_a_bridge() {
+        use crate::{room::RoomRuntime, wire::{FlowState, HostingMode, RoomAccess}};
+        for scenario in ["held", "released", "renewed", "retry", "sender", "viewer"] {
+            let retire = scenario != "held";
+            let mut identity = Identity::new(String::new());
+            let mut peers = join(&mut identity, ["source", "busy", "free", "waiter"]);
+            peers.sort();
+            let [source, busy, free, waiter] = peers;
+            let endpoints = identity.endpoints();
+            let member = |id| endpoints[&id].member;
+            let policy = crate::RoomState::new("r".into(), "Room".into(), Default::default(),
+                member(source).user_id, RoomAccess::Public, false, None).unwrap();
+            let mut room = RoomRuntime::new(policy);
+            room.set_writer(source, HostingMode::Lightweight);
+            room.browse(member(source), source, true).unwrap();
+            let publication = publish_screen(&mut room, &endpoints, source);
+            let mut links = BTreeSet::new();
+            for id in [busy, free, waiter] {
+                room.browse(member(id), id, true).unwrap();
+                room.subscribe(member(id), id, publication, true).unwrap();
+                links.insert(pair(source, id));
+            }
+            room.reconcile_with_pairs(&endpoints, 0, &links);
+            for flow in room.flows().filter(|f| f.selected).collect::<Vec<_>>() {
+                let state = if flow.receiver == waiter { FlowState::CapacityUnavailable } else { FlowState::Decoded };
+                room.flow_state(flow.id, flow.receiver, source, state, 1, &BTreeSet::new()).unwrap();
+            }
+            let book = TransportBook::default();
+            let propose = |room: &RoomRuntime, links: &BTreeSet<_>| {
+                let projection = room.projection(&endpoints, member(source).user_id);
+                let discovery = Discovery { identity: &identity, transports: &book, confirmed: links.clone() };
+                let offers = discovery.room_suggestions(&projection, &peers.into(),
+                    &projection.requested_pairs(Default::default(), None), &DiscoveryPlan::default());
+                assert_eq!(offers.len(), 1);
+                offers.values().next().unwrap().0.endpoints
+            };
+            room.reconcile_with_pairs(&endpoints, 2, &links);
+            assert_eq!(propose(&room, &links), pair(busy, waiter));
+            links.insert(pair(busy, waiter));
+            room.reconcile_with_pairs(&endpoints, 3, &links);
+            let flow = room.flows().find(|f| f.selected && f.receiver == waiter).unwrap();
+            assert_eq!(flow.sender, busy);
+            room.flow_state(flow.id, waiter, busy, FlowState::CapacityUnavailable, 4, &BTreeSet::new()).unwrap();
+            if retire { links.remove(&pair(busy, waiter)); }
+            room.reconcile_with_pairs(&endpoints, 5, &links);
+            assert_eq!(propose(&room, &links), pair(free, waiter), "retire={retire}");
+            if scenario == "retry" {
+                links.insert(pair(free, waiter));
+                room.reconcile_with_pairs(&endpoints, 6, &links);
+                let flow = room.flows().find(|f| f.selected && f.receiver == waiter).unwrap();
+                assert_eq!(flow.sender, free);
+                room.flow_state(flow.id, waiter, free, FlowState::CapacityUnavailable, 7, &BTreeSet::new()).unwrap();
+                links.remove(&pair(free, waiter));
+                links.remove(&pair(source, waiter));
+                room.reconcile_with_pairs(&endpoints, 8, &links);
+                let due = room.next_route_deadline().expect("all bridges retired without a retry");
+                room.reconcile_with_pairs(&endpoints, due, &links);
+                assert_eq!(propose(&room, &links), pair(busy, waiter));
+            } else if matches!(scenario, "sender" | "viewer") {
+                let mut offline = endpoints.clone();
+                let id = if scenario == "sender" { busy } else { waiter };
+                if id == waiter { links.remove(&pair(source, waiter)); }
+                offline.get_mut(&id).unwrap().connected = false;
+                room.reconcile_with_pairs(&offline, 6, &links);
+                room.reconcile_with_pairs(&endpoints, 7, &links);
+                assert_eq!(propose(&room, &links), pair(busy, waiter), "{scenario}");
+            } else if scenario == "renewed" {
+                links.insert(pair(busy, waiter));
+                room.reconcile_with_pairs(&endpoints, 6, &links);
+                assert!(room.flows().any(|f| f.selected && f.sender == busy && f.receiver == waiter));
+            } else if retire {
+                room.forwarding_available(busy, Some(crate::forwarding::ForwardingKind::Screen));
+                room.reconcile_with_pairs(&endpoints, 6, &links);
+                assert_eq!(propose(&room, &links), pair(busy, waiter));
+            }
+        }
+    }
+
+    #[test]
+    fn first_wave_does_not_overbook_a_one_slot_relay_beside_a_wide_one() {
+        use crate::{room::RoomRuntime, wire::{FlowState, HostingMode, RoomAccess}};
+        let mut identity = Identity::new(String::new());
+        let mut peers = join(&mut identity, ["source", "w", "x", "y", "z", "wide", "one"]);
+        peers.sort();
+        let [source, w, x, y, z, wide, one] = peers;
+        let endpoints = identity.endpoints();
+        let member = |id| endpoints[&id].member;
+        let policy = crate::RoomState::new("r".into(), "Room".into(), Default::default(),
+            member(source).user_id, RoomAccess::Public, false, None).unwrap();
+        let mut room = RoomRuntime::new(policy);
+        room.set_writer(source, HostingMode::Lightweight);
+        room.browse(member(source), source, true).unwrap();
+        let publication = publish_screen(&mut room, &endpoints, source);
+        let mut links = BTreeSet::new();
+        for &id in &peers[1..] {
+            room.browse(member(id), id, true).unwrap();
+            let capacity = if id == wide { 4 } else if id == one { 1 } else { 0 };
+            room.set_relay_capacity(member(id), id, Some(capacity)).unwrap();
+            room.subscribe(member(id), id, publication, true).unwrap();
+            links.insert(pair(source, id));
+        }
+        room.reconcile_with_pairs(&endpoints, 0, &links);
+        for flow in room.flows().collect::<Vec<_>>() {
+            if [wide, one].contains(&flow.receiver) {
+                room.flow_state(flow.id, flow.receiver, source, FlowState::Decoded, 1, &BTreeSet::new()).unwrap();
+            }
+        }
+        room.reconcile_with_pairs(&endpoints, crate::publication::SCREEN_PREPARE_MS, &links);
+        let projection = room.projection(&endpoints, member(source).user_id);
+        let book = TransportBook::default();
+        let discovery = Discovery { identity: &identity, transports: &book, confirmed: links.clone() };
+        let offers = discovery.room_suggestions(&projection, &peers.into(),
+            &projection.requested_pairs(Default::default(), None), &DiscoveryPlan::default());
+        assert_eq!(offers.len(), 4);
+        links.extend(offers.values().map(|(edge, _)| edge.endpoints));
+        room.reconcile_with_pairs(&endpoints, crate::publication::SCREEN_PREPARE_MS + 1, &links);
+        let served = room.flows().filter(|flow| flow.selected && [w, x, y, z].contains(&flow.receiver)).count();
+        assert_eq!(served, 4);
+    }
+
+    #[test]
+    fn shared_tail_prefers_only_known_spare_capacity() {
+        let rotate = [(0, 0), (1, 1), (0, 2), (1, 3)];
+        let one_then_wide = [(0, 0), (1, 1), (1, 2), (1, 3)];
+        let offers = |default, wide, service| configured_tail_offers(&[], false, |_, room, plan, [a, b, ..]| {
+            room.summary.relay_capacity = default;
+            room.views.get_mut(&b).unwrap().relay_override = wide;
+            if service {
+                room.allow_service_relay = true;
+                plan.service = Some(a);
+            }
+        });
+        assert_eq!(offers(Some(1), Some(4), false), one_then_wide);
+        assert_eq!(offers(None, Some(4), false), rotate);
+        assert_eq!(offers(Some(1), None, false), rotate);
+        assert_eq!(offers(Some(1), Some(4), true), rotate);
+    }
+
+    #[test]
+    fn one_automatic_relay_keeps_the_whole_batch_on_the_same_ranking() {
+        use crate::{access::RoomState, room::RoomRuntime, wire::RoomAccess};
+        let mut identity = Identity::new(String::new());
+        let mut peers = join(&mut identity, ["a", "b", "c", "1", "2", "3", "4", "5", "6", "source"]);
+        peers.sort();
+        let [a, b, c, .., source] = peers;
+        let after = &peers[3..9];
+        let endpoints = identity.endpoints();
+        let room = RoomRuntime::new(RoomState::new(
+            "r".into(), "Room".into(), Default::default(), endpoints[&source].member.user_id,
+            RoomAccess::Public, false, None,
+        ).unwrap());
+        let mut projection = room.projection(&endpoints, Uuid::nil());
+        projection.views.get_mut(&a).unwrap().relay_override = Some(1);
+        projection.views.get_mut(&b).unwrap().relay_override = Some(2);
+        projection.relay_session_ids = [a, b, c].into();
+        // A reaches the first five, B reaches 2, 3 and 6, C reaches 4 and 5.
+        // Diverting 3 to B would take the last slot from 6, whose only path is B.
+        projection.delivery_frontiers.push(DeliveryFrontier {
+            source,
+            before: [(a, source), (b, source), (c, source), (source, source)].into(),
+            after: after.to_vec(),
+            waiting: after.iter().copied().collect(),
+            suffix: vec![0; 5],
+            bridges: vec![0b1001_1111, 0b1000_1001, 0b0000_0001],
+            ..Default::default()
+        });
+        let confirmed = [a, b, c].map(|id| pair(source, id)).into();
+        let requested = after.iter().map(|&t| (pair(source, t), PairDemand::routed(true))).collect();
+        let book = TransportBook::default();
+        let discovery = Discovery { identity: &identity, transports: &book, confirmed };
+        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &DiscoveryPlan::default());
+        let parents: Vec<_> = after.iter().map(|&t| offers[&pair(source, t)].0.endpoints.0).collect();
+        assert_eq!(parents, [a, b, a, c, c, b]);
+    }
+
+    #[test]
+    fn shared_tail_linked_app_replaces_the_pages_old_override() {
+        let offers = |limit| configured_tail_offers(&[], false, |identity, room, _, [page, ..]| {
+            let [app] = join(identity, ["app"]);
+            let user = identity.sessions[&page].user_id;
+            let helper = identity.sessions.get_mut(&app).unwrap();
+            helper.user_id = user;
+            helper.app_forwarding_limit = Some(limit);
+            identity.sessions.get_mut(&page).unwrap().helper_session_id = Some(app);
+            room.summary.relay_capacity = Some(4);
+            room.views.get_mut(&page).unwrap().relay_override = Some(1);
+        });
+        assert_eq!(offers(None), [(0, 0), (1, 1), (0, 2), (1, 3)]);
+        assert_eq!(offers(Some(1)), [(0, 0), (1, 1), (1, 2), (1, 3)]);
+    }
+
+    #[test]
+    fn shared_tail_fresh_relays_rotate_without_displacing_pending_ones() {
+        assert_eq!(shared_tail_offers(&[], false), [(0, 0), (1, 1), (0, 2), (1, 3)]);
+        assert_eq!(shared_tail_offers(&[], true), [(1, 0), (0, 1), (1, 2), (0, 3)]);
+    }
+
+    #[test]
+    fn shared_tail_one_way_bridge_survives_an_independent_waiter() {
+        let offers = shared_tail_offers(&[(1, 2)], false);
+        assert_eq!(offers, [(0, 0), (1, 1), (1, 1), (0, 3)]);
+    }
+
+    #[test]
+    fn shared_tail_disjoint_groups_use_distinct_relays() {
+        let offers = shared_tail_offers(&[(0, 1), (1, 0), (2, 3), (3, 2)], false);
+        assert_eq!(offers[0], offers[1]);
+        assert_eq!(offers[2], offers[3]);
+        // The two relay UUIDs precede every waiter.
+        assert_ne!(offers[0].0, offers[2].0);
+    }
 
     #[test]
     fn scoped_pairs_match_full_filter_for_every_room_subset() {
@@ -952,7 +1402,7 @@ mod tests {
 
     #[test]
     fn pending_direct_delivery_uses_either_confirmed_relay_leg() {
-        use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, Kind, RoomAccess}};
+        use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, RoomAccess}};
 
         for (source_leg_confirmed, can_prepare_udp) in [(true, false), (false, false), (false, true)] {
             let mut ch = Channel::new(String::new(), vec![serde_json::json!({"urls":["stun:a.test","stun:b.test"]})]);
@@ -999,19 +1449,7 @@ mod tests {
                     ch.transports.connected(key.1, b, Some(a), id);
                 }
             }
-            let publish = |room: &mut RoomRuntime, sender| {
-                let publication = Uuid::new_v4();
-                room.publish(ep[&sender].member, sender, publication, Kind::Screen,
-                    Some(crate::wire::VideoSettings {
-                        degradation_preference: crate::wire::DegradationPreference::Balanced,
-                        ceiling: crate::wire::VideoCeiling {
-                            resolution: crate::wire::VideoResolution { width: 640, height: 480 },
-                            max_framerate: 30., max_bitrate: 1_000_000,
-                        },
-                    }), Some(Default::default()), None).unwrap();
-                publication
-            };
-            let publication = publish(&mut room, source);
+            let publication = publish_screen(&mut room, &ep, source);
             room.subscribe(ep[&viewer].member, viewer, publication, true).unwrap();
             let projection = room.projection(&ep, Uuid::nil());
             ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
@@ -1036,7 +1474,7 @@ mod tests {
             assert!(ch.transports.pending(&spare_edge));
 
             if source_leg_confirmed { continue; }
-            let second = publish(&mut room, publisher);
+            let second = publish_screen(&mut room, &ep, publisher);
             room.subscribe(ep[&display].member, display, second, true).unwrap();
             turn(&mut ch, &mut room, 3);
             let required_id = row(&ch, required).expect("necessary display connection admitted");
@@ -1155,6 +1593,62 @@ mod tests {
                 .unwrap()
                 .session_id
         })
+    }
+
+    #[test]
+    fn full_groups_still_probe_across_a_cut_and_admit_new_ring_neighbors() {
+        let mut ch = Channel::new(String::new(), vec![]);
+        ch.standby_scope = StandbyScope::Channel;
+        let mut peers = join(&mut ch.identity, ["guest"; 26]);
+        peers.sort();
+        // Two cliques of thirteen already give everyone twelve links. Only
+        // the two edges closing the standby ring cross between the groups.
+        let across = |a, b| a < peers[13] && b >= peers[13];
+        let mut links = BTreeMap::new();
+        for (i, &a) in peers.iter().enumerate() {
+            for &b in &peers[i + 1..] {
+                if !across(a, b) || (a, b) == (peers[12], peers[13]) || (a, b) == (peers[0], peers[25]) {
+                    links.insert(DiscoveryEdge::current((a, b), &ch.identity).unwrap(), Interest::Channel);
+                }
+            }
+        }
+        ch.transports.reconcile_with_standby([], [], &links, &[],
+            &Default::default(), &Default::default(), &Default::default(), 0);
+        let mut existing = Vec::new();
+        for edge in links.keys() {
+            let (a, b) = edge.endpoints;
+            let (x, y) = edge.sockets;
+            let id = ch.transports.pair_id(a, b).unwrap();
+            existing.push((a, b, id));
+            assert!(!ch.transports.connected(a, x, Some(y), id));
+            assert!(ch.transports.connected(b, y, Some(x), id));
+        }
+
+        // A temporary outage keeps both old connections eligible for recovery,
+        // but neither is evidence that the groups are still connected.
+        let mut cut = ch.clone();
+        for edge in links.keys().filter(|e| across(e.endpoints.0, e.endpoints.1)) {
+            let (a, b) = edge.endpoints;
+            let id = cut.transports.pair_id(a, b).unwrap();
+            assert!(cut.transports.observe_disconnected(a, edge.sockets.0, id, true));
+            assert!(cut.transports.observe_disconnected(b, edge.sockets.1, id, true));
+        }
+        cut.reconcile_transports(&cut.identity.endpoints(), 1);
+        assert!(cut.transports.pending_edges().any(|e| {
+            across(e.endpoints.0, e.endpoints.1) && !links.contains_key(e)
+        }));
+
+        let [newcomer] = join(&mut ch.identity, ["newcomer"]);
+        let at = peers.partition_point(|&id| id < newcomer);
+        ch.reconcile_transports(&ch.identity.endpoints(), 1);
+        for neighbor in [peers[(at + 25) % 26], peers[at % 26]] {
+            let edge = DiscoveryEdge::current(pair(newcomer, neighbor), &ch.identity).unwrap();
+            assert!(ch.transports.pending(&edge));
+        }
+        for (a, b, id) in existing {
+            assert_eq!(cut.transports.pair_id(a, b), Some(id));
+            assert_eq!(ch.transports.pair_id(a, b), Some(id));
+        }
     }
 
     #[test]
@@ -1303,8 +1797,7 @@ mod tests {
                 item.clone(),
                 offer,
                 true,
-            )
-            .unwrap();
+            );
         }
         let edge = |p| DiscoveryEdge::current(p, identity).unwrap();
         let direct = pair(src, dst);
@@ -1515,8 +2008,7 @@ mod tests {
                         file.clone(),
                         offer,
                         true,
-                    )
-                    .unwrap();
+                    );
             }
         }
         stable_room.reconcile_with_pairs(&endpoints, 2, &book.confirmed_pairs(&identity).collect());
@@ -1629,8 +2121,7 @@ mod tests {
                 item.clone(),
                 offer,
                 true,
-            )
-            .unwrap();
+            );
         }
         let pair = |a: Uuid, b: Uuid| (a.min(b), a.max(b));
         // source - near - far: `near` is one hop below the source, `far` two.
@@ -1664,6 +2155,7 @@ mod tests {
             &projection,
             &peers.into(),
             &projection.requested_pairs(Default::default(), None),
+            &DiscoveryPlan::default(),
         );
         // Both relays offer a pair never tried. The shallower one is asked.
         assert_ne!(pair(far, viewer), pair(near, viewer));
@@ -1710,8 +2202,7 @@ mod tests {
                 item.clone(),
                 offer,
                 true,
-            )
-            .unwrap();
+            );
         }
         let pair = |a: Uuid, b: Uuid| (a.min(b), a.max(b));
         let target = crate::wire::ByteBranchTarget::File {
@@ -1755,7 +2246,8 @@ mod tests {
             confirmed,
         };
         let suggestions =
-            discovery.room_suggestions(&projection, &peers.into(), &projection.requested_pairs(Default::default(), None));
+            discovery.room_suggestions(&projection, &peers.into(), &projection.requested_pairs(Default::default(), None),
+                &DiscoveryPlan::default());
         assert_eq!(
             suggestions.keys().copied().collect::<BTreeSet<_>>(),
             [key, pair(source, fresh)].into()

@@ -37,6 +37,10 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--action); ou
 `;
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+/** Keep the film at its authored rate on high-refresh displays. */
+const FILM_FPS = 60;
+/** How long the sound's clock may stand between two steps before the sound itself does (ms). */
+const STANDS = 100;
 
 export class PiikPromo extends HTMLElement {
   static get observedAttributes() { return ['lang', 'film']; }
@@ -92,7 +96,7 @@ export class PiikPromo extends HTMLElement {
     this.audio.onpause = () => { if (this.playing && this.audio.paused && !this.audio.ended && !this.audio.error) this.pause(); };
     this.audio.onerror = () => {
       if (!this.audio.error || !this.playing || this._starting === this._request) return;
-      const position = this.t;
+      const position = this.currentTime;
       this.pause();
       if (this.nextSource(position)) void this.play();
       else this.status('Music could not play. Try Play again; you can still seek through the film.', '音乐暂时无法播放。请重试，或拖动进度查看短片。');
@@ -192,13 +196,21 @@ export class PiikPromo extends HTMLElement {
     this.$('.pk-big').setAttribute('aria-label', play);
     const heldEnd = this.meta?.holdEnd && this.duration && this.t >= this.duration;
     this.toggleAttribute('data-ended', !!heldEnd);
-    this.$('.pk-cover').hidden = this.playing || !!this._loading || heldEnd;
+    const hideCover = this.playing || !!this._loading || heldEnd;
+    const hideLanguage = !this.meta || this.meta.langs?.length === 1;
+    const focused = this.shadowRoot.activeElement;
+    if ((hideCover && focused === this.$('.pk-big')) ||
+        (hideLanguage && focused === this.$('.pk-lang')) ||
+        (!this.film && focused === this.$('.pk-track'))) {
+      this.$('.pk-pp').focus({ preventScroll: true });
+    }
+    this.$('.pk-cover').hidden = hideCover;
     this.syncEndingMotion();
     this.$('.pk-track').disabled = !this.film;
     this.$('.pk-track').max = String(this.duration);
     this.$('.pk-track').value = String(this.currentTime);
     this.$('.pk-track').setAttribute('aria-label', label('Film position', '播放进度'));
-    this.$('.pk-lang').hidden = !this.meta || this.meta.langs?.length === 1;  // no switch for a film in one language
+    this.$('.pk-lang').hidden = hideLanguage;
     this.$('.pk-lang').textContent = zh ? 'EN' : '中';
     this.$('.pk-lang').setAttribute('aria-label', zh ? 'Switch to English' : '切换到简体中文');
     this.$('.pk-snd').innerHTML = this.muted ? ICON.speakerOff : ICON.speaker;
@@ -306,6 +318,7 @@ export class PiikPromo extends HTMLElement {
     else if (this.audio.error) this.audio.load();
     this.audio.currentTime = this.t;
     this.playing = true;
+    this.resetClock();
     this.sync();
     this.tick();
     this._starting = request;
@@ -343,6 +356,7 @@ export class PiikPromo extends HTMLElement {
     this.t = Math.max(0, Math.min(this.duration, value));
     this._poster = false;
     if (this.audio.getAttribute('src')) this.audio.currentTime = this.t;
+    if (this.playing) this.resetClock();
     this.sync();
     this.draw();
   }
@@ -354,13 +368,32 @@ export class PiikPromo extends HTMLElement {
     this.draw();
     this.dispatchEvent(new Event('ended'));
   }
-  tick() {
+  resetClock() {
+    this._clock = { at: this.currentTime, now: 0, moved: -Infinity, frame: -1 };
+  }
+  tick(now = performance.now()) {
     cancelAnimationFrame(this._raf);
     if (!this.playing) return;
-    this.t = this.currentTime;
-    if (this.t >= this.duration) { this.finish(); return; }
-    this.draw();
-    this._raf = requestAnimationFrame(() => this.tick());
+    const frame = Math.round(now * FILM_FPS / 1000);
+    if (frame > this._clock.frame) {
+      if (this.currentTime >= this.duration) { this.finish(); return; }
+      this._clock.frame = frame;
+      this.follow(now);
+      this.draw();
+    }
+    this._raf = requestAnimationFrame(at => this.tick(at));
+  }
+  /**
+   * Moves the picture on to `now` (ms). It runs evenly on the screen's clock and is held to the sound's, which some
+   * browsers move on in steps (https://bugzilla.mozilla.org/show_bug.cgi?id=587465); while the sound stands, so does it.
+   */
+  follow(now) {
+    const clock = this._clock, at = this.audio.currentTime, next = this.t + (now - clock.now) / 1000;
+    if (at !== clock.at) { clock.at = at; clock.moved = now; }
+    clock.now = now;
+    if (now - clock.moved > STANDS) return;
+    const off = at + (now - clock.moved) / 1000 - next;
+    this.t = Math.min(this.duration, Math.abs(off) > 0.15 ? at : next + off / 10);
   }
   fit() {
     if (!this.film) return;
@@ -373,7 +406,7 @@ export class PiikPromo extends HTMLElement {
     if (!this.film) return;
     const t = this.currentTime;
     // The cover is a rendered frame, independent of the actual playback clock.
-    const frame = this._poster ? Number(this.meta.poster ?? 0) : t;
+    const frame = this._poster ? Number(this.meta.poster ?? 0) : this.t;
     this.film.render(Math.min(this.duration - 1e-3, Math.max(0, Number.isFinite(frame) ? frame : 0)));
     this.$('.pk-track').value = String(t);
     const value = fmt(t) + ' / ' + fmt(this.duration);

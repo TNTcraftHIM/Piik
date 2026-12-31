@@ -3,9 +3,9 @@ import { runInNewContext } from "node:vm";
 import * as jsxRuntime from "react/jsx-runtime";
 import ts from "typescript";
 import { expect, it, vi } from "vitest";
-import { PLAYER_CONTROLS_IDLE_MS } from "../src/client/ui/control-timing";
+import { DRAG_ACTIVATION_DISTANCE_PX, PLAYER_CONTROLS_IDLE_MS } from "../src/client/ui/control-timing";
 import { REMOTE_TOUCH_HOLD_MS } from "../src/client/remote-control/touchpad";
-import { RemoteDirectionPad } from "../src/client/components/living/RemoteDirectionPad";
+import { arrowKeyStep, RemoteDirectionPad } from "../src/client/components/living/RemoteDirectionPad";
 import { onDocumentInactive } from "../src/client/ui/document-active";
 import { isDismissKey } from "../src/client/ui/shortcut-key";
 
@@ -50,7 +50,7 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
     effects.push(() => { current.cleanup?.(); current.cleanup = callback() || undefined; });
   };
   const renderComponent = runInNewContext(executable, {
-    exports: {}, require: () => jsxRuntime, setTimeout, clearTimeout, PLAYER_CONTROLS_IDLE_MS, REMOTE_TOUCH_HOLD_MS,
+    exports: {}, require: () => jsxRuntime, setTimeout, clearTimeout, DRAG_ACTIVATION_DISTANCE_PX, PLAYER_CONTROLS_IDLE_MS, REMOTE_TOUCH_HOLD_MS,
     useCopy: () => ({ t: (key: string) => key }), useSurfaceDocument: () => owner, useId: () => "mouse",
     useState: (initial: unknown) => {
       const current = slot();
@@ -68,7 +68,7 @@ function mouse(left = 100, touchMode: "direct" | "trackpad" = "direct") {
       current.deps = [callback];
       return current.value ??= (...args: unknown[]) => (current.deps![0] as typeof callback)(...args);
     },
-    onDocumentInactive, isDismissKey, useLayer, useEffect: effect, useLayoutEffect: effect, Glyph: () => null, RemoteDirectionPad,
+    onDocumentInactive, isDismissKey, useLayer, useEffect: effect, useLayoutEffect: effect, Glyph: () => null, arrowKeyStep, RemoteDirectionPad,
   });
   const nodes = (element: Element): Element[] => [element, ...[element.props.children].flat(Infinity)
     .filter((child): child is Element => Boolean(child && typeof child === "object" && "props" in child)).flatMap(nodes)];

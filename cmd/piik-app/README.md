@@ -20,17 +20,27 @@ and provide the picture and sound capture available on your device.
 Windows and Android open the launcher in the Piik window using the system
 WebView; Linux and macOS use the system browser. On Windows, run
 `.\piik-app.exe --browser` to use the browser.
-Piik also uses it if the system WebView is unavailable. If the desktop browser
-does not open, open the **App launcher** address printed in the terminal.
+If Windows cannot create the Piik window, the App tries to open your browser.
+If a terminal opens, keep it open. If the browser does not open, use the
+**App launcher** address shown in the terminal.
+
+On Windows, choose **Switch to browser mode** from the tray menu or **Open in browser**
+on the launcher error page. Piik stays in the notification area when available.
+Switching modes ends calls and shares in the App window.
+Click the tray icon to bring the App window to the front or reopen the
+launcher in browser mode. Double-clicking `piik-app.exe` again
+with the same data directory brings back the running window. If the tray is
+managing the browser session, it reopens the launcher in your browser.
 Keep the App running while using its services.
 For a blocked Mac build, follow the [Mac opening steps](../../docs/guide/troubleshooting.md#if-macos-blocks-piik-app).
 
 ## Modes
 
-Select **Start** to start with the default or saved setup, or select **Change
-settings** to choose **Public access** (**Automatic** or **Your own**)
-or **Local network**, then select **Open Piik**. App remembers a successful
-setup. To return to a running channel, select **Continue**.
+Select **Start Piik** to start with the default or saved setup, or select
+**Change settings** first to choose **Public access** (**Automatic** or
+**Your own**) or **Local network**, then select **Start Piik** there. App
+remembers a successful setup. To return to a running channel, select
+**Continue**.
 
 If the local channel is already running, return to the launcher and select
 **Change settings**. You can review the current settings or cancel without
@@ -65,18 +75,30 @@ Under **Automatic**, choose a provider.
   after you start the channel.
   - No join key is needed unless the tunnel server requires one. If the server
     asks for a **Join key**, enter it when prompted beside **Retry** and retry.
-  - While stopped or switched to another mode, an existing fixed address stays
-    shown as offline so you can still copy or revoke it.
-  - When active, Piik runs a non-blocking reachability check from this device.
+  - A fixed address appears offline if you stop the channel or switch modes.
+    An address belonging to another channel also appears offline. You can
+    then copy it or select **Revoke address**.
+  - Piik checks the fixed address from this device in the background. If it
+    gets no response and the tunnel stays open, it checks once more after a minute.
     Even if it warns that the address couldn't be opened here, you can still copy
     the address and check [public address help](../../docs/guide/troubleshooting.md#if-a-friends-link-wont-open).
   - If another device uses the same channel key to connect to that tunnel server,
     this App stops auto-reconnecting and offers **Use here** to take the address back.
   - If the tunnel server no longer supports this App’s protocol version, update Piik App.
-  - Confirm **Revoke address** to disable the address permanently. If the reply
-    is not confirmed, App keeps the old address without a copy button so you
-    can select **Retry**. Once revoked or no longer valid, the invalid address is
-    hidden and you can select **Get a new address** while running in Piik Tunnel mode.
+  - While the channel runs through **Piik Tunnel**, select **Get another address**
+    in the launcher. Let friends know before confirming. Anyone using the old link
+    will disconnect. The App permanently revokes the old address before requesting
+    a new one. If the new request fails, the old link stays revoked.
+    Share the new link once it works.
+  - If replacement fails, the old address may already be revoked. The App
+    hides the copy button until revocation is confirmed. If you see
+    **Retry** on the launcher, select it to continue the same operation. Restarting
+    the App also retries pending revocations. Stopping the channel doesn’t cancel
+    revocation. To resume a replacement, restart the same channel in **Piik Tunnel**
+    mode with the same tunnel server.
+  - If you confirm a separate revocation, the App won’t request a new
+    address automatically. After revocation or if the address becomes invalid,
+    select **Get a new address** while running in Piik Tunnel mode.
 - **Cloudflare Tunnel** provides a temporary HTTPS address. Keep
   App running while friends use the room; a later run may get a different
   temporary address, while the saved channel and rooms remain the same.
@@ -86,12 +108,12 @@ pictures, voice and files travel between participants. If the App cannot get an
 address or friends cannot open it, see [public address help](../../docs/guide/troubleshooting.md#if-a-friends-link-wont-open).
 If chat works but media won’t connect, see [network checks](../../docs/guide/network.md).
 
-A channel address opens the channel home page; use a room invitation or room
-code for a private room. A browser treats each new address as a new site: if a
-temporary address changes, browser identities, preferences, cached attachments
-and browser-hosted rooms stay with the previous address, whereas the App keeps
-its channel identity and App-hosted rooms. A fixed address from Piik Tunnel
-keeps the same browser origin across restarts.
+A channel address opens the channel home page. Use a room invitation or room
+code for a private room. A fixed address stays the same across restarts.
+Replacing it or getting a different temporary address creates a new site in
+the browser. Browser identities, preferences, cached attachments and
+browser-hosted rooms stay with the old address. The App keeps its channel
+identity and App-hosted rooms.
 
 ## Join Or Create A Room
 
@@ -104,9 +126,9 @@ share the channel link directly (without room or identity parameters); room
 invitations and six-digit room codes are inside each room.
 
 To make a room, open your own or another channel and select
-**Create room**. Read the form's hosting note:
+**Create room**. Where the room is saved depends on the channel and your App connection.
 
-- **Hosted by App:** the linked App saves the room and keeps it available after
+- **App hosts this room:** the linked App saves the room and keeps it available after
   this page closes, while the App remains running.
 - **Hosted by this page:** the browser saves the room; closing this page pauses
   hosting. Connecting App later does not move that room automatically.
@@ -121,8 +143,8 @@ People admitted to a room can chat, join voice, share and watch. See
 
 To use App with an existing channel:
 
-1. Keep App running. Select **Connect App** on the channel page, then **Open App page** if prompted.
-2. On the local approval page, check the complete web address, then **Allow access**.
+1. Keep App running. Select **Connect App** on the channel page, then **Open approval page** if prompted.
+2. Check the complete web address on the local approval page. An approved channel can use Piik App on this device to host rooms, share windows and sound, allow remote control and play web videos in sync, including videos from sites you’re signed in to. Select **Allow access** only if you trust this address.
    Allow browser local-network access if asked.
 3. Return to the channel. Wait until App is ready before creating an App-hosted
    room or choosing an App capture source.
@@ -134,8 +156,9 @@ its own connection step. Room admission and remote-control consent remain separa
 Open **Channels** in the launcher sidebar. A new App profile starts with one ordinary bookmark for `Piik Demo` (`https://demo.piik.tv`) without automatic approval or startup; you can rename or remove it at any time, and removing it does not restore it. Select a channel to visit it, or open the controls on its row to manage its settings:
 
 - **Save for later** saves a stable channel address and optional name for later visits (temporary Cloudflare Quick Tunnel addresses cannot be saved directly, while a fixed address from Piik Tunnel or your own domain can be saved).
-- Select **Open this address when App starts** on the approval page to reopen that channel automatically. In the launcher, **App settings → On startup** lets you choose **Launcher** (default), **Local channel (last settings)** or an approved external channel’s fixed address. This changes the next launch and leaves the current channel running.
+- In the launcher, **App settings → On startup** lets you choose **Launcher** (default), **Local channel (last settings)** or an approved external channel’s fixed address. This changes the next launch and leaves the current channel running.
 - **Revoke App access** stops App hosting and control connections for that address.
+  **App settings → App access** in the launcher lists every approved address, each with its own **Revoke**.
   Saved rooms remain and other channels continue. Reapprove the same address and use
   the same channel account to reopen its rooms.
 
@@ -152,9 +175,9 @@ Closing a page stops its personal voice, shares, watches and control permission.
 App-hosted rooms continue; Browser-hosted rooms need their hosting page.
 Switching rooms within a page keeps its other activities running.
 
-To stop App on Windows, close its main window. With a terminal entry, use
-**Ctrl+C**. On macOS, use the App's **Quit** action; on Android, use the running
-notification's stop action.
+To stop Piik on Windows, right-click its tray icon and choose **Quit Piik**.
+With a terminal entry, use **Ctrl+C**. On macOS, use the App's **Quit** action.
+On Android, use the running notification's stop action.
 This ends App hosting, captures and the temporary public entry. Saved rooms and
 confirmed history remain for the next start. Do not delete data to close a room.
 
@@ -178,8 +201,28 @@ other users' room histories. Room histories need their room backups separately. 
 copies are separate from their history descriptions.
 
 Keep backups private. Back up needed data before changing installation channels,
-moving data or uninstalling. The [saved-data reference](../../crates/server/README.md#saved-data-and-files)
+[moving a desktop channel](#move-a-desktop-channel-to-another-computer) or uninstalling. The [saved-data reference](../../crates/server/README.md#saved-data-and-files)
 explains backup scope and restore behavior.
+
+## Move a desktop channel to another computer
+
+Channel and room exports omit the Piik Tunnel registration. To keep a
+fixed address, move the complete App data folder. Keep it private. It
+contains the registration key and site approvals.
+
+1. Quit Piik on both computers. On Windows, choose **Quit Piik** in the
+   tray. Closing the window can leave the App running.
+2. Locate the folder on each computer. Use `PIIK_APP_DATA_DIR` if set.
+   The defaults are `%LOCALAPPDATA%\Piik\channel-app` on Windows,
+   `~/Library/Application Support/Piik/channel-app` on macOS and
+   `~/.local/share/Piik/channel-app` on Linux (under `$XDG_DATA_HOME`
+   if configured).
+3. Use the same App version on the new computer. Set aside any existing
+   destination folder. Copy the latest stopped folder into place without
+   merging files or overwriting newer channel data.
+4. Start Piik only on the new computer. Check the channel and its fixed
+   address. Leave the old copy offline. Browser-hosted rooms and browser
+   sign-ins stay in the original browser.
 
 ## Upgrading
 
@@ -220,7 +263,7 @@ For a codec-specific failure, use the [Windows H264 checks](../../docs/guide/tro
 
 On the launcher or the affected page, open **More options → Report a problem**
 and select **Export diagnostic report**. A report from the affected page includes App records when the App
-responds. If it keeps you waiting, choose **Save page report only**.
+responds. To stop waiting for the App, choose **Export page logs only (JSON)**.
 **Redact** is on by default and hides IP addresses, hostnames and ports.
 Turn it off before exporting only if you need to compare exact addresses privately.
 [Reporting steps](../../docs/guide/troubleshooting.md#reporting-a-problem)

@@ -1,19 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { LoadingStatus } from "../components/living/WaitingStatus";
 import { Btn } from "../components/living/primitives";
-import { downloadAppDiagnostic } from "../lib/diagnostic-export";
 import type { DownloadOutcome } from "../lib/download";
-import { receiveLinkedDiagnostic, type AppDiagnosticFailure } from "../lib/linked-diagnostic";
-import { useCopy, type CopyKey } from "../ui/copy";
+import { saveAppDiagnostic } from "../lib/diagnostic-export";
+import { receiveLinkedDiagnostic } from "../lib/linked-diagnostic";
+import { useCopy } from "../ui/copy";
+import { diagnosticExportResult } from "../ui/diagnosis";
 import { Glyph } from "../ui/icons";
-
-const resultLabels: Partial<Record<DownloadOutcome, CopyKey>> = {
-  saved: "debug.saved",
-  cancelled: "channel.attachment.downloadCancelled",
-  dispatched: "channel.attachment.downloadSent",
-  unconfirmed: "channel.attachment.downloadUnconfirmed",
-  failed: "debug.exportFailed",
-};
 
 export function AppDiagnosticPage() {
   const { t } = useCopy();
@@ -22,38 +15,23 @@ export function AppDiagnosticPage() {
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    let notifyClose: (() => void) | undefined;
-    const retire = () => {
+    const receive = receiveLinkedDiagnostic(signal, (archive, reply) => {
+      if (!archive) { setState("failed"); return; }
+      saveAppDiagnostic(archive, signal, state => { setState(state); reply(state); });
+    });
+    if (!receive) setState("failed");
+    const retire = (cancelled: boolean) => {
+      receive?.(cancelled);
       controller.abort();
-      notifyClose?.();
-      notifyClose = undefined;
     };
-    retireRequest.current = retire;
-    window.addEventListener("pagehide", retire, { once: true, signal });
-    if (!receiveLinkedDiagnostic(signal, (report, scope, reply) => {
-      let partial = false;
-      notifyClose = () => reply("cancelled", false);
-      const failed = (failure?: AppDiagnosticFailure) => {
-        if (signal.aborted) return;
-        notifyClose = undefined;
-        setState("failed");
-        reply("unavailable", undefined, failure);
-      };
-      void downloadAppDiagnostic(report, { mode: "linked", scope }, signal, outcome => {
-        if (signal.aborted) return;
-        notifyClose = outcome === "requested" || outcome === "started" ? () => reply("unconfirmed", partial) : undefined;
-        setState(outcome);
-        reply(outcome, partial);
-      }, value => { partial = value; }).then(failure => {
-        if (failure) failed(failure);
-      }, () => failed());
-    })) setState("failed");
+    retireRequest.current = () => retire(true);
+    window.addEventListener("pagehide", () => retire(false), { once: true, signal });
     return () => {
       retireRequest.current = undefined;
       controller.abort();
     };
   }, []);
-  const label = state && resultLabels[state];
+  const label = state && diagnosticExportResult(state, "popup");
   const exit = label ? "common.close" : "common.cancel";
   return <div className="lr-app"><main className="lr-join lr-diagnostic-handoff">
     <section className="lr-page-status lr-floating-surface" aria-labelledby="diagnostic-title">

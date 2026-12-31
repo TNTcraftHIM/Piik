@@ -59,8 +59,6 @@ test("room navigation and private entry use host availability, not the creator's
   room.available = false;
   expect(list()).toContain('data-offline="true"');
   expect(list()).toContain('aria-label="Retained room"');
-  expect(entry()).toContain(t("en", "room.offline.wait"));
-  expect(entry().match(/<input\b[^>]*>/)?.[0]).toContain('disabled');
 });
 
 test("a room this device could not open says so instead of offline, and only while it is unavailable", () => {

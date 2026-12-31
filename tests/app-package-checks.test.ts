@@ -1,18 +1,66 @@
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { hash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
 import { appPackageTarget } from "../scripts/app-package-targets.mjs";
-import { checkAppPackageStatic } from "../scripts/check-app-package.mjs";
+import { checkWindowsVersion } from "../scripts/package-files.mjs";
+import { installDesktopTunnel } from "../scripts/cloudflared.mjs";
+import { checkAppPackageStatic, waitForAppPortClosed } from "../scripts/check-app-package.mjs";
 
-vi.mock("node:child_process", () => ({ spawnSync: () => { throw new Error("Static Linux package checks must not execute a process"); } }));
+const readVersion = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", () => ({
+  execFileSync: readVersion,
+  spawnSync: () => { throw new Error("Static Linux package checks must not execute a process"); },
+}));
 vi.mock("../scripts/process-shutdown.mjs", () => ({
   spawnProcess: () => { throw new Error("Static package checks must not launch the App"); },
   requestShutdown: () => { throw new Error("No App should be running"); },
 }));
 
 const revision = "a".repeat(40);
-it.each(["valid", "revision", "web", "wasm", "architecture", "notices"] as const)(
+
+it.each(["piik-app.exe", "piik-server.exe"])("requires matching Windows release metadata for %s", name => {
+  const version = "v3.3.0";
+  const metadata = { ProductName: "Piik", OriginalFilename: name, Comments: `Source revision: ${revision}`,
+    ProductVersion: version, FileVersion: version, IsPreRelease: false };
+  const read = (changes: Partial<typeof metadata>) => readVersion.mockReturnValueOnce(JSON.stringify({ ...metadata, ...changes }));
+  read({});
+  checkWindowsVersion(name, version, revision);
+  for (const mismatch of [{ ProductName: "" }, { OriginalFilename: "other.exe" }, { Comments: "different" },
+    { FileVersion: "v3.2.1" }, { ProductVersion: "v3.3.0-preview.6" }, { IsPreRelease: true }]) {
+    read(mismatch);
+    expect(() => checkWindowsVersion(name, version, revision)).toThrow("Windows version resource mismatch");
+  }
+  for (const candidate of ["v3.3.0-preview.6", "development"]) {
+    read({ ProductVersion: candidate, FileVersion: candidate, IsPreRelease: true });
+    checkWindowsVersion(name, candidate, revision);
+  }
+});
+
+it("checks the same upstream pin for a local or downloaded desktop helper before installing", async () => {
+  const root = mkdtempSync(join(tmpdir(), "piik-upstream-"));
+  const original = Buffer.from("fixture helper");
+  const target = { ...appPackageTarget("linux-amd64")!, tunnelSha256: hash("sha256", original) };
+  const supplied = join(root, "input"), output = join(root, target.tunnelName);
+  const fetch = vi.fn().mockResolvedValueOnce(new Response("unexpected"))
+    .mockResolvedValueOnce(new Response(original));
+  vi.stubGlobal("fetch", fetch);
+  try {
+    writeFileSync(supplied, "wrong target");
+    await expect(installDesktopTunnel(target, output, supplied)).rejects.toThrow("differs from the pinned release");
+    expect(fetch).not.toHaveBeenCalled();
+    await expect(installDesktopTunnel(target, output, undefined)).rejects.toThrow("differs from the pinned release");
+    await installDesktopTunnel(target, output, undefined);
+    expect(readFileSync(output)).toEqual(original);
+    await installDesktopTunnel(target, join(root, "copy"), output);
+    expect(readFileSync(join(root, "copy"))).toEqual(original);
+    expect(fetch).toHaveBeenCalledTimes(2);
+  } finally { vi.unstubAllGlobals(); rmSync(root, { recursive: true, force: true }); }
+});
+
+it.each(["valid", "revision", "web", "wasm", "architecture", "notices", "tunnel"] as const)(
   "checks existing package contents without running binaries (%s)", async scenario => {
     const root = mkdtempSync(join(tmpdir(), "piik-package-check-"));
     const write = (path: string, value: string | Buffer) => writeFileSync(join(root, path), value);
@@ -22,6 +70,7 @@ it.each(["valid", "revision", "web", "wasm", "architecture", "notices"] as const
       const executable = Buffer.alloc(64);
       executable.set([0x7f, 0x45, 0x4c, 0x46, 2, 1]); executable.writeUInt16LE(0x3e, 18);
       write("piik-app", executable); write("runtime/tunnel/cloudflared", executable);
+      const target = { ...appPackageTarget("linux-amd64"), tunnelSha256: hash("sha256", executable) };
       write("REVISION", revision);
       for (const path of ["LICENSE", "THIRD-PARTY-NOTICES.txt", "runtime/tunnel/THIRD-PARTY-NOTICES.txt", "web/third-party-licenses.txt"])
         write(path, "Fixture notices");
@@ -35,11 +84,29 @@ it.each(["valid", "revision", "web", "wasm", "architecture", "notices"] as const
       if (scenario === "wasm") write("web/assets/adapter.wasm", "invalid");
       if (scenario === "architecture") { executable.writeUInt16LE(0xb7, 18); write("piik-app", executable); }
       if (scenario === "notices") write("web/third-party-licenses.txt", "");
-      const checking = checkAppPackageStatic(root, appPackageTarget("linux-amd64"), revision);
+      if (scenario === "tunnel") write("runtime/tunnel/cloudflared", Buffer.concat([executable, Buffer.from("changed")]));
+      const checking = checkAppPackageStatic(root, target, revision, "development");
       if (scenario === "valid") await expect(checking).resolves.toBeUndefined();
       else await expect(checking).rejects.toThrow({ revision: "revision mismatch", web: "same source identity",
-        wasm: "Rust/WASM adapter", architecture: "does not match", notices: "license text is missing" }[scenario]);
+        wasm: "Rust/WASM adapter", architecture: "does not match", notices: "license text is missing",
+        tunnel: "Packaged cloudflared differs from its pin" }[scenario]);
       expect(readFileSync(join(root, "REVISION"), "ascii")).toBe(scenario === "revision" ? "b".repeat(40) : revision);
     } finally { rmSync(root, { recursive: true, force: true }); }
   },
 );
+
+it("requires a refused connection, not a silent App listener, to confirm shutdown", async () => {
+  const server = createServer(socket => socket.resume());
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  try {
+    if (!address || typeof address === "string") throw new Error("Expected a loopback port");
+    await expect(waitForAppPortClosed(address.port, 300)).rejects.toThrow("left its loopback server listening");
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
+  await expect(waitForAppPortClosed(address.port)).resolves.toBeUndefined();
+}, 10_000);

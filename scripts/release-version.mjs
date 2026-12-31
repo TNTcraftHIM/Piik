@@ -22,13 +22,17 @@ const nonProductPaths = [
   "tests/**", ".agents/**", ".codex/**", ".githooks/**",
   "*.md", ".gitignore", ".env.example", "vitest.config.ts",
   "cmd/**/*.md", "native/**/*.md", "src/**/*.md", "mobile/**/*.md",
+  // The text participant SDK ships crates/browser/node/README.md. Exclude only known developer guides.
+  "crates/browser/README.md", "crates/browser/examples/README.md", "crates/core/README.md",
+  "crates/mpd/README.md", "crates/nat/README.md", "crates/native/README.md", "crates/server/README.md",
   ".github/ISSUE_TEMPLATE/**", ".github/pull_request_template.md",
   ".github/workflows/website.yml", ".github/workflows/atomgit-mirror.yml",
-  ".github/workflows/signpath-test.yml", ".github/workflows/signpath-resources.patch",
+  ".github/workflows/signpath-test.yml",
   ".github/workflows/app-assets.yml", ".github/actions/cloudflare-pages/action.yml",
   "deploy/cloudflare/app-assets/**", "scripts/stage-app-assets.mjs",
   ".github/workflows/repository-hygiene.yml", ".github/actions/rust-tool/action.yml",
   // Retired workflow deletions remain outside historical product diffs.
+  ".github/workflows/signpath-resources.patch",
   ".github/workflows/gitee-mirror.yml",
   "scripts/build-website.mjs", "scripts/update-website-hero.mjs", "scripts/build-film-controls.mjs",
   "scripts/update-guide-images.mjs", "scripts/update-guide-diagrams.tsx",

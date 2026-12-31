@@ -1,9 +1,10 @@
 import { elementVisible } from "../../ui/element-visible";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppearanceSettings } from "../../components/living/AppearanceSettings";
-import { launcherReturn } from "../../native/activation";
+import { participantColor } from "../../components/living/participant-color";
 import { clientLaunchURL } from "../../lib/app-launch";
 import { ChannelHostMediaCleanup } from "./ChannelHostMediaCleanup";
+import { ChannelLocalCache } from "./ChannelLocalCache";
 import { Btn, SegmentedChoice } from "../../components/living/primitives";
 import { PlaybackSettings } from "../../components/living/PlaybackSettings";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
@@ -17,7 +18,9 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import { interfaceOptions } from "./ChannelInterfaceControl";
 import type { ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { ChannelConfirmDialog, ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
+import { ProfileSettingsRow } from "./ChannelProfileEditor";
+import { useLauncherReturn } from "./use-launcher-return";
 import { ChannelFeedbackSounds } from "./ChannelFeedbackSounds";
 import { PlaybackDeviceSelect, usePlaybackDeviceName } from "./PlaybackDeviceSelect";
 import { ChannelVoiceSettingsForm } from "./ChannelVoiceSettings";
@@ -32,9 +35,12 @@ export type PersonalSettingsEntry = { section?: PersonalSettingsSection; microph
  * One presentation of the existing setting owners; opening it starts no activity. Its first page lists the parts by
  * name and current state, and each row slides to its part's page, which keeps its state once visited.
  */
-export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, entry, onClose }: {
+export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, entry, onClose, onEditProfile, onOpenVoiceConnections, confirmLeave = false }: {
   channel: ChannelController; layout: RoomLayout; onLayout(value: RoomLayout): void;
-  shortcuts: ReturnType<typeof useVoiceShortcuts>; entry: PersonalSettingsEntry; onClose(): void;
+  shortcuts: ReturnType<typeof useVoiceShortcuts>; entry: PersonalSettingsEntry; onClose(): void; onEditProfile?(): void;
+  onOpenVoiceConnections?: () => void;
+  /** Whether leaving this page would end something on it. */
+  confirmLeave?: boolean;
 }) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -64,12 +70,13 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     pages.current?.querySelector<HTMLButtonElement>(`[data-section="${left.current}"]`)?.focus();
     left.current = null;
   }, [section]);
-  const close = () => {
+  const close = (left?: boolean) => {
     onClose();
+    if (left) return;
     owner?.defaultView?.requestAnimationFrame(() => {
       const trigger = entry.trigger.isConnected ? entry.trigger : entry.trigger.ownerDocument.getElementById(entry.trigger.id);
       const returnToInvoker = owner.defaultView?.piikNativeWindow !== "integrated" || trigger?.ownerDocument === owner;
-      const target = returnToInvoker && elementVisible(trigger, { visibilityProperty: true }) && !trigger.closest("[inert]")
+      const target = returnToInvoker && elementVisible(trigger, { checkVisibilityCSS: true }) && !trigger.closest("[inert]")
         ? trigger : owner.querySelector<HTMLButtonElement>(".lr-header-more button");
       target?.ownerDocument.defaultView?.focus();
       target?.focus({ preventScroll: true });
@@ -81,9 +88,8 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     else left.current = section;
     setSection(next);
   };
-  const [confirmReturn, setConfirmReturn] = useState(false);
-  const returnHome = launcherReturn("settings");
-  const appSettingsURL = !returnHome && !owner?.defaultView?.piikNativeWindow && channel.appConnected && channel.appPort !== undefined
+  const launcher = useLauncherReturn(confirmLeave, "settings");
+  const appSettingsURL = !launcher && !owner?.defaultView?.piikNativeWindow && channel.appConnected && channel.appPort !== undefined
     ? clientLaunchURL(`http://127.0.0.1:${channel.appPort}/app?settings=1`, { lang, theme: currentThemePreference() }) : undefined;
   const themeLabel = { light: t("theme.light.short"), dark: t("theme.dark.short"), system: t("theme.system.short") }[theme];
   const parts: { value: PersonalSettingsSection; label: string; icon: GlyphName; summary?: string }[] = [
@@ -104,15 +110,17 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           <div {...page("interface")}>
             {visited.has("interface") && <div className="c3-personal-setting-list">
               <AppearanceSettings />
-              {returnHome && <section className="c3-setting-row">
+              {launcher && <section className="c3-setting-row">
                 <h3>{t("client.appSettings")}</h3>
                 <Btn icon="arrowLeft" quiet size="compact" title="client.bookmarks.returnLauncher" cap="client.bookmarks.returnLauncher"
-                  hasPopup="dialog" onClick={() => setConfirmReturn(true)} />
+                  hasPopup={launcher.hasPopup} onClick={launcher.go} />
               </section>}
               {appSettingsURL && <section className="c3-setting-row">
-                <h3>{t("client.quit.action")}</h3>
-                <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer">
-                  <Glyph name="sliders" size={16} /><span className="lr-cap">{t("client.appSettings")}</span>
+                <h3 id={`${id}-app-settings`}>{t("client.appSettings")}</h3>
+                <a className="lr-btn is-compact is-quiet" href={appSettingsURL} target="_blank" rel="noopener noreferrer"
+                  aria-labelledby={`${id}-open ${id}-app-settings`}>
+                  <Glyph name="settings" size={16} /><span id={`${id}-open`} className="lr-cap">{t("client.bookmarks.open")}</span>
+                  <span aria-hidden="true">↗</span>
                 </a>
               </section>}
               <section className="c3-setting-row"><div><h3>{t("personal.layout")}</h3><p>{t("personal.layoutHint")}</p></div>
@@ -131,9 +139,13 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
                 <GuideLink topic="voiceAudio" />
               </section>
               <div ref={microphone} className="c3-audio-settings c3-personal-voice">
-                <ChannelVoiceSettingsForm channel={channel} available={channel.connection === "connected"} active={section === "audio"} shortcuts={shortcuts} />
+                <ChannelVoiceSettingsForm channel={channel} active={section === "audio"} shortcuts={shortcuts} />
               </div>
               <ChannelFeedbackSounds channel={channel} active={section === "audio"} />
+              {onOpenVoiceConnections && <section className="c3-voice-connection" aria-labelledby={`${id}-connection`}>
+                <h3 id={`${id}-connection`}>{t("playback.connection")}</h3>
+                <Btn icon="bars" quiet size="compact" title="host.details" cap="host.details" onClick={onOpenVoiceConnections} />
+              </section>}
             </div>}
           </div>
           <div {...page("playback")}>
@@ -147,7 +159,8 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
             </>}
           </div>
           <div {...page("storage")}>
-            {active === "storage" && <ChannelHostMediaCleanup channel={channel} />}
+            {active === "storage" && <ChannelLocalCache key={JSON.stringify([channel.state?.channel.id, channel.self?.id, channel.sessionId])} channel={channel} />}
+            {visited.has("storage") && <ChannelHostMediaCleanup channel={channel} active={active === "storage"} />}
           </div>
         </div>;
       },
@@ -155,6 +168,9 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
     className="c3-personal-settings" sheet dismissOnBackdrop onClose={close}>
       <div ref={pages} className="c3-settings-panels c3-personal-settings-panels">
         <ul className="c3-settings-page-list">
+          {channel.self && onEditProfile && <li><ProfileSettingsRow name={channel.self.name || t("channel.people.guest")} hint={t("channel.profileEditor.editProfile")}
+            identity={channel.self.id} color={participantColor(channel.self.id)} avatar={channel.self.avatar}
+            disabled={channel.connection !== "connected"} onEdit={onEditProfile} /></li>}
           {parts.map(part => <li key={part.value}>
             <button type="button" className="lr-disclosure-summary c3-settings-page-row" data-section={part.value}
               aria-labelledby={`${id}-${part.value}`} aria-describedby={part.summary ? `${id}-${part.value}-summary` : undefined}
@@ -167,8 +183,6 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
           </li>)}
         </ul>
       </div>
-      {confirmReturn && returnHome && <ChannelConfirmDialog navigates icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
-        label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
-        onClose={() => setConfirmReturn(false)} onConfirm={returnHome} />}
+      {launcher?.dialog}
     </ChannelSettingsDialog>;
 }

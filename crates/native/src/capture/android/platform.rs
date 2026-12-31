@@ -1,5 +1,5 @@
 //! JNI objects stay attached to their owning capture; no native callback pointers.
-use crate::capture::ActualEncoderExecution;
+use crate::capture::{ActualEncoderExecution, EncodingExecution};
 use anyhow::{bail, Context, Result};
 use jni::{
     jni_sig, jni_str,
@@ -17,8 +17,35 @@ fn application_class<'local>(env: &mut Env<'local>, app: &JObject<'_>, name: &st
     Ok(JClass::cast_local(env, class)?)
 }
 
+pub(super) fn providers(execution: EncodingExecution) -> &'static [ActualEncoderExecution] {
+    use ActualEncoderExecution::{Hardware, Software};
+    match execution {
+        EncodingExecution::Auto | EncodingExecution::Hardware => &[Hardware, Software],
+        EncodingExecution::HardwareOnly => &[Hardware],
+        EncodingExecution::Software => &[Software],
+    }
+}
+
+#[test]
+fn discovery_and_startup_share_the_same_provider_order() {
+    use ActualEncoderExecution::{Hardware, Software};
+    assert_eq!(providers(EncodingExecution::Auto), &[Hardware, Software]);
+    assert_eq!(providers(EncodingExecution::Hardware), &[Hardware, Software]);
+    assert_eq!(providers(EncodingExecution::HardwareOnly), &[Hardware]);
+    assert_eq!(providers(EncodingExecution::Software), &[Software]);
+}
+
+pub(super) fn has_encoder(mime: &str, execution: EncodingExecution) -> Result<bool> {
+    for &provider in providers(execution) {
+        if surface_encoder(mime, None, provider)?.is_some() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn surface_encoder(
-    mime: &str, settings: Option<crate::capture::Settings>, execution: crate::capture::EncodingExecution,
+    mime: &str, settings: Option<crate::capture::Settings>, execution: ActualEncoderExecution,
 ) -> Result<Option<SurfaceEncoder>> {
     let context = ndk_context::android_context();
     let vm = unsafe { JavaVM::from_raw(context.vm().cast()) };
@@ -30,15 +57,10 @@ pub(super) fn surface_encoder(
         let app = unsafe { Cast::<JObject>::from_raw(env, &raw) }?;
         let class = application_class(env, &app, "tv.piik.android.VideoEncoders")?;
         let mime = JString::from_str(env, mime)?;
-        use crate::capture::EncodingExecution;
-        let execution = JString::from_str(env, match execution {
-            EncodingExecution::Auto => "auto",
-            EncodingExecution::Hardware => "hardware",
-            EncodingExecution::Software => "software",
-        })?;
+        let hardware = execution == ActualEncoderExecution::Hardware;
         let selection = env.call_static_method(class, jni_str!("surfaceEncoder"),
-            jni_sig!((java.lang.String, int, int, int, int, java.lang.String) -> tv.piik.android.VideoEncoders::Selection),
-            &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), (&execution).into()],
+            jni_sig!((java.lang.String, int, int, int, int, boolean) -> tv.piik.android.VideoEncoders::Selection),
+            &[(&mime).into(), width.into(), height.into(), fps.into(), bitrate.into(), hardware.into()],
         )?.l()?;
         if selection.is_null() { return Ok(None); }
         let name = env.get_field(&selection, jni_str!("name"), jni_sig!(java.lang.String))?.l()?;

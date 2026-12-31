@@ -4,12 +4,12 @@
 //! holds no file and has no sink.
 use crate::data::{Lane, Message, MessageScope, Senders, WriteFailure};
 use piik_core::{
-    byte_delivery::{encode_control, ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteScope, ControlFrame},
+    byte_delivery::{control_queue_frames, encode_control, ByteControl, ByteDelivery, ByteEffect, ByteKey, BytePlan, ByteScope, ControlFrame},
     file_room::FilePlan,
     wire::{PairInfo, WatchBytePlan},
 };
 use std::{
-    collections::{BTreeMap, VecDeque},
+    collections::{BTreeMap, BTreeSet, VecDeque},
     future::Future,
     pin::Pin,
     sync::Arc,
@@ -48,7 +48,7 @@ enum Input {
     Detach(Uuid),
     Lost(Uuid),
     Opened(Uuid),
-    Closed(Uuid, Lane, Uuid),
+    Closed(Uuid, Lane, Uuid, oneshot::Sender<()>),
     WriteFailed {
         peer: Uuid,
         lane: Lane,
@@ -91,13 +91,47 @@ impl Receiver {
     }
     /// A control or bulk lane to the peer closed.
     pub async fn closed(&self, peer: Uuid, lane: Lane, token: Uuid) {
-        let _ = self.input.send(Input::Closed(peer, lane, token)).await;
+        // The peer task can bind a successor as soon as this returns.
+        let (done, completed) = oneshot::channel();
+        if self.input.send(Input::Closed(peer, lane, token, done)).await.is_ok() {
+            let _ = completed.await;
+        }
     }
     pub async fn write_failed(&self, peer: Uuid, lane: Lane, token: Uuid, key: ByteKey, request_id: Uuid) {
         let _ = self.input.send(Input::WriteFailed { peer, lane, token, key, request_id }).await;
     }
 }
+// Disconnect and actor exit retire the same readers. Neither stops the other owner.
+#[derive(Clone)]
+pub(crate) struct ReaderRetirement(watch::Sender<bool>);
+
+impl ReaderRetirement {
+    pub(crate) fn subscribe(&self) -> watch::Receiver<bool> {
+        self.0.subscribe()
+    }
+
+    pub(crate) fn retire(&self) {
+        self.0.send_if_modified(|done| !std::mem::replace(done, true));
+    }
+}
+
+// DataLink writers outlive the actor. Retire even the active write on unwind.
+struct ActorState {
+    links: BTreeMap<Uuid, Senders>,
+    retired: ReaderRetirement,
+}
+
+impl Drop for ActorState {
+    fn drop(&mut self) {
+        for link in self.links.values() {
+            link.bulk.drop_frames(|_, _| true);
+        }
+        self.retired.retire();
+    }
+}
+
 pub(crate) struct Delivery {
+    pub(crate) retired: ReaderRetirement,
     input: mpsc::Sender<Input>,
     cancel: watch::Sender<bool>,
     task: JoinHandle<()>,
@@ -116,13 +150,79 @@ fn pull(control: &ControlFrame) -> Option<(ByteKey, Uuid)> {
     }
 }
 
+// A send can observe the closed bulk lane before its close event reaches the actor.
+fn lane_lost(core: &mut ByteDelivery, peer: Uuid, link: Option<&Senders>) -> Vec<ByteEffect> {
+    if link.is_some_and(Senders::accepts_control) {
+        core.bulk_lost(peer)
+    } else {
+        core.peer_lost(peer)
+    }
+}
+
+fn cancel_id(control: &ControlFrame) -> Option<Uuid> {
+    match control {
+        ControlFrame::File(ByteControl::Cancel { request_id, .. })
+        | ControlFrame::Watch(ByteControl::Cancel { request_id, .. }) => Some(*request_id),
+        _ => None,
+    }
+}
+
+// The engine has already assigned every pull in this batch. Retire those that
+// never reached the writer without spending the slots reserved for real cancels.
+fn lost_during_send(
+    core: &mut ByteDelivery,
+    peer: Uuid,
+    link: Option<&Senders>,
+    effects: &mut VecDeque<ByteEffect>,
+    rejected: Option<Uuid>,
+) {
+    // Losing a downstream can also cancel its last demand on another upstream.
+    let lost = lane_lost(core, peer, link);
+    let withdrawn: BTreeSet<_> = lost.iter().filter_map(|effect| match effect {
+        ByteEffect::SendControl { peer, control } => cancel_id(control).map(|id| (*peer, id)),
+        _ => None,
+    }).collect();
+    let mut unsent = BTreeSet::from_iter(rejected.map(|id| (peer, id)));
+    effects.retain(|effect| {
+        if let ByteEffect::SendControl { peer: to, control } = effect {
+            if let Some((_, id)) = pull(control) {
+                if *to == peer || withdrawn.contains(&(*to, id)) {
+                    unsent.insert((*to, id));
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    effects.extend(lost.into_iter().filter(|effect| {
+        !matches!(effect, ByteEffect::SendControl { peer: to, control }
+            if cancel_id(control).is_some_and(|id| unsent.contains(&(*to, id))))
+    }));
+}
+
+// Retiring an active write wakes its writer. Remove all its withdrawn siblings
+// under the same queue lock before the writer can take another frame.
+fn retire_scopes(effects: &mut Vec<ByteEffect>, mut retire: impl FnMut(Uuid, &BTreeSet<ByteScope>)) {
+    let mut dropped = BTreeMap::<Uuid, BTreeSet<ByteScope>>::new();
+    for effect in effects.extract_if(.., |e| matches!(e, ByteEffect::DropScope { .. })) {
+        if let ByteEffect::DropScope { peer, scope } = effect {
+            dropped.entry(peer).or_default().insert(scope);
+        }
+    }
+    for (peer, scopes) in dropped {
+        retire(peer, &scopes);
+    }
+}
+
 impl Delivery {
     pub fn new(session: Uuid) -> Self {
         let (input, mut messages) = mpsc::channel(INPUT_QUEUE);
         let (cancel, mut cancelled) = watch::channel(false);
+        let retired = ReaderRetirement(watch::channel(false).0);
+        let mut state = ActorState { links: BTreeMap::new(), retired: retired.clone() };
         let task = tokio::spawn(async move {
             let mut core = ByteDelivery::new();
-            let mut links: BTreeMap<Uuid, Senders> = BTreeMap::new();
+            let links = &mut state.links;
             let mut readers: BTreeMap<Uuid, Arc<dyn Reader>> = BTreeMap::new();
             // The reader of each scope whose origin is a page of this session.
             let mut origins: BTreeMap<ByteScope, Uuid> = BTreeMap::new();
@@ -154,6 +254,7 @@ impl Delivery {
                         .get(&peer)
                         .is_some_and(|link| link.current(lane, token, open))
                 };
+                let mut completed = None;
                 let effects = match message {
                     Input::Update(files, watches, peers, done) => {
                         origins = watches
@@ -169,8 +270,13 @@ impl Delivery {
                             .collect();
                         let files = files.iter().map(|plan| BytePlan::file(plan, session));
                         let watches = watches.iter().map(|plan| BytePlan::watch(plan, session));
-                        let effects = core.update(files.chain(watches).collect(), peers);
-                        let _ = done.send(());
+                        let mut effects = core.update(files.chain(watches).collect(), peers);
+                        retire_scopes(&mut effects, |peer, scopes| {
+                            if let Some(link) = links.get(&peer) {
+                                link.bulk.drop_frames(|key, _| scopes.contains(&key.scope()));
+                            }
+                        });
+                        completed = Some(done);
                         effects
                     }
                     Input::Register(resource, reader, done) => {
@@ -182,13 +288,9 @@ impl Delivery {
                     // more of it is read or leaves.
                     Input::Revoke(resource) => {
                         readers.remove(&resource);
-                        for scope in origins
-                            .iter()
-                            .filter(|(_, reader)| **reader == resource)
-                            .map(|(scope, _)| scope)
-                        {
+                        if origins.values().any(|reader| *reader == resource) {
                             for link in links.values() {
-                                link.bulk.drop_frames(|queued, _| queued.scope() == *scope);
+                                link.bulk.drop_frames(|queued, _| origins.get(&queued.scope()) == Some(&resource));
                             }
                         }
                         let mut effects = vec![];
@@ -211,8 +313,11 @@ impl Delivery {
                     }
                     Input::Lost(peer) => core.peer_lost(peer),
                     // A retired channel cannot speak for the lane that replaced it.
-                    Input::Closed(peer, lane, token) if current(peer, lane, token, false) => {
-                        core.peer_lost(peer)
+                    Input::Closed(peer, lane, token, done) if current(peer, lane, token, false) => {
+                        completed = Some(done);
+                        let link = &links[&peer];
+                        link.bulk.drop_frames(|_, _| true);
+                        lane_lost(&mut core, peer, Some(link))
                     }
                     Input::WriteFailed { peer, lane, token, key, request_id }
                         if current(peer, lane, token, true) =>
@@ -254,9 +359,16 @@ impl Delivery {
                     match effect {
                         ByteEffect::SendControl { peer, control } => {
                             let pull = pull(&control);
-                            let link = standing(peer);
+                            let cancel = cancel_id(&control).is_some();
+                            let link = links.get(&peer).filter(|link| {
+                                !link.closed() || cancel && link.accepts_control()
+                            });
                             let sent = link.zip(encode_control(&control).ok()).is_some_and(
                                 |(link, bytes)| {
+                                    let queued = link.control.max_capacity() - link.control.capacity();
+                                    if queued >= control_queue_frames(cancel) {
+                                        return false;
+                                    }
                                     let message = Message {
                                         bytes,
                                         scope: MessageScope::Bytes(None),
@@ -266,7 +378,9 @@ impl Delivery {
                                 },
                             );
                             match (pull, link) {
-                                (Some(_), None) => effects.extend(core.peer_lost(peer)),
+                                (Some((_, id)), None) => {
+                                    lost_during_send(&mut core, peer, links.get(&peer), &mut effects, Some(id));
+                                }
                                 (Some((key, request_id)), Some(_)) if !sent => {
                                     effects.extend(core.send_failed(peer, &key, request_id, "busy"))
                                 }
@@ -275,7 +389,7 @@ impl Delivery {
                         }
                         ByteEffect::SendReply { peer, key, request_id, frames } => {
                             if standing(peer).is_none_or(|link| link.bulk.send(key, request_id, frames).is_err()) {
-                                effects.extend(core.peer_lost(peer));
+                                lost_during_send(&mut core, peer, links.get(&peer), &mut effects, None);
                             }
                         }
                         ByteEffect::DropScope { peer, scope } => {
@@ -330,14 +444,21 @@ impl Delivery {
                         | ByteEffect::DownloadFailed { .. } => {}
                     }
                 }
+                if let Some(done) = completed {
+                    let _ = done.send(());
+                }
             }
             tasks.shutdown().await;
         });
         Self {
             input,
+            retired,
             cancel,
             task,
         }
+    }
+    pub fn stopped(&self) -> bool {
+        self.input.is_closed()
     }
     pub fn receiver(&self) -> Receiver {
         Receiver {
@@ -396,6 +517,54 @@ impl Delivery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn one_projection_retires_sibling_rooms_before_the_writer_can_resume() {
+        use piik_core::{byte_delivery::{ByteReply, ReplyFrames, FRAME_BYTES}, file_room::FileKey};
+
+        let peer = Uuid::new_v4();
+        let file = |room: &str, seq| ByteKey::File(FileKey {
+            room_id: room.into(), message_seq: seq, attachment_id: Uuid::new_v4(),
+        });
+        let a = file("a", 1);
+        let b = file("b", 1);
+        let kept = file("b", 2);
+        let (bulk, mut queue) = crate::data::bulk_queue();
+        let enqueue = |key: &ByteKey, byte, accepted| {
+            let id = Uuid::new_v4();
+            let reply = Arc::new(ByteReply { bytes: vec![byte; FRAME_BYTES * 2], ..Default::default() });
+            let weak = Arc::downgrade(&reply);
+            let frames = ReplyFrames::new(id, 0, reply).unwrap();
+            assert_eq!(bulk.send(key.clone(), id, frames).is_ok(), accepted);
+            weak
+        };
+        let active = enqueue(&a, 1, true);
+        let writing = queue.recv().await.unwrap();
+        let sibling = enqueue(&b, 2, true);
+        let retained = enqueue(&kept, 3, true);
+        let mut effects = vec![
+            ByteEffect::DropScope { peer, scope: a.scope() },
+            ByteEffect::DropScope { peer, scope: b.scope() },
+        ];
+        retire_scopes(&mut effects, |target, scopes| {
+            assert_eq!(target, peer);
+            bulk.drop_frames(|key, _| scopes.contains(&key.scope()));
+            // The writer may run immediately after the queue lock is released.
+            assert!(!writing.scope.allowed());
+            assert_eq!(bulk.queued(), 1);
+            assert!(active.upgrade().is_none() && sibling.upgrade().is_none());
+        });
+        assert!(effects.is_empty());
+        let replacement = enqueue(&a, 4, true);
+        for byte in [3, 4] {
+            let next = queue.recv().await.unwrap();
+            assert_eq!(next.bytes.last(), Some(&byte));
+            assert!(next.scope.allowed());
+        }
+        drop(queue);
+        assert!(retained.upgrade().is_none() && replacement.upgrade().is_none());
+        assert!(enqueue(&b, 5, false).upgrade().is_none());
+    }
+
     struct Unused;
     impl Reader for Unused {
         fn read(
@@ -443,6 +612,19 @@ mod tests {
         delivery.close().await;
     }
 
+    impl Delivery {
+        pub(crate) async fn simulate_actor_failure(&self) {
+            let rx = self.receiver();
+            let resource = Uuid::new_v4();
+            rx.register(resource, Arc::new(PanicOnDrop("test actor failure".into()))).await.unwrap();
+            rx.revoke(resource).await.unwrap();
+            self.input.closed().await;
+            let mut retirement = self.retired.subscribe();
+            drop(retirement.wait_for(|done| *done).await.unwrap());
+            assert!(rx.revoke(resource).await.is_err());
+        }
+    }
+
     struct PanicOnDrop(String);
     impl Drop for PanicOnDrop {
         fn drop(&mut self) {
@@ -477,6 +659,10 @@ mod tests {
         receiver.revoke(resource).await.unwrap();
         // Waiting callers observe the stopped actor once the queued revoke panics.
         assert!(receiver.register(Uuid::new_v4(), Arc::new(Unused)).await.is_err());
+        assert!(delivery.stopped());
+        let mut retirement = delivery.retired.subscribe();
+        drop(retirement.wait_for(|done| *done).await.unwrap());
+        assert!(receiver.revoke(resource).await.is_err());
         delivery.close().await;
 
         let mut archive = Vec::new();

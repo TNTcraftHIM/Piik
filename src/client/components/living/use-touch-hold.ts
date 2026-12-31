@@ -1,9 +1,11 @@
 import { useLayoutEffect, useRef } from "react";
 
 const LONG_PRESS_MS = 500;
+/** Small settling moves are part of a hold; a finger that goes farther is scrolling or dragging. */
+const HOLD_TOLERANCE_PX = 10;
 type PointerPosition = Pick<PointerEvent, "clientX" | "clientY">;
 
-export function useTouchHold(view: Window | null | undefined, tolerance: number) {
+export function useTouchHold(view: Window | null | undefined) {
   const pending = useRef<(PointerPosition & { timer: number }) | null>(null);
   const cancel = () => {
     if (pending.current) view?.clearTimeout(pending.current.timer);
@@ -24,9 +26,7 @@ export function useTouchHold(view: Window | null | undefined, tolerance: number)
     },
     move: ({ clientX, clientY }: PointerPosition) => {
       const origin = pending.current;
-      // Small settling moves are part of the hold. Only movement beyond the
-      // caller's tolerance cancels recognition.
-      if (origin && Math.hypot(clientX - origin.clientX, clientY - origin.clientY) > tolerance) cancel();
+      if (origin && Math.hypot(clientX - origin.clientX, clientY - origin.clientY) > HOLD_TOLERANCE_PX) cancel();
     },
   };
 }

@@ -1,24 +1,25 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { AudioVolumeControl } from "./AudioVolumeControl";
+import { Btn } from "./primitives";
 import { HOVER_ENTER_MS, HOVER_EXIT_GRACE_MS } from "./Tooltip";
 import { useTouchHold } from "./use-touch-hold";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { useCopy, type CopyKey } from "../../ui/copy";
 
-const TOUCH_HOLD_TOLERANCE_PX = 8;
-
 // The icon keeps its direct mute action; its attached slider never reflows the row.
-export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, children, max, shortcut }: {
+export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, children, shortcut, onSettings }: {
   volume: number; onVolume: (volume: number) => void; label: CopyKey;
+  /** The voice settings, where the controls have no room for a button of their own. */
+  onSettings?: (trigger: HTMLButtonElement) => void;
   heading?: string; disabled?: boolean; children: ReactNode;
-  max?: number; shortcut?: { action: CopyKey; keys: string };
+  shortcut?: { action: CopyKey; keys: string };
 }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument(), view = ownerDocument?.defaultView;
   const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const enter = useRef<number | null>(null), leave = useRef<number | null>(null);
-  const hold = useTouchHold(view, TOUCH_HOLD_TOLERANCE_PX);
+  const hold = useTouchHold(view);
   const held = useRef(false);
   const panelRef = useAnchoredPopover(anchor, panel, { side: "above", align: "center" });
   const clear = () => {
@@ -99,8 +100,10 @@ export function AudioVolumeMenu({ volume, onVolume, label, heading, disabled, ch
     <div ref={panelRef} popover="auto" role="dialog" aria-label={heading ?? t(label)}
       className="lr-floating-surface lr-audio-settings lr-audio-volume-popover">
       {heading && <b>{heading}</b>}
-      <AudioVolumeControl volume={volume} onVolume={onVolume} label={label} max={max} />
+      <AudioVolumeControl volume={volume} onVolume={onVolume} label={label} />
       {shortcut && <small>{t(shortcut.action)} <kbd className="lr-tip-kbd">{shortcut.keys}</kbd></small>}
+      {onSettings && <Btn icon="settings" size="dense" quiet title="voice.settings" cap="voice.settings" hasPopup="dialog"
+        onClick={() => { close(); onSettings(anchor.current!.querySelector("button")!); }} />}
     </div>
   </span>;
 }

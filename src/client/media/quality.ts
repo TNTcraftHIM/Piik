@@ -33,8 +33,9 @@ export type VideoSenderProfile = VideoCeiling & { degradationPreference?: Degrad
 export function screenVideoCeiling(profile: VideoCeiling): VideoCeiling {
   return { resolution: profile.resolution, maxFramerate: profile.maxFramerate, maxBitrate: profile.maxBitrate };
 }
-export function screenVideoSettings(profile: QualityProfile): VideoSettings {
-  return { ceiling: screenVideoCeiling(profile), degradationPreference: profile.degradationPreference };
+export function screenVideoSettings(profile: QualityProfile, codec?: { strict?: boolean; primary: NonNullable<VideoSettings["strictCodec"]> }): VideoSettings {
+  return { ceiling: screenVideoCeiling(profile), degradationPreference: profile.degradationPreference,
+    ...(codec?.strict && { strictCodec: codec.primary }) };
 }
 
 const QUALITY_PREFERENCE_KEY = "piik:quality-preference:v1";
@@ -74,40 +75,35 @@ export function lowerLayerBitrate(profile: VideoCeiling, source?: MediaTrackSett
   return Math.min(profile.maxBitrate, Math.max(150_000, Math.floor(profile.maxBitrate * area / 4)));
 }
 
+const lowerLayerScale = (high: number) => 2 * high;
+
 export function screenShareEncodings(profile: VideoCeiling, source: MediaTrackSettings | undefined,
   layered: boolean, forwarded = false): RTCRtpEncodingParameters[] {
   const scale = captureScale(profile, source);
   const high = { rid: layered ? "h" : "q", active: true, scaleResolutionDownBy: scale,
     maxBitrate: profile.maxBitrate, maxFramerate: profile.maxFramerate };
-  return layered ? [{ ...high, rid: "q", scaleResolutionDownBy: 2 * scale,
+  return layered ? [{ ...high, rid: "q", scaleResolutionDownBy: lowerLayerScale(scale),
     maxBitrate: lowerLayerBitrate(profile, forwarded ? undefined : source) }, high] : [high];
 }
+export const STARTUP_VIDEO_PREFERENCE = "maintain-resolution";
 export const STARTUP_VIDEO_ENCODED_FRAMES = 5;
 export const MIN_VIDEO_FRAMERATE = 1;
 export const MIN_VIDEO_BITRATE = 1;
-export interface VideoCaptureLimits {
-  maxVideoFramerate: number;
-  maxVideoBitrate: number;
-}
-
 // Shared request bounds. The active capture and encoder own actual output.
-export const VIDEO_CAPTURE_LIMITS: VideoCaptureLimits = {
-  maxVideoFramerate: 240,
-  maxVideoBitrate: 240_000_000,
-};
+export const MAX_VIDEO_FRAMERATE = 240;
+export const MAX_VIDEO_BITRATE = 240_000_000;
 
-export function captureFramerateCeiling(size: QualityResolution, limits = VIDEO_CAPTURE_LIMITS): number {
-  if (!qualityResolutionSchema.safeParse(size).success || size.width % 2 || size.height % 2) return 0;
-  return Math.floor(limits.maxVideoFramerate);
+/** Encoders need both sides even. */
+export function supportsCaptureResolution(size: QualityResolution): boolean {
+  return qualityResolutionSchema.safeParse(size).success && size.width % 2 === 0 && size.height % 2 === 0;
 }
 
-export function supportsCaptureProfile(profile: QualityProfile, limits = VIDEO_CAPTURE_LIMITS,
-  maxAudioBitrate = MAX_AUDIO_SEND_BITRATE): boolean {
-  return qualitySettingsSchema.safeParse(profile).success &&
+export function supportsCaptureProfile(profile: QualityProfile): boolean {
+  return qualitySettingsSchema.safeParse(profile).success && supportsCaptureResolution(profile.resolution) &&
     Number.isInteger(profile.maxFramerate) && profile.maxFramerate >= MIN_VIDEO_FRAMERATE &&
-    profile.maxFramerate <= captureFramerateCeiling(profile.resolution, limits) &&
-    profile.maxBitrate >= MIN_VIDEO_BITRATE && profile.maxBitrate <= limits.maxVideoBitrate &&
-    screenAudioBitrate(profile.maxAudioBitrate) <= maxAudioBitrate;
+    profile.maxFramerate <= MAX_VIDEO_FRAMERATE &&
+    profile.maxBitrate >= MIN_VIDEO_BITRATE && profile.maxBitrate <= MAX_VIDEO_BITRATE &&
+    screenAudioBitrate(profile.maxAudioBitrate) <= MAX_AUDIO_SEND_BITRATE;
 }
 
 export const QUALITY_PROFILES = {
@@ -172,7 +168,7 @@ export function screenContentHint(preference: DegradationPreference | undefined,
 }
 
 export function needsStartupVideoProfile(profile: VideoSenderProfile): boolean {
-  return profile.degradationPreference !== "maintain-resolution";
+  return profile.degradationPreference !== STARTUP_VIDEO_PREFERENCE;
 }
 
 export interface VideoSenderParameterValues {
@@ -195,13 +191,17 @@ export function screenAudioBitrate(
   return bitrate ?? DEFAULT_QUALITY_SETTINGS.maxAudioBitrate;
 }
 
+/** Only dimensions and frame rate constrain the capture device. */
+export function sameCaptureCeiling(left: VideoCeiling, right: VideoCeiling): boolean {
+  return qualityResolutionEqual(left.resolution, right.resolution) && left.maxFramerate === right.maxFramerate;
+}
+
 export function videoQualitySettingsEqual(
   left: VideoSenderProfile,
   right: VideoSenderProfile,
 ): boolean {
   return (
-    qualityResolutionEqual(left.resolution, right.resolution) &&
-    left.maxFramerate === right.maxFramerate &&
+    sameCaptureCeiling(left, right) &&
     left.maxBitrate === right.maxBitrate &&
     left.degradationPreference === right.degradationPreference &&
     left.displaySource === right.displaySource
@@ -214,8 +214,7 @@ export function matchingQualityProfileId(
   for (const id of Object.keys(QUALITY_PROFILES) as QualityProfileId[]) {
     const profile = QUALITY_PROFILES[id];
     if (
-      qualityResolutionEqual(settings.resolution, profile.resolution) &&
-      settings.maxFramerate === profile.maxFramerate &&
+      sameCaptureCeiling(settings, profile) &&
       settings.maxBitrate === profile.maxBitrate &&
       settings.degradationPreference === profile.degradationPreference
     ) {
@@ -252,8 +251,9 @@ export async function captureDisplay(profile: QualityProfile, signal?: AbortSign
       ...captureConstraints(profile),
     }, excludeSystemAudio ? "exclude" : "include")), signal);
   } catch (error) {
-    // Chromium's display picker distinguishes the person's Cancel from other access denials.
-    if (error instanceof DOMException && error.name === "NotAllowedError" && error.message === "Permission denied by user") {
+    // Firefox and Safari report the person's Cancel as the refusal itself. Only Chromium also names other denials,
+    // by a policy or by the system.
+    if (error instanceof DOMException && error.name === "NotAllowedError" && !/^Permission denied(?! by user$)/.test(error.message)) {
       complete("cancelled", {}, error);
       throw new DOMException("Capture cancelled", "AbortError");
     }
@@ -298,12 +298,13 @@ export async function captureBrowserSource(profile: QualityProfile, source: Brow
 export async function applyCaptureProfile(
   stream: MediaStream,
   profile: QualityProfile,
+  previous?: VideoCeiling,
 ): Promise<void> {
   const videoTrack = stream.getVideoTracks()[0];
   if (!videoTrack) {
     throw new Error("capture stream has no video track");
   }
-  await applyVideoCaptureProfile(videoTrack, profile);
+  if (!previous || !sameCaptureCeiling(previous, profile)) await applyVideoCaptureProfile(videoTrack, profile);
 }
 
 export async function applyVideoCaptureProfile(
@@ -333,13 +334,21 @@ function videoTrackOwnsCaptureConstraints(track: MediaStreamTrack): boolean {
     "frameRate" in capabilities;
 }
 
+/** A capture's tracks are about to be paused, or have resumed. A paused track shows black, so a preview that is to keep
+ *  the last picture must stop before. */
+export const mediaPauseChange = "piik-media-pause-change";
+export const mediaPaused = (stream: MediaStream): boolean => stream.getVideoTracks()[0]?.enabled === false;
 export function setMediaPaused(stream: MediaStream, paused: boolean): void {
   if (!stream.getVideoTracks()[0]) return;
-  for (const track of stream.getTracks()) {
-    if (track.enabled === !paused) continue;
+  const tracks = stream.getTracks().filter(track => track.enabled === paused);
+  if (!tracks.length) return;
+  const announce = () => stream.dispatchEvent(new CustomEvent<boolean>(mediaPauseChange, { detail: paused }));
+  if (paused) announce();
+  for (const track of tracks) {
     track.enabled = !paused;
     debugTrack(track, { event: "pause", paused });
   }
+  if (!paused) announce();
 }
 
 function readVideoSenderParameters(
@@ -414,10 +423,11 @@ export async function configureVideoSender(
     sender.track.contentHint = hint;
     senderCaptureTrack(sender.track).contentHint = hint;
   }
-  const parameters = sender.getParameters();
-  if (parameters.encodings.length === 0) {
-    parameters.encodings = [{}];
-  }
+  const current = sender.getParameters();
+  const parameters: RTCRtpSendParameters = {
+    ...current,
+    encodings: current.encodings.length ? current.encodings.map(layer => ({ ...layer })) : [{}],
+  };
   // Pinned LiveKit orders simulcast encodings by increasing spatial resolution.
   const encodingIndex = parameters.encodings.length - 1;
   const encoding = parameters.encodings[encodingIndex]!;
@@ -431,23 +441,29 @@ export async function configureVideoSender(
     if (carrierScale === undefined) layer.maxFramerate = profile.maxFramerate;
     else delete layer.maxFramerate;
   }
-  // Keep the existing spatial ratios when the source dimensions change.
-  const previousScale = encoding.scaleResolutionDownBy ?? 1;
+  // A clamped readback must not redefine the half-size layer on the next resize.
   const scale = carrierScale ?? senderCaptureScale(profile, sender.track);
-  for (const layer of parameters.encodings) {
-    layer.scaleResolutionDownBy = scale * ((layer.scaleResolutionDownBy ?? previousScale) / previousScale);
-  }
+  encoding.scaleResolutionDownBy = scale;
+  if (parameters.encodings.length === 2) parameters.encodings[0]!.scaleResolutionDownBy = lowerLayerScale(scale);
   // The carrier transports already-adapted frames. Native FPS adaptation on
   // that clock would discard them a second time and repeatedly break the queue.
   // Start-up holds resolution for the first frames without touching the hint.
   if (carrierScale !== undefined) parameters.degradationPreference = "maintain-framerate";
-  else if (startup) parameters.degradationPreference = "maintain-resolution";
+  else if (startup) parameters.degradationPreference = STARTUP_VIDEO_PREFERENCE;
   else if (profile.degradationPreference !== undefined) parameters.degradationPreference = profile.degradationPreference;
   else delete parameters.degradationPreference;
 
   const requestedLayers = parameters.encodings.map((_, index) => readVideoSenderParameters(parameters, false, index));
-  await sender.setParameters(parameters);
-  const applied = sender.getParameters();
+  // Confirming another video section revisits the live sender. Even an identical
+  // write can interrupt its picture. Check every layer against the negotiated state.
+  const changed = current.degradationPreference !== parameters.degradationPreference ||
+    parameters.encodings.some((layer, index) => {
+      const previous = current.encodings[index];
+      return !previous || layer.maxBitrate !== previous.maxBitrate || layer.maxFramerate !== previous.maxFramerate ||
+        layer.scaleResolutionDownBy !== previous.scaleResolutionDownBy;
+    });
+  if (changed) await sender.setParameters(parameters);
+  const applied = changed ? sender.getParameters() : current;
   const readbacks = requestedLayers.map((requested, index) =>
     senderParameterReadback(requested, readVideoSenderParameters(applied, true, index)));
   return { ...readbacks[encodingIndex]!, mismatches: [...new Set(readbacks.flatMap(value => value.mismatches))] };

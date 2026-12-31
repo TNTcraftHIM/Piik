@@ -7,7 +7,7 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import { interfaceOptions } from "./ChannelInterfaceControl";
 import "./channel-layout-choice.css";
 
-const FRIEND = "var(--pawn-5)";
+const FRIEND = "#e2698f";
 
 const who = (color: string) => ({ "--mini-who": color }) as CSSProperties;
 

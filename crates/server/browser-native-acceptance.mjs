@@ -3,46 +3,90 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, resolve, toNamespacedPath } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { tsImport } from "tsx/esm/api";
+import { productVersion } from "../../scripts/release-version.mjs";
 import { acceptanceServerExecutable } from "./acceptance-server-executable.mjs";
 import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
 import { nativePreviews } from "./browser-preview-acceptance.mjs";
 
-const { PRODUCT_VERSION } = await tsImport("../../src/client/channel/product-version.ts", import.meta.url);
+const version = productVersion(process.env.PIIK_BUILD_VERSION);
+
+// An App write can take effect before the Browser sees its reply. Capture the
+// original setting and install cleanup before sending the first write.
+async function relayOverride({ action, evaluate, until, hook, output }, personalEndpoint, nativeEndpoint) {
+  const linked = () => evaluate(1, `(() => {
+    const { sessionId, appConnected, appForwarding: app, state } = ${hook}.snapshot();
+    const owner = state?.linkedForwarding;
+    return appConnected && { sessionId, app: app?.sessionId, limit: app?.relayOverride, seq: app?.seq,
+      owner: owner?.appSessionId, confirmed: owner?.limit, limitSeq: owner?.limitSeq };
+  })()`);
+  const current = state => state && state.sessionId === personalEndpoint && state.owner === nativeEndpoint;
+  await until("Browser and channel identify the linked App", linked, current);
+  const confirm = receipt => until("App and channel agree on the forwarding setting", linked, state =>
+    current(state) && state.app === nativeEndpoint && state.limit === receipt.relayOverride &&
+    state.confirmed === receipt.relayOverride && state.seq === receipt.seq && state.limitSeq === receipt.seq);
+  const originalRelay = await action(1, "appRelayCapacity()");
+  assert.equal(originalRelay.sessionId, nativeEndpoint);
+  await confirm(originalRelay);
+  const receipts = { originalRelay };
+  const set = async (key, limit) => {
+    const previous = receipts.activeRelay?.sessionId === nativeEndpoint ? receipts.activeRelay : originalRelay;
+    const receipt = await action(1, `setAppRelayOverride(${JSON.stringify(previous)}, ${JSON.stringify(limit)})`);
+    receipts[key] = receipt;
+    assert.equal(receipt.sessionId, nativeEndpoint);
+    assert.equal(receipt.relayOverride, limit);
+    if (previous.relayOverride !== limit) assert(receipt.seq > previous.seq);
+    await confirm(receipt);
+  };
+  return {
+    enable: () => set("activeRelay", 1),
+    restore: async () => {
+      try { await set("restored", originalRelay.relayOverride); }
+      finally { await writeFile(join(output, "app-helper-budget.json"), JSON.stringify(receipts, null, 2)); }
+    },
+  };
+}
+
 
 // App hosting and Browser participation share a user, not an endpoint or lifetime.
-export async function appRoom({ initial, serverRoom, browser, action, view, evaluate, until, sample,
-  capturedScreen, playing, progressing, audioProgressing, hook, output }) {
+export async function appRoom({ previews, manualRelay, initial, serverRoom, browser, action, view, evaluate, until, sample,
+  capturedScreen, playing, progressing, voicePublication, audioProgressing, hook, output }) {
   const directory = await mkdtemp(join(tmpdir(), "piik-app-room-check-"));
   const origin = process.env.CHANNEL_UI_ORIGIN;
-  const port = await freePort();
-  const local = `http://127.0.0.1:${port}`;
+  let local;
   const assets = resolve(process.env.PIIK_APP_WEB_DIR ?? "build/channel-web");
   const executable = resolve(process.env.CHANNEL_APP_EXECUTABLE ??
     `crates/server/target/debug/piik-app${process.platform === "win32" ? ".exe" : ""}`);
-  const url = `${origin}/?piik-app-port=${port}#piik-app=1`;
   let app, otherServer, otherWeb, approvalTab, personalTab, log = "";
+  let relay;
   const sourceLayers = [];
-  const start = () => {
+  const start = async port => {
     log = "";
     app = spawn(executable, [], { env: { ...process.env,
       PIIK_APP_PORT: String(port), PIIK_APP_DATA_DIR: directory,
       PIIK_APP_WEB_DIR: assets, PIIK_APP_NO_BROWSER: "1",
     }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const collect = chunk => { log = (log + chunk).slice(-64000); };
-    app.stdout.on("data", collect); app.stderr.on("data", collect);
-    app.on("error", error => collect(String(error)));
+    let stderr = "", failure;
+    app.stdout.on("data", collect);
+    app.stderr.on("data", chunk => { collect(chunk); stderr = (stderr + chunk).slice(-64000); });
+    app.once("error", error => { failure = error; });
+    return until("App local socket starts", () => {
+      if (failure) throw failure;
+      if (app.exitCode !== null || app.signalCode !== null) throw new Error(log);
+      // stderr can split the port across chunks. Wait for the complete loopback line.
+      const match = /^App room socket listening on 127\.0\.0\.1:(\d+)\r?\n/m.exec(stderr);
+      if (!match) return;
+      const bound = Number(match[1]);
+      assert(bound > 0 && bound <= 65535, "Invalid App control port");
+      return bound;
+    }, Boolean);
   };
-  const ready = () => until("App local socket starts", () => {
-    if (app.exitCode !== null) throw new Error(log);
-    return log;
-  }, value => value.includes("App room socket listening"));
-  const stop = async () => {
+  const stop = async (signal = "SIGTERM") => {
     if (app?.exitCode === null && app.signalCode === null) {
-      const exited = once(app, "exit"); app.kill(); await exited;
+      const exited = once(app, "exit"); app.kill(signal); await exited;
     }
   };
   const health = site => fetch(`${local}/health`, { headers: { Origin: site } });
@@ -73,9 +117,12 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
   };
   try {
     const browserRoom = await action(1, "createRoom({name:'Browser-owned room',icon:'couch',access:'public',hidden:false})");
-    start(); await ready();
+    // Let the App reserve its own port. A restarted App must serve the browser’s existing link.
+    const port = await start(0);
+    local = `http://127.0.0.1:${port}`;
+    const url = `${origin}/?piik-app-port=${port}#piik-app=1`;
     const discovery = await fetch(`${local}/connect-discovery`).then(response => response.json());
-    assert.deepEqual(discovery, { service: "piik-app", ...PRODUCT_VERSION, port, windowNavigation: false, connectURL: `${local}/app` });
+    assert.deepEqual(discovery, { service: "piik-app", ...version, port, windowNavigation: false, connectURL: `${local}/app` });
     assert.equal((await health(origin)).status, 403, "discovery does not approve its caller");
     await approve(origin);
     const token = (await (await health(origin)).json()).token;
@@ -85,11 +132,11 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await until("linked Browser restores its admitted identity", () => view(1), value => value.connection === "connected"
       && value.self.id === initial[1].self.id);
     await appReady(1);
-    const room = await action(1, process.argv.includes("--previews")
+    const room = await action(1, previews
       ? "createRoom({name:'Preview room',icon:'couch',access:'public',hidden:false})"
       : "createRoom({name:'App-owned room',icon:'couch',access:'private',hidden:true,password:'app-room-password'})");
     await action(1, `browse(${JSON.stringify(room)})`);
-    if (process.argv.includes("--previews")) {
+    if (previews) {
       await nativePreviews({ room, browser, action, view, evaluate, until, playing, progressing, hook, output, directory });
       return;
     }
@@ -98,7 +145,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     await browser(2, "open", invite);
     await until("invited reader enters App-owned room", () => view(2), value => value.connection === "connected"
       && value.state.channel.rooms.some(entry => entry.id === room && entry.can.includes("read")));
-    await action(2, `sendMessage(${JSON.stringify(room)}, 'Saved by the linked Rust App')`);
+    await action(2, `sendMessage(${JSON.stringify(room)}, { id: crypto.randomUUID(), text: 'Saved by the linked Rust App' })`);
     await until("App room confirmation reaches its owner", () => evaluate(1,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), messages => messages?.some(message => message.text === "Saved by the linked Rust App"));
     const hosted = (await view(1)).state.channel.rooms.find(entry => entry.id === room);
@@ -127,7 +174,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
         value.state.channel.rooms.some(entry => entry.id === destination && entry.reading) &&
         !value.state.channel.rooms.some(entry => entry.id !== destination && entry.reading));
       if (destination === nextRoom) {
-        await action(2, `sendMessage(${JSON.stringify(nextRoom)}, 'Same connection, another room')`);
+        await action(2, `sendMessage(${JSON.stringify(nextRoom)}, { id: crypto.randomUUID(), text: 'Same connection, another room' })`);
         await action(1, `browse(${JSON.stringify(nextRoom)})`);
         await until("the new room receives its own confirmed message", () => evaluate(1,
           `${hook}.snapshot().messagesByRoom[${JSON.stringify(nextRoom)}]`), messages =>
@@ -139,7 +186,10 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     }
     await action(1, `browse(${JSON.stringify(room)})`);
     const [siteData] = await readdir(join(directory, "rooms"));
-    const storedPath = join(directory, "rooms", siteData, initial[1].state.channel.id, initial[1].self.id, `${room}.sqlite`);
+    // The App nests the database under three UUIDs. SQLite must also open its WAL companions on Windows.
+    const storedPath = toNamespacedPath(
+      join(directory, "rooms", siteData, initial[1].state.channel.id, initial[1].self.id, `${room}.sqlite`),
+    );
     const stored = new DatabaseSync(storedPath, { readOnly: true });
     const domain = new DatabaseSync(process.env.CHANNEL_DATA_FILE, { readOnly: true });
     try {
@@ -164,7 +214,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const personalEndpoint = (await view(1)).sessionId;
     await action(1, `joinVoice(${JSON.stringify(room)})`);
     await action(2, `joinVoice(${JSON.stringify(room)})`);
-    await until("linked room voice uses Browser media", () => sample(2), value => value.inbound.some(row => row.kind === "audio" && row.samples > 0));
+    await audioProgressing(2, await voicePublication(2, room, personalEndpoint));
     const picture = await capturedScreen(1, room);
     await action(2, `watch(${JSON.stringify(picture)})`); await playing(2, picture);
     const unrelated = await capturedScreen(0, serverRoom);
@@ -177,14 +227,29 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     // The Browser host remains the room owner while its App assists reception.
     await action(1, `browse(${JSON.stringify(browserRoom)})`);
     // The existing publisher keeps its other room live during the handover.
-    const sourceIndex = 0, downstreamIndex = 2, fillerIndex = 3;
+    const sourceIndex = 0, downstreamIndex = 3, fillerIndex = 2;
     const viewers = [1, downstreamIndex];
     for (const index of [sourceIndex, downstreamIndex, fillerIndex])
       await action(index, `browse(${JSON.stringify(browserRoom)})`);
+    // Viewer 2 is already receiving the publisher's other room. Only viewer 3
+    // needs a relay. Reject both directions and retire any prewarmed carrier.
+    const sourceId = initial[sourceIndex].sessionId;
+    const downstreamId = initial[downstreamIndex].sessionId;
+    const fillerId = (await view(fillerIndex)).sessionId; // Joined through an invitation after initial login.
+    const blocked = [[sourceIndex, downstreamId], [downstreamIndex, sourceId]];
+    for (const [index, peerId] of blocked)
+      await evaluate(index, `window.__channelProbe.rejectPeer(${JSON.stringify(peerId)})`);
+    const retired = await evaluate(downstreamIndex, `(() => {
+      const direct = [...${hook}.session.media.peers.values()].filter(peer => peer.plan.peerId === ${JSON.stringify(sourceId)});
+      for (const peer of direct) { peer.transport.pc.close(); peer.transport.fail(); }
+      return direct.map(peer => peer.plan.id);
+    })()`);
+    await until("prewarmed publisher-to-downstream carrier retires", () => Promise.all([sourceIndex, downstreamIndex].map(view)),
+      values => values.every(value => value.state.pairs.every(pair => !retired.includes(pair.id))));
     await action(fillerIndex, "setForwardingLimit(0)");
     await action(downstreamIndex, "setForwardingLimit(0)");
     const browserBindingBeforeHelper = (await view(1)).state.channel.rooms.find(entry => entry.id === browserRoom).delivery.bindingId;
-    const concurrentPicture = unrelated, concurrentViewer = downstreamIndex;
+    const concurrentPicture = unrelated, concurrentViewer = fillerIndex;
     const concurrentObservations = [];
     const observeConcurrent = async phase => {
       const pages = await Promise.allSettled([0, 1, 2, 3].map(index => evaluate(index, `(async () => ({ index: ${index},
@@ -229,14 +294,14 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     for (const index of [1, fillerIndex, downstreamIndex]) {
       await action(index, `watch(${JSON.stringify(helperPicture)})`); await playing(index, helperPicture);
       if (index === fillerIndex) await until("filler receives the second direct output before the downstream viewer subscribes", () => view(sourceIndex), value =>
-        value.state.pairs.some(pair => pair.peerId === initial[fillerIndex].sessionId && carries(pair, "outgoing")), 35_000);
+        value.state.pairs.some(pair => pair.peerId === fillerId && carries(pair, "outgoing")), 35_000);
     }
     const beforeHelper = await view(1);
-    assert(beforeHelper.state.pairs.some(pair => pair.peerId === initial[sourceIndex].sessionId && carries(pair, "incoming")),
+    assert(beforeHelper.state.pairs.some(pair => pair.peerId === sourceId && carries(pair, "incoming")),
       "ordinary Browser receives the remote source before App assistance");
-    assert(beforeHelper.state.pairs.some(pair => pair.peerId === initial[downstreamIndex].sessionId && carries(pair, "outgoing")),
+    assert(beforeHelper.state.pairs.some(pair => pair.peerId === downstreamId && carries(pair, "outgoing")),
       "App assistance starts with a real Browser downstream, not two direct viewers");
-    assert((await view(sourceIndex)).state.pairs.some(pair => pair.peerId === initial[fillerIndex].sessionId && carries(pair, "outgoing")),
+    assert((await view(sourceIndex)).state.pairs.some(pair => pair.peerId === fillerId && carries(pair, "outgoing")),
       "a real fourth viewer occupies the source's other branch");
     await writeFile(join(output, "app-helper-roles.json"), JSON.stringify({ sourceIndex, assistedIndex: 1, downstreamIndex, fillerIndex,
       publicationId: helperPicture, selected: beforeHelper.state.pairs.filter(pair => carries(pair, "incoming") || carries(pair, "outgoing"))
@@ -264,6 +329,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       }
       return rows;
     })()`);
+    await Promise.all(viewers.map(index => audioProgressing(index, helperPicture)));
     const mediaBefore = await Promise.all(viewers.map(codecs));
     await writeFile(join(output, "app-helper-media-before.json"), JSON.stringify(mediaBefore, null, 2));
     assert(mediaBefore[0].some(row => row.direction === "received" && row.codec?.toLowerCase() === "video/h264" && row.frames > 0),
@@ -276,6 +342,21 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     for (const index of viewers) await evaluate(index, "window.__channelProbe.observeQuality()");
     await browser(1, "network", "unroute", local + "/health*");
     await action(1, "activateApp()"); await appReady(1);
+    // Both original outputs are selected. Allow one overlapping trial on this
+    // publication only, so the App must prove delivery before either path retires.
+    const directPair = (source, relay) => {
+      const outputs = source.state.pairs.filter(pair => carries(pair, "outgoing"));
+      return outputs.length === 2 && [relay, fillerId].every(id => outputs.some(pair => pair.peerId === id));
+    };
+    await until("linked helper still has two occupied direct outputs", () => view(sourceIndex), source =>
+      directPair(source, personalEndpoint) && source.state.publications.some(p => p.id === helperPicture && p.directLimit === 2 &&
+        p.audience.some(person => person.sessionId === personalEndpoint && person.helperSessionId === nativeEndpoint)));
+    if (manualRelay) {
+      relay = await relayOverride({ action, evaluate, until, hook, output }, personalEndpoint, nativeEndpoint);
+      await relay.enable();
+      assert(directPair(await view(sourceIndex), personalEndpoint), "both original outputs remain selected after the limit change");
+    }
+    await action(sourceIndex, `setScreenDirectLimit(${JSON.stringify(helperPicture)}, 3)`);
     const lastQualityTimes = new Map();
     await until("Native assists both viewers without Browser WAN forwarding", async () => {
       const [source, assisted, downstream] = await Promise.all([sourceIndex, ...viewers].map(view));
@@ -291,9 +372,13 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       if (qualitySamples.length) sourceLayers.push({ qualitySamples,
         ...await evaluate(sourceIndex, `window.__channelProbe.sourceStats(${JSON.stringify(helperPicture)})`) });
       return { source, assisted, downstream };
-    }, ({ source, assisted, downstream }) => source.state.pairs.some(pair => pair.peerId === nativeEndpoint && carries(pair, "outgoing"))
+    }, ({ source, assisted, downstream }) => source.state.publications.some(p => p.id === helperPicture && p.directLimit === 3)
+      && source.state.pairs.some(pair => pair.peerId === nativeEndpoint && carries(pair, "outgoing"))
       && [assisted, downstream].every(value => value.state.pairs.some(pair => pair.peerId === nativeEndpoint && carries(pair, "incoming")))
       && !assisted.state.pairs.some(pair => carries(pair, "outgoing")), 35_000);
+    await action(sourceIndex, `setScreenDirectLimit(${JSON.stringify(helperPicture)}, 2)`);
+    await until("helper and independent viewer retain the original direct budget", () => view(sourceIndex), source =>
+      directPair(source, nativeEndpoint) && source.state.publications.some(p => p.id === helperPicture && p.directLimit === 2));
     const helperProofs = await Promise.all(viewers.map(async index => ({ index,
       ...await evaluate(index, `window.__channelProbe.sample().then(({ protocol, qualitySamples }) => ({ protocol, qualitySamples }))`) })));
     await writeFile(join(output, "app-helper-proofs.json"), JSON.stringify(helperProofs, null, 2));
@@ -375,6 +460,18 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       }
     }
     await writeFile(join(output, "app-helper-metrics-result.json"), JSON.stringify({ passed: true, metricsBefore, metricsUnwatched, metricsAfter }, null, 2));
+    if (relay) {
+      await relay.restore();
+      relay = undefined;
+    }
+    // Keep the relay necessary through the transit checks, then restore normal
+    // signaling before testing control loss and the owner's return.
+    for (const [index, peerId] of blocked)
+      await evaluate(index, `window.__channelProbe.unblockPeer(${JSON.stringify(peerId)})`);
+    for (const [index, peerId] of blocked) await evaluate(index, `(() => {
+      for (const peer of ${hook}.session.media.peers.values())
+        if (peer.plan.peerId === ${JSON.stringify(peerId)}) peer.transport.resync();
+    })()`);
     await browser(1, "network", "route", local + "/health*", "--abort");
     await evaluate(1, "window.__channelProbe.sockets.filter(socket => new URL(socket.url).pathname === '/rooms').forEach(socket => socket.close())");
     await browser(1, "tab", personalTab);
@@ -396,7 +493,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       value.state.channel.rooms.some(entry => entry.id === room && entry.available && entry.delivery.hostSessionId === nativeEndpoint)
       && value.state.channel.rooms.some(entry => entry.id === browserRoom && !entry.available)
       && !value.state.publications.some(publication => publication.id === picture));
-    await action(2, `sendMessage(${JSON.stringify(room)}, 'Still here after the owner closes the page')`);
+    await action(2, `sendMessage(${JSON.stringify(room)}, { id: crypto.randomUUID(), text: 'Still here after the owner closes the page' })`);
     await until("App confirms chat without its owner's page", () => evaluate(2,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(room)}]`), messages => messages?.some(message => message.text === "Still here after the owner closes the page"));
     await progressing(2, unrelated);
@@ -421,15 +518,31 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
       });
       return { count: sockets.length, open: sockets.filter(socket => socket.readyState === WebSocket.OPEN).length };
     })()`);
-    await stop();
-    await until("App loss pauses only its room", () => view(2), value =>
-      value.state.channel.rooms.some(entry => entry.id === room && !entry.available)
-      && !value.state.publications.some(publication => publication.roomId === room), 30_000);
+    // A Unix SIGTERM can send Leave. Exercise abrupt loss on both Unix and Windows.
+    await stop("SIGKILL");
+    await until("App expiry removes its writer, voice and publications", () => Promise.all([view(1), view(2)]),
+      pages => pages.every(({ state }) => state?.channel.rooms.some(entry => entry.id === room && !entry.available
+        && !entry.delivery && entry.offlineReason === "expired")
+        && !state.voice.some(member => member.roomId === room)
+        && !state.publications.some(publication => publication.roomId === room)), 30_000);
     assert.equal((await view(1)).sessionId, endpoint, "local App loss retains the Browser endpoint");
     assert((await view(1)).state.channel.rooms.some(entry => entry.id === browserRoom && entry.available),
       "App shutdown preserves Browser hosting");
     await progressing(2, unrelated);
-    start(); await ready();
+    // A later empty snapshot must not hide a transient revival during re-entry.
+    await evaluate(1, `(() => {
+      const room = ${JSON.stringify(room)};
+      const gate = ${hook};
+      let revived = false;
+      const check = () => {
+        const state = gate.snapshot().state;
+        revived ||= !!state && [...state.voice, ...state.publications].some(row => row.roomId === room);
+      };
+      check();
+      const release = gate.session.subscribe(check);
+      window.__channelProbe.finishAppRestart = () => { release(); return revived; };
+    })()`);
+    assert.equal(await start(port), port);
     assert.equal((await health(origin)).status, 200, "approved Site survives App restart");
     // A failed automatic probe leaves the App button available for an explicit retry.
     await browser(1, "click", ".lr-app-connect");
@@ -451,6 +564,9 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     assert(!(await view(1)).state.voice.some(member => member.roomId === room));
     assert(!(await view(1)).state.publications.some(publication => publication.roomId === room));
     await progressing(2, unrelated);
+    assert.equal(await evaluate(1, "window.__channelProbe.finishAppRestart()"), false,
+      "App restart must not republish or restore voice even transiently");
+    await evaluate(1, "delete window.__channelProbe.finishAppRestart");
     const restoredBinding = (await view(1)).state.channel.rooms.find(entry => entry.id === room).delivery.bindingId;
 
     // A second ordinary domain exercises approval isolation with its own real
@@ -487,52 +603,72 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     const otherIdentity = (await view(0)).self.id;
     const otherRoom = await action(0, "createRoom({name:'Other Site App room',icon:'couch',access:'public',hidden:false})");
     const otherBinding = (await view(0)).state.channel.rooms.find(entry => entry.id === otherRoom).delivery.bindingId;
-    await action(0, `sendMessage(${JSON.stringify(otherRoom)}, 'Other Site before revocation')`);
+    await action(0, `sendMessage(${JSON.stringify(otherRoom)}, { id: crypto.randomUUID(), text: 'Other Site before revocation' })`);
     await browser(1, "tab", approvalTab);
     await browser(1, "open", `${local}/app?bookmarks`);
-    await browser(1, "wait", ".lr-site-list");
+    await browser(1, "wait", ".lr-site-visited-heading");
+    const expandBookmark = async () => {
+      await browser(1, "click", ".lr-site-bookmark > summary");
+      await evaluate(1, "Promise.all(document.querySelector('.lr-site-bookmark[open]').getAnimations({ subtree: true }).map(animation => animation.finished.catch(() => {}))).then(() => true)");
+    };
+    // A fresh App profile seeds one demo bookmark. Remove it through the manager without opening it.
+    await browser(1, "find", "role", "button", "click", "--name", "Manage Piik Demo", "--exact");
+    await expandBookmark();
+    await browser(1, "click", ".lr-site-form-actions button[type=button]");
+    await browser(1, "wait", ".lr-site-visited-heading");
     const launcherTab = (await browser(1, "tab", "new", `${local}/app`)).targetId;
-    const launcherSites = () => evaluate(1, `Array.from(
-      document.querySelectorAll('.lr-launcher-sites .lr-site-row-open'),
-      button => button.checkVisibility() && button.getAttribute('aria-label')
-    )`);
     const savedOrigin = `http://127.0.0.1:${otherCorePort}`;
-    await until("launcher has loaded its empty saved sites list", () => evaluate(1,
-      "document.querySelector('.lr-launcher-sites .lr-launcher-empty')?.textContent"), value => value === "No sites yet.");
+    const launcherSites = () => evaluate(1, `(() => {
+      const labels = section => Array.from(section.querySelectorAll('.lr-site-row-open'),
+        button => button.checkVisibility() && button.getAttribute('aria-label'));
+      const saved = document.querySelector('.lr-launcher-sites .lr-site-management[aria-label="Channels"]');
+      const visited = document.querySelector('.lr-site-management[aria-label="Visited channels"]');
+      return saved && visited && {
+        saved: labels(saved), visited: labels(visited),
+        empty: saved.querySelector('.lr-site-empty.is-slot strong')?.textContent,
+      };
+    })()`);
+    const showsSites = name => state => state?.visited.length === 2 &&
+      [origin, otherOrigin].every(site => state.visited.includes(`Open ${site}`)) &&
+      (name ? state.saved.length === 1 && state.saved[0] === `Allow and open ${name}, ${savedOrigin}`
+        : state.saved.length === 0 && state.empty === "No saved channels yet");
+    await until("launcher separates visited channels from empty saved channels", launcherSites, showsSites());
     await browser(1, "fill", ".lr-site-bookmark-open input", "https://draft.example");
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage " + origin, "--exact");
+    await expandBookmark();
     await browser(1, "fill", ".lr-site-form input[maxlength]", "Friends");
     await browser(1, "fill", ".lr-site-form input[inputmode=url]", savedOrigin);
     await browser(1, "click", ".lr-site-form button[type=submit]");
-    await browser(1, "wait", ".lr-site-list");
+    await browser(1, "wait", ".lr-site-visited-heading");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher shows the saved site", launcherSites,
-      labels => labels.length === 1 && labels[0] === `Open Friends, ${savedOrigin}`);
+    await until("returning launcher shows the saved site", launcherSites, showsSites("Friends"));
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage Friends", "--exact");
+    await expandBookmark();
     await browser(1, "fill", ".lr-site-form input[maxlength]", "Renamed");
     await browser(1, "click", ".lr-site-form button[type=submit]");
-    await browser(1, "wait", ".lr-site-list");
+    await browser(1, "wait", ".lr-site-visited-heading");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher uses the updated bookmark name", launcherSites,
-      labels => labels.length === 1 && labels[0] === `Open Renamed, ${savedOrigin}`);
+    await until("returning launcher uses the updated bookmark name", launcherSites, showsSites("Renamed"));
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage Renamed", "--exact");
+    await expandBookmark();
     await browser(1, "click", ".lr-site-form-actions button[type=button]");
-    await browser(1, "wait", ".lr-site-list");
+    await browser(1, "wait", ".lr-site-visited-heading");
     await browser(1, "tab", launcherTab);
-    await until("returning launcher removes the deleted destination", launcherSites, labels => labels.length === 0);
+    await until("returning launcher removes the deleted destination", launcherSites, showsSites());
     assert.equal(await evaluate(1, "document.querySelector('.lr-site-bookmark-open input').value"), "https://draft.example");
     await browser(1, "tab", approvalTab);
     await browser(1, "find", "role", "button", "click", "--name", "Manage " + origin, "--exact");
     await browser(1, "find", "role", "button", "click", "--name", "Revoke App access", "--exact");
+    await browser(1, "click", ".lr-site-consent .c3-inline-confirm-panel button.is-danger");
     await until("revocation removes only this Site's health authority", async () => (await health(origin)).status, value => value === 403);
     await until("revoked Site's Native rooms stop", () => view(2), value => value.state.channel.rooms.some(entry => entry.id === room && !entry.available));
     assert.equal((await health(otherOrigin)).status, 200);
     assert.equal((await view(0)).self.id, otherIdentity);
     assert.equal((await view(0)).state.channel.rooms.find(entry => entry.id === otherRoom).delivery.bindingId, otherBinding);
-    await action(0, `sendMessage(${JSON.stringify(otherRoom)}, 'Other Site still confirms after revocation')`);
+    await action(0, `sendMessage(${JSON.stringify(otherRoom)}, { id: crypto.randomUUID(), text: 'Other Site still confirms after revocation' })`);
     await until("another Site's actual room keeps confirming", () => evaluate(0,
       `${hook}.snapshot().messagesByRoom[${JSON.stringify(otherRoom)}]`), messages => messages?.some(message => message.text === "Other Site still confirms after revocation"));
     await browser(1, "open", `${local}/app?site=${encodeURIComponent(origin)}`);
@@ -549,14 +685,18 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
     finally { retained.close(); }
     assert.equal((await readdir(join(directory, "rooms"))).length, 2, "reapproval reuses the same Site data directory");
     await browser(0, "tab", firstDomainTab);
-    await writeFile(join(output, "app-result.json"), JSON.stringify({ passed: true,
+    await writeFile(join(output, "app-result.json"), JSON.stringify({ passed: true, relay: manualRelay ? "manual-one" : "auto",
       scenarios: ["real Site approval", "unapproved Origin rejected", "saved approval reused", "cross-Site hosting isolation", "reapproval retains Site data",
+        "saved channels refresh independently of visits and invitation drafts",
         "separate hosting and personal endpoints", "Native SQLite ownership", "Browser rooms do not migrate", "domain-carried chat confirmation",
         "conversation over Domain WebSocket without room media grants", "chat-only room switches retain separate histories",
         "Browser screen and voice", "control loss preserves media", "page close preserves App hosting and chat",
         "returning page reuses Native hosting", "App loss isolates its rooms", "fresh binding restores saved history"] }, null, 2));
   } catch (error) { console.error(log); throw error; }
   finally {
+    // A failed scenario still owns its temporary App until stop(). Preserve
+    // the original failure even when the local control link has already gone.
+    if (relay) await relay.restore().catch(error => console.error("App relay cleanup failed", error));
     await stop();
     for (const child of [otherWeb, otherServer]) if (child?.exitCode === null && child.signalCode === null) {
       const exited = once(child, "exit"); child.kill(); await exited;
@@ -570,7 +710,7 @@ export async function appRoom({ initial, serverRoom, browser, action, view, eval
 
 // Exercise the normal interface against an actual Native room operator. The
 // Browser harness replaces only capture, retaining real Opus and WebRTC peers.
-export async function nativeRoom({ initial, serverRoom, browser, action, view, evaluate, until, sample, audioProgressing,
+export async function nativeRoom({ initial, serverRoom, captureRoom, openListedRoom, action, view, evaluate, until, sample, voicePublication, audioProgressing,
   capturedScreen, playing, progressing, assertNoError, hook, output }) {
   const directory = await mkdtemp(join(tmpdir(), "piik-native-room-check-"));
   const database = join(directory, "room.sqlite");
@@ -589,18 +729,10 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
     native.stdout.on("data", collect); native.stderr.on("data", collect);
     native.on("error", error => collect(String(error)));
   };
-  const stop = async () => {
+  const stop = async (signal = "SIGTERM") => {
     if (native?.exitCode === null && native.signalCode === null) {
-      const exited = once(native, "exit"); native.kill(); await exited;
+      const exited = once(native, "exit"); native.kill(signal); await exited;
     }
-  };
-  const energy = value => value.inbound.filter(row => row.kind === "audio")
-    .reduce((total, row) => total + (row.energy ?? 0), 0);
-  const audible = index => until(`Browser ${index} receives Native-forwarded voice`, () => sample(index),
-    value => value.inbound.some(row => row.kind === "audio" && row.samples > 0 && row.energy > 0));
-  const advancing = async index => {
-    const before = energy(await sample(index));
-    return until(`Browser ${index} voice keeps advancing`, () => sample(index), value => energy(value) > before);
   };
   try {
     // Keep this Native forwarding scenario on its own carrier before either Browser can form a direct route.
@@ -616,7 +748,7 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
     room = hosted.id;
     const nativeEndpoint = hosted.delivery.hostSessionId;
     assert(!initial.some(value => value.sessionId === nativeEndpoint), "the room uses the standalone Native endpoint");
-    for (const index of [1, 2]) await browser(index, "click", `.c3-room-link[aria-label="${name}"]`);
+    for (const index of [1, 2]) await openListedRoom(index, name);
     for (const index of [1, 2]) await action(index, `joinVoice('${room}', true)`);
     const nativePair = index => evaluate(index, `(() => {
       const peer = [...${hook}.session.media.peers.values()].find(peer => peer.plan.peerId === ${JSON.stringify(nativeEndpoint)});
@@ -633,7 +765,7 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
     }
     const pairs = standby.map(value => value.plan);
 
-    await action(1, `sendMessage('${room}', 'Confirmed by Native room')`);
+    await action(1, `sendMessage('${room}', { id: crypto.randomUUID(), text: 'Confirmed by Native room' })`);
     await until("Native-confirmed history arrives", () => evaluate(2,
       `${hook}.snapshot().messagesByRoom['${room}']`), messages => messages?.some(message => message.text === "Confirmed by Native room"));
     const stored = new DatabaseSync(database, { readOnly: true });
@@ -650,14 +782,12 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
       && event.negotiation.flows?.length));
     await evaluate(2, `window.__channelProbe.unblockPeer(${JSON.stringify(pairs[1].peerId)})`);
     await action(2, "reconnect()");
-    await audible(2);
+    const sourceVoice = await voicePublication(2, room, initial[1].sessionId);
+    await audioProgressing(2, sourceVoice);
     assert.equal((await nativePair(2)).plan.id, pairs[1].id,
       "signaling recovery must complete pending negotiation on the existing pair");
     await action(2, `setMuted('${room}', false)`);
-    await audible(1);
-    const voices = (await view(1)).state.publications.filter(publication => publication.roomId === room);
-    const voiceIds = voices.map(publication => publication.id);
-    const sourceVoice = voices.find(publication => publication.sessionId === initial[1].sessionId).id;
+    await audioProgressing(1, await voicePublication(1, room, initial[2].sessionId));
     assert((await view(2)).state.pairs.some(pair => pair.id === pairs[1].id &&
       pair.incoming.some(flow => flow.publicationId === sourceVoice)), "the resumed source voice still traverses the Native carrier");
 
@@ -704,7 +834,7 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
     const expected = createHash("sha256").update(Buffer.from(Array.from({ length: fileSize }, (_, index) => index % 251))).digest("hex");
     await evaluate(1, `(async () => {
       const bytes = Uint8Array.from({length:${fileSize}}, (_, index) => index % 251);
-      await ${hook}.session.sendMessage('${room}', 'Peer file through Native', [{id:crypto.randomUUID(),file:new File([bytes], 'peer-proof.bin')}]);
+      await ${hook}.session.sendMessage('${room}', { id: crypto.randomUUID(), text: 'Peer file through Native', files: [{id:crypto.randomUUID(),file:new File([bytes], 'peer-proof.bin')}] });
       return true;
     })()`);
     const fileMessage = await until("confirmed peer file description", () => evaluate(2,
@@ -731,11 +861,11 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
       value?.plan.id === pairs[1].id && value.plan.rooms.includes(room) && value.bulk === "open");
     assert.equal((await evaluate(2, "window.__fileCheck")).busy, true, "the file must still be in flight");
     await action(1, "reconnect()");
-    await browser(2, "click", '.c3-room-link[aria-label="Living room"]');
+    await openListedRoom(2, "Living room");
     const receivedFile = await until("peer bytes finish after switching the room view", () => evaluate(2, "window.__fileCheck"), value => !value.busy);
     assert.equal(receivedFile.error, undefined, receivedFile.error);
     assert.equal(receivedFile.size, fileSize); assert.equal(receivedFile.sha256, expected);
-    await advancing(2);
+    await audioProgressing(2, sourceVoice);
     const fileStore = new DatabaseSync(database, { readOnly: true });
     const fileDomain = new DatabaseSync(process.env.CHANNEL_DATA_FILE, { readOnly: true });
     try {
@@ -743,23 +873,24 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
       assert.equal(fileDomain.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE type='table' AND name='message'").get().count, 0);
     } finally { fileStore.close(); fileDomain.close(); }
 
-    await browser(2, "click", `.c3-room-link[aria-label="${name}"]`);
+    await openListedRoom(2, name);
     await progressing(2, nativePicture);
     await action(1, `stopScreen(${JSON.stringify(nativePicture)})`);
     await until("stopping Native-forwarded picture retains the voice pair", () => view(2), value =>
       !value.state.publications.some(publication => publication.id === nativePicture)
-      && value.state.pairs.some(pair => pair.id === pairs[1].id && pair.incoming.some(flow => voiceIds.includes(flow.publicationId))));
-    await advancing(2);
-    await browser(2, "click", '.c3-room-link[aria-label="Living room"]');
+      && value.state.pairs.some(pair => pair.id === pairs[1].id && pair.incoming.some(flow => flow.publicationId === sourceVoice)));
+    await audioProgressing(2, sourceVoice);
+    await openListedRoom(2, "Living room");
 
     const picture = await capturedScreen(0, serverRoom);
     await action(2, `watch(${JSON.stringify(picture)})`);
     await playing(2, picture);
-    await browser(1, "click", '.c3-room-link[aria-label="Living room"]');
-    await advancing(2);
+    await openListedRoom(1, "Living room");
+    await audioProgressing(2, sourceVoice);
     await action(1, `leaveVoice('${room}')`);
     await action(1, `joinVoice('${room}')`);
-    await advancing(2);
+    const replacement = await voicePublication(2, room, initial[1].sessionId, sourceVoice);
+    await audioProgressing(2, replacement);
     assert.equal((await nativePair(2)).plan.id, pairs[1].id,
       "replacing voice capture must retain the physical connection");
     await progressing(2, picture);
@@ -767,17 +898,22 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
 
     // Kill the actual host, allowing the existing authority deadline to expire.
     // Restart uses its saved room data, never a test-made policy or route model.
-    await stop();
-    await until("Native host expiry pauses the room", () => view(2), value =>
-      value.state.channel.rooms.some(entry => entry.id === room && !entry.available)
-      && !value.state.voice.some(member => member.roomId === room), 30_000);
-    assert((await sample(1)).captures.filter(track => track.kind === "audio").every(track => track.state === "ended"));
+    assert((await sample(1)).captures.some(track => track.kind === "audio" && track.state === "live"));
+    await stop("SIGKILL");
+    // Independent page deliveries share the original deadline, with no second recovery window.
+    await until("Native expiry ends the sender capture and receiver call", async () => {
+      const [sender, receiver] = await Promise.all([sample(1), view(2)]);
+      return { audio: sender.captures.filter(track => track.kind === "audio"),
+        room: receiver.state?.channel.rooms.find(entry => entry.id === room),
+        voice: receiver.state?.voice.some(member => member.roomId === room) };
+    }, ({ audio, room, voice }) => room && !room.available && !room.delivery && room.offlineReason === "expired"
+      && voice === false && audio.length > 0 && audio.every(track => track.state === "ended"), 30_000);
     await progressing(2, picture);
     start();
     await until("Native room reopens", () => view(2), value =>
       value.state.channel.rooms.some(entry => entry.id === room && entry.available));
     await evaluate(2, `window.__channelProbe.historyBeforeNativeReentry = ${hook}.snapshot().historyByRoom['${room}']`);
-    await browser(2, "click", `.c3-room-link[aria-label="${name}"]`);
+    await openListedRoom(2, name);
     // Browse approval starts the automatic load; an idle flag alone can precede it.
     await until("Native room history finishes on re-entry", () => evaluate(2,
       `(() => { const state = ${hook}.snapshot(); return state.historyByRoom['${room}'] !== window.__channelProbe.historyBeforeNativeReentry
@@ -787,7 +923,7 @@ export async function nativeRoom({ initial, serverRoom, browser, action, view, e
       .some(message => message.text === "Confirmed by Native room"));
     assert(!(await view(2)).state.voice.some(member => member.roomId === room), "saved data must not revive a call");
     await progressing(2, picture);
-    await browser(2, "screenshot", join(output, "native-room.png"), "--full");
+    await captureRoom(2, "native-room.png");
     await writeFile(join(output, "native-result.json"), JSON.stringify({ passed: true, audioSeparationDb,
       scenarios: ["Native room authority", "standby probes connect before any room payload", "room SQLite owns confirmed history", "lost offer recovery on an existing pair", "bidirectional encoded Opus forwarding",
         "picture startup reuses an established Native peer", "repeated Native AV carrier reuse with fresh flow proof", "simultaneous picture voice and file forwarding", "picture stop preserves voice",

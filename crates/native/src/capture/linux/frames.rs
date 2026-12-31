@@ -78,7 +78,7 @@ pub struct RawFrame {
 }
 #[derive(Clone)]
 enum State {
-    Live(Option<RawFrame>),
+    Live(Option<(u64, RawFrame)>),
     Stopped(Option<String>),
 }
 #[derive(Clone)]
@@ -167,11 +167,20 @@ impl Frames {
         Ok(RawFrame { buffer, info, time })
     }
     pub(super) fn publish_frame(&self, raw: RawFrame) {
+        self.store(raw, false);
+    }
+    // A slower encoder can miss the first buffer after a Portal handoff.
+    // Keep the generation with the latest picture, even after that buffer is replaced.
+    pub(super) fn publish_handoff(&self, raw: RawFrame) {
+        self.store(raw, true);
+    }
+    fn store(&self, raw: RawFrame, handoff: bool) {
         self.control.0.send_if_modified(|state| {
             let State::Live(latest) = state else {
                 return false;
             };
-            *latest = Some(raw);
+            let generation = latest.as_ref().map_or(0, |(generation, _)| *generation);
+            *latest = Some((generation.wrapping_add(u64::from(handoff)), raw));
             true
         });
     }
@@ -181,15 +190,20 @@ impl Frames {
         raw.buffer.make_mut().set_flags(gst::BufferFlags::DISCONT);
         Ok(raw)
     }
-    pub async fn recv_after(&self, previous: Option<Instant>) -> Result<Option<RawFrame>> {
+    pub async fn recv_after(
+        &self,
+        previous: Option<(u64, Instant)>,
+    ) -> Result<Option<(u64, RawFrame)>> {
         let mut state = self.control.0.subscribe();
         loop {
             match &*state.borrow_and_update() {
                 State::Stopped(error) => {
                     return error.as_ref().map_or(Ok(None), |e| Err(anyhow!(e.clone())))
                 }
-                State::Live(Some(raw)) if previous.is_none_or(|last| raw.time > last) => {
-                    return Ok(Some(raw.clone()))
+                State::Live(Some((generation, raw)))
+                    if previous.is_none_or(|(seen, last)| *generation != seen || raw.time > last) =>
+                {
+                    return Ok(Some((*generation, raw.clone())))
                 }
                 State::Live(_) => {}
             }
@@ -202,6 +216,40 @@ impl Frames {
 mod tests {
     use super::*;
     use crate::capture::{linux::Encoding, Settings};
+
+    #[tokio::test]
+    async fn each_encoder_observes_a_handoff_even_when_the_first_buffer_is_replaced() -> Result<()> {
+        use futures_util::FutureExt;
+        let frames = Frames::new(FrameTiming::Capture)?;
+        let info = gst_video::VideoInfo::builder(gst_video::VideoFormat::Bgra, 64, 48).build()?;
+        let raw = |time| RawFrame {
+            buffer: gst::Buffer::from_mut_slice(vec![0u8; info.size()]),
+            info: info.clone(),
+            time,
+        };
+        let read = |cursor| frames.recv_after(cursor).now_or_never().expect("published frame");
+        let at = frames.clock().now()?;
+        frames.publish_frame(raw(at));
+        let (initial, _) = read(None)?.unwrap();
+        let slow = Some((initial, at));
+        frames.publish_handoff(raw(at));
+        let (next, first) = read(slow)?.unwrap();
+        assert_ne!(next, initial);
+        let fast = Some((next, first.time));
+        let tail = first.time + Duration::from_millis(1);
+        frames.publish_frame(raw(tail));
+        for cursor in [slow, fast] {
+            let (generation, latest) = read(cursor)?.unwrap();
+            assert_eq!(generation, next);
+            assert_eq!(latest.time, tail);
+            assert!(!latest.buffer.flags().contains(gst::BufferFlags::DISCONT));
+        }
+        let mut idle = std::pin::pin!(frames.recv_after(Some((next, tail))));
+        assert!(futures_util::poll!(&mut idle).is_pending());
+        frames.finish(None);
+        assert!(idle.now_or_never().expect("stop wakes the pending reader")?.is_none());
+        Ok(())
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn static_source_handoff_reuses_encoding_and_presents_once() -> Result<()> {
@@ -246,7 +294,7 @@ mod tests {
             presented_time.duration_since(first_time) < Duration::from_secs(1),
             "fixture missed the one-FPS cadence window"
         );
-        frames.publish_frame(presented);
+        frames.publish_handoff(presented);
         let next = tokio::time::timeout(Duration::from_secs(3), encoding.recv())
             .await
             .context("static source handoff deadline")?

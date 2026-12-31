@@ -202,16 +202,19 @@ impl EncodeUsage {
         });
     }
 
-    /// Record every admission. A codec that owns each frame's timing keeps
-    /// its start until output and does not allocate an uncompleted entry here.
-    pub fn admitted(&mut self, id: Option<i64>, pixels: u32, now_us: i64) {
+    pub(super) fn resets_on_admission(&self, pixels: u32, now_us: i64) -> bool {
         // Synchronous encode time is busy work, not an idle input gap.
-        if pixels != self.pixels
+        pixels != self.pixels
             || self
                 .last_started.map(|(time, _)| time)
                 .max(self.usage.last_completed_us)
                 .is_some_and(|last| now_us - last > FRAME_TIMEOUT_US)
-        {
+    }
+
+    /// Record every admission. A codec that owns each frame's timing keeps
+    /// its start until output and does not allocate an uncompleted entry here.
+    pub fn admitted(&mut self, id: Option<i64>, pixels: u32, now_us: i64) {
+        if self.resets_on_admission(pixels, now_us) {
             self.pixels = pixels;
             self.usage = ProcessingUsage::new(self.usage.thresholds);
             self.retired_through = self.retired_through.max(self.last_started);

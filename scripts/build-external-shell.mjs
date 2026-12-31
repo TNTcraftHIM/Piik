@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
@@ -31,9 +31,7 @@ export function mirrorStallMs(output, manifest) {
   let largest = 0;
   for (const path of Object.keys(manifest.integrity)) {
     if (!path.endsWith('.js')) continue;
-    const file = join(output, path);
-    const size = existsSync(`${file}.gz`) ? statSync(`${file}.gz`).size : gzipSync(readFileSync(file), { level: 9 }).length;
-    largest = Math.max(largest, size);
+    largest = Math.max(largest, gzipSync(readFileSync(join(output, path)), { level: 9 }).length);
   }
   return ALLOWANCE_MS + Math.ceil(largest * 8 * 1000 / FLOOR_BITS_PER_SECOND);
 }
@@ -63,7 +61,12 @@ export function writeExternalShell(output, manifest) {
   if (close < 0 || html.indexOf('</head>', close + 1) >= 0) throw new Error('index.html needs exactly one </head>');
   html = `${html.slice(0, close)}<script type="importmap">${IMPORT_MAP_PLACEHOLDER}</script>`
     + `<script type="application/json" id="piik-asset-config">${CONFIG_PLACEHOLDER}</script>`
-    + `<script>${loader}</script>${html.slice(close)}`;
+    + html.slice(close);
+  // Dynamically inserted modules can run as soon as they load. Start after
+  // the root and the independent failure panel, even when HTML is streamed.
+  const body = html.indexOf('</body>');
+  if (body < 0 || html.indexOf('</body>', body + 1) >= 0) throw new Error('index.html needs exactly one </body>');
+  html = `${html.slice(0, body)}<script>${loader}</script>${html.slice(body)}`;
   for (const placeholder of [IMPORT_MAP_PLACEHOLDER, CONFIG_PLACEHOLDER]) {
     if (html.split(placeholder).length !== 2) throw new Error(`index.external.html must hold ${placeholder} once`);
   }

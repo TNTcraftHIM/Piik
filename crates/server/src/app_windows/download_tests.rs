@@ -333,7 +333,7 @@ fn operation_drop_releases_the_progress_observer_without_a_reference_cycle() {
     assert!(evidence.state_handler.borrow().is_none());
     assert!(evidence.bytes_handler.borrow().is_none());
     assert_eq!(Rc::strong_count(&output), 1);
-    assert!(!output.borrow().contains(&Status::Saved { receipt: None }));
+    assert_eq!(output.borrow().last(), Some(&Status::Unconfirmed));
 }
 
 #[test]
@@ -343,7 +343,7 @@ fn partial_subscription_failure_releases_the_installed_progress_handler() {
     assert!(f.observe().is_err());
     assert_eq!(f.evidence.removed.get(), 1);
     assert!(f.evidence.bytes_handler.borrow().is_none());
-    assert!(f.output.borrow().is_empty());
+    assert_eq!(&*f.output.borrow(), &[Status::Unconfirmed]);
     assert_eq!(Rc::strong_count(&f.output), 1);
 }
 

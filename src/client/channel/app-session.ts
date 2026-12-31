@@ -1,10 +1,11 @@
 import { readRoomPreferences } from "../lib/room-preferences";
 import type { TunnelAddress, TunnelAddressAction, TemporaryAddressAction } from "../native/temporary-address";
+import type { RemoteStopShortcut } from "../native/wire";
 import type { RemoteControlMode } from "../remote-control/protocol";
-import { ChannelApp, discoverChannelAppHealth, readAppDefaultProfile, type ChannelStopShortcut, type NativeConnectionMetrics } from "./app-link";
+import { ChannelApp, discoverChannelAppHealth, readAppDefaultProfile, type AppHealth, type NativeConnectionMetrics } from "./app-link";
 import type { ForwardingPlan } from "./forwarding-plan";
 import type { ChannelMedia } from "./media";
-import { can, type ChannelCommand, type ChannelSnapshot } from "./protocol";
+import { readableRoom, type ChannelRequest, type ChannelSnapshot } from "./protocol";
 import type { RoomStages } from "./room-stages";
 import type { ScreenSharing } from "./screen-sharing";
 import type { ChannelView } from "./types";
@@ -19,19 +20,19 @@ export interface AppSessionPort {
   credential(): string | undefined;
   closed(): boolean;
   /** The session's one entry for linking the App, which activation goes through like every other owner. */
-  connectApp(signal: AbortSignal | undefined, verifiedHealth?: unknown): Promise<ChannelApp>;
+  connectApp(signal: AbortSignal | undefined, verified?: AppHealth): Promise<ChannelApp>;
   forwarding(): Pick<ForwardingPlan, "apply" | "rememberApp" | "endpointsChanged">;
-  screens(): Pick<ScreenSharing, "appClosed" | "captureState" | "captureRebound" | "externalInputChanged">;
+  screens(): Pick<ScreenSharing, "appClosed" | "captureState" | "captureRebound" | "externalInputChanged" | "inputState" | "rememberControlOff">;
   stages(): Pick<RoomStages, "values">;
   /** Whether this page is in a voice room. */
   voiceJoined(): boolean;
   media(): Pick<ChannelMedia, "refreshScreenBufferTarget">;
-  action<T>(key: string, work: () => Promise<T>, reportError?: boolean): Promise<T>;
+  action<T>(key: string, work: () => Promise<T>): Promise<T>;
   /** Whether the action with this key is still running. */
   pending(key: string): boolean;
   /** Settles once ready() holds, and fails when the signal aborts, the session closes or the wait runs out. */
   until(ready: () => boolean, signal: AbortSignal | undefined): Promise<void>;
-  request(command: ChannelCommand, signal?: AbortSignal): Promise<void>;
+  request: ChannelRequest;
   /** A check that throws once the connection, session, identity or domain it started with changes. */
   context(): () => void;
   /** The room and screen as they are now, and a check that throws once either changes. */
@@ -50,6 +51,7 @@ export interface AppSessionPort {
 export class AppSession {
   /** The linked App, from its first link until it closes or is released. */
   current: ChannelApp | undefined;
+  private expectsApp = false;
   private appHelper?: { socket: WebSocket | null; sessionId: string; helperSessionId: string | null };
   private localNativeEndpoints = new Set<string>();
   private canAdoptAppDefault = false;
@@ -57,10 +59,18 @@ export class AppSession {
 
   constructor(private readonly session: AppSessionPort) {}
 
+  /** A launch hint explains missing App records. Only an authenticated link can receive a report. */
+  rememberLaunch(): void {
+    this.expectsApp = true;
+    this.session.changed();
+  }
+
   private scopedNativePreparation(state: ChannelView["state"] | undefined) {
-    return this.current?.nativePreparation?.filter(attempt => state?.channel.rooms.some(room =>
-      room.id === attempt.roomId && can(room, "read") && room.available && room.delivery?.bindingId === attempt.bindingId)
-      && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId));
+    return this.current?.nativePreparation?.filter(attempt => {
+      const room = readableRoom(state?.channel.rooms, attempt.roomId);
+      return room?.available && room.delivery?.bindingId === attempt.bindingId
+        && state?.publications.some(publication => publication.roomId === attempt.roomId && publication.id === attempt.publicationId);
+    });
   }
 
   /** The view derives the preparation from the App; an update that leaves it empty, as it was, notifies nobody. */
@@ -72,13 +82,14 @@ export class AppSession {
 
   /** The link's part of the view, with the preparation scoped to this state. */
   viewSlice(state: ChannelView["state"] | undefined): Pick<ChannelView, "nativePreparation" | "pagePlayer" | "appConnected" | "appControlConnected"
-    | "appPort" | "diagnosticAppPort" | "canManageSiteAddress" | "temporaryAddress" | "tunnelAddress" | "backgroundVoiceShortcuts"
+    | "appPort" | "diagnosticApp" | "canManageSiteAddress" | "temporaryAddress" | "tunnelAddress" | "backgroundVoiceShortcuts"
     | "externalScreenInputAvailable" | "captureSystemPicker"> {
     return {
       nativePreparation: this.scopedNativePreparation(state),
-      pagePlayer: this.current?.pagePlayer ?? false, appConnected: !!this.current?.admittedEndpoint, appControlConnected: this.current?.connected ?? false,
+      pagePlayer: this.current?.connected === true && this.current.pagePlayer, appConnected: !!this.current?.admittedEndpoint, appControlConnected: this.current?.connected ?? false,
       appPort: this.current?.connected ? this.current.port : undefined,
-      diagnosticAppPort: this.current?.port,
+      diagnosticApp: this.current?.connected ? this.current.diagnosticTarget
+        : this.current || this.expectsApp ? "unavailable" : undefined,
       canManageSiteAddress: this.current?.connected === true && this.current.canManageSiteAddress,
       temporaryAddress: this.current?.temporaryAddress,
       tunnelAddress: this.current?.tunnelAddress,
@@ -130,10 +141,11 @@ export class AppSession {
   }
 
   /** Ends the link: the App stops this page's captures and closes. */
-  release(): void {
+  release(keepLaunch = false): void {
     this.session.screens().appClosed();
     this.retireDefaultAdoption(false);
     this.appHelper = undefined;
+    if (!keepLaunch) this.expectsApp = false;
     const app = this.current;
     this.current = undefined;
     app?.stopCaptures();
@@ -141,7 +153,7 @@ export class AppSession {
   }
 
   /** Links the App on this machine once and returns it when it is ready. */
-  async connect(signal: AbortSignal | undefined, verifiedHealth?: unknown): Promise<ChannelApp> {
+  async connect(signal: AbortSignal | undefined, verified?: AppHealth): Promise<ChannelApp> {
     signal?.throwIfAborted();
     const state = this.session.view().state, self = this.session.view().self;
     if (!state || !self || !this.session.credential() || this.session.closed()) throw new Error("disconnected");
@@ -149,7 +161,7 @@ export class AppSession {
       if (this.session.view().connection !== "connected") throw new Error("disconnected");
       // The approval operation already proved this App. A passive permission query
       // can still say "prompt" after a successful request, so do not repeat discovery.
-      const health = verifiedHealth ?? await discoverChannelAppHealth({ waitForPermission: false, signal });
+      const health = verified ?? await discoverChannelAppHealth({ waitForPermission: false, signal });
       signal?.throwIfAborted();
       if (this.session.closed() || this.session.view().connection !== "connected" || this.session.view().self?.id !== self.id
           || this.session.view().state?.channel.id !== state.channel.id) throw new Error("disconnected");
@@ -177,9 +189,7 @@ export class AppSession {
           },
           onCaptureState: (id, error) => this.session.screens().captureState(app, id, error),
           onCaptureRebound: event => this.session.screens().captureRebound(app, event),
-          onInputState: (id, state) => {
-            if (this.current === app) this.session.patch({ remoteControls: new Map(this.session.view().remoteControls).set(id, state) });
-          },
+          onInputState: (id, state) => this.session.screens().inputState(app, id, state),
           onCaptureControlsChanged: () => {
             if (this.current === app) this.session.changed();
           },
@@ -193,14 +203,16 @@ export class AppSession {
           },
         });
         this.current = app;
+        // A new attempt supersedes the old link, even if it later fails or is cancelled.
+        this.expectsApp = false;
         this.session.changed();
-        if (this.canAdoptAppDefault && typeof (health as { port?: unknown; token?: unknown }).port === "number"
-          && typeof (health as { port?: unknown; token?: unknown }).token === "string") {
+        if (this.canAdoptAppDefault) {
           this.canAdoptAppDefault = false;
-          void this.adoptAppDefaultProfile(health as { port: number; token: string }, state.channel.id, self.id);
+          void this.adoptAppDefaultProfile(health, state.channel.id, self.id);
         }
         void app.ready.then(() => {
           if (this.current !== app || this.session.closed()) return;
+          this.expectsApp = true;
           this.session.changed();
           this.syncHelper();
         }, () => {});
@@ -224,16 +236,16 @@ export class AppSession {
     await app.tunnelAddressAction(tunnel, action, tunnelJoinKey);
   };
 
-  activate = async (verifiedHealth?: unknown, signal?: AbortSignal): Promise<void> => {
+  activate = async (verified?: AppHealth, signal?: AbortSignal): Promise<void> => {
     const { sessionId, self, state, connection } = this.session.view();
-    if (!this.session.closed() && verifiedHealth !== undefined && connection === "reconnecting" && sessionId && self && state) {
+    if (!this.session.closed() && verified !== undefined && connection === "reconnecting" && sessionId && self && state) {
       const retired = () => this.session.closed() || this.session.view().sessionId !== sessionId || this.session.view().self?.id !== self.id
         || this.session.view().state?.channel.id !== state.channel.id;
       await this.session.until(() => retired() || this.session.view().connection === "connected", signal);
       if (retired()) throw new DOMException("Site session replaced", "AbortError");
     }
     if (this.session.closed() || this.session.view().connection !== "connected") throw new Error("disconnected");
-    return this.session.action("app", async () => { await this.session.connectApp(signal, verifiedHealth); }, false);
+    return this.session.action("app", async () => { await this.session.connectApp(signal, verified); });
   };
 
   /** Whether the App reported this endpoint as its own on this machine. */
@@ -284,36 +296,34 @@ export class AppSession {
 
   inputPolicy = (publicationId: string, mode: RemoteControlMode, password?: string): Promise<void> =>
     this.session.action(`input:${publicationId}`, async () => {
-      if (!this.current?.screens.has(publicationId)) throw new Error("capture_unavailable");
-      await this.current.inputPolicy(publicationId, { mode, password });
-    }, false);
+      const app = this.current;
+      if (!app?.screens.has(publicationId)) throw new Error("capture_unavailable");
+      await app.inputPolicy(publicationId, { mode, password });
+      this.session.screens().rememberControlOff(app, publicationId, mode === "off");
+    });
 
   inputDecide = (publicationId: string, requestId: string, allow: boolean): Promise<void> =>
     this.session.action(`input:${publicationId}:${requestId}`, async () => {
-      const request = this.session.view().remoteControls.get(publicationId)?.requests.find(request => request.id === requestId);
+      const control = this.session.view().remoteControls.get(publicationId);
+      const request = control?.requests.find(request => request.id === requestId);
       if (!this.current?.screens.has(publicationId) || !request) throw new Error("input_unavailable");
-      await this.current.inputDecide(publicationId, request.peerId, request.id, allow);
-    }, false);
+      const key = allow && control?.askBeforePermission && control.canSetStopShortcut
+        ? control.stopShortcut ?? readRoomPreferences("remoteStopKey") : undefined;
+      await this.current.inputDecide(publicationId, request.peerId, request.intent, allow, key);
+    });
 
   inputSimultaneous = (publicationId: string, enabled: boolean): Promise<void> =>
     this.session.action(`input:${publicationId}`, async () => {
       const state = this.session.view().remoteControls.get(publicationId);
       if (!this.current?.screens.has(publicationId) || !state) throw new Error("input_unavailable");
       await this.current.inputPolicy(publicationId, { mode: state.mode, simultaneous: enabled });
-    }, false);
+    });
 
-  inputShortcut = async (publicationId: string, key?: number): Promise<ChannelStopShortcut> => {
-    const app = this.current, state = this.session.view().remoteControls.get(publicationId);
-    if (!app?.screens.has(publicationId) || !state) throw new Error("input_unavailable");
-    if (key === undefined) return { key: state.stopShortcut ?? readRoomPreferences("remoteStopKey"), available: state.stopShortcut != null,
-      ...(state.stopShortcutLabel !== undefined ? { stopShortcutLabel: state.stopShortcutLabel } : {}) };
-    const shortcut = await app.inputShortcut(publicationId, key);
-    const current = this.session.view().remoteControls.get(publicationId);
-    if (this.current === app && app.screens.has(publicationId) && current && shortcut.available) {
-      this.session.patch({ remoteControls: new Map(this.session.view().remoteControls).set(publicationId, { ...current, stopShortcut: shortcut.key,
-        ...(shortcut.stopShortcutLabel !== undefined ? { stopShortcutLabel: shortcut.stopShortcutLabel } : {}) }) });
-    }
-    return shortcut;
+  /** The bound key comes back through the App's own input state. */
+  inputShortcut = async (publicationId: string, key: number): Promise<RemoteStopShortcut> => {
+    const app = this.current;
+    if (!app?.screens.has(publicationId)) throw new Error("input_unavailable");
+    return app.inputShortcut(publicationId, key);
   };
 
   /** Ends a running default-profile read and, unless told otherwise, the chance to adopt one on the first link. */
@@ -339,7 +349,7 @@ export class AppSession {
         type: "set_profile",
         ...(defaults.name ? { name: defaults.name } : {}),
         ...(defaults.avatar ? { avatar: defaults.avatar } : {}),
-      }, adoption.signal);
+      }, { signal: adoption.signal });
     } catch { /* First-entry default application never interrupts an active channel. */ }
     finally {
       if (this.appDefaultAdoption === adoption) this.appDefaultAdoption = null;
