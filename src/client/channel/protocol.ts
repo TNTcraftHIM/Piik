@@ -513,7 +513,6 @@ export function noticeFanout(packet: ConversationPacket): number {
 }
 
 export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
-export type RoomInvitationState = { state: "available"; url: string | null } | { state: "missing" };
 export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
 export type ConversationReply = ConversationAddress & { record:

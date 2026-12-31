@@ -3791,7 +3791,7 @@ test("site addresses and room invitations follow the address the site states, an
     const query = socket.sent.findLast(command => command.type === "get_room_invite")!;
     socket.receive({ type: "reply", roomId: "first", requestId: query.requestId,
       result: { type: "invite_state", invitation: { state: "available", key: "room-invite" } } });
-    await expect(reading).resolves.toEqual({ state: "available", url: null });
+    await expect(reading).resolves.toBeNull();
     socket.receive({ type: "state", state: { ...unaddressed, invitationStatus: "future-status" } });
     await vi.waitFor(() => expect(session.getSnapshot().state?.invitationStatus).toBe("future-status"));
     expect(session.getSnapshot().siteURL).toBeNull();
@@ -22796,16 +22796,24 @@ test("the browser accepts a newer Domain minor and retains peer version facts", 
   } finally { session.close(); }
 });
 
-test.each([{ state: "missing" }, { state: "available", key: "private-room-key" }] as const)("reading a room invitation returns $state without rotating it", async invitation => {
+test("a room's invitation is read as it is, and made once for a room without one", async () => {
   const { session, socket } = await setup();
-  try {
+  const url = "https://channel.test/#room=first&invite=private-room-key";
+  const read = (invitation: object) => {
     const reading = session.getRoomInvite("first");
     const request = socket.sent.findLast(command => command.type === "get_room_invite")!;
     expect(request).toMatchObject({ roomId: "first" });
     socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "invite_state", invitation } });
-    await expect(reading).resolves.toEqual(invitation.state === "available"
-      ? { state: "available", url: "https://channel.test/#room=first&invite=private-room-key" } : invitation);
+    return reading;
+  };
+  try {
+    await expect(read({ state: "available", key: "private-room-key" })).resolves.toBe(url);
     expect(socket.sent.some(command => command.type === "room_invite")).toBe(false);
+    const made = read({ state: "missing" });
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "room_invite", roomId: "first" }));
+    socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId, result: { type: "invite", key: "private-room-key" } });
+    await expect(made).resolves.toBe(url);
+    expect(socket.sent.filter(command => command.type === "room_invite")).toHaveLength(1);
   } finally { session.close(); }
 });
 
@@ -22818,7 +22826,7 @@ test("only the active Browser writer reads an invitation locally and a rebind re
   room.access = "private";
   socket.receive({ type: "state", state });
   try {
-    await expect(session.getRoomInvite("first")).resolves.toEqual({ state: "available", url: "https://channel.test/#room=first&invite=current-key" });
+    await expect(session.getRoomInvite("first")).resolves.toBe("https://channel.test/#room=first&invite=current-key");
     expect(invitationKey).toHaveBeenCalledWith("binding", "self");
     const reading = session.getRoomInvite("first");
     room.delivery = { hostSessionId: "native", bindingId: "other" };
@@ -22828,8 +22836,8 @@ test("only the active Browser writer reads an invitation locally and a rebind re
     const remote = session.getRoomInvite("first");
     const request = socket.sent.at(-1)!;
     expect(request.type).toBe("get_room_invite");
-    socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "invite_state", invitation: { state: "missing" } } });
-    await expect(remote).resolves.toEqual({ state: "missing" });
+    socket.receive({ type: "reply", roomId: "first", requestId: request.requestId, result: { type: "invite_state", invitation: { state: "available", key: "other-key" } } });
+    await expect(remote).resolves.toBe("https://channel.test/#room=first&invite=other-key");
   } finally { session.close(); }
 });
 
@@ -22843,8 +22851,8 @@ test("reopening the room invitation can read while the dismissed panel's read is
     for (const [index, key] of [[1, "current-key"], [0, "previous-read-key"]] as const) {
       socket.receive({ type: "reply", roomId: "first", requestId: reads[index].requestId, result: { type: "invite_state", invitation: { state: "available", key } } });
     }
-    await expect(reopened).resolves.toEqual({ state: "available", url: "https://channel.test/#room=first&invite=current-key" });
-    await expect(dismissed).resolves.toMatchObject({ url: "https://channel.test/#room=first&invite=previous-read-key" });
+    await expect(reopened).resolves.toBe("https://channel.test/#room=first&invite=current-key");
+    await expect(dismissed).resolves.toBe("https://channel.test/#room=first&invite=previous-read-key");
     expect(socket.sent.some(command => command.type === "room_invite")).toBe(false);
   } finally { session.close(); }
 });
@@ -32106,8 +32114,8 @@ test("an unfamiliar invitation state ends only its matching read", async () => {
       result: { type: "invite_state", invitation: { state: "future_state", key: "unusable" } } });
     expect(await first).toEqual(new Error("unknown_outcome"));
     socket.receive({ type: "reply", roomId: "second", requestId: secondId,
-      result: { type: "invite_state", invitation: { state: "missing", futureHint: true } } });
-    expect(await second).toEqual({ state: "missing" });
+      result: { type: "invite_state", invitation: { state: "available", key: "second-key", futureHint: true } } });
+    expect(await second).toBe("https://channel.test/#room=second&invite=second-key");
     expect(session.getSnapshot()).toMatchObject({ connection: "connected", error: null });
   } finally { session.close(); }
 });
@@ -32121,9 +32129,9 @@ test("a notification leaves an invitation pending until its correlated result", 
     socket.receive({ type: "future_notification", requestId });
     await Promise.resolve();
     expect(finished).not.toHaveBeenCalled();
-    socket.receive({ type: "reply", roomId: "first", requestId, result: { type: "invite_state", invitation: { state: "missing" } } });
+    socket.receive({ type: "reply", roomId: "first", requestId, result: { type: "invite_state", invitation: { state: "available", key: "room-invite" } } });
     await reading;
-    expect(finished).toHaveBeenCalledExactlyOnceWith({ state: "missing" });
+    expect(finished).toHaveBeenCalledExactlyOnceWith("https://channel.test/#room=first&invite=room-invite");
   } finally { session.close(); }
 });
 

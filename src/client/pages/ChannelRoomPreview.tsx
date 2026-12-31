@@ -652,8 +652,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     captureSystemPicker: systemPickerSample, externalScreenInputAvailable: query.has("obs"),
     ...(addressSample && addressSample !== "none" ? {
       canManageSiteAddress: true, appPort: 8787,
-      getRoomInvite: async (roomId: string) => ({ state: "available" as const,
-        url: effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample` }),
+      getRoomInvite: async (roomId: string) => effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample`,
       cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
       ...(previewAddress ? {
         temporaryAddress: previewAddress,

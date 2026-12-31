@@ -738,7 +738,7 @@ test.each(["address", "address warning", "private invitation", "code without add
   const baseChannel = {
     connection: "connected", pending: new Set<string>(), siteURL: null, appConnected: true,
     canManageSiteAddress: true, appPort: 39731, state: { invitationStatus: "retrying", channel: {} },
-    getRoomInvite: async () => ({ state: "missing" as const }), createRoomInvite: async () => {},
+    getRoomInvite: async () => null, createRoomInvite: async () => {},
     cancelTemporaryAddress,
   } as unknown as import("../src/client/channel/types").ChannelController;
 
@@ -915,7 +915,7 @@ test.each(["address", "address warning", "private invitation", "code without add
       expect(createRoomInvite).not.toHaveBeenCalled();
       const link = origin + "/#room=friday&invite=existing";
       const channel = { ...baseChannel, siteURL: origin, createRoomInvite, issueRoomCode,
-        getRoomInvite: async () => ({ state: "available" as const, url: link }) };
+        getRoomInvite: async () => link };
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, { channel, room })));
       // The code stays folded behind the link friends are sent, and is asked for only when shown.
       expect(values()).toEqual([link, ""]);
@@ -947,8 +947,8 @@ test.each(["address", "address warning", "private invitation", "code without add
       room.access = "private";
       room.hasPassword = true;
       room.capabilities = { attachments: false, inviteCode: true };
-      const getRoomInvite = vi.fn(async () => ({ state: "missing" as const }));
       const link = `${origin}/#room=friday&invite=confirmed`;
+      const getRoomInvite = vi.fn(async () => link);
       const createRoomInvite = vi.fn(async () => link);
       const issueRoomCode = vi.fn(async () => "001234");
       const channel = { ...baseChannel, siteURL: origin, getRoomInvite, createRoomInvite, issueRoomCode };
@@ -961,24 +961,20 @@ test.each(["address", "address warning", "private invitation", "code without add
       const input = () => dialog.getElementsByTagName("input")[0];
       const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
       const writeText = vi.fn(async () => {});
-      // The link and the password room's code keep their rows, and nothing is made until it is asked for.
-      expect(createRoomInvite).not.toHaveBeenCalled();
+      // The link stands ready to copy; the password room's code waits to be shown.
       expect(issueRoomCode).not.toHaveBeenCalled();
-      expect(values()).toEqual(["", ""]);
-      // The first copy makes the invitation and copies it with the same button.
-      const copy = dialog.getElementsByTagName("button")[1];
-      expect(copy.textContent).toBe(t("en", "common.copy"));
+      expect(values()).toEqual([link, ""]);
+      const copy = Array.from(dialog.getElementsByTagName("button")).find(node => node.textContent === t("en", "common.copy"))!;
       const defaultView = document.defaultView;
       Object.assign(window, { navigator: { clipboard: { writeText } } });
       Object.assign(document, { defaultView: window });
       await click("common.copy");
       Object.assign(document, { defaultView });
-      expect(values()).toEqual([link, ""]);
       expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
       expect(copy.textContent).toBe(t("en", "common.copied"));
       await click("invite.room.reset");
       await click("common.cancel");
-      expect(createRoomInvite).toHaveBeenCalledOnce();
+      expect(createRoomInvite).not.toHaveBeenCalled();
       expect(input().value).toBe(link);
       await click("invite.room.passwordRequired");
       expect(input().value).toBe(`${origin}/#room=friday`);
@@ -1006,7 +1002,7 @@ test.each(["address", "address warning", "private invitation", "code without add
       await click("invite.room.confirmReset");
       expect(values()).toEqual([""]);
       expect(dialog.textContent).toContain(t("en", "invite.room.failed"));
-      expect(createRoomInvite).toHaveBeenCalledTimes(3);
+      expect(createRoomInvite).toHaveBeenCalledTimes(2);
       const guest = { ...room, hasPassword: false, can: ["read"] };
       const readInvite = vi.fn();
       const renderGuest = (incomingURL: string, refusedInvitation?: string) => act(async () => {
