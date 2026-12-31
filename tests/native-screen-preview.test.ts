@@ -116,6 +116,6 @@ test.each([["screen", "returns"], ["screen", "stays away"], ["watch", "returns"]
       };
       const tiles = [...renderToStaticMarkup(createElement(ChannelRoomPreview)).matchAll(/<article\b[^>]*\bdata-source-id="([^"]+)"[^>]*>([\s\S]*?)<\/article>/g)];
       expect(tiles.map(tile => tile[1])).toEqual([outcome === "returns" ? "after" : "before"]);
-      expect(/(已结束|Ended|Share ended)/.test(tiles[0][2])).toBe(outcome !== "returns");
+      expect(/(已结束|Ended|Share ended|has ended|no longer shared)/.test(tiles[0][2])).toBe(outcome !== "returns");
     } finally { vi.unstubAllGlobals(); }
   });
