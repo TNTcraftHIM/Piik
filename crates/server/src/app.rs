@@ -7920,7 +7920,7 @@ async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff()
         handoff_tx
             .send(BrowserModeRequest {
                 notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
-                target,
+                target: target.clone(),
                 open_browser,
                 console_attached,
                 pending_quit: None,
