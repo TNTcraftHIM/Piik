@@ -8181,7 +8181,7 @@ async fn browser_handoff_pending_quit_without_terminal_requires_an_explicit_answ
         handoff_tx
             .send(BrowserModeRequest {
                 notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
-                target,
+                target: target.clone(),
                 open_browser: false,
                 console_attached: false,
                 pending_quit: Some(impact),
