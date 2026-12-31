@@ -199,12 +199,14 @@ pub(crate) fn launcher_address(port: u16) -> String {
 
 /// Which URL the browser fallback opens when handing off from a native window.
 #[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum BrowserTarget {
     /// Open the App's plain launcher (`/app`), dropping startup auto-open parameters.
     Launcher,
     /// Open the App's initial startup entry (including `?start=1` when configured).
     InitialEntry,
+    /// Open the currently displayed, already validated channel document.
+    Current(String),
 }
 
 /// Native confirmation fallback when a pending Quit handoff cannot start an interactive TUI.
@@ -1441,6 +1443,7 @@ async fn serve_owned_with_hooks(
                     let target = match request.target {
                         BrowserTarget::Launcher => app.launcher_url(),
                         BrowserTarget::InitialEntry => entry.clone(),
+                        BrowserTarget::Current(url) => url,
                     };
                     if request.console_attached {
                         #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]

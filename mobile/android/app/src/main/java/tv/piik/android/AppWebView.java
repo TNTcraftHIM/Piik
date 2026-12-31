@@ -98,6 +98,9 @@ final class AppWebView implements AutoCloseable {
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncherSettings");
+      // The page exposes the browser escape hatch only when the shell can open
+      // the current main-frame URL after a real user gesture.
+      view.addJavascriptInterface(new Object(), "piikOpenInBrowser");
       // Appearance sync only: validates "light" / "dark" and updates the active window chrome.
       view.addJavascriptInterface(new AppearanceBridge(this), "piikAndroidAppearance");
       view.setWebViewClient(new Navigation(this));
@@ -398,7 +401,12 @@ final class AppWebView implements AutoCloseable {
           view.loadUrl(target);
         }
       } else if (uri.toString().equals("piik://open-browser")) {
-        if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
+        if (request.hasGesture()) {
+          String current = view.getUrl();
+          if (webAddress(current == null ? null : Uri.parse(current))) {
+            openBrowser(Uri.parse(current));
+          }
+        }
       } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {
         dispatchPiikIntent(uri, request.hasGesture());
       }

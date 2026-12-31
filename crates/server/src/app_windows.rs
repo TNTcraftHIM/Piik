@@ -1714,14 +1714,16 @@ fn docs_paths_open_in_system_browser_from_main_and_popup_windows() {
     }
 }
 
-fn browser_launcher(origins: &WorkspaceOrigins, current: &str) -> Option<String> {
+fn browser_handoff_target(origins: &WorkspaceOrigins, current: &str) -> Option<app::BrowserTarget> {
     let page = url::Url::parse(current).ok()?;
     let origin = origins.launcher.as_ref()?;
-    if &page.origin() != origin || !matches!(page.path(), "/app" | "/app/") {
-        return None;
+    if &page.origin() == origin && matches!(page.path(), "/app" | "/app/") {
+        return Some(app::BrowserTarget::Launcher);
     }
-    // Only the local launcher can request this handoff. Never forward page parameters.
-    Some(format!("{}/app", origin.ascii_serialization()))
+    if origins.channel_document(current) && page.username().is_empty() && page.password().is_none() {
+        return Some(app::BrowserTarget::Current(current.to_owned()));
+    }
+    None
 }
 
 fn open_browser_handoff_target(
@@ -1729,11 +1731,11 @@ fn open_browser_handoff_target(
     current: &str,
     user_initiated: bool,
     redirected: bool,
-) -> Option<String> {
+) -> Option<app::BrowserTarget> {
     if !user_initiated || redirected {
         return None;
     }
-    browser_launcher(origins, current)
+    browser_handoff_target(origins, current)
 }
 
 #[cfg(test)]
@@ -1744,15 +1746,15 @@ fn browser_handoff_opens_only_the_plain_local_launcher() {
         launcher: Some(url::Url::parse(launcher).unwrap().origin()),
         ..Default::default()
     };
-    assert_eq!(browser_launcher(&origins, &format!("{launcher}/?start=1#open=demo")).as_deref(), Some(launcher));
+    assert_eq!(browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo")), Some(app::BrowserTarget::Launcher));
     assert_eq!(
-        open_browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo"), true, false).as_deref(),
-        Some(launcher)
+        open_browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo"), true, false),
+        Some(app::BrowserTarget::Launcher)
     );
     assert!(open_browser_handoff_target(&origins, launcher, false, false).is_none());
     assert!(open_browser_handoff_target(&origins, launcher, true, true).is_none());
     for page in ["http://127.0.0.1:19884/app", "https://site.example/app", "http://127.0.0.1:19883/"] {
-        assert!(browser_launcher(&origins, page).is_none());
+        assert!(browser_handoff_target(&origins, page).is_none());
         assert!(open_browser_handoff_target(&origins, page, true, false).is_none());
     }
 }
@@ -1913,6 +1915,7 @@ impl PopupWindow {
                 }
             })
             .with_initialization_script(SYSTEM_PRESENTATION)
+            .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikOpenInBrowser', { value: true });", true)
             .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
             .with_initialization_script(download::SCRIPT)
             .with_document_title_changed_handler(move |title| { let _ = title_events.send_event(ServiceEvent::PopupTitle(id, title)); })
@@ -2190,6 +2193,7 @@ impl MainWindow {
             .with_initialization_script(CAPABILITY)
             .with_initialization_script_for_main_only(TOP_RESIZE_SCRIPT, true)
             .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikReturnToLauncher', { value: true });", true)
+            .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikOpenInBrowser', { value: true });", true)
             .with_initialization_script(reveal::SCRIPT)
             .with_initialization_script_for_main_only(watch_mount::SCRIPT, true)
             .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
