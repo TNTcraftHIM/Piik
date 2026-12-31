@@ -42,7 +42,7 @@ describe("diagnosis using the current operation", () => {
       }
     }
     for (const [mode, code] of [["auto", "capture_codec_not_negotiated"], ["auto", "capture_edit_no_frame"], ["av1", "strict_encoding_unsupported"],
-      ["vp8", "unsupported_encoding_execution"], ["h264", "request_timeout"], ["h265", "capture_unavailable"]] as const) {
+      ["av1", "capture_worker_executable_missing"], ["vp8", "unsupported_encoding_execution"], ["h264", "request_timeout"], ["h265", "capture_unavailable"]] as const) {
       const original = new Error(code);
       await expect(shareCodecAction(mode, "change", async () => { throw original; })()).rejects.toBe(original);
     }
@@ -225,6 +225,10 @@ describe("diagnosis using the current operation", () => {
     expect(withHelp).toContain('role="alert"');
     expect(withHelp).toContain('href="https://piik.tv/docs/troubleshooting.html#sharing-does-not-start-after-source-selection"');
     expect(withHelp).toContain(t("en", "diagnosis.guide.shareStart"));
+
+    const missing = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_worker_executable_missing" }));
+    expect(missing).toContain(t("en", "channel.error.captureWorkerExecutableMissing"));
+    expect(missing).not.toContain(t("en", "channel.error.captureFailed"));
 
     const optedOut = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed", showHelp: false }));
     expect(optedOut).not.toContain("<a ");

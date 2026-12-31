@@ -77,7 +77,7 @@ async fn request(
         Request::Preview(_) => ("preview", MAX_PREVIEW_BYTES),
     };
     let (job, mut child, mut stdout) = worker::spawn(ARG).await.map_err(|error| {
-        log::warn!(target: "piik.capture", "Picker {operation} could not start: {error}");
+        log::warn!(target: "piik.capture", "Picker {operation} could not start: {error:#}");
         launch_failure(&request, error)
     })?;
     let mut last = "starting";

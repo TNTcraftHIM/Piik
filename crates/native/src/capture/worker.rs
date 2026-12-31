@@ -100,7 +100,7 @@ fn launch_error(error: std::io::Error) -> anyhow::Error {
 pub(super) async fn spawn(arg: &str) -> Result<(crate::windows_job::Job, tokio::process::Child, impl AsyncRead + Unpin)> {
     use std::process::Stdio;
     let job = crate::windows_job::Job::new()?;
-    let executable = std::env::current_exe().map_err(launch_error)?;
+    let executable = std::env::current_exe().map_err(launch_error).context("locate App executable")?;
     let mut child = tokio::process::Command::new(executable)
         .arg(arg)
         .stdin(Stdio::piped())
@@ -109,7 +109,8 @@ pub(super) async fn spawn(arg: &str) -> Result<(crate::windows_job::Job, tokio::
         .creation_flags(0x08000000)
         .kill_on_drop(true)
         .spawn()
-        .map_err(launch_error)?;
+        .map_err(launch_error)
+        .context("start capture worker")?;
     let setup = (|| -> Result<_> {
         job.assign(child.raw_handle().context("missing capture process handle")?)?;
         Ok(crate::child_output::stdout(&mut child)?)

@@ -314,7 +314,14 @@ impl Encodings {
         }
     }
     pub(super) fn allocation_error(&mut self, error: &anyhow::Error) {
-        self.worker_missing |= error.is::<crate::capture::WorkerExecutableMissing>();
+        if self.worker_missing || !error.is::<crate::capture::WorkerExecutableMissing>() {
+            return;
+        }
+        self.worker_missing = true;
+        let live = self.baseline.iter().chain(&self.supplied).chain(&self.derived)
+            .filter(|entry| !entry.control.is_stopped() && entry.video.codec().is_some())
+            .count();
+        log::warn!(target: "piik.encoder", "New capture workers unavailable: executable missing, live encodings={live}");
     }
 
     fn entry(

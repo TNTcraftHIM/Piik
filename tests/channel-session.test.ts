@@ -10146,16 +10146,17 @@ test("Native encoding edits report the exact App capture result and disregard a 
     expect(session.screenEncodingExecution(id)).toBe("auto");
     expect(session.screenCodec(id)).toEqual({ mode: "vp8", primary: "vp8", formats: ["h264", "vp8"], editable: true });
 
-    const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow("capture_edit_no_frame");
-    const refused = await command("capture_encoding");
-    app.receive({ id: refused.id, error: "capture_edit_no_frame" });
-    await refusing;
-    expect(session.screenEncodingExecution(id)).toBe("auto");
     const applied = session.screenQuality(id)!.applied;
-    const keeping = expect(session.setScreenQuality(id, QUALITY_PROFILES["720p30"])).rejects.toThrow("capture_edit_no_frame");
-    app.receive({ id: (await command("capture_video_settings")).id, error: "capture_edit_no_frame" });
-    await keeping;
-    expect(session.screenQuality(id)).toMatchObject({ applied, requested: applied });
+    for (const error of ["capture_edit_no_frame", "capture_worker_executable_missing"]) {
+      const refusing = expect(session.setScreenEncodingExecution(id, "software")).rejects.toThrow(error);
+      app.receive({ id: (await command("capture_encoding")).id, error });
+      await refusing;
+      expect(session.screenEncodingExecution(id)).toBe("auto");
+      const keeping = expect(session.setScreenQuality(id, QUALITY_PROFILES["720p30"])).rejects.toThrow(error);
+      app.receive({ id: (await command("capture_video_settings")).id, error });
+      await keeping;
+      expect(session.screenQuality(id)).toMatchObject({ applied, requested: applied });
+    }
 
     const late = expect(session.setScreenEncodingExecution(id, "software")).rejects.toMatchObject({ name: "AbortError" });
     const pending = await command("capture_encoding");
