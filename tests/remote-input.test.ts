@@ -876,6 +876,67 @@ it("exchanges sync and ready packets with the Native input cipher", async () => 
   expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
 });
 
+it.each(["physical release", "touch release", "expired tap", "retired grant"] as const)(
+  "sends only the current gamepad state after backpressure (%s)", scenario => {
+    const channel = new Channel();
+    const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+    const ready = { platform: "windows", mode: "ask", state: "ready", capabilities: ["gamepad"] };
+    channel.receive(ready);
+    session.request();
+    const grant = "e".repeat(64);
+    channel.receive({ ...ready, state: "active", intent: channel.sent.at(-1)?.intent, grant });
+    const physical = { index: 0, connected: true, mapping: "standard", buttons: [{ pressed: true, value: 1 }], axes: [1, 0, 0, 0] };
+    let frame: FrameRequestCallback | undefined;
+    const owner = Object.assign(new EventTarget(), {
+      navigator: { getGamepads: () => scenario === "physical release" ? [physical] : [] },
+      requestAnimationFrame: (next: FrameRequestCallback) => { frame = next; return 1; },
+      cancelAnimationFrame: () => { frame = undefined; },
+    });
+    const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true, defaultView: owner });
+    const pad = new RemoteGamepad(event => session.input(event), () => {}, owner as unknown as Window, page as unknown as Document);
+    const tick = (time: number) => { const next = frame!; frame = undefined; next(time); };
+    try {
+      if (scenario !== "physical release") {
+        pad.setTouch(true);
+        if (scenario !== "expired tap") pad.setButton(0, true);
+      }
+      channel.bufferedAmount = 2048;
+      tick(0);
+      expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", gamepad: { buttons: scenario === "expired tap" ? 0 : 1 } });
+      channel.sent.length = 0;
+      channel.bufferedAmount = 2049;
+      physical.buttons[0].pressed = false;
+      physical.axes[0] = 0;
+      if (scenario === "expired tap") pad.setButton(0, true);
+      pad.setButton(0, false);
+      tick(17);
+      expect(channel.sent).toEqual([]);
+      if (scenario === "retired grant") {
+        session.release();
+        expect(channel.sent.at(-1)?.type).toBe("release");
+        channel.sent.length = 0;
+      }
+      channel.bufferedAmount = 0;
+      tick(34);
+      if (scenario === "retired grant") {
+        tick(300);
+        expect(channel.sent).toEqual([]);
+      } else if (scenario === "expired tap") {
+        tick(300);
+        expect(channel.sent.length).toBeGreaterThan(0);
+        for (const report of channel.sent) expect(report).toMatchObject({ type: "gamepad", grant, gamepad: { buttons: 0 } });
+      } else {
+        // A dropped neutral sample must not wait for the idle keepalive.
+        expect(channel.sent).toHaveLength(1);
+        expect(channel.sent[0]).toMatchObject({ type: "gamepad", grant, gamepad: { buttons: 0, leftX: 0 } });
+      }
+    } finally {
+      pad.dispose();
+      session.dispose();
+    }
+  },
+);
+
 it("drops redundant gamepad ticks under backpressure without closing the session", () => {
   const channel = new Channel();
   const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});

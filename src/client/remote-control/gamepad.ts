@@ -70,7 +70,7 @@ export class RemoteGamepad {
   private disposed = false;
   private suspended = false;
 
-  constructor(private readonly input: (event: RemoteInputEvent) => void,
+  constructor(private readonly input: (event: RemoteInputEvent) => boolean,
     private readonly changed: (connected: boolean) => void,
     private readonly owner: Window = window,
     private readonly page: Document = document,
@@ -175,12 +175,12 @@ export class RemoteGamepad {
           this.nextReport = this.nextReport > 0 && time - this.nextReport < ACTIVE_INTERVAL_MS * 4
             ? time + ACTIVE_INTERVAL_MS - ((time - this.nextReport) % ACTIVE_INTERVAL_MS)
             : time + ACTIVE_INTERVAL_MS;
-          this.lastReport = report;
-          this.nextKeepalive = time + IDLE_REPEAT_MS;
-          // Send changes immediately up to 60 Hz, and repeat steady state at 4 Hz
-          // so the native driver can enumerate a newly attached virtual device
-          // without flooding the ordered input channel when idle.
-          this.input({ type: "gamepad", gamepad: report });
+          // Only accepted snapshots start the idle interval. When busy, resample
+          // the controls next tick instead of replaying a dropped tap.
+          if (this.input({ type: "gamepad", gamepad: report })) {
+            this.lastReport = report;
+            this.nextKeepalive = time + IDLE_REPEAT_MS;
+          }
         }
       }
     }

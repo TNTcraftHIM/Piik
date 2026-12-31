@@ -22,7 +22,7 @@ test("releasing one virtual gamepad stick preserves the other stick", () => {
   const owner = Object.assign(new EventTarget(), clock, { navigator: {} }) as unknown as Window;
   const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }) as unknown as Document;
   const events: RemoteInputEvent[] = [];
-  const pad = new RemoteGamepad(event => events.push(event), () => {}, owner, page);
+  const pad = new RemoteGamepad(event => { events.push(event); return true; }, () => {}, owner, page);
   pad.setTouch(true);
   pad.setStick(0, 1, 0);
   pad.setStick(2, 0, -1);
@@ -39,7 +39,7 @@ function onScreen() {
   const owner = Object.assign(new EventTarget(), clock, { navigator: {} }) as unknown as Window;
   const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }) as unknown as Document;
   const events: RemoteInputEvent[] = [];
-  const input = (event: RemoteInputEvent) => { events.push(event); };
+  const input = (event: RemoteInputEvent) => { events.push(event); return true; };
   const gamepad = new RemoteGamepad(input, () => {}, owner, page);
   gamepad.setTouch(true);
   const output = new PadOutput(input, () => gamepad, (dx, dy) => input({ type: "relative", dx, dy }), clock);
@@ -138,7 +138,7 @@ test("native deactivation clears held virtual input while DOM focus stays true",
   const owner = Object.assign(new EventTarget(), clock, { navigator: {}, piikNativeActive: true }) as unknown as Window;
   const page = Object.assign(new EventTarget(), { defaultView: owner, hidden: false, hasFocus: () => true }) as unknown as Document;
   const events: RemoteInputEvent[] = [];
-  const pad = new RemoteGamepad(event => events.push(event), () => {}, owner, page);
+  const pad = new RemoteGamepad(event => { events.push(event); return true; }, () => {}, owner, page);
   pad.setTouch(true);
   pad.setStick(0, 1, 0);
   clock.advance(100);
@@ -189,7 +189,7 @@ test("screen keyboard suppresses physical reports while the on-screen gamepad re
   const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }) as unknown as Document;
   const events: RemoteInputEvent[] = [];
   const connections: boolean[] = [];
-  const input = (event: RemoteInputEvent) => events.push(event);
+  const input = (event: RemoteInputEvent) => { events.push(event); return true; };
   const changed = (connected: boolean) => connections.push(connected);
   const disconnect = () => owner.dispatchEvent(Object.assign(new Event("gamepaddisconnected"), { gamepad: physical }));
 
@@ -255,7 +255,7 @@ test("an input reset clears virtual axes while the collector stays active", () =
   const owner = Object.assign(new EventTarget(), clock, { navigator: {} }) as unknown as Window;
   const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true }) as unknown as Document;
   const events: RemoteInputEvent[] = [];
-  const pad = new RemoteGamepad(event => events.push(event), () => {}, owner, page);
+  const pad = new RemoteGamepad(event => { events.push(event); return true; }, () => {}, owner, page);
   pad.setTouch(true);
   pad.setStick(0, 1, 0);
   clock.advance(100);

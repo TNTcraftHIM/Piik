@@ -134,7 +134,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const padOn = controlled && touchscreen && pad.shown && padView !== null && (immersive || padFits(padView));
   const padShown = padOn && active && pointer !== null && !keyboardOpen;
   const padGamepad = padOn && gamepadAvailable && pad.mode === "gamepad";
-  const input = useCallback((event: RemoteInputEvent) => session.current?.input(event), [session]);
+  const input = useCallback((event: RemoteInputEvent) => session.current?.input(event) ?? false, [session]);
   const reset = useCallback(() => {
     padOutput.reset();
     mouseButtons.current.clear(); touchpad.current?.reset(); session.current?.input({ type: "reset" });
