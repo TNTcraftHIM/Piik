@@ -493,3 +493,132 @@ async fn diagnostics_archive_is_local_only_and_linked_exports_require_current_ex
     let projected: Value = serde_json::from_reader(archive.by_name("previous-session-2.json").unwrap()).unwrap();
     assert_eq!(projected, json!({"startedAtMs":1}));
 }
+
+mod linked_diagnostics {
+    use super::*;
+    use futures_util::{SinkExt, StreamExt};
+    use std::net::SocketAddr;
+    use tokio_tungstenite::{
+        connect_async, tungstenite::{client::IntoClientRequest, Error, Message as Frame},
+        MaybeTlsStream, WebSocketStream,
+    };
+
+    type Socket = WebSocketStream<MaybeTlsStream<tokio::net::TcpStream>>;
+
+    fn handshake(address: SocketAddr, origin: Option<&str>) -> HttpRequest<()> {
+        let mut request = format!("ws://{address}/api/app-launcher/debug/linked").into_client_request().unwrap();
+        request.headers_mut().insert("sec-fetch-site", "same-origin".parse().unwrap());
+        if let Some(origin) = origin {
+            request.headers_mut().insert(header::ORIGIN, origin.parse().unwrap());
+        }
+        request
+    }
+
+    async fn send(socket: &mut Socket, value: Value) {
+        socket.send(Frame::Text(value.to_string().into())).await.unwrap();
+    }
+
+    async fn read(socket: &mut Socket) -> Frame {
+        timeout(IO_TIMEOUT, socket.next()).await.unwrap().unwrap().unwrap()
+    }
+
+    async fn control(socket: &mut Socket) -> Value {
+        let Frame::Text(text) = read(socket).await else { panic!("expected a diagnostic control message") };
+        serde_json::from_str(&text).unwrap()
+    }
+
+    async fn linked(address: SocketAddr, scope: &str) -> Socket {
+        let (mut socket, _) = connect_async(handshake(address, Some(&format!("http://{address}")))).await.unwrap();
+        send(&mut socket, json!({"scope":scope})).await;
+        socket
+    }
+
+    async fn admitted(address: SocketAddr, app: &App) -> (Socket, Uuid) {
+        let mut socket = linked(address, ORIGIN).await;
+        let instance = app.registry.lock().await.permission(ORIGIN).unwrap().diagnostic_instance;
+        assert!(control(&mut socket).await["diagnosticInstance"] == instance.to_string());
+        (socket, instance)
+    }
+
+    async fn download(socket: &mut Socket) {
+        let page = json!({"partial":true});
+        send(socket, json!({"page":page, "options":{"includeNetworkAddresses":false}})).await;
+        assert_eq!(control(socket).await["partial"], true);
+        let mut bytes = Vec::new();
+        loop {
+            match read(socket).await {
+                Frame::Binary(chunk) => bytes.extend_from_slice(&chunk),
+                Frame::Text(text) => {
+                    assert_eq!(serde_json::from_str::<Value>(&text).unwrap()["complete"], true);
+                    break;
+                }
+                _ => panic!("incomplete diagnostic archive"),
+            }
+        }
+        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        assert!(serde_json::from_reader::<_, Value>(archive.by_name("page-report.json").unwrap()).unwrap() == page);
+        assert!(archive.by_name("app-state.json").is_ok());
+    }
+
+    #[tokio::test]
+    async fn linked_download_rechecks_permission_and_changes_instance_on_port_reuse() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        let site = directory.path();
+        sites::Sites::open(site)?.approve(ORIGIN, true, false)?;
+        let mut address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut previous = None;
+        for _ in 0..2 {
+            // Reopen the same data directory on the same port through the actual App router.
+            let listener = TcpListener::bind(address).await?;
+            address = listener.local_addr()?;
+            let quit = QuitCheck::default();
+            let (ready, started) = oneshot::channel();
+            let (stop, stopped) = oneshot::channel();
+            let config = Config {
+                data_root: site.into(), assets: site.join("web"), open_browser: false, terminal_notice: None,
+                page_player: None, website_permission_reset: None, window_navigation: None,
+                cloudflared: PathBuf::new(), ice_servers: vec![],
+            };
+            std::fs::create_dir_all(&config.assets)?;
+            std::fs::write(config.assets.join("index.html"), "Piik test")?;
+            let service = tokio::spawn(serve_with_shell(listener, config, async { let _ = stopped.await; },
+                Some(ready), Some(quit.clone()), SiteTrust::default()));
+            timeout(IO_TIMEOUT, started).await??;
+            let app = quit.0.get().unwrap().0.upgrade().unwrap();
+            if let Some(old) = previous {
+                let (socket, current) = admitted(address, &app).await;
+                // The launcher compares this receipt before handing over any page data.
+                assert!(current != old);
+                drop(socket);
+            } else {
+                for origin in [None, Some(ORIGIN)] {
+                    let result = connect_async(handshake(address, origin)).await;
+                    assert!(matches!(result, Err(Error::Http(reply)) if reply.status() == StatusCode::FORBIDDEN));
+                }
+                for scope in ["https://unapproved.example", "https://approved.example/path"] {
+                    let mut denied = linked(address, scope).await;
+                    assert_eq!(control(&mut denied).await["error"], 403);
+                }
+                for body in [json!({"page":[], "options":{}}), json!({"page":{}, "options":{}, "source":{"mode":"local"}})] {
+                    let (mut invalid, _) = admitted(address, &app).await;
+                    send(&mut invalid, body).await;
+                    assert_eq!(control(&mut invalid).await["error"], 400);
+                }
+
+                let (mut pending, old) = admitted(address, &app).await;
+                app.revoke_site(ORIGIN).await?;
+                app.grant_site(ORIGIN).await?;
+                assert_eq!(control(&mut pending).await["error"], 403);
+                let (mut current, renewed) = admitted(address, &app).await;
+                assert!(renewed != old);
+                download(&mut current).await;
+                previous = Some(renewed);
+            }
+            drop(app);
+            let _ = stop.send(());
+            let result = timeout(IO_TIMEOUT, service).await??;
+            result?;
+        }
+        Ok(())
+    }
+}

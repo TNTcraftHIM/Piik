@@ -6,7 +6,7 @@
 // whose light goes out on the last beat (floorLamp). The Mona Lisa's eyes that follow what goes on are hers (pics.js).
 import { s } from '../../engine/core.js';
 import { clamp, lerp, E, TAU, ring } from '../S-kit/kit.js';
-import { sprite, PIER } from './pics.js';
+import { solo, PIER } from './pics.js';
 import { BEAT, KILLS } from './story.js';
 import { PAPER, BLUE, PINK, YEL } from './look.js';
 import { f2, bump, lastOf } from './gamekit.js';
@@ -18,7 +18,7 @@ import { f2, bump, lastOf } from './gamekit.js';
  * x the middle of its walk.
  */
 export function chicken(P, parent) {
-  const body = sprite(P.layer(parent, true)), wing = sprite(P.layer(parent, true)), head = sprite(P.layer(parent, true));
+  const body = solo(P, parent), wing = solo(P, parent), head = solo(P, parent);
   const WHITE = '#FFFFFF', RED = '#FF5A4F';
   const shadow = s('ellipse', { rx: 6, ry: 1.2, fill: '#1B1D3A', opacity: 0.22 }, parent);
   parent.insertBefore(shadow, parent.firstChild);
@@ -94,7 +94,7 @@ export function liner(parent, x, y) {
  * cartoon's own time.
  */
 export function mouse(P, parent, x, y) {
-  const L = P.layer(parent, true), at = { transform: `translate(${f2(x)} ${f2(y)})` }, g = { f: s('g', at, L.f), l: s('g', at, L.l) };
+  const L = P.layer(parent), at = { transform: `translate(${f2(x)} ${f2(y)})` }, g = { f: s('g', at, L.f), l: s('g', at, L.l) };
   const HOLE = 'M-4.6 0V-3.6A4.6 4.6 0 0 1 4.6 -3.6V0Z', OPEN = 'M-14 -14H14V8H-14Z', FUR = '#B9B4DA', EAR = '#FFB3CF';
   P.shape(g, 'path', { d: HOLE }, '#5B3A44');
   let edge;

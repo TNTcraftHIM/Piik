@@ -1,29 +1,25 @@
 import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import { QualityPresets, VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
+import { EncodingExecutionControl, VideoCodecControl, VideoRateControls } from "../src/client/components/living/QualityPresets";
 import { supportsSoftwareCaptureEncoding } from "../src/client/channel/app-link";
-import { QUALITY_PROFILES, VIDEO_CAPTURE_LIMITS } from "../src/client/media/quality";
+import { ShareSettings, shareEncoding, type ShareState } from "../src/client/channel/components/ShareSettings";
+import type { ChannelController } from "../src/client/channel/types";
+import type { SenderVideoCodec } from "../src/client/webrtc/video-codec";
+import { QUALITY_PROFILES } from "../src/client/media/quality";
 
+import { say } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 describe("Numeric quality editing group", () => {
-  it.each([
-    { fps: 30, mbps: 5, maxFps: 240, maxMbps: 240, sliderFps: 60, sliderMbps: 12 },
-    { fps: 15, mbps: 5, maxFps: 30, maxMbps: 10, sliderFps: 30, sliderMbps: 10 },
-    { fps: 25, mbps: 5, maxFps: 29, maxMbps: 5.2, sliderFps: 25, sliderMbps: 5 },
-  ])("keeps common sliders separate from accepted input limits ($maxFps fps, $maxMbps Mbps)", test => {
+  it("keeps common sliders separate from accepted input limits", () => {
     const onChange = vi.fn();
-    const html = renderToStaticMarkup(createElement(VideoRateControls, {
-      value: { ...QUALITY_PROFILES["1080p30"], maxFramerate: test.fps, maxBitrate: test.mbps * 1_000_000 },
-      limits: { ...VIDEO_CAPTURE_LIMITS, maxVideoFramerate: test.maxFps, maxVideoBitrate: test.maxMbps * 1_000_000 },
-      disabled: false, onChange,
-    }));
+    const html = renderToStaticMarkup(createElement(VideoRateControls, { value: QUALITY_PROFILES["1080p30"], disabled: false, onChange }));
     const inputs = html.match(/<input\b[^>]*>/g)!;
     const numbers = inputs.filter(input => input.includes('type="number"'));
     const sliders = inputs.filter(input => input.includes('type="range"'));
     for (const [index, value, max, sliderMin, sliderMax, step] of [
-      [0, test.fps, test.maxFps, 15, test.sliderFps, 5], [1, test.mbps, test.maxMbps, 2, test.sliderMbps, 0.5],
+      [0, 30, 240, 15, 60, 5], [1, 5, 240, 2, 12, 0.5],
     ] as const) {
       if (index === 1) {
         expect(numbers[index]).toContain('min="0.000001"');
@@ -40,16 +36,13 @@ describe("Numeric quality editing group", () => {
   });
 
   it.each([
-    { fps: 144, mbps: 80, maxFps: 240, maxMbps: 240, returnFps: 60, returnMbps: 12 },
-    { fps: 5, mbps: 0.5, maxFps: 240, maxMbps: 240, returnFps: 15, returnMbps: 2 },
-    { fps: 29, mbps: 5.1, maxFps: 240, maxMbps: 240, returnFps: 30, returnMbps: 5 },
-    { fps: 29, mbps: 5.2, maxFps: 29, maxMbps: 5.2, returnFps: 25, returnMbps: 5 },
-    { fps: 8, mbps: 0.5, maxFps: 10, maxMbps: 1, returnFps: null, returnMbps: null },
+    { fps: 144, mbps: 80, returnFps: 60, returnMbps: 12 },
+    { fps: 5, mbps: 0.5, returnFps: 15, returnMbps: 2 },
+    { fps: 29, mbps: 5.1, returnFps: 30, returnMbps: 5 },
   ])("preserves custom values without an inaccurate slider ($fps fps, $mbps Mbps)", test => {
     const onChange = vi.fn();
     const html = renderToStaticMarkup(createElement(VideoRateControls, {
       value: { ...QUALITY_PROFILES["1080p30"], maxFramerate: test.fps, maxBitrate: test.mbps * 1_000_000 },
-      limits: { ...VIDEO_CAPTURE_LIMITS, maxVideoFramerate: test.maxFps, maxVideoBitrate: test.maxMbps * 1_000_000 },
       disabled: false, onChange,
     }));
     const fields = html.split('<div class="lr-quality-rate">').slice(1);
@@ -58,34 +51,32 @@ describe("Numeric quality editing group", () => {
       expect(fields[index]).toContain(`value="${value}"`);
       expect(fields[index]).not.toContain('type="range"');
       expect(fields[index]).toContain('class="lr-quality-custom"');
-      if (nearest === null) expect(fields[index]).not.toContain('class="lr-btn is-dense"');
-      else expect(fields[index]).toMatch(new RegExp(`<button[^>]*aria-label="[^"]*${nearest} ${unit}`));
+      expect(fields[index]).toMatch(new RegExp(`<button[^>]*aria-label="[^"]*${nearest} ${unit}`));
     }
     expect(onChange).not.toHaveBeenCalled();
   });
 
 });
 
-it("keeps compatible codecs primary and groups AV1 and HEVC under expandable More codecs", () => {
-  const compatibleOnly = renderToStaticMarkup(createElement(VideoCodecControl, {
-    value: "auto", formats: ["h264", "vp8"], onChange: vi.fn(),
-  }));
-  expect(compatibleOnly).not.toContain("<details");
-
-  const collapsed = renderToStaticMarkup(createElement(VideoCodecControl, {
-    value: "auto", formats: ["h264", "av1"], onChange: vi.fn(),
-  }));
-  const [primaryHtml, moreHtml] = collapsed.split("<details");
-  expect([...primaryHtml.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1])).toEqual(["auto", "h264"]);
-  expect(moreHtml).toBeDefined();
-  expect(moreHtml).not.toMatch(/^[^>]*\bopen\b/);
-  expect([...moreHtml.matchAll(/<button[^>]* value="([^"]+)"/g)].map(match => match[1])).toEqual(["av1"]);
-
-  const selectedAdvanced = renderToStaticMarkup(createElement(VideoCodecControl, {
-    value: "h265", formats: ["h264", "vp8", "av1", "h265"], onChange: vi.fn(),
-  }));
-  expect(selectedAdvanced).toMatch(/<details[^>]*\bopen\b/);
-  expect(selectedAdvanced).toContain(">HEVC<");
+it("adds AV1 and HEVC to the end of the codec row by More codecs and keeps a chosen one there", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const render = (value: "auto" | "h265", formats: SenderVideoCodec[]) => act(() => root.render(createElement(VideoCodecControl, {
+    key: `${value}|${formats}`, value, formats, onChange: vi.fn(),
+  })));
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const codecs = () => buttons().flatMap(node => node.getAttribute("value") || []);
+  const more = () => buttons().find(node => node.textContent === say("host.advanced.codec.more"));
+  try {
+    await render("auto", ["h264", "vp8"]);
+    expect(more()).toBeUndefined();
+    await render("auto", ["h264", "av1"]);
+    expect(codecs()).toEqual(["auto", "h264"]);
+    await act(() => dispatch("click", more()!));
+    expect(codecs()).toEqual(["auto", "h264", "av1"]);
+    await render("h265", ["h264", "vp8", "av1", "h265"]);
+    expect(codecs()).toEqual(["auto", "h264", "vp8", "av1", "h265"]);
+    expect(more()).toBeUndefined();
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 it("keeps a requested codec selected when its capability disappears and returns", async () => {
@@ -112,16 +103,85 @@ it("keeps a requested codec selected when its capability disappears and returns"
   } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
-it("requires a software floor for Auto and advanced Native encoding", () => {
+it("requires a compatible software encoder for legacy advanced encoding only", () => {
+  expect(supportsSoftwareCaptureEncoding(["av1"], "av1", true)).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["h265"], "h265", true)).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["av1"], "h265", true)).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "auto")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "av1")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["av1", "h265"], "h265")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "auto")).toBe(true);
   expect(supportsSoftwareCaptureEncoding(["h264", "av1"], "av1")).toBe(true);
   expect(supportsSoftwareCaptureEncoding(["vp8", "h265"], "h265")).toBe(true);
+  // Windows bundles software VP8 and AV1, even without a system H.264 encoder.
+  expect(supportsSoftwareCaptureEncoding(["vp8", "av1"], "av1")).toBe(true);
+  expect(supportsSoftwareCaptureEncoding(["vp8", "av1"], "h265")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["h264"], "h265")).toBe(false);
   expect(supportsSoftwareCaptureEncoding(["h264"], "h264")).toBe(true);
   expect(supportsSoftwareCaptureEncoding(["h264"], "vp8")).toBe(false);
+});
+
+describe("encoding choices follow the source", () => {
+  function menu(origin: "app" | "browser" | "live-app" | "live-browser" | "obs", mode: "auto" | SenderVideoCodec,
+    strictEncoding?: boolean, hardwareEncodingCodecs?: SenderVideoCodec[]) {
+    const live = origin.startsWith("live-") || origin === "obs";
+    const native = origin === "app" || origin === "live-app";
+    const codecs: SenderVideoCodec[] = ["vp8", "av1", "h265"];
+    const channel = {
+      appConnected: true, quality: QUALITY_PROFILES["1080p30"], videoCodecMode: mode, encodingExecution: "software",
+      screenCodec: () => ({ mode, formats: codecs, editable: true }), screenQuality: vi.fn(),
+      screenEncodingExecution: () => "auto", screenEncodingExecutionEditable: () => true,
+      sourceAudio: vi.fn(), sourceMicrophone: vi.fn(),
+    } as unknown as ChannelController;
+    const sources: ShareState["sources"] = { kind: "ready", codecs, strictEncoding, hardwareEncodingCodecs, softwareEncodingCodecs: ["av1"],
+      processAudio: false, processAudioExclusion: false, systemAudio: false, videoAdaptation: true, captureBorderControl: false,
+      sources: [{ kind: "window", sourceId: "1", pid: 1, creationTime: "1", title: "Fixture" }] };
+    const sharing = live ? { id: "share" } as ShareState["sharing"] : undefined;
+    const encoding = shareEncoding(channel, sharing, sources);
+    const share: ShareState = { channel, sources, sharing, encoding, roomId: "room", target: null, disabled: false,
+      pending: { busy: false, source: false, quality: false, microphone: false, encoding: false }, refreshSources: vi.fn(), soundCarrier: vi.fn(), run: vi.fn(), clearError: vi.fn(),
+      selectedNative: live && native ? { current: true, target: sources.sources[0]!, audio: false, showCaptureBorder: false } : undefined,
+      externalInput: origin === "obs" ? { started: true } as ShareState["externalInput"] : undefined };
+    const html = renderToStaticMarkup(createElement(ShareSettings, { share, id: "settings",
+      source: live ? undefined : { picture: null, sound: null, native } }));
+    const chip = (value: string) => html.match(/<button\b[^>]*>/g)?.find(button => button.includes(`value="${value}"`));
+    return { chip, encoding };
+  }
+
+  it("hides execution for Auto and non-App sources even with a retained software choice", () => {
+    const auto = menu("app", "auto", true);
+    expect(auto.encoding.encodingExecution).toBe("auto");
+    expect(auto.chip("software")).toBeUndefined();
+    expect(menu("live-app", "auto", true).chip("hardware")).toBeUndefined();
+    for (const origin of ["browser", "live-browser", "obs"] as const) {
+      expect(menu(origin, "vp8", true).chip("hardware")).toBeUndefined();
+    }
+    expect(menu("live-browser", "av1", false).chip("av1")).not.toContain("aria-disabled");
+  });
+
+  it.each(["app", "live-app"] as const)("limits advanced formats and hardware to a strict %s", origin => {
+    const legacy = menu(origin, "av1");
+    for (const value of ["hardware", "av1", "h265"]) {
+      expect(legacy.chip(value)).toContain('aria-disabled="true"');
+      expect(legacy.chip(value)).toContain(say("channel.error.strictEncodingUnsupported"));
+    }
+    const strict = menu(origin, "av1", true, ["h265"]);
+    expect(strict.chip("av1")).not.toContain("aria-disabled");
+    expect(strict.chip("software")).not.toContain("aria-disabled");
+    expect(strict.chip("hardware")).toContain('aria-disabled="true"');
+    expect(menu(origin, "h265", true, ["h265"]).chip("hardware")).not.toContain("aria-disabled");
+    expect(menu(origin, "vp8", true, []).chip("hardware")).toContain('aria-disabled="true"');
+    expect(menu(origin, "av1", true).chip("hardware")).not.toContain("aria-disabled");
+  });
+});
+
+it("retains a software preference and explains how to recover after the codec changes", () => {
+  const render = (value: "software" | "auto") =>
+    renderToStaticMarkup(createElement(EncodingExecutionControl, { value, softwareAvailable: false, onChange: vi.fn() }));
+  const conflict = render("software");
+  expect(conflict).toMatch(/<button[^>]*value="software"[^>]*aria-pressed="true"[^>]*aria-disabled="true"/);
+  expect(conflict).toContain(say("host.sourcePicker.softwareUnavailable"));
+  expect(render("auto")).not.toContain(say("host.sourcePicker.softwareUnavailable"));
 });
 
 describe("Encoder choices locked by a running share", () => {
@@ -141,7 +201,7 @@ it("submits a slider selection and preserves the accepted value until the owner 
   const onChange = vi.fn();
   const render = (maxFramerate: number) => act(() => root.render(createElement(VideoRateControls, {
     value: { ...QUALITY_PROFILES["1080p30"], maxFramerate },
-    limits: VIDEO_CAPTURE_LIMITS, disabled: false, onChange,
+    disabled: false, onChange,
   })));
   const slider = () => Array.from(container.getElementsByTagName("input"))
     .find(input => (input as unknown as HTMLInputElement).type === "range")!;
@@ -177,35 +237,11 @@ it("selects Auto through the codec button", async () => {
   }
 });
 
-it("offers only presets within the device's capture capability", async () => {
-  const { root, container, dispatch } = mountReactDOM();
-  const onSelect = vi.fn();
-  try {
-    await act(() => root.render(createElement(QualityPresets, {
-      selected: "1080p30",
-      limits: { ...VIDEO_CAPTURE_LIMITS, maxVideoFramerate: 30 },
-      onSelect,
-    })));
-    const presets = Array.from(container.getElementsByTagName("button"));
-    const hd = presets.find(button => button.getAttribute("aria-label")?.includes("1080p 30"))!;
-    const fast = presets.find(button => button.getAttribute("aria-label")?.includes("1080p 60"))!;
-    expect(hd.hasAttribute("disabled")).toBe(false);
-    expect(fast.hasAttribute("disabled")).toBe(true);
-    await act(() => dispatch("click", fast));
-    expect(onSelect).not.toHaveBeenCalled();
-    await act(() => dispatch("click", hd));
-    expect(onSelect).toHaveBeenCalledExactlyOnceWith("1080p30");
-  } finally {
-    await act(() => root.unmount());
-    vi.unstubAllGlobals();
-  }
-});
-
 it("a rate button step that would pass the minimum is not taken", async () => {
   const { root, container, dispatch } = mountReactDOM();
   const onChange = vi.fn();
   const render = (maxBitrate: number) => act(() => root.render(createElement(VideoRateControls, {
-    value: { ...QUALITY_PROFILES["1080p30"], maxBitrate }, limits: VIDEO_CAPTURE_LIMITS, disabled: false, onChange,
+    value: { ...QUALITY_PROFILES["1080p30"], maxBitrate }, disabled: false, onChange,
   })));
   const field = () => Array.from(container.getElementsByTagName("input"))
     .filter(input => (input as unknown as HTMLInputElement).type === "number")[1] as unknown as HTMLInputElement;

@@ -37,7 +37,7 @@ join right in their browsers with no accounts or installs.
 - **Join in a browser.** Friends can join from a supported desktop or mobile browser without installing Piik or registering. **Piik App** adds local channel hosting, native capture and remote control.
 - **Share several screens at once.** Share windows, screens, browser tabs, cameras or **OBS WHIP** streams. Pause and resume a share independently. Piik prefers P2P and supports optional server forwarding.
 - **Always-on room voice.** Join voice independently in any room (even before anyone shares), with per-user volume, noise suppression, push-to-talk, keyboard shortcuts, and an optional pop-out room window.
-- **Chat, reactions and files.** Reply, mention friends with `@`, send images and files, and revisit saved Markdown messages. The room sidebar brings chat, people and connection details together.
+- **Chat, reactions and files.** Reply, mention friends with `@`, send images and files, and revisit saved Markdown messages. Open the room sidebar for chat and people, or select **Connection details** in the channel menu to check the room network.
 - **Watch together.** Synchronize webpage videos with shared play, pause, seek, and speed—playing directly from the website or forwarding from the sharer's App. [Watch a webpage video together](./docs/guide/sharing.md#watch-a-webpage-video-together)
 - **[Remote control and co-play](./docs/guide/remote-control.md).** Share a window or screen with Piik App. Let a friend help, or allow several friends to control the same share for a local multiplayer game. Take control back at any time.
 - **Self-hosting.** Host a channel from **Piik App** or run an always-on **Piik Server** from the release package or Docker Compose.
@@ -62,13 +62,13 @@ voice** even before anyone shares.
 
 | Start here | What to do |
 | --- | --- |
-| [Download Piik App](https://piik.tv/#download) | Extract the desktop package (`piik-app.exe` / `Piik App.app` / `./piik-app`) or install the Android APK, select **Start**, then **Create your first room**. |
+| [Download Piik App](https://piik.tv/#download) | Extract the desktop package (`piik-app.exe` / `Piik App.app` / `./piik-app`) or install the Android APK, then select **Start Piik**. |
 | [Use Piik online](https://demo.piik.tv) | Open in a desktop or mobile browser to share with **Browser** or **Camera** right away (P2P-only). |
 
 <p align="center"><img src="./docs/assets/quickstart.svg" width="640" alt="Choose a screen, send an invitation, watch together."></p>
 
-1. Select **Copy** beside the link in the room invitation and send it to friends, or expand **More ways to invite** for a QR code or same-channel **Room code**.
-2. In the room, select **Start sharing** and pick a window, screen, browser source, camera, webpage video, or OBS.
+1. Select **Start sharing** on the TV. Piik creates a room for you the first time. Choose a window, screen, browser source, camera, webpage video, or OBS.
+2. Select **Invite** beside the room name, then **Copy** the link and send it to friends. Under **More ways to invite**, friends can scan the QR code, or you can show the **Room code** and send it to friends on the same channel.
 3. Select **Join voice** anytime to talk together—each friend joins independently, with or without screen sharing.
 
 Piik follows your browser language across English, Simplified/Traditional Chinese, Japanese, and Korean (switchable in **Personal settings → Interface** or **App settings**); switch between **Full** and **Minimal** layouts from the top-left channel menu. Keep Piik App running while hosting locally (use **Change settings** on the launcher for **Public access** or **Local network**), or link it to an existing channel via **Connect App** at the top right.
@@ -89,8 +89,8 @@ For production, [Public origin and UDP](./crates/server/README.md#public-origin-
 and [Server release and recovery](./docs/deployment.md) cover HTTPS, fixed media
 UDP, backups, and upgrades. `piik-server` reads process environment variables
 directly (it does not auto-load `.env`). Server forwarding is optional and off by
-default; once enabled on the server, room owners can turn on **Use server
-forwarding** under **Room settings → Network**. [Server forwarding settings](./crates/server/README.md#server-forwarding)
+default; once enabled on the server, room owners can turn on **Allow server
+forwarding** under **Room settings → Connection settings**. [Server forwarding settings](./crates/server/README.md#server-forwarding)
 
 [**Deployment guide →**](./docs/deployment.md) · [Server reference](./crates/server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
 

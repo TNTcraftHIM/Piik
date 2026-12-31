@@ -1,16 +1,13 @@
-import "./fixtures/wasm-runtime";
 import { exportBrowserDebug } from "../src/client/lib/debug";
 import Hls, { LoaderContextType } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
 import { ByteDelivery } from "../src/client/channel/byte-delivery";
 import { readWatchBytes } from "../src/client/channel/watch-bytes";
-import { createResourceWatchMedia, WATCH_MEDIA_RESPONSE_MS } from "../src/client/channel/watch-media";
-import { windowWatchReads, type WatchByteReader } from "../src/client/channel/watch-resource";
-import { read_window } from "../crates/browser/pkg/piik_browser";
+import { createResourceWatchMedia } from "../src/client/channel/watch-media";
+import { WATCH_MEDIA_RESPONSE_MS, windowWatchReads, type WatchByteReader } from "../src/client/channel/watch-resource";
+import { READ_WINDOW } from "../src/shared/core-limits";
 import * as hosting from "../src/client/channel/hosting";
 import type { WatchBytePlan } from "../src/client/channel/protocol";
-
-vi.mock("../src/shared/media-resource", () => ({ mediaManifestBytes: () => 1_048_576 }));
 
 const roomId = "room", activityId = crypto.randomUUID(), sessionId = crypto.randomUUID(), peer = crypto.randomUUID();
 const source = { sessionId: peer, resourceId: crypto.randomUUID(), format: "file" as const };
@@ -142,16 +139,16 @@ test("queue time does not consume the next read's response budget", async () => 
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
   const reader = vi.fn<WatchByteReader>(async (_id, offset, _length, signal) => {
-    if (offset < read_window()) await held;
+    if (offset < READ_WINDOW) await held;
     signal.throwIfAborted();
     return { bytes: Uint8Array.of(1), eof: true, mimeType: "video/mp4", totalSize: 1 };
   });
   const read = windowWatchReads(reader, "reader"), signal = new AbortController().signal;
-  const occupied = Array.from({ length: read_window() }, (_, i) => read(key.resourceId, i, 1, signal));
+  const occupied = Array.from({ length: READ_WINDOW }, (_, i) => read(key.resourceId, i, 1, signal));
   const completed = Promise.allSettled(occupied);
-  const queued = read(key.resourceId, read_window(), 1, signal);
+  const queued = read(key.resourceId, READ_WINDOW, 1, signal);
   await vi.advanceTimersByTimeAsync(WATCH_MEDIA_RESPONSE_MS);
-  expect(reader).toHaveBeenCalledTimes(read_window());
+  expect(reader).toHaveBeenCalledTimes(READ_WINDOW);
   release();
   await completed;
   await expect(queued).resolves.toMatchObject({ eof: true });
@@ -241,7 +238,7 @@ test.each(["response", "source failure", "cancel"] as const)("HLS reads carry th
     vi.spyOn(Hls.prototype, "attachMedia").mockImplementation(function (this: Hls) { resolve(this); });
   });
   const media = createResourceWatchMedia(hlsSource, (id, offset, length, signal) =>
-    readWatchBytes(delivery, { ...key, resourceId: id }, offset, length, signal), { deadline: "reader" });
+    readWatchBytes(delivery, { ...key, resourceId: id }, offset, length, signal));
   try {
     const { config } = await attached;
     expect(supported).toHaveBeenCalledOnce();
@@ -273,6 +270,33 @@ test.each(["response", "source failure", "cancel"] as const)("HLS reads carry th
     expect(callbacks.onTimeout).not.toHaveBeenCalled();
     expect(vi.getTimerCount()).toBe(0);
   } finally { media.close(); delivery.reset(); }
+});
+
+test.each([false, true])("a shared video starts its player, and with it every read deadline, once the runtime has loaded (closed first: %s)", async closed => {
+  vi.useFakeTimers();
+  const { delivery, core } = setup();
+  let release!: () => void;
+  const loaded = new Promise<void>(resolve => { release = resolve; }), module = await hosting.loadRoomHosting();
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...module, initializeRuntime: () => loaded });
+  delivery.reset(); delivery.update(sessionId, [plan], [{ peerId: peer, rooms: [roomId] }]);
+  const video = Object.assign(new EventTarget(), { requestVideoFrameCallback: () => 1, cancelVideoFrameCallback: () => {}, pause: vi.fn(), removeAttribute: vi.fn(), load: vi.fn(), remove: vi.fn() });
+  vi.stubGlobal("document", { createElement: () => video });
+  vi.stubGlobal("MediaSource", { isTypeSupported: () => true });
+  const failed = vi.fn(); video.addEventListener("error", failed);
+  const media = createResourceWatchMedia(source, (id, offset, length, signal) =>
+    readWatchBytes(delivery, { ...key, resourceId: id }, offset, length, signal), undefined, () => delivery.ready());
+  const read = vi.spyOn(delivery, "read");
+  try {
+    const waiting = media.ready(new AbortController().signal).catch((error: Error) => error.name);
+    await vi.advanceTimersByTimeAsync(4 * WATCH_MEDIA_RESPONSE_MS);
+    expect(read).not.toHaveBeenCalled();
+    expect(vi.getTimerCount()).toBe(0);
+    expect(failed).not.toHaveBeenCalled();
+    if (closed) { media.close(); expect(await waiting).toBe("AbortError"); }
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(core.reads).toHaveLength(closed ? 0 : 1);
+  } finally { release(); media.close(); delivery.reset(); }
 });
 
 test("initial projection failure releases the allocated delivery", async () => {

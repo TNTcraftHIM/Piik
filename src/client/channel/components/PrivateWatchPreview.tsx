@@ -1,14 +1,16 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffectEvent, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { Btn, RangeSlider } from "../../components/living/primitives";
 import { formatMediaTime } from "../../media/media-time";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { useSettingsAction } from "../../ui/use-settings-action";
-import { HTMLVideoMedia, watchSeekPosition, watchVolumeLocked, type WatchMedia } from "../watch-media";
+import { HTMLVideoMedia, watchSeekPosition, watchTimeRanges, watchVolumeLocked, type WatchMedia } from "../watch-media";
 import { ChannelSettingsActions, ChannelSettingsError } from "./ChannelSettingsDialog";
 
-export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDiscard, discardLabel, sourceName, otherVideos, children }: {
-  media: WatchMedia; busy: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; otherVideos?: ReactNode; children?: ReactNode; onConfirm(): void; onDiscard(): void;
+export function PrivateWatchPreview({ media, busy, committing, confirmLabel, onConfirm, onCancel, onDiscard, discardLabel, sourceName, otherVideos, onUnloaded, children }: {
+  media: WatchMedia; busy: boolean; committing: boolean; confirmLabel: CopyKey; discardLabel: CopyKey; sourceName?: string; otherVideos?: ReactNode; children?: ReactNode;
+  /** Takes the failure of a source that never loaded, as there is nothing to preview. */
+  onUnloaded?(error: unknown): void; onConfirm(): void; onCancel(): void; onDiscard(): void;
 }) {
   const { t } = useCopy();
   const { error, run } = useSettingsAction(true, media);
@@ -26,6 +28,10 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
   const [volume, setVolume] = useState(1);
   const [muted, setMuted] = useState(false);
 
+  const unloaded = useEffectEvent((error: unknown) => {
+    if (!onUnloaded) throw error;
+    onUnloaded(error);
+  });
   useLayoutEffect(() => {
     heading.current?.focus();
     const host = container.current;
@@ -46,11 +52,19 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
     host.append(video);
     events.forEach(event => video.addEventListener(event, update));
     update();
+    // A page that forbids inspection fails only here, as it loads or as it is first played. A read reports that failure.
+    const failed = () => { void run(async () => {
+      try { await media.read(); }
+      catch (error) { if (video.readyState) throw error; unloaded(error); }
+    }); };
+    video.addEventListener("error", failed);
+    failed();
     return () => {
       events.forEach(event => video.removeEventListener(event, update));
+      video.removeEventListener("error", failed);
       if (video.parentElement === host) host.removeChild(video);
     };
-  }, [video, audio, media]);
+  }, [video, audio, media, run]);
 
   const waiting = needsFinitePreview && !shareable;
   const finiteDuration = Number.isFinite(duration) && duration > 0;
@@ -60,7 +74,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
     <div className="c3-private-watch-content">
       <h3 ref={heading} tabIndex={-1}>{sourceName || t("screen.localPreview")}</h3>
       {otherVideos}
-      {waiting && <p>{t("watch.privatePreviewWaiting")}</p>}
+      {waiting && !error && <p>{t("watch.privatePreviewWaiting")}</p>}
       {video && audio && <>
         <div className="c3-private-watch-picture" ref={container} />
         <div className="c3-watch-timeline">
@@ -68,12 +82,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
             max={seekWindow.end} step="any" value={position} disabled={busy || seekWindow.end <= seekWindow.start}
             onChange={event => {
               const time = Number(event.currentTarget.value);
-              void run(async () => {
-                const seekable = video.seekable;
-                const ranges = Array.from({ length: seekable.length }, (_, index) =>
-                  [seekable.start(index), seekable.end(index)] as const);
-                video.currentTime = watchSeekPosition(time, ranges, time - video.currentTime);
-              });
+              void run(async () => { video.currentTime = watchSeekPosition(time, watchTimeRanges(video.seekable), time - video.currentTime); });
             }} />
         </div>
         <div className="c3-private-watch-transport">
@@ -94,6 +103,7 @@ export function PrivateWatchPreview({ media, busy, confirmLabel, onConfirm, onDi
     </div>
     <ChannelSettingsActions lead={<Btn icon="arrowLeft" title={discardLabel} cap={discardLabel} quiet size="compact"
       disabled={busy} onClick={onDiscard} />}>
+      <Btn icon="x" title="common.cancel" cap="common.cancel" quiet size="compact" disabled={committing} onClick={onCancel} />
       <Btn icon="play" title={confirmLabel} cap={confirmLabel} tone="primary" size="compact"
         busy={busy} disabled={busy || !video || waiting} onClick={onConfirm} />
     </ChannelSettingsActions>

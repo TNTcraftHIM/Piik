@@ -1,5 +1,5 @@
 import { memberName, duplicateMemberNames } from "../member-name";
-import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useId, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { CouchBench } from "../../components/living/CouchBench";
 import { PawnSvg, type PawnState } from "../../components/living/Pawn";
@@ -7,13 +7,16 @@ import { participantColor } from "../../components/living/participant-color";
 import { RoomReactionEffects } from "../../components/living/RoomReaction";
 import { Tooltip } from "../../components/living/Tooltip";
 import type { RoomInteractionSession } from "../../lib/room-interactions";
+import { REACTION_IDS } from "../../../shared/room-interactions";
 import { useElementWidth } from "../../lib/use-element-size";
 import { joinSentences, useCopy } from "../../ui/copy";
+import { Glyph } from "../../ui/icons";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { ChannelAction } from "./ChannelAction";
-import { ActivityTooltipContent, RoomMemberCard, personActivityBadges, type VoicePlaybackControls } from "./ChannelUser";
+import { ActivityTooltipContent, personActivityBadges, type VoicePlaybackControls } from "./ChannelUser";
 import type { ParticipantActivity } from "../presentation";
-import { ChannelImageDialog } from "./ChannelImageDialog";
+import { PersonCard, type MemberCardTarget } from "./MemberCard";
+import { ReactionPalette } from "./ReactionPalette";
 import "./channel-couch.css";
 
 export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
@@ -21,6 +24,8 @@ export interface ChannelCouchPerson extends Partial<ParticipantActivity> {
   name: string;
   avatar?: string;
   owner?: boolean;
+  channelOwner?: boolean;
+  online?: boolean;
   voice?: PawnState["voice"];
 }
 
@@ -31,9 +36,9 @@ const noSubscription = () => () => {};
 const noSnapshot = () => null;
 
 /** Presence supplies people; the existing interaction session owns every effect and send. */
-export function ChannelCouch({ people, selfUserId, session, listening, className = "", floating = false, compact = false }: {
+export function ChannelCouch({ people, selfUserId, session, listening, className = "", compact = false }: {
   people: readonly ChannelCouchPerson[]; selfUserId: string | null;
-  session: RoomInteractionSession | null; className?: string; floating?: boolean; compact?: boolean;
+  session: RoomInteractionSession | null; className?: string; compact?: boolean;
   /** The people whose voice this session hears, with the controls of that local playback. */
   listening?: { users: ReadonlySet<string>; controls: VoicePlaybackControls };
 }) {
@@ -45,14 +50,10 @@ export function ChannelCouch({ people, selfUserId, session, listening, className
   const guests = useRef<HTMLDivElement>(null);
   const [offset, setOffset] = useState(0);
   const area = useRef<HTMLDivElement>(null);
-  const [target, setTarget] = useState<{ userId: string; trigger: HTMLButtonElement } | null>(null);
-  const dismissedByPointer = useRef<string | null>(null);
-  const [avatarPreview, setAvatarPreview] = useState<{ userId: string; trigger: HTMLButtonElement } | null>(null);
-  const pickerId = useId();
+  const [target, setTarget] = useState<MemberCardTarget | null>(null);
+  const cardId = useId();
   const self = people.find(person => person.userId === selfUserId);
   const others = people.filter(person => person.userId !== selfUserId);
-  const selected = people.find(person => person.userId === target?.userId);
-  const previewPerson = people.find(person => person.userId === avatarPreview?.userId);
   // During a sidebar transition the measured box can be narrower than the seat gutters.
   const width = Math.max(144, Math.min(availableWidth, people.length * SEAT_WIDTH + 2 * SEAT_GUTTER));
   const seatingWidth = width - 2 * SEAT_GUTTER;
@@ -66,15 +67,6 @@ export function ChannelCouch({ people, selfUserId, session, listening, className
     seat * seatWidth >= offset - 1 && (seat + 1) * seatWidth <= offset + guestWidth + 1
   ).map(person => ({ peerId: person.userId }));
   if (self) visiblePeople.push({ peerId: self.userId });
-  useEffect(() => { setTarget(null); setAvatarPreview(null); }, [session?.key]);
-  useEffect(() => { if (!previewPerson?.avatar) setAvatarPreview(null); }, [previewPerson?.avatar]);
-  useEffect(() => () => {
-    if (avatarPreview?.trigger.isConnected) avatarPreview.trigger.focus({ preventScroll: true });
-  }, [avatarPreview]);
-  useLayoutEffect(() => { setTarget(null); }, [floating, surfaceDocument]);
-  useEffect(() => {
-    if (target && (!selected || !target.trigger.isConnected)) setTarget(null);
-  }, [target, selected]);
   function browse(direction: number) {
     setTarget(null);
     guests.current?.scrollBy({ left: direction * guestWidth });
@@ -82,58 +74,50 @@ export function ChannelCouch({ people, selfUserId, session, listening, className
   const duplicates = duplicateMemberNames(people);
   function seat(person: ChannelCouchPerson, clipped = false) {
     const name = memberName(person.userId, person.name, duplicates.has(person.name));
-    const active = target?.userId === person.userId;
+    const active = target?.id === person.userId;
     const action = t(person.userId === selfUserId ? "interaction.express" : "interaction.withPerson", { name });
-    const { voice, controlling, ...activity } = person;
-    const allBadges = personActivityBadges({ ...activity, voice, controlling }, copy);
-    const nonVoiceBadges = allBadges.filter(badge => badge.icon !== "headphonesOff" && badge.icon !== "microphone" && badge.icon !== "microphoneOff");
-    const emblemBadges = nonVoiceBadges.filter(badge => badge.icon !== "mouse");
-    const primary = emblemBadges[0];
-    const hiddenFailure = (controlling || primary?.viewing !== "failed") && emblemBadges.some(badge => badge.viewing === "failed");
-    const labels = allBadges.map(badge => badge.label);
+    // The seat says why a friend is not heard, as long as this session would otherwise hear them.
+    const unheard = listening?.users.has(person.userId) && listening.controls.voicePlaybackByUser.get(person.userId)?.muted;
+    const badges = personActivityBadges({ ...person, unheard }, copy);
+    const [primary, ...more] = person.voice ? badges.slice(1) : badges;
+    // A friend whose connection is lost keeps the seat, which says so.
+    const offline = person.online === false ? t("channel.people.offline") : undefined;
+    const labels = [...offline ? [offline] : [], ...badges.map(badge => badge.label)];
     const details = labels.length ? joinSentences(copy.lang, labels) : undefined;
-    const inner = <>
-      <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
-        avatar={person.avatar} voice={voice} collaboration={controlling} activity={primary?.status ?? primary?.icon}
-        additionalActivity={hiddenFailure ? "alert" : emblemBadges.length > (controlling ? 0 : 1) ? "plus" : undefined} />
-      <span className="lr-pawn-name">{name}</span>
-    </>;
-    const pawnClass = `lr-pawn${person.userId === selfUserId ? " is-you" : ""}${session ? "" : " is-static"}`;
     const overflow = { text: name, selector: ".lr-pawn-name" };
-    const structuredContent = allBadges.length ? <ActivityTooltipContent badges={allBadges} /> : undefined;
-    const fallbackText = !structuredContent && session ? action : undefined;
-    return <span key={person.userId} className="c3-couch-seat" data-room-peer={person.userId} data-pawn-clipped={clipped || undefined}>
-      <Tooltip content={structuredContent} text={fallbackText} overflow={overflow} disabled={active} toggleOnClick={!session && !!details}>
-        {session ? <button type="button" className={pawnClass} aria-label={action} aria-description={details}
-          aria-expanded={active} aria-controls={pickerId}
-          onPointerDown={() => { dismissedByPointer.current = active ? person.userId : null; }}
-          onClick={event => {
-            if (dismissedByPointer.current === person.userId) {
-              dismissedByPointer.current = null;
-              return;
-            }
-            const trigger = event.currentTarget;
-            setTarget(current => current?.userId === person.userId ? null : { userId: person.userId, trigger });
-          }}>{inner}</button>
-          : details ? <button type="button" className={pawnClass} aria-label={name} aria-description={details}>{inner}</button>
-            : <span className={pawnClass}>{inner}</span>}
+    const structuredContent = badges.length ? <>{offline && <span>{offline}</span>}<ActivityTooltipContent badges={badges} /></> : undefined;
+    return <span key={person.userId} className="c3-couch-seat" data-room-peer={person.userId} data-offline={!!offline || undefined} data-pawn-clipped={clipped || undefined}>
+      <Tooltip content={structuredContent} text={structuredContent ? undefined : offline ?? action} overflow={overflow} disabled={active}>
+        <button type="button" className={`lr-pawn${person.userId === selfUserId ? " is-you" : ""}`} aria-label={action} aria-description={details}
+          aria-expanded={active} aria-controls={cardId} onClick={event => setTarget({ id: person.userId, trigger: event.currentTarget })}>
+          <PawnSvg color={participantColor(person.userId)} identity={person.userId} host={person.owner}
+            avatar={person.avatar} voice={person.voice} activity={primary?.status ?? primary?.icon}
+            additionalActivity={more.some(badge => badge.viewing === "failed") ? "alert" : more.length ? "plus" : undefined} />
+          <span className="lr-pawn-name">{unheard && <Glyph name="speakerOff" size={12} />}{name}</span>
+        </button>
       </Tooltip>
     </span>;
   }
-  return <section className={`c3-couch ${className}`} data-compact={compact || floating || undefined} aria-label={t("channel.couch.friendsInThisRoom")}
+  function card(target: MemberCardTarget) {
+    const person = people.find(person => person.userId === target.id);
+    const name = memberName(target.id, person?.name), self = target.id === selfUserId;
+    return <PersonCard key={target.id} id={cardId} target={target} person={person} name={name} label={t("interaction.withPerson", { name })}
+      className="lr-quick-reactions" side="above" align="center" onClose={() => setTarget(null)}>
+      {(person, openPicture) => <ReactionPalette person={person} self={self}
+        voicePlayback={listening?.users.has(target.id) ? listening.controls : undefined}
+        reactionIds={state?.reactionIds ?? REACTION_IDS} canSend={!!state?.canSend}
+        onSend={reaction => session?.send({ kind: "reaction", reaction, ...(self ? {} : { targetPeerId: target.id }) })}
+        onPreviewAvatar={openPicture} />}
+    </PersonCard>;
+  }
+  return <section className={`c3-couch ${className}`} data-compact={compact || undefined} aria-label={t("channel.couch.friendsInThisRoom")}
     style={{ "--c3-couch-seat": `${seatWidth}px`, "--c3-couch-gutter": `${SEAT_GUTTER}px` } as CSSProperties}>
     <div ref={container} className="c3-couch-width">
       <div ref={area} className="c3-couch-scene" style={{ width }}>
-        <div className="c3-couch-bench"><CouchBench width={width / 0.75} compact={compact || floating} /></div>
+        <div className="c3-couch-bench"><CouchBench width={width / 0.75} compact={compact} /></div>
         <div className="c3-couch-people">
-          <div ref={guests} className="c3-couch-guests" style={{ width: guestWidth }} onScroll={event => {
-            setOffset(event.currentTarget.scrollLeft);
-            if (target && target.userId !== selfUserId) {
-              const viewport = event.currentTarget.getBoundingClientRect();
-              const anchor = target.trigger.getBoundingClientRect();
-              if (anchor.right <= viewport.left || anchor.left >= viewport.right) setTarget(null);
-            }
-          }}>{others.map((person, index) => seat(person, overflow
+          <div ref={guests} className="c3-couch-guests" style={{ width: guestWidth }} onScroll={event => setOffset(event.currentTarget.scrollLeft)}>
+            {others.map((person, index) => seat(person, overflow
             && ((index + 1) * seatWidth <= offset || index * seatWidth >= offset + guestWidth)))}</div>
           {self && seat(self)}
         </div>
@@ -153,12 +137,6 @@ export function ChannelCouch({ people, selfUserId, session, listening, className
       <RoomReactionEffects reactions={state.reactions} participants={visiblePeople} area={area} now={session.now} />,
       area.current.closest(".lr-floating-panel") ?? surfaceDocument?.body ?? area.current.ownerDocument.body,
     )}
-    {target && selected && session && <RoomMemberCard key={selected.userId} id={pickerId} trigger={target.trigger}
-      person={selected} selfUserId={selfUserId} session={session}
-      voicePlayback={listening?.users.has(selected.userId) ? listening.controls : undefined}
-      onPreviewAvatar={() => setAvatarPreview({ userId: selected.userId, trigger: target.trigger })}
-      onClose={() => setTarget(null)} />}
-    {avatarPreview && previewPerson?.avatar && <ChannelImageDialog src={previewPerson.avatar}
-      name={t("channel.user.avatar", { name: memberName(previewPerson.userId, previewPerson.name) })} onClose={() => setAvatarPreview(null)} />}
+    {target && card(target)}
   </section>;
 }

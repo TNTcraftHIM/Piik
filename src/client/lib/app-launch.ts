@@ -6,10 +6,6 @@ const CLIENT_RUNTIME_STORAGE_KEY = "piik:app-runtime-port";
 const CLIENT_ACTIVATION_EVENT = "piik-app-activation";
 export type AppMode = "local" | "link";
 
-export function isStartupSite(origin: string, startupSite: string, mode: AppMode | undefined, ownedSites: readonly string[]): boolean {
-  return origin === startupSite || Boolean(mode && ownedSites.includes(origin));
-}
-
 // Keep the selected App through this tab's reloads, without copying it into invites.
 let clientPortInPage = parseClientRuntimePort(readSessionValue(CLIENT_RUNTIME_STORAGE_KEY));
 let clientActivatedInPage = clientPortInPage !== null;

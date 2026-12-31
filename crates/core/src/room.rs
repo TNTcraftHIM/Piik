@@ -4,11 +4,12 @@ use crate::{
     history::{HistoryRequest, MessageDraft, MAX_HISTORY_SEQ},
     identity::{Endpoint, Member},
     publication::Publication,
-    routes::{ActivityScope, ByteTree, RelayLimits},
+    routes::{ActivityScope, ByteTree, OutputClass, RelayLimits},
     transport::{pair, Flow},
     wire::{
         validate_video_settings, AudienceState, Command, FlowState, Kind,
-        PublicationAudience, PublicationInfo, RoomAccess, VideoSettings, ViewSource, VoiceInfo,
+        PublicationAudience, PublicationInfo, RoomAccess, ScreenDescription, ScreenSource,
+        VideoSettings, ViewSource, VoiceInfo,
     },
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -142,7 +143,7 @@ impl RoomRuntime {
             policy_changed: false,
         };
         let needs_peer = matches!(&command,
-            Command::Publish { .. } | Command::Subscribe { enabled: true, .. }
+            Command::Publish { .. } | Command::ReconcileScreen { .. } | Command::Subscribe { enabled: true, .. }
             | Command::Voice { joined: true, .. } | Command::FileOffer { available: true, .. }
             | Command::FileReceive { enabled: true, .. }
             | Command::JoinWatch { mode: Some(crate::wire::WatchMode::Peer), .. });
@@ -285,6 +286,9 @@ impl RoomRuntime {
                     }
                 }
                 self.unpublish(session, publication_id)?;
+            }
+            Command::ReconcileScreen { publication_id, expected, restore, .. } => {
+                self.reconcile_screen(member, session, publication_id, expected, restore)?;
             }
             Command::SetScreenDirectLimit {
                 publication_id,
@@ -462,22 +466,19 @@ impl RoomRuntime {
         let can_manage = self.policy.manages(member.user_id);
         let files = self.files.plans(&self.policy.id, session);
         let watch_bytes = self.watch_byte_plans(session);
-        let transit_endpoint = self.selected_service().filter(|service| {
-            service.session_id == session
-                && (!files.is_empty()
-                    || !watch_bytes.is_empty()
-                    || self
-                        .flows()
-                        .any(|flow| flow.sender == session || flow.receiver == session))
-        });
-        if !authorized && self.policy.hidden && transit_endpoint.is_none() {
-            return None;
-        }
         let subscriptions = if authorized {
             self.subscriptions(session).into_iter().collect::<Vec<_>>()
         } else {
             vec![]
         };
+        let transit_endpoint = self.selected_service().filter(|service| {
+            service.session_id == session
+                && (RoomRecipient::relays_bytes(&files, &watch_bytes)
+                    || self.flows().any(|flow| flow.through(session, &subscriptions)))
+        });
+        if !authorized && self.policy.hidden && transit_endpoint.is_none() {
+            return None;
+        }
         Some(RoomRecipient {
             helper_session_id: authorized.then(|| self.helpers.get(&session).copied()).flatten(),
             handoffs: self.activity.get(&session).filter(|_| authorized).map(|a| a.handoffs.clone()).unwrap_or_default(),
@@ -593,18 +594,22 @@ impl RoomRuntime {
                                 let helper = self.helpers.get(session).copied();
                                     Some((session, helper))
                             })
-                            .map(|(session, helper_session_id)| PublicationAudience {
-                                controlling: false,
-                                waiting_reason: publication.waiting_for_capacity(*session).then_some(crate::wire::WaitingReason::Capacity),
-                                session_id: *session,
-                                helper_session_id,
-                                state: if publication.delivery_failed(*session) {
-                                    AudienceState::Failed
-                                } else if publication.has_decoded_lease(*session) {
-                                    AudienceState::Active
-                                } else {
-                                    AudienceState::Preparing
-                                },
+                            .map(|(session, helper_session_id)| {
+                                let failed = publication.video_failure(*session);
+                                PublicationAudience {
+                                    controlling: false,
+                                    waiting_reason: failed.map(|reason| crate::wire::WaitingReason::Other(reason.into()))
+                                        .or_else(|| publication.waiting_for_capacity(*session).then_some(crate::wire::WaitingReason::Capacity)),
+                                    session_id: *session,
+                                    helper_session_id,
+                                    state: if failed.is_some() || publication.delivery_failed(*session) {
+                                        AudienceState::Failed
+                                    } else if publication.has_decoded_lease(*session) {
+                                        AudienceState::Active
+                                    } else {
+                                        AudienceState::Preparing
+                                    },
+                                }
                             })
                             .collect();
                     }
@@ -635,23 +640,8 @@ impl RoomRuntime {
     }
 
     fn relay_limits<'a>(&self, endpoints: &'a BTreeMap<Uuid, Endpoint>) -> RelayLimits<'a> {
-        RelayLimits {
-            activity_path: Default::default(),
-            activity_scope: Default::default(),
-            endpoints: Some(endpoints),
-            fallback: self.selected_service().map(|service| service.session_id),
-            shared: Default::default(),
-            source_direct_limit: None,
-            default: self.policy.relay_capacity.map(|n| n as usize),
-            overrides: self.activity.iter().filter_map(|(&session, activity)| {
-                if endpoints.get(&session).is_some_and(|endpoint| endpoint.linked_forwarding_limit.is_some()) {
-                    return None;
-                }
-                activity.relay_capacity.map(|capacity| (session, capacity as usize))
-            }).chain(endpoints.iter().filter_map(|(&session, endpoint)| {
-                endpoint.linked_forwarding_limit.and_then(|group| group.limit).map(|limit| (session, limit as usize))
-            })).collect(),
-        }
+        RelayLimits::room(endpoints, self.policy.relay_capacity, self.selected_service().map(|s| s.session_id),
+            self.activity.iter().map(|(&id, activity)| (id, activity.relay_capacity)))
     }
 
     pub(crate) fn set_writer(&mut self, session: Uuid, mode: crate::wire::HostingMode) {
@@ -732,13 +722,11 @@ impl RoomRuntime {
         attachment: crate::AttachmentDescriptor,
         offer: bool,
         enabled: bool,
-    ) -> Result<(), &'static str> {
+    ) {
         if enabled {
-            self.files
-                .install(session, seq, author_id, attachment, offer)
+            self.files.install(session, seq, author_id, attachment, offer);
         } else {
             self.files.remove(session, seq, attachment.id, offer);
-            Ok(())
         }
     }
     pub fn reading(&self, session: Uuid) -> bool {
@@ -995,7 +983,7 @@ impl RoomRuntime {
         &self,
         member: Member,
         before: Option<u64>,
-        inline_images: bool,
+        inline_images: crate::history::InlineImages,
     ) -> Result<HistoryRequest, &'static str> {
         self.authorize(member, RoomPermission::Read)?;
         if before.is_some_and(|seq| seq > MAX_HISTORY_SEQ + 1) {
@@ -1297,7 +1285,7 @@ impl RoomRuntime {
         id: Uuid,
         kind: Kind,
         video_settings: Option<VideoSettings>,
-        source: Option<crate::wire::ScreenSource>,
+        source: Option<ScreenSource>,
         previous_id: Option<Uuid>,
     ) -> Result<(), &'static str> {
         self.authorize(member, RoomPermission::Read)?;
@@ -1305,16 +1293,7 @@ impl RoomRuntime {
         if previous_id == Some(id) || kind == Kind::Voice && (source.is_some() || previous_id.is_some()) {
             return Err("invalid_screen_publication");
         }
-        let source = source
-            .map(|mut source| {
-                source.name = source
-                    .name
-                    .as_deref()
-                    .map(|name| crate::wire::title(name).ok_or("invalid_title"))
-                    .transpose()?;
-                Ok::<_, &'static str>(source)
-            })
-            .transpose()?;
+        let source = source.map(Self::screen_source).transpose()?;
         if kind == Kind::Voice && !self.voice_joined(session) {
             return Err("voice_not_joined");
         }
@@ -1322,15 +1301,7 @@ impl RoomRuntime {
             if publication.info.session_id != session || publication.info.kind != kind {
                 return Err("publication_identity_conflict");
             }
-            publication.info.video_settings = video_settings;
-            if let Some(source) = source {
-                publication
-                    .info
-                    .screen
-                    .as_mut()
-                    .unwrap()
-                    .source = source;
-            }
+            Self::update_description(publication, video_settings, source);
         } else {
             if kind == Kind::Voice
                 && self.publications.values().any(|publication| {
@@ -1363,6 +1334,60 @@ impl RoomRuntime {
                 }),
             );
         }
+        Ok(())
+    }
+
+    fn screen_source(mut source: ScreenSource) -> Result<ScreenSource, &'static str> {
+        source.name = source.name.as_deref()
+            .map(|name| crate::wire::title(name).ok_or("invalid_title"))
+            .transpose()?;
+        Ok(source)
+    }
+
+    fn update_description(
+        publication: &mut Publication,
+        settings: Option<VideoSettings>,
+        source: Option<ScreenSource>,
+    ) {
+        if publication.info.video_settings.and_then(|v| v.strict_codec) != settings.and_then(|v| v.strict_codec) {
+            publication.codec_changed();
+        }
+        publication.info.video_settings = settings;
+        if let Some(source) = source {
+            publication.info.screen.as_mut().unwrap().source = source;
+        }
+    }
+
+    fn reconcile_screen(
+        &mut self,
+        member: Member,
+        session: Uuid,
+        id: Uuid,
+        mut expected: ScreenDescription,
+        mut restore: ScreenDescription,
+    ) -> Result<(), &'static str> {
+        self.authorize(member, RoomPermission::Read)?;
+        let publication = self.publications.get_mut(&id).ok_or("publication_unavailable")?;
+        let info = &publication.info;
+        if info.session_id != session || info.user_id != member.user_id {
+            return Err("not_publication_owner");
+        }
+        let screen = info.screen.as_ref().filter(|_| info.kind == Kind::Screen)
+            .ok_or("invalid_screen_publication")?;
+        validate_video_settings(Kind::Screen, Some(expected.video_settings))?;
+        validate_video_settings(Kind::Screen, Some(restore.video_settings))?;
+        expected.source = Self::screen_source(expected.source)?;
+        restore.source = Self::screen_source(restore.source)?;
+        let matches = |d: &ScreenDescription| {
+            screen.source == d.source && info.video_settings == Some(d.video_settings)
+        };
+        if matches(&restore) {
+            return Ok(());
+        }
+        if !matches(&expected) {
+            return Err("publication_identity_conflict");
+        }
+        Self::update_description(publication, Some(restore.video_settings), Some(restore.source));
         Ok(())
     }
 
@@ -1506,7 +1531,7 @@ impl RoomRuntime {
         if enabled && !activity.watching.contains(&id) {
             publication.watch_order.push(session);
         } else if !enabled {
-            publication.watch_order.retain(|viewer| *viewer != session);
+            publication.stop_watching(session);
         }
         Ok(if enabled {
             activity.watching.insert(id)
@@ -1567,30 +1592,8 @@ impl RoomRuntime {
         requested
     }
 
-    pub fn retire_session(&mut self, session: Uuid) {
-        self.helpers.retain(|owner, helper| *owner != session && *helper != session);
-        self.publications
-            .retain(|_, publication| publication.info.session_id != session);
-        self.watch_activities.retain(|_, a| a.session_id != session);
-        for activity in self.watch_activities.values_mut() {
-            if activity
-                .byte_source
-                .as_ref()
-                .is_some_and(|source| source.session_id == session)
-            {
-                activity.byte_source = None;
-            }
-        }
-        self.activity.remove(&session);
-        for activity in self.activity.values_mut() {
-            activity
-                .watch_subscriptions
-                .retain(|id, _| self.watch_activities.contains_key(id));
-        }
-    }
-
     pub(crate) fn has_route_work(&self) -> bool {
-        !self.publications.is_empty() || !self.watch_activities.is_empty() || !self.files.is_empty()
+        !self.publications.is_empty() || !self.watch_activities.is_empty() || self.files.has_route_work()
     }
 
     pub(crate) fn reconcile_with_pairs(
@@ -1663,6 +1666,7 @@ impl RoomRuntime {
                 .watching
                 .retain(|id| self.publications.contains_key(id));
         }
+        let linked = std::cell::LazyCell::new(|| endpoints.values().any(|e| e.linked_forwarding_limit.is_some()));
         let mut participating = self.forwarding_participants();
         participating.extend(self.files.requested_holders());
         participating.extend(self.activity.iter().filter_map(|(id, activity)| activity.reading.then_some(*id)));
@@ -1687,13 +1691,13 @@ impl RoomRuntime {
         let mut routable = peers;
         if let Some(endpoint) = transit_endpoint {
             let session = endpoint.session_id;
-            if service.is_none() && !active.contains(&session) && !self.reading(session) {
+            if service.is_none() && !active.contains(&session) && !participating.contains(&session) {
                 // Public Read alone is not consent to use the site's service.
                 routable.remove(&session);
             }
         }
         if let Some((writer, crate::wire::HostingMode::Hosted)) = self.writer {
-            routable.remove(&writer);
+            if !participating.contains(&writer) { routable.remove(&writer); }
         }
         routable.extend(service);
         let connected: BTreeSet<_> = endpoints
@@ -1770,7 +1774,7 @@ impl RoomRuntime {
             .collect();
         reserved.retain(|(sender, _), _| !over_budget.contains(sender));
         for (id, publication) in &mut self.publications {
-            let helpers = self
+            let helpers: BTreeMap<_, _> = self
                 .activity
                 .iter()
                 .filter_map(|(viewer, activity)| {
@@ -1787,7 +1791,8 @@ impl RoomRuntime {
                 publication.retry_required(subscribers, &connected);
             }
             let mode = policy.media(publication.info.kind);
-            let mut screen_limits = limits.for_kind(mode).for_activity(&self.helpers, subscribers);
+            let mut screen_limits = limits.for_kind(mode)
+                .for_publication(&self.helpers, subscribers, &publication.info, endpoints);
             let scope = screen_limits.activity_scope;
             if publication.info.kind == Kind::Screen {
                 for flow in publication.contributions(scope) {
@@ -1795,16 +1800,8 @@ impl RoomRuntime {
                         *count -= 1;
                     }
                 }
-            }
-            if publication.info.kind == Kind::Screen {
                 // A screen source owns its outputs. Forwarders share their
                 // remaining capacity across all other screens in the room.
-                screen_limits.source_direct_limit = publication
-                    .info
-                    .screen
-                    .as_ref()
-                    .and_then(|s| s.direct_limit)
-                    .map(|limit| limit as usize);
                 for (&(sender, receiver), &count) in &reserved {
                     if count > 0 && sender != publication.info.session_id {
                         screen_limits
@@ -1816,6 +1813,12 @@ impl RoomRuntime {
                 }
             }
             let carried = mode != crate::host::TransitMode::Off;
+            publication.retry_first_copy(now, self.repair_at, subscribers, |source, viewer| {
+                // A route wake also retries linked screen budgets for the whole binding.
+                !*linked && helpers.is_empty() && mode != crate::host::TransitMode::Required
+                    && available.get(&viewer).is_some_and(|peers| peers.contains(&source))
+                    && !activity_relays.iter().any(|&id| id != source && id != viewer && (carried || Some(id) != service))
+            });
             publication.reconcile(
                 &self.disconnected_pairs,
                 subscribers,
@@ -1936,6 +1939,13 @@ impl RoomRuntime {
                 })
             })
             .ok_or("unassigned_flow")?;
+        if state == FlowState::Limited && !self.helpers.is_empty() {
+            let consumes = self.activity.get(&receiver).is_some_and(|a| a.watching.contains(&publication.info.id));
+            let scope = ActivityScope::links(&self.helpers);
+            if scope.output_to(publication.info.session_id, sender, receiver, None, consumes) == OutputClass::Internal {
+                return Ok(false);
+            }
+        }
         Ok(publication.flow_state(flow_id, receiver, sender, state, now, down))
     }
 }
@@ -1955,6 +1965,7 @@ mod tests {
 
     fn screen_settings() -> Option<crate::wire::VideoSettings> {
         Some(crate::wire::VideoSettings {
+            strict_codec: None,
             degradation_preference: crate::wire::DegradationPreference::Balanced,
             ceiling: crate::wire::VideoCeiling {
                 resolution: crate::wire::VideoResolution {
@@ -1982,6 +1993,7 @@ mod tests {
                             user_id: id(if value == 4 { 1 } else { value }),
                         },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -2013,6 +2025,7 @@ mod tests {
                 timeline: crate::wire::WatchTimeline::Media,
                 position: 0.,
                 paused: true,
+                buffering: false,
                 rate: 1.,
                 anchor_time: 0,
             },
@@ -2088,8 +2101,8 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.files.install(id(4), 1, endpoints[&id(4)].member.user_id, file.clone(), true).unwrap();
-        room.files.install(id(3), 1, endpoints[&id(4)].member.user_id, file, false).unwrap();
+        room.files.install(id(4), 1, endpoints[&id(4)].member.user_id, file.clone(), true);
+        room.files.install(id(3), 1, endpoints[&id(4)].member.user_id, file, false);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert_eq!(room.files.plans("watch", id(3))[0].upstream, Some(id(1)));
         assert!(room.room_data_state(id(3), id(1), false));
@@ -2158,6 +2171,7 @@ mod tests {
                 linked_forwarding_limit: None,
                 member: viewer,
                 can_use_peer_transport: true,
+                can_forward_strict_video: false,
                 connected: true,
             },
         );
@@ -2179,11 +2193,6 @@ mod tests {
             .unwrap();
         let old: BTreeMap<_, _> = room.flows().map(|flow| (flow.receiver, flow)).collect();
         endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
-        let command = serde_json::from_value(serde_json::json!({
-            "type": "subscribe", "publicationId": id(10), "enabled": true,
-        }))
-        .unwrap();
-        room.command(viewer, id(2), command, &endpoints).unwrap();
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5), (4, 5)]);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert!(!room
@@ -2241,6 +2250,8 @@ mod tests {
             )
             .unwrap();
             if receiver == id(2) {
+                assert!(old.values().all(|old| room.flows().any(|flow| flow.id == old.id && flow.selected)),
+                    "keep the entire branch until the downstream viewer is ready");
                 let pending = room
                     .flows()
                     .find(|candidate| candidate.id == flow.id)
@@ -2296,6 +2307,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             );
@@ -2406,6 +2418,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             );
@@ -2472,6 +2485,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member: viewer,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             );
@@ -2498,6 +2512,22 @@ mod tests {
                 .unwrap();
             assert_eq!(upstream.sender, id(3));
             if media_first {
+                // The refused upstream (3 -> 5) and the proposed display (5 -> 2)
+                // have different senders. Keep both physical connections alive.
+                for refusal in [FlowState::Failed, FlowState::CapacityUnavailable] {
+                    let mut trial = room.clone();
+                    assert!(trial.flow_state(upstream.id, id(5), id(3), refusal, 3, &BTreeSet::new()).unwrap());
+                    trial.reconcile_with_pairs(&endpoints, 3, &pairs);
+                    trial.set_relay_capacity(viewer, id(5), Some(2)).unwrap();
+                    trial.reconcile_with_pairs(&endpoints, 4, &pairs);
+                    assert!(!trial.flows().any(|flow| !flow.selected));
+                    trial.set_screen_direct_limit(id(3), id(10), Some(8)).unwrap();
+                    trial.reconcile_with_pairs(&endpoints, 5, &pairs);
+                    let retry = trial.flows().any(|flow| !flow.selected && flow.id != upstream.id
+                        && flow.sender == id(3) && flow.receiver == id(5));
+                    assert_eq!(retry, refusal == FlowState::CapacityUnavailable, "{refusal:?}");
+                    assert!(incumbent.iter().all(|id| trial.flows().any(|flow| flow.id == *id && flow.selected)));
+                }
                 room.flow_state(
                     upstream.id,
                     upstream.receiver,
@@ -2533,11 +2563,220 @@ mod tests {
     }
 
     #[test]
+    fn screen_spare_charges_a_linked_carrier_to_the_source_direct_limit() {
+        let id = Uuid::from_u128;
+        let (room, mut endpoints) = screen_room();
+        let (source, carrier, relay, viewer) = (id(3), id(1), id(2), id(4));
+        let mut projection = room.projection(&endpoints, id(1));
+        let owner = endpoints[&source].member;
+        endpoints.get_mut(&carrier).unwrap().member = owner;
+        endpoints.get_mut(&source).unwrap().helper_session_id = Some(carrier);
+        projection.views.get_mut(&source).unwrap().helper_session_id = Some(carrier);
+        projection.views.get_mut(&carrier).unwrap().subscriptions.push(id(10));
+        projection.views.get_mut(&relay).unwrap().subscriptions.push(id(10));
+        let flow = |n, sender, receiver, input_flow_id| Flow {
+            id: id(n), publication_id: id(10), sender, receiver, input_flow_id,
+            selected: true, proof: Some(FlowState::Decoded), presentation: false,
+        };
+        projection.flows = vec![
+            flow(11, source, carrier, None),
+            flow(12, source, relay, None),
+            flow(13, relay, viewer, Some(id(12))),
+        ];
+        let scope = endpoints.keys().copied().collect();
+        let down = [(viewer, relay)].into();
+        let spare = |p: &crate::host::RoomProjection| p.screen_spare(
+            &scope, &endpoints, &down, None,
+            |a, b| p.flows.iter().any(|f| (f.sender, f.receiver) == (a,b) || (f.receiver, f.sender) == (a,b)),
+            |a, b| (a, b) == (carrier, viewer),
+        );
+        // The internal source-to-App hop is free, but the relay already uses one origin slot.
+        for (limit, expected) in [(2, Some((carrier, viewer))), (1, None)] {
+            projection.publications.iter_mut().find(|p| p.id == id(10)).unwrap()
+                .screen.as_mut().unwrap().direct_limit = Some(limit);
+            assert_eq!(spare(&projection), expected);
+        }
+    }
+
+    #[test]
+    fn a_retained_screen_copy_needs_new_limit_evidence_after_local_delivery() {
+        let [source, page, other, screen] = [3, 2, 4, 10].map(Uuid::from_u128);
+        let (fixture, mut endpoints) = screen_room();
+        let mut room = RoomRuntime::new(fixture.policy);
+        let owner = endpoints[&source].member;
+        endpoints.get_mut(&page).unwrap().member = owner;
+        let pairs = confirmed_pairs(&[(2, 3), (3, 4), (2, 4)]);
+        let up = BTreeSet::new();
+        room.publish(owner, source, screen, Kind::Screen, screen_settings(), Some(Default::default()), None).unwrap();
+        room.set_screen_direct_limit(source, screen, Some(2)).unwrap();
+        for viewer in [other, page] {
+            room.subscribe(endpoints[&viewer].member, viewer, screen, true).unwrap();
+        }
+        room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        let copy = |room: &RoomRuntime, viewer| room.flows().find(|f| f.selected && f.receiver == viewer).unwrap();
+        let a = copy(&room, page).id;
+        let b = copy(&room, other).id;
+        for (flow, viewer) in [(a, page), (b, other)] {
+            assert!(room.flow_state(flow, viewer, source, FlowState::Decoded, 1, &up).unwrap());
+        }
+        assert!(room.flow_state(a, page, source, FlowState::Limited, 2, &up).unwrap());
+        endpoints.get_mut(&page).unwrap().helper_session_id = Some(source);
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        assert!(copy(&room, page).presentation);
+        assert_eq!(copy(&room, page).id, a);
+        assert!(!room.flow_state(a, page, source, FlowState::Limited, 4, &up).unwrap());
+        assert!(room.flow_state(b, other, source, FlowState::Limited, 5, &up).unwrap());
+        room.reconcile_with_pairs(&endpoints, 5, &pairs);
+        endpoints.get_mut(&page).unwrap().helper_session_id = None;
+        room.reconcile_with_pairs(&endpoints, 6, &pairs);
+        assert_eq!(copy(&room, page).id, a);
+        assert!(!copy(&room, page).presentation);
+        assert_eq!(copy(&room, other).id, b);
+        assert!(room.flows().all(|f| f.selected && f.proof == Some(FlowState::Decoded)));
+
+        // The other copy remains limited. Only a new report on this one can open a trial.
+        assert!(room.flow_state(a, page, source, FlowState::Limited, 7, &up).unwrap());
+        room.reconcile_with_pairs(&endpoints, 7, &pairs);
+        assert!(room.flows().any(|f| !f.selected && f.sender == other && f.receiver == page));
+    }
+
+    #[test]
+    fn a_retained_source_to_app_copy_forgets_its_limit_without_a_display_subscription() {
+        let [app, source, viewer, screen] = [1, 3, 4, 10].map(Uuid::from_u128);
+        let (fixture, mut endpoints) = screen_room();
+        let mut room = RoomRuntime::new(fixture.policy);
+        // The App keeps hosting this room when the page unlinks it. Only the remote viewer watches.
+        room.set_writer(app, crate::wire::HostingMode::Lightweight);
+        let owner = endpoints[&app].member;
+        endpoints.get_mut(&source).unwrap().member = owner;
+        let pairs = confirmed_pairs(&[(1, 3), (1, 4)]);
+        let up = BTreeSet::new();
+        room.publish(owner, source, screen, Kind::Screen, screen_settings(), Some(Default::default()), None).unwrap();
+        room.subscribe(endpoints[&viewer].member, viewer, screen, true).unwrap();
+        room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        let copy = |room: &RoomRuntime, receiver| room.flows().find(|f| f.selected && f.receiver == receiver).unwrap();
+        let input = copy(&room, app).id;
+        let output = copy(&room, viewer).id;
+        assert!(room.flow_state(input, app, source, FlowState::Forwardable, 1, &up).unwrap());
+        assert!(room.flow_state(output, viewer, app, FlowState::Decoded, 1, &up).unwrap());
+        assert!(room.flow_state(input, app, source, FlowState::Limited, 2, &up).unwrap());
+
+        for (now, linked) in [(3, true), (5, false)] {
+            endpoints.get_mut(&source).unwrap().helper_session_id = linked.then_some(app);
+            room.reconcile_with_pairs(&endpoints, now, &pairs);
+            assert!(room.subscriptions(app).is_empty());
+            let hop = copy(&room, app);
+            let tail = copy(&room, viewer);
+            assert_eq!((hop.id, hop.sender, hop.presentation), (input, source, false));
+            assert_eq!((tail.id, tail.sender, tail.input_flow_id), (output, app, Some(input)));
+            assert_eq!(hop.proof, Some(FlowState::Forwardable));
+            assert_eq!(tail.proof, Some(FlowState::Decoded));
+            let projection = room.projection(&endpoints, owner.user_id);
+            let mut outputs = crate::wire::LinkedOutputs::default();
+            projection.collect_linked_outputs(source, &mut outputs);
+            assert_eq!(outputs.local_media.contains(&input), linked);
+            assert_eq!(room.flow_state(input, app, source, FlowState::Limited, now + 1, &up).unwrap(), !linked);
+        }
+    }
+
+    #[test]
+    fn linked_outputs_distinguish_direct_and_relayed_screen_flows() {
+        let id = Uuid::from_u128;
+        let (room, endpoints) = screen_room();
+        let mut projection = room.projection(&endpoints, id(1));
+        let (source, helper, relay, viewer) = (id(3), id(5), id(2), id(4));
+        let helper_view = projection.views[&source].clone();
+        projection.views.insert(helper, helper_view);
+        projection.views.get_mut(&source).unwrap().helper_session_id = Some(helper);
+        let flow = |n, sender, receiver, input_flow_id| Flow {
+            id: id(n),
+            publication_id: id(10),
+            sender,
+            receiver,
+            input_flow_id,
+            selected: true,
+            proof: None,
+            presentation: false,
+        };
+        projection.flows = vec![
+            flow(11, source, helper, None),
+            flow(12, source, relay, None),
+            flow(13, helper, viewer, Some(id(11))),
+            flow(14, relay, id(1), Some(id(12))),
+        ];
+        let mut linked = crate::wire::LinkedOutputs::default();
+        for sender in [source, helper, relay] {
+            projection.collect_linked_outputs(sender, &mut linked);
+        }
+        assert_eq!(linked.local_media, BTreeSet::from([id(11)]));
+        assert_eq!(linked.source_media, BTreeSet::from([id(13)]));
+    }
+
+    #[test]
+    fn voice_repair_rechecks_both_room_grants_before_accepting_late_proof() {
+        let [a, b, c, app, voice] = [1, 2, 3, 4, 20].map(Uuid::from_u128);
+        let (fixture, mut endpoints) = screen_room();
+        endpoints.get_mut(&c).unwrap().helper_session_id = Some(app);
+        endpoints.get_mut(&app).unwrap().member = Member { user_id: c };
+        let member = |id| endpoints[&id].member;
+        let mut room = RoomRuntime::new(fixture.policy);
+        room.policy.access = RoomAccess::Private;
+        room.policy.hidden = true;
+        room.policy.grants.extend([b, c]);
+        room.set_writer(a, crate::wire::HostingMode::Lightweight);
+        for id in [a, b, c] {
+            room.set_voice(member(id), id, true, false, false).unwrap();
+        }
+        room.set_relay_capacity(member(c), c, Some(1)).unwrap();
+        room.publish(member(a), a, voice, Kind::Voice, None, None, None).unwrap();
+        let links = confirmed_pairs(&[(1, 2), (1, 3), (2, 3)]);
+        room.reconcile_with_pairs(&endpoints, 0, &links);
+        for flow in room.flows().collect::<Vec<_>>() {
+            room.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Forwardable, 1, &BTreeSet::new()).unwrap();
+        }
+        let down = BTreeSet::from([(b, a)]);
+        room.set_network_policy(&down, Default::default());
+        room.reconcile_with_pairs(&endpoints, 2, &links);
+        let trial = room.flows().find(|f| !f.selected && f.sender == c && f.receiver == b)
+            .expect("the existing listener has a pending alternate via the other voice member");
+        assert_eq!(room.helpers.get(&c), Some(&app));
+        assert!(room.subscriptions(app).is_empty());
+
+        for leaving in [b, c] {
+            for revoke in [false, true] {
+                let mut changed = room.clone();
+                if revoke {
+                    changed.revoke(member(a), member(leaving)).unwrap();
+                } else {
+                    // No browsing or other room activity remains at this endpoint.
+                    changed.set_voice(member(leaving), leaving, false, true, false).unwrap();
+                }
+                changed.reconcile_with_pairs(&endpoints, 3, &links);
+                assert!(!changed.voice_joined(leaving));
+                assert!(changed.subscriptions(leaving).is_empty());
+                assert!(changed.flows().all(|f| f.sender != leaving && f.receiver != leaving));
+                assert!(matches!(changed.flow_state(trial.id, b, c, FlowState::Forwardable, 4, &down),
+                    Err("unassigned_flow")));
+                if revoke {
+                    assert!(changed.snapshot(member(leaving), leaving).is_none());
+                }
+                if leaving == c {
+                    assert!(!changed.helpers.contains_key(&c));
+                    assert!(!changed.relay_sessions(&changed.relay_limits(&endpoints)).0.contains(&app));
+                    assert_eq!(changed.subscriptions(b), [voice].into());
+                } else {
+                    assert_eq!(changed.subscriptions(c), [voice].into());
+                }
+            }
+        }
+    }
+
+    #[test]
     fn room_helper_projection_follows_binding_and_room_participation() {
         let id = Uuid::from_u128;
         let (mut room, mut endpoints) = screen_room();
         let viewer = endpoints[&id(2)].member;
-        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None, linked_forwarding_limit: None });
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, can_forward_strict_video: false, connected: true, helper_session_id: None, linked_forwarding_limit: None });
         endpoints.get_mut(&id(2)).unwrap().helper_session_id = Some(id(5));
         room.subscribe(viewer, id(2), id(10), true).unwrap();
         let pairs = confirmed_pairs(&[(1, 3), (1, 2), (2, 4), (3, 5), (2, 5)]);
@@ -2562,7 +2801,7 @@ mod tests {
         endpoints.remove(&id(5));
         room.reconcile_with_pairs(&endpoints, 5, &pairs);
         assert!(!room.helpers.contains_key(&id(2)));
-        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, connected: true, helper_session_id: None, linked_forwarding_limit: None });
+        endpoints.insert(id(5), Endpoint { member: viewer, can_use_peer_transport: true, can_forward_strict_video: false, connected: true, helper_session_id: None, linked_forwarding_limit: None });
         room.reconcile_with_pairs(&endpoints, 6, &pairs);
         room.policy.access = RoomAccess::Private;
         room.policy.grants.insert(viewer.user_id);
@@ -2589,6 +2828,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -2599,6 +2839,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member: Member { user_id: holder },
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -2640,9 +2881,7 @@ mod tests {
             .unwrap();
         for (now, available) in [(1, false), (2, true), (3, false)] {
             if now == 2 {
-                room.files
-                    .install(holder, 1, holder, attachment.clone(), true)
-                    .unwrap();
+                room.files.install(holder, 1, holder, attachment.clone(), true);
             }
             if now == 3 {
                 endpoints.get_mut(&holder).unwrap().connected = false;
@@ -2700,17 +2939,124 @@ mod tests {
         let member = endpoints[&reader].member;
         room.browse(member, reader, true).unwrap();
         room.observe_files(member, reader, id(31), vec![(1, file.id)]).unwrap();
-        room.finish_file(author, 1, author, file.clone(), true, true).unwrap();
-        room.finish_file(reader, 1, author, file.clone(), false, true).unwrap();
+        room.finish_file(author, 1, author, file.clone(), true, true);
+        room.finish_file(reader, 1, author, file.clone(), false, true);
         let pairs = confirmed_pairs(&[(1, 2), (1, 3)]);
         for step in 1..=2 {
             room.set_relay_capacity(endpoints[&author].member, author, Some(0)).unwrap();
-            if step == 2 { room.finish_file(author, 1, author, file.clone(), true, false).unwrap(); }
+            if step == 2 { room.finish_file(author, 1, author, file.clone(), true, false); }
             let expected_source = (step == 1).then_some(author);
             room.reconcile_with_pairs(&endpoints, step, &pairs);
             let view = room.projection(&endpoints, Uuid::nil()).snapshot(reader, true).unwrap();
             assert_eq!(view.files[0].upstream, expected_source);
             assert_eq!(view.room.file_availability.unwrap().available, [expected_source.is_some()]);
+        }
+    }
+
+    #[test]
+    fn changing_codec_retries_the_only_relay_without_waiting_for_periodic_repair() {
+        use crate::wire::StrictCodec;
+        let id = Uuid::from_u128;
+        let (mut room, mut endpoints) = screen_room();
+        let (source, relay, viewer, screen) = (id(3), id(2), id(4), id(10));
+        for endpoint in endpoints.values_mut() {
+            endpoint.can_forward_strict_video = true;
+        }
+        let pairs = screen_room_pairs();
+        let publish = |room: &mut RoomRuntime, codec| {
+            let mut settings = screen_settings().unwrap();
+            settings.strict_codec = codec;
+            room.publish(endpoints[&source].member, source, screen, Kind::Screen,
+                Some(settings), None, None).unwrap();
+        };
+        let output = |room: &RoomRuntime| room.flows().find(|f| f.selected && f.publication_id == screen
+            && f.sender == relay && f.receiver == viewer);
+        publish(&mut room, Some(StrictCodec::Av1));
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let old = output(&room).unwrap().id;
+        assert!(room.flow_state(old, viewer, relay, FlowState::CapacityUnavailable, 2, &BTreeSet::new()).unwrap());
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(output(&room).is_none());
+        publish(&mut room, Some(StrictCodec::Av1));
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        assert!(output(&room).is_none());
+        for codec in [None, Some(StrictCodec::H264)] {
+            let mut changed = room.clone();
+            publish(&mut changed, codec);
+            changed.reconcile_with_pairs(&endpoints, 4, &pairs);
+            assert_ne!(output(&changed).expect("fresh relay on format change").id, old);
+        }
+        room.reconcile_with_pairs(&endpoints, 2 + REQUIRED_REPAIR_MS, &pairs);
+        assert_ne!(output(&room).unwrap().id, old);
+    }
+
+    #[test]
+    fn a_delayed_refusal_for_the_previous_lock_cannot_retire_a_reused_video_flow() {
+        use crate::wire::StrictCodec;
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let (source, viewer, publication) = (id(3), id(4), id(10));
+        let pairs = confirmed_pairs(&[(3, 4)]);
+        let set = |room: &mut RoomRuntime, codec| {
+            let mut settings = screen_settings().unwrap();
+            settings.strict_codec = Some(codec);
+            room.publish(endpoints[&source].member, source, publication, Kind::Screen, Some(settings), None, None).unwrap();
+        };
+        room.publications.get_mut(&publication).unwrap().reset_routes();
+        set(&mut room, StrictCodec::H264);
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let flow = room.flows().find(|f| f.selected && f.receiver == viewer).unwrap();
+        room.set_paused(source, publication, true).unwrap();
+        set(&mut room, StrictCodec::Av1);
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(room.flows().any(|f| f.id == flow.id && f.selected));
+        for during_pause in [true, false] {
+            let mut attempt = room.clone();
+            if !during_pause {
+                attempt.set_paused(source, publication, false).unwrap();
+                attempt.reconcile_with_pairs(&endpoints, 3, &pairs);
+                assert!(attempt.flow_state(flow.id, viewer, source, FlowState::Decoded, 4, &BTreeSet::new()).unwrap());
+            }
+            assert!(!attempt.flow_state(flow.id, viewer, source, FlowState::CodecUnsupportedH264, 5, &BTreeSet::new()).unwrap());
+            assert_eq!(attempt.publications[&publication].video_failure(viewer), None);
+            if during_pause {
+                attempt.set_paused(source, publication, false).unwrap();
+                attempt.reconcile_with_pairs(&endpoints, 6, &pairs);
+                assert!(attempt.flows().any(|f| f.id == flow.id && f.selected));
+            } else {
+                assert!(attempt.publications[&publication].has_decoded_lease(viewer));
+            }
+            assert!(attempt.flow_state(flow.id, viewer, source, FlowState::CodecUnsupportedAv1, 7, &BTreeSet::new()).unwrap());
+        }
+    }
+
+    #[test]
+    fn video_refusals_compare_known_families_only() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let (source, viewer, publication) = (id(3), id(4), id(10));
+        room.publications.get_mut(&publication).unwrap().reset_routes();
+        room.reconcile_with_pairs(&endpoints, 1, &confirmed_pairs(&[(3, 4)]));
+        let flow = room.flows().find(|f| f.receiver == viewer && f.selected).unwrap();
+        for (lock, reason, accepted) in [
+            ("h265", "codec_unsupported_hevc", true),
+            ("h265", "codec_unsupported_vp8", false),
+            ("vp8", "codec_unsupported_hevc", false),
+            ("vp8", "codec_unsupported_vp8", true),
+            ("h264", "codec_unsupported_h264", true),
+            ("av1", "video_unavailable", true),
+            ("future", "codec_unsupported_hevc", true),
+            ("future", "video_unavailable", true),
+        ] {
+            let mut attempt = room.clone();
+            let mut settings = serde_json::to_value(screen_settings().unwrap()).unwrap();
+            settings["strictCodec"] = serde_json::json!(lock);
+            attempt.publish(endpoints[&source].member, source, publication, Kind::Screen,
+                Some(serde_json::from_value(settings).unwrap()), None, None).unwrap();
+            let state = FlowState::from(reason.to_owned());
+            assert_eq!(attempt.flow_state(flow.id, viewer, source, state, 2, &BTreeSet::new()).unwrap(),
+                accepted, "{lock} / {reason}");
+            assert_eq!(attempt.publications[&publication].video_failure(viewer), accepted.then_some(reason));
         }
     }
 
@@ -2725,6 +3071,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -2766,6 +3113,38 @@ mod tests {
     }
 
     #[test]
+    fn watch_buffering_explains_a_pause_and_clears_at_the_same_position() {
+        use crate::wire::{WatchPlayback, WatchSource};
+        use serde_json::{from_value, json, to_value};
+        let (mut room, endpoints) = screen_room();
+        let (owner, viewer, watch) = (Uuid::from_u128(2), Uuid::from_u128(4), Uuid::from_u128(40));
+        let member = endpoints[&owner].member;
+        let pause = json!({"timeline":"media","position":12.0,"paused":true,"rate":1.0,"anchorTime":50});
+        let mut waiting = pause.clone();
+        waiting["buffering"] = json!(true);
+        let buffering: WatchPlayback = from_value(waiting.clone()).unwrap();
+        let snapshot = |room: &RoomRuntime| {
+            let state = room.snapshot(endpoints[&viewer].member, viewer).unwrap();
+            to_value(&state.watch_activities[0].playback).unwrap()
+        };
+        room.start_watch(member, owner, watch, None,
+            WatchSource::Media { url: "https://example.com/clip.mp4".into() },
+            buffering.clone(), None, &endpoints, None).unwrap();
+        assert_eq!(snapshot(&room), waiting);
+        let invalid = WatchPlayback { paused: false, ..buffering.clone() };
+        assert_eq!(room.update_watch(member, owner, watch, invalid), Err("invalid_watch_playback"));
+        assert_eq!(snapshot(&room), waiting);
+        room.update_watch(member, owner, watch, from_value(pause.clone()).unwrap()).unwrap();
+        assert_eq!(snapshot(&room), pause);
+        room.update_watch(member, owner, watch, buffering).unwrap();
+        assert_eq!(snapshot(&room), waiting);
+        let mut resumed = pause;
+        resumed["paused"] = json!(false);
+        room.update_watch(member, owner, watch, from_value(resumed.clone()).unwrap()).unwrap();
+        assert_eq!(snapshot(&room), resumed);
+    }
+
+    #[test]
     fn registration_predecessor_is_a_hint_without_authority_over_old_activity() {
         use crate::wire::{WatchMode, WatchPlayback, WatchSource, WatchTimeline};
         let id = Uuid::from_u128;
@@ -2785,7 +3164,7 @@ mod tests {
         let start = |room: &mut RoomRuntime, session, target, replace, previous| room.start_watch(
             endpoints[&session].member, session, target, replace,
             WatchSource::Media { url: "https://example.com/movie.mp4".into() },
-            WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, rate: 1., anchor_time: 0 },
+            WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, buffering: false, rate: 1., anchor_time: 0 },
             None, &endpoints, previous);
         start(&mut room, id(3), id(40), None, None).unwrap();
         room.join_watch(viewer, id(4), id(40), Some(WatchMode::Direct)).unwrap();
@@ -2819,6 +3198,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member,
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 );
@@ -2898,11 +3278,11 @@ mod tests {
         room.set_relay_capacity(endpoints[&first].member, first, Some(0)).unwrap();
         let pairs = confirmed_pairs(&[(1, 3), (2, 3), (2, 4)]);
         for (session, offer) in [(author, true), (first, false), (copy, true)] {
-            room.finish_file(session, 1, author, attachment.clone(), offer, true).unwrap();
+            room.finish_file(session, 1, author, attachment.clone(), offer, true);
             room.reconcile_with_pairs(&endpoints, 0, &pairs);
         }
         assert_eq!(room.snapshot(endpoints[&first].member, first).unwrap().files[0].upstream, Some(author));
-        room.finish_file(second, 1, author, attachment, false, true).unwrap();
+        room.finish_file(second, 1, author, attachment, false, true);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         for receiver in [first, second] {
             assert_eq!(room.snapshot(endpoints[&receiver].member, receiver).unwrap().files[0].upstream, Some(copy));
@@ -2930,9 +3310,8 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.finish_file(b, 1, b, file.clone(), true, true).unwrap();
-        room.finish_file(c, 1, b, file.clone(), false, true)
-            .unwrap();
+        room.finish_file(b, 1, b, file.clone(), true, true);
+        room.finish_file(c, 1, b, file.clone(), false, true);
         let mut confirmed = BTreeSet::from([(a, b), (a, c)]);
         room.reconcile_with_pairs(&endpoints, 0, &confirmed);
         assert!(room.projection(&endpoints, Uuid::nil()).views[&a].files.is_empty());
@@ -2972,14 +3351,11 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.finish_file(source, 1, source, file.clone(), true, true)
-            .unwrap();
-        room.finish_file(first_receiver, 1, source, file.clone(), false, true)
-            .unwrap();
+        room.finish_file(source, 1, source, file.clone(), true, true);
+        room.finish_file(first_receiver, 1, source, file.clone(), false, true);
         let mut pairs = BTreeSet::from([(source, first_receiver), (first_receiver, helper)]);
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
-        room.finish_file(waiting, 1, source, file, false, true)
-            .unwrap();
+        room.finish_file(waiting, 1, source, file, false, true);
         room.reconcile_with_pairs(&endpoints, 1, &pairs);
         room.failed_pair(source, waiting);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
@@ -2995,6 +3371,117 @@ mod tests {
         assert_eq!(views[&first_receiver].files[0].upstream, Some(source));
         assert_eq!(views[&helper].files[0].upstream, Some(first_receiver));
         assert_eq!(views[&waiting].files[0].upstream, Some(helper));
+    }
+
+    #[test]
+    fn a_background_receiver_participates_only_while_an_offer_is_registered() {
+        let id = Uuid::from_u128;
+        for withdrawn in [true, false] {
+            let (old, mut ends) = screen_room();
+            let mut room = RoomRuntime::new(old.policy);
+            room.set_writer(id(5), crate::wire::HostingMode::Hosted);
+            room.set_default_relay_capacity(Some(2));
+            let file = crate::AttachmentDescriptor {
+                id: id(11), name: "a.bin".into(), size: 1,
+                media_type: "application/octet-stream".into(),
+                sha256: crate::attachment::sha256_hex(b"a"),
+            };
+            room.files.install(id(1), 1, id(1), file.clone(), true);
+            room.files.install(id(2), 1, id(1), file.clone(), false);
+            room.reconcile_with_pairs(&ends, 0, &confirmed_pairs(&[(1, 2)]));
+            assert_eq!(room.files.plans("friends", id(2))[0].upstream, Some(id(1)));
+
+            // A signaling outage alone can preserve an existing assignment. Lose the data path too.
+            assert!(room.room_data_state(id(2), id(1), false));
+            if withdrawn {
+                room.files.remove(id(1), 1, file.id, true);
+            } else {
+                ends.get_mut(&id(1)).unwrap().connected = false;
+            }
+            let pairs = confirmed_pairs(&[(2, 3), (2, 4)]);
+            room.reconcile_with_pairs(&ends, 1, &pairs);
+            let before = room.projection(&ends, Uuid::nil());
+            let waiting = &before.views[&id(2)].files[0];
+            assert!(waiting.receiving && waiting.source_id.is_none() && waiting.upstream.is_none());
+            assert!(before.requested_pairs(Default::default(), None).is_empty());
+            assert!(room.next_route_deadline().is_none());
+
+            let second = crate::AttachmentDescriptor { id: id(12), ..file };
+            room.files.install(id(3), 2, id(3), second.clone(), true);
+            room.files.install(id(4), 2, id(3), second, false);
+            room.reconcile_with_pairs(&ends, 2, &pairs);
+            let after = room.projection(&ends, Uuid::nil());
+            // A signaling gap retains the offer and the receiver's existing role.
+            // Explicit withdrawal or expiry of the holder ends that role.
+            assert_eq!(after.views[&id(4)].files[0].upstream, (!withdrawn).then_some(id(2)));
+            assert_eq!(after.relay_session_ids.contains(&id(2)), !withdrawn);
+            ends.remove(&id(1));
+            room.reconcile_with_pairs(&ends, 3, &pairs);
+            assert!(!room.forwarding_participants().contains(&id(2)));
+            assert_eq!(room.files.plans("friends", id(4))[0].upstream, None);
+
+            // An independent decision to browse this room makes the same relay legitimate.
+            room.browse(ends[&id(2)].member, id(2), true).unwrap();
+            room.reconcile_with_pairs(&ends, 4, &pairs);
+            assert_eq!(room.files.plans("friends", id(4))[0].upstream, Some(id(2)));
+        }
+    }
+
+    #[test]
+    fn hosted_writer_can_send_own_bytes_without_forwarding_another_readers_bytes() {
+        use crate::wire::{HostingMode, WatchByteSource, WatchFormat, WatchMode, WatchPlayback, WatchSource};
+        let id = Uuid::from_u128;
+        let (prior, endpoints) = screen_room();
+        let (writer, viewer, other, direct) = (id(1), id(2), id(3), id(4));
+        for (allow, offered) in [(false, false), (false, true), (true, true)] {
+            let mut room = RoomRuntime::new(prior.policy.clone());
+            room.set_writer(writer, HostingMode::Hosted);
+            room.set_service_relay_preference(allow);
+            room.transit_policy = crate::host::TransitPolicy {
+                screen: crate::host::TransitMode::Auto,
+                files: crate::host::TransitMode::Off,
+                ..Default::default()
+            };
+            if offered {
+                room.service_endpoint(Some(crate::host::ServiceEndpoint {
+                    session_id: writer, connection_id: id(41),
+                }), &endpoints, 0, &BTreeSet::new());
+            }
+            // The writer is a reader as well. Read access must not authorize transit.
+            room.browse(endpoints[&writer].member, writer, true).unwrap();
+            for (seq, source) in [(1, writer), (2, other)] {
+                let file = crate::AttachmentDescriptor {
+                    id: id(40 + seq as u128), name: "sample".into(), size: 3,
+                    media_type: "application/octet-stream".into(),
+                    sha256: crate::attachment::sha256_hex(b"abc"),
+                };
+                room.finish_file(source, seq, source, file.clone(), true, true);
+                room.finish_file(viewer, seq, source, file, false, true);
+                let watch = id(50 + seq as u128);
+                let owner = endpoints[&source].member;
+                room.start_watch(owner, source, watch, None,
+                    WatchSource::Media { url: "https://example.com/sample.mp4".into() },
+                    WatchPlayback { timeline: crate::wire::WatchTimeline::Media,
+                        position: 0., paused: true, buffering: false, rate: 1., anchor_time: 0 },
+                    None, &endpoints, None).unwrap();
+                room.set_watch_byte_source(owner, source, watch, Some(WatchByteSource {
+                    session_id: source, resource_id: id(60 + seq as u128), format: WatchFormat::File,
+                }), &endpoints).unwrap();
+                room.join_watch(endpoints[&viewer].member, viewer, watch, Some(WatchMode::Peer)).unwrap();
+                room.join_watch(endpoints[&direct].member, direct, watch, Some(WatchMode::Direct)).unwrap();
+            }
+            room.reconcile_with_pairs(&endpoints, 1, &confirmed_pairs(&[(1, 2), (1, 3)]));
+            let projection = room.projection(&endpoints, Uuid::nil());
+            let view = &projection.views[&viewer];
+            for (seq, expected) in [(1, Some(writer)), (2, None)] {
+                assert_eq!(view.files.iter().find(|p| p.message_seq == seq).unwrap().upstream, expected);
+                assert_eq!(view.watch_bytes.iter().find(|p| p.activity_id == id(50 + seq as u128)).unwrap().upstream, expected);
+            }
+            let host = &projection.views[&writer];
+            assert!(!host.transits_bytes());
+            assert!(host.transit_endpoint.is_none());
+            assert!(room.watch_byte_plans(direct).is_empty());
+        }
     }
 
     #[test]
@@ -3014,8 +3501,8 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.files.install(b, 1, b, file.clone(), true).unwrap();
-        room.files.install(c, 1, b, file.clone(), false).unwrap();
+        room.files.install(b, 1, b, file.clone(), true);
+        room.files.install(c, 1, b, file.clone(), false);
         let mut pairs = BTreeSet::from([(b, c)]);
         room.reconcile_with_pairs(&endpoints, 0, &pairs);
         assert_eq!(
@@ -3063,6 +3550,110 @@ mod tests {
             .file_activity
             .is_empty());
     }
+
+    #[test]
+    fn writer_rechecks_the_relays_input_after_unwatch() {
+        warmed_relay_input(true);
+    }
+
+    #[test]
+    fn writer_rechecks_the_relays_input_after_reconnection() {
+        warmed_relay_input(false);
+    }
+
+    fn warmed_relay_input(unwatch: bool) {
+        use crate::host::{HostAction, HostInput, RequestContext, RoomHost};
+        use crate::wire::PublicationInput;
+
+        let id = Uuid::from_u128;
+        let [source, first, second, viewer, screen] = [1, 2, 3, 4, 10].map(id);
+        let (fixture, endpoints) = screen_room();
+        let mut host = RoomHost::new(fixture.policy);
+        let mut input = HostInput {
+            hosting_mode: crate::wire::HostingMode::Lightweight,
+            channel_owner_id: source,
+            service_endpoint: None,
+            transit_policy: Default::default(),
+            now: 0,
+            binding_id: id(30),
+            host_session_id: source,
+            revision: 0,
+            confirmed_pairs: confirmed_pairs(&[(1, 2), (1, 3), (1, 4), (2, 3), (2, 4), (3, 4)]),
+            disconnected_pairs: BTreeSet::new(),
+            failed_pairs: vec![],
+            endpoints,
+            action: HostAction::Sync,
+        };
+        let context = |session_id| RequestContext {
+            session_id, connection: session_id, request_id: None, now: 0,
+        };
+        let command = |session, command| HostAction::Command { context: context(session), command };
+        let watch = |session, enabled| command(session, Command::Subscribe { publication_id: screen, enabled });
+        let report = |session, flow: &Flow, state| HostAction::FlowState {
+            context: context(session), flow_id: flow.id, sender: flow.sender, receiver: flow.receiver, state,
+        };
+        let mut turn = |action, down: Option<(Uuid, Uuid)>| {
+            input.revision += 1;
+            input.now += 1;
+            input.action = action;
+            input.disconnected_pairs = down.into_iter().collect();
+            host.dispatch(input.clone()).unwrap();
+            host.finish(None).unwrap()
+        };
+        let done = |output: crate::host::HostOutput| {
+            assert!(matches!(output.reply.unwrap().result, RoomResult::Done));
+            output.projection
+        };
+        for session in [source, first, second, viewer] {
+            done(turn(command(session, Command::Browse { room_id: "friends".into(), active: true }), None));
+        }
+        done(turn(command(source, Command::Publish { publication: PublicationInput {
+            previous_id: None, source: Some(Default::default()), id: screen, room_id: "friends".into(),
+            kind: Kind::Screen, video_settings: screen_settings(),
+        } }), None));
+        done(turn(command(source, Command::SetScreenDirectLimit { publication_id: screen, limit: Some(3) }), None));
+        for session in [first, second, viewer] {
+            let view = done(turn(watch(session, true), None));
+            let flow = view.flows.iter().find(|f| f.receiver == session && f.selected).unwrap();
+            assert_eq!(flow.sender, source);
+            done(turn(report(session, flow, FlowState::Decoded), None));
+        }
+        let original = turn(HostAction::Sync, None).projection;
+        let current = original.flows.iter().find(|f| f.receiver == viewer && f.selected).unwrap();
+        for flow in &original.flows {
+            done(turn(report(source, flow, FlowState::Limited), None));
+        }
+        let warm = turn(HostAction::Sync, None).projection;
+        let trial = warm.flows.iter().find(|f| !f.selected && f.receiver == viewer).unwrap();
+        let relay = trial.sender;
+        let upstream = warm.flows.iter().find(|f| f.receiver == relay && f.selected).unwrap();
+        assert_eq!(trial.input_flow_id, Some(upstream.id));
+        done(turn(report(viewer, trial, FlowState::Decoded), None));
+        let ready = || report(viewer, trial, FlowState::SwitchReady);
+        let retained = |flows: &[Flow]| assert!(flows.iter().any(|f| f.id == current.id && f.selected
+            && f.proof == Some(FlowState::Decoded)));
+        if unwatch {
+            let view = done(turn(watch(relay, false), None));
+            assert!(view.views[&relay].reading);
+            assert!(!view.views[&relay].subscriptions.contains(&screen));
+            assert!(!view.flows.iter().any(|f| f.id == upstream.id));
+            assert!(!view.flows.iter().any(|f| f.id == trial.id));
+            retained(&view.flows);
+            let late = turn(ready(), None);
+            assert!(matches!(late.reply.unwrap().result, RoomResult::Error { code } if code == "unassigned_flow"));
+            retained(&late.projection.flows);
+        } else {
+            let down = Some((relay, source));
+            retained(&done(turn(ready(), down)).flows);
+            retained(&turn(HostAction::Sync, down).projection.flows);
+            let restored = turn(HostAction::Sync, None).projection;
+            assert!(restored.flows.iter().any(|f| f.id == trial.id && f.selected
+                && f.input_flow_id == Some(upstream.id)));
+            assert!(!restored.flows.iter().any(|f| f.id == current.id));
+        }
+
+    }
+
 
     #[test]
     fn new_voice_listener_uses_the_working_path_after_either_end_reports_down() {
@@ -3114,6 +3705,91 @@ mod tests {
     }
 
     #[test]
+    fn existing_voice_listener_keeps_its_input_until_the_alternate_is_forwardable() {
+        let [a, b, c, d, voice, screen] = [1, 2, 3, 4, 20, 30].map(Uuid::from_u128);
+        let (fixture, endpoints) = screen_room();
+        let mut room = RoomRuntime::new(fixture.policy);
+        room.set_writer(a, crate::wire::HostingMode::Lightweight);
+        let member = |session| endpoints[&session].member;
+        for session in [a, b, c] {
+            room.set_voice(member(session), session, true, false, false).unwrap();
+        }
+        room.set_relay_capacity(member(c), c, Some(1)).unwrap();
+        room.publish(member(a), a, voice, Kind::Voice, None, None, None).unwrap();
+        // Listening follows voice membership. Only the unrelated screen is watched.
+        room.publish(member(d), d, screen, Kind::Screen, screen_settings(), Some(Default::default()), None).unwrap();
+        room.subscribe(member(b), b, screen, true).unwrap();
+        assert!(room.publications[&voice].watch_order.is_empty());
+        assert_eq!(room.subscriptions(b), [voice, screen].into());
+        assert_eq!(room.subscriptions(c), [voice].into());
+
+        let mut pairs = confirmed_pairs(&[(1, 2), (1, 3), (2, 4)]);
+        room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        let none = BTreeSet::new();
+        for flow in room.flows().collect::<Vec<_>>() {
+            let proof = if flow.publication_id == voice { FlowState::Forwardable } else { FlowState::Decoded };
+            room.flow_state(flow.id, flow.receiver, flow.sender, proof, 1, &none).unwrap();
+        }
+        let selected = |room: &RoomRuntime, publication, receiver| room.flows()
+            .find(|f| f.publication_id == publication && f.receiver == receiver && f.selected).unwrap();
+        let direct = selected(&room, voice, b);
+        let upstream = selected(&room, voice, c);
+        let picture = selected(&room, screen, b);
+        assert_eq!((direct.sender, upstream.sender, picture.sender), (a, a, d));
+        assert!(picture.proof == Some(FlowState::Decoded));
+        let unchanged = |room: &RoomRuntime| {
+            assert!(selected(room, voice, c) == upstream);
+            assert!(selected(room, screen, b) == picture);
+            assert_eq!(room.subscriptions(b), [voice, screen].into());
+            assert!(room.publications[&voice].watch_order.is_empty());
+        };
+        let down = BTreeSet::from([(b, a)]);
+        let sync = |room: &mut RoomRuntime, now, pairs: &BTreeSet<_>, disconnected: &BTreeSet<_>| {
+            room.set_network_policy(disconnected, Default::default());
+            room.reconcile_with_pairs(&endpoints, now, pairs);
+            room.commit_ready_switches(now, disconnected);
+            unchanged(room);
+        };
+        let only_direct = |room: &RoomRuntime| {
+            assert!(selected(room, voice, b) == direct);
+            assert_eq!(room.flows().filter(|f| f.publication_id == voice && f.receiver == b).count(), 1);
+        };
+
+        // A disconnected report alone cannot authorize an unconfirmed link.
+        sync(&mut room, 2, &pairs, &down);
+        only_direct(&room);
+        pairs.insert((b, c));
+        let mut no_capacity = room.clone();
+        no_capacity.set_relay_capacity(member(c), c, Some(0)).unwrap();
+        sync(&mut no_capacity, 3, &pairs, &down);
+        only_direct(&no_capacity);
+
+        sync(&mut room, 3, &pairs, &down);
+        assert!(selected(&room, voice, b) == direct);
+        let trial = room.flows().find(|f| f.publication_id == voice && f.receiver == b && !f.selected)
+            .expect("prepare voice over the confirmed relay while retaining the old input");
+        assert_eq!((trial.sender, trial.input_flow_id), (c, Some(upstream.id)));
+        assert!(trial.proof.is_none());
+        sync(&mut room, 4, &pairs, &down);
+        assert!(selected(&room, voice, b) == direct);
+        assert!(room.flows().any(|f| f == trial));
+
+        let mut recovered = room.clone();
+        sync(&mut recovered, 5, &pairs, &none);
+        only_direct(&recovered);
+        assert!(matches!(recovered.flow_state(trial.id, b, c, FlowState::Forwardable, 6, &none),
+            Err("unassigned_flow")));
+        only_direct(&recovered);
+
+        room.flow_state(trial.id, b, c, FlowState::Forwardable, 5, &down).unwrap();
+        sync(&mut room, 6, &pairs, &down);
+        let replacement = selected(&room, voice, b);
+        assert_eq!(replacement.id, trial.id);
+        assert!(replacement.proof == Some(FlowState::Forwardable));
+        assert!(!room.flows().any(|f| f.id == direct.id));
+    }
+
+    #[test]
     fn waiting_voice_and_files_use_confirmed_pairs_without_room_ack() {
         let id = Uuid::from_u128;
         let (prior, endpoints) = screen_room();
@@ -3136,8 +3812,8 @@ mod tests {
                 room.publish(endpoints[&a].member, a, id(10), Kind::Voice, None, None, None)
                     .unwrap();
             } else {
-                room.files.install(a, 1, a, file.clone(), true).unwrap();
-                room.files.install(c, 1, a, file.clone(), false).unwrap();
+                room.files.install(a, 1, a, file.clone(), true);
+                room.files.install(c, 1, a, file.clone(), false);
             }
             room.reconcile_with_pairs(&endpoints, 0, &BTreeSet::from([(a, b)]));
             assert!(room.flows().all(|flow| flow.receiver != c));
@@ -3197,6 +3873,7 @@ mod tests {
                         user_id: id(number),
                     },
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             );
@@ -3397,8 +4074,8 @@ mod tests {
                     media_type: "application/octet-stream".into(),
                     sha256: crate::attachment::sha256_hex(b"abc"),
                 };
-                r.files.install(id(1), 1, id(1), a.clone(), true).unwrap();
-                r.files.install(id(3), 1, id(1), a, false).unwrap();
+                r.files.install(id(1), 1, id(1), a.clone(), true);
+                r.files.install(id(3), 1, id(1), a, false);
             } else {
                 r.publish(ends[&id(1)].member, id(1), id(20), Kind::Voice, None, None, None)
                     .unwrap();
@@ -3485,6 +4162,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member: Member { user_id: if value == 1 { id(3) } else { id(value) } },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -3544,8 +4222,7 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        room.finish_file(id(3), 1, id(3), attachment.clone(), true, true)
-            .unwrap();
+        room.finish_file(id(3), 1, id(3), attachment.clone(), true, true);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert!(
             !room
@@ -3558,8 +4235,7 @@ mod tests {
                 .any(|activity| activity.session_id == id(3)),
             "an idle cached copy has no file activity"
         );
-        room.finish_file(id(2), 1, id(3), attachment.clone(), false, true)
-            .unwrap();
+        room.finish_file(id(2), 1, id(3), attachment.clone(), false, true);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         assert!(
             room.projection(&endpoints, Uuid::nil())
@@ -3581,8 +4257,7 @@ mod tests {
             "file admission keeps the established voice lease"
         );
 
-        room.finish_file(id(1), 1, id(3), attachment, true, true)
-            .unwrap();
+        room.finish_file(id(1), 1, id(3), attachment, true, true);
         room.reconcile_with_pairs(&endpoints, 3, &pairs);
         assert!(
             !room
@@ -3628,6 +4303,7 @@ mod tests {
                         linked_forwarding_limit: None,
                         member: Member { user_id: id(value) },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -3737,7 +4413,7 @@ mod tests {
         room.publish(owner, source, voice, Kind::Voice, None, None, None).unwrap();
         room.start_watch(owner, source, watch, None,
             WatchSource::Media { url: "https://example.com/movie.mp4".into() },
-            WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, rate: 1., anchor_time: 0 },
+            WatchPlayback { timeline: WatchTimeline::Media, position: 0., paused: true, buffering: false, rate: 1., anchor_time: 0 },
             Some(WatchByteSource { session_id: source, resource_id: id(11), format: WatchFormat::File }),
             &endpoints,
             None,
@@ -3928,10 +4604,18 @@ mod tests {
         snapshot
     }
 
-    #[test]
-    fn auto_screen_capacity_retries_a_waiting_watch_without_releasing_a_slot() {
+    struct WaitingScreen {
+        room: RoomRuntime,
+        endpoints: BTreeMap<Uuid, Endpoint>,
+        pairs: BTreeSet<(Uuid, Uuid)>,
+        source: Uuid,
+        live: Vec<(Uuid, Uuid)>,
+        budget: crate::forwarding::ForwardingBudget,
+        pending: crate::forwarding::PendingScreenCopy,
+    }
+
+    fn waiting_screen() -> WaitingScreen {
         use crate::forwarding::ForwardingBudget;
-        use crate::wire::{Command, WaitingReason};
         let id = Uuid::from_u128;
         let (mut room, endpoints) = screen_room();
         let source = id(3);
@@ -3956,6 +4640,232 @@ mod tests {
         let commands = budget.apply(None, &mut snapshot(&room));
         assert!(matches!(commands.as_slice(), [Command::FlowState { state: FlowState::CapacityUnavailable, .. }]));
         room.flow_state(pending.flow_id, pending.pair_id, source, FlowState::CapacityUnavailable, 2, &BTreeSet::new()).unwrap();
+        WaitingScreen { room, endpoints, pairs, source, live, budget, pending }
+    }
+
+    const FIRST_COPY_AT: u64 = 2 + crate::publication::FIRST_COPY_RETRY_MS;
+    const ORIGINAL_REPAIR_AT: u64 = 2 + REQUIRED_REPAIR_MS;
+
+    fn direct_only_wait() -> WaitingScreen {
+        let mut star = waiting_screen();
+        for viewer in [1, 2, 4].map(Uuid::from_u128) {
+            star.room.set_relay_capacity(star.endpoints[&viewer].member, viewer, Some(0)).unwrap();
+        }
+        star.reconcile(2);
+        assert_eq!(star.room.next_route_deadline(), Some(FIRST_COPY_AT));
+        star
+    }
+
+    impl WaitingScreen {
+        fn reconcile(&mut self, now: u64) {
+            self.room.reconcile_with_pairs(&self.endpoints, now, &self.pairs);
+        }
+
+        fn waiting_flow(&self) -> Option<Flow> {
+            self.room.flows().find(|f| f.publication_id == self.pending.publication_id && f.receiver == self.pending.pair_id)
+        }
+
+        fn assert_live(&self) {
+            for &(peer, flow) in &self.live {
+                assert!(self.room.flows().any(|f| f.receiver == peer && f.id == flow && f.proof == Some(FlowState::Decoded)));
+            }
+        }
+    }
+
+    #[test]
+    fn manual_screen_capacity_retries_the_refused_copy_before_repair() {
+        for direct in [true, false] {
+            let mut star = direct_only_wait();
+            let screen = star.pending.publication_id;
+            star.room.set_relay_capacity(star.endpoints[&star.source].member, star.source, Some(3)).unwrap();
+            star.reconcile(3);
+            assert!(star.waiting_flow().is_none(), "personal contribution excludes the origin");
+            if direct {
+                star.room.set_screen_direct_limit(star.source, screen, Some(3)).unwrap();
+            } else {
+                star.room.set_default_relay_capacity(Some(3));
+            }
+            star.reconcile(4);
+            assert_eq!(star.waiting_flow().unwrap().sender, star.source);
+            star.assert_live();
+            let mut snapshot = sender_snapshot(&star.room, &star.endpoints, star.source);
+            assert!(star.budget.apply(None, &mut snapshot).is_empty());
+            assert!(star.budget.pending_screen_copy().is_none());
+            assert_eq!(snapshot.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), 3);
+        }
+    }
+
+    #[test]
+    fn removing_a_screen_override_retries_only_if_the_effective_policy_allows_it() {
+        for (direct, inherited, retry) in [
+            (false, None, true),
+            (true, None, true),
+            (true, Some(4), true),
+            (true, Some(3), false),
+            (true, Some(2), false),
+        ] {
+            let mut star = direct_only_wait();
+            let screen = star.pending.publication_id;
+            if direct {
+                star.room.set_default_relay_capacity(inherited);
+                star.room.set_screen_direct_limit(star.source, screen, Some(3)).unwrap();
+            } else {
+                star.room.set_default_relay_capacity(Some(3));
+            }
+            star.reconcile(3);
+            let refused = star.waiting_flow().unwrap();
+            star.room.flow_state(refused.id, refused.receiver, refused.sender, FlowState::CapacityUnavailable, 4, &BTreeSet::new()).unwrap();
+            star.reconcile(4);
+            assert!(star.waiting_flow().is_none());
+            if direct {
+                star.room.set_screen_direct_limit(star.source, screen, None).unwrap();
+            } else {
+                star.room.set_default_relay_capacity(None);
+            }
+            star.reconcile(5);
+            star.assert_live();
+            assert_eq!(star.waiting_flow().is_some(), retry, "direct={direct}, inherited={inherited:?}");
+            if retry && inherited.is_none() {
+                let mut projected = sender_snapshot(&star.room, &star.endpoints, star.source);
+                assert!(star.budget.apply(None, &mut projected).is_empty());
+                assert_eq!(star.budget.pending_screen_copy().unwrap().flow_id, star.waiting_flow().unwrap().id);
+            }
+        }
+    }
+
+    #[test]
+    fn first_copy_retry_retires_on_unsubscribe_or_source_transfer() {
+        let mut star = direct_only_wait();
+        let viewer = star.pending.pair_id;
+        let publication = star.pending.publication_id;
+        let mut moved = star.room.publications[&publication].clone();
+        moved.transfer_source(Uuid::from_u128(99));
+        assert!(moved.deadline().is_none());
+
+        star.room.subscribe(star.endpoints[&viewer].member, viewer, publication, false).unwrap();
+        assert_ne!(star.room.next_route_deadline(), Some(FIRST_COPY_AT));
+        star.reconcile(FIRST_COPY_AT);
+        assert!(star.waiting_flow().is_none());
+        assert!(star.room.next_route_deadline().is_none());
+    }
+
+    #[test]
+    fn another_capacity_wait_keeps_the_original_repair() {
+        let mut star = direct_only_wait();
+        let (peer, flow) = star.live[0];
+        star.room.flow_state(flow, peer, star.source, FlowState::CapacityUnavailable, FIRST_COPY_AT - 1, &BTreeSet::new()).unwrap();
+        star.reconcile(FIRST_COPY_AT);
+        assert!(star.waiting_flow().is_none());
+        assert_eq!(star.room.next_route_deadline(), Some(ORIGINAL_REPAIR_AT));
+    }
+
+    #[test]
+    fn linked_budget_outside_the_publication_cancels_the_early_wake() {
+        let mut star = direct_only_wait();
+        let spare = Uuid::from_u128(5);
+        let mut endpoint = star.endpoints[&star.live[0].0].clone();
+        endpoint.linked_forwarding_limit = Some(crate::identity::LinkedForwardingLimit { owner: spare, limit: None });
+        star.endpoints.insert(spare, endpoint);
+        star.reconcile(FIRST_COPY_AT - 1);
+        assert_eq!(star.room.next_route_deadline(), Some(ORIGINAL_REPAIR_AT));
+        star.reconcile(FIRST_COPY_AT);
+        assert!(star.waiting_flow().is_none());
+    }
+
+    #[test]
+    fn first_copy_retry_distinguishes_a_hosted_writer_from_a_service_relay() {
+        let mut star = direct_only_wait();
+        let spare = Uuid::from_u128(5);
+        star.endpoints.insert(spare, star.endpoints[&star.live[0].0].clone());
+        star.room.set_writer(spare, crate::wire::HostingMode::Hosted);
+        let mut hosted = star.room.clone();
+        hosted.reconcile_with_pairs(&star.endpoints, FIRST_COPY_AT, &star.pairs);
+        assert!(hosted.flows().any(|f| f.publication_id == star.pending.publication_id
+            && f.receiver == star.pending.pair_id && f.sender == star.source));
+
+        star.room.set_service_relay_preference(true);
+        star.room.transit_policy = ALL_KINDS;
+        star.room.service_endpoint(Some(crate::host::ServiceEndpoint { session_id: spare, connection_id: Uuid::from_u128(15) }),
+            &star.endpoints, FIRST_COPY_AT, &star.pairs);
+        star.reconcile(FIRST_COPY_AT);
+        assert!(star.waiting_flow().is_none_or(|f| f.sender != star.source));
+    }
+
+    #[test]
+    fn available_viewer_relay_prevents_an_early_direct_copy() {
+        let mut star = direct_only_wait();
+        let peer = star.live[0].0;
+        star.room.set_relay_capacity(star.endpoints[&peer].member, peer, Some(1)).unwrap();
+        star.reconcile(FIRST_COPY_AT);
+        assert!(star.waiting_flow().is_none_or(|f| f.sender != star.source));
+    }
+
+    #[test]
+    fn failed_early_measurement_preserves_the_original_deadline_once() {
+        let mut star = direct_only_wait();
+        star.reconcile(FIRST_COPY_AT);
+        let replacement = star.waiting_flow().unwrap();
+        assert_eq!(star.room.flow_state(star.pending.flow_id, star.pending.pair_id, star.source,
+            FlowState::CapacityUnavailable, FIRST_COPY_AT, &BTreeSet::new()), Err("unassigned_flow"));
+        assert_eq!(star.waiting_flow().unwrap().id, replacement.id);
+        let denied = FIRST_COPY_AT + crate::publication::FIRST_COPY_RETRY_MS;
+        star.room.flow_state(replacement.id, replacement.receiver, star.source, FlowState::CapacityUnavailable,
+            denied, &BTreeSet::new()).unwrap();
+        star.reconcile(denied);
+        star.assert_live();
+        assert_eq!(star.room.next_route_deadline(), Some(ORIGINAL_REPAIR_AT));
+        star.reconcile(ORIGINAL_REPAIR_AT - 1);
+        assert!(star.waiting_flow().is_none());
+        star.reconcile(ORIGINAL_REPAIR_AT);
+        let recovered = star.waiting_flow().unwrap();
+        assert_ne!(recovered.id, replacement.id);
+        star.room.flow_state(recovered.id, recovered.receiver, star.source, FlowState::CapacityUnavailable,
+            ORIGINAL_REPAIR_AT + 1, &BTreeSet::new()).unwrap();
+        star.reconcile(ORIGINAL_REPAIR_AT + 1);
+        assert_eq!(star.room.next_route_deadline(), Some(ORIGINAL_REPAIR_AT + 1 + REQUIRED_REPAIR_MS));
+    }
+
+    #[test]
+    fn early_copy_requires_fresh_capacity_without_consuming_another_repair() {
+        let mut star = direct_only_wait();
+        star.reconcile(FIRST_COPY_AT - 1);
+        assert!(star.waiting_flow().is_none());
+        let mut gate = crate::forwarding::ForwardingBudget::default();
+        let snapshot = |s: &WaitingScreen| sender_snapshot(&s.room, &s.endpoints, s.source);
+        assert!(gate.apply(None, &mut snapshot(&star)).is_empty());
+        assert!(gate.pending_screen_copy().is_none());
+        star.reconcile(FIRST_COPY_AT);
+        let fresh = star.waiting_flow().unwrap();
+        assert_ne!(fresh.id, star.pending.flow_id);
+        assert!(gate.apply(None, &mut snapshot(&star)).is_empty());
+        let check = gate.pending_screen_copy().unwrap();
+        assert_eq!(check.flow_id, fresh.id);
+        assert!(gate.resolve_screen_copy(check, false));
+        assert!(matches!(gate.apply(None, &mut snapshot(&star)).as_slice(),
+            [Command::FlowState { state: FlowState::CapacityUnavailable, .. }]));
+        star.assert_live();
+        star.room.flow_state(fresh.id, fresh.receiver, star.source, FlowState::CapacityUnavailable, FIRST_COPY_AT + 1, &BTreeSet::new()).unwrap();
+        star.reconcile(FIRST_COPY_AT + 1);
+        assert!(star.waiting_flow().is_none());
+        assert_eq!(star.room.next_route_deadline(), Some(ORIGINAL_REPAIR_AT));
+
+        let (peer, flow) = star.live[0];
+        star.room.flow_state(flow, peer, star.source, FlowState::Failed, FIRST_COPY_AT + 2, &BTreeSet::new()).unwrap();
+        star.reconcile(FIRST_COPY_AT + 2);
+        let unrelated = star.room.repair_at.unwrap();
+        assert!(unrelated > ORIGINAL_REPAIR_AT);
+        star.reconcile(ORIGINAL_REPAIR_AT);
+        assert!(star.waiting_flow().is_some());
+        assert!(!star.room.flows().any(|f| f.publication_id == star.pending.publication_id && f.receiver == peer));
+        assert_eq!(star.room.repair_at, Some(unrelated));
+    }
+
+    #[test]
+    fn auto_screen_capacity_retries_a_waiting_watch_without_releasing_a_slot() {
+        use crate::wire::WaitingReason;
+        let WaitingScreen { mut room, endpoints, pairs, source, live, mut budget, pending } = waiting_screen();
+        let publication = pending.publication_id;
+        let snapshot = |room: &RoomRuntime| sender_snapshot(room, &endpoints, source);
         room.reconcile_with_pairs(&endpoints, 2, &pairs);
         let audience = |room: &RoomRuntime| room.snapshot(endpoints[&source].member, source).unwrap().publications
             .into_iter().find(|p| p.id == publication).unwrap().audience.into_iter().find(|a| a.session_id == pending.pair_id).unwrap();
@@ -4017,6 +4927,127 @@ mod tests {
         let mut admitted = snapshot(&room);
         assert!(budget.apply(None, &mut admitted).is_empty());
         assert_eq!(admitted.pairs.iter().map(|pair| pair.outgoing.len()).sum::<usize>(), 3);
+    }
+
+    #[test]
+    fn explicit_video_failure_stays_on_the_selected_branch_without_network_repair() {
+        use crate::wire::WaitingReason;
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let pairs = screen_room_pairs();
+        for receiver in [id(1), id(2)] {
+            room.subscribe(endpoints[&receiver].member, receiver, id(10), true).unwrap();
+        }
+        room.publish(endpoints[&id(3)].member, id(3), id(11), Kind::Voice, None, None, None).unwrap();
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let audience = |room: &RoomRuntime, session| {
+            room.snapshot(endpoints[&session].member, session).unwrap().publications.into_iter()
+                .find(|p| p.id == id(10)).unwrap().audience.into_iter().find(|a| a.session_id == session).unwrap()
+        };
+        let incoming = |room: &RoomRuntime, session| room.flows()
+            .find(|f| f.selected && f.publication_id == id(10) && f.receiver == session).unwrap();
+        let blocked = incoming(&room, id(2));
+        let child = incoming(&room, id(4));
+        let sibling = incoming(&room, id(1));
+        let voice = room.flows().find(|f| f.publication_id == id(11)).unwrap();
+        let report = |room: &mut RoomRuntime, f: &Flow, state| {
+            room.flow_state(f.id, f.receiver, f.sender, state, 2, &BTreeSet::new()).unwrap()
+        };
+        assert!(!report(&mut room, &voice, FlowState::VideoUnavailable));
+        assert!(report(&mut room, &sibling, FlowState::Decoded));
+        assert!(report(&mut room, &blocked, FlowState::CodecUnsupportedHevc));
+        assert!(!report(&mut room, &blocked, FlowState::CodecUnsupportedHevc));
+        assert!(!report(&mut room, &blocked, FlowState::Forwardable));
+        assert!(!report(&mut room, &child, FlowState::Failed));
+        for now in [3, 30_000, 60_000] {
+            room.reconcile_with_pairs(&endpoints, now, &pairs);
+            for flow in [&blocked, &child] {
+                assert_eq!(incoming(&room, flow.receiver).id, flow.id);
+                let row = audience(&room, flow.receiver);
+                assert_eq!(row.state, AudienceState::Failed);
+                let reason = if flow.id == blocked.id { "codec_unsupported_hevc" } else { "video_unavailable" };
+                assert_eq!(row.waiting_reason, Some(WaitingReason::Other(reason.into())));
+            }
+            assert_eq!(audience(&room, sibling.receiver).state, AudienceState::Active);
+            assert!(room.flows().any(|f| f.id == voice.id));
+            assert_eq!(room.next_route_deadline(), None);
+        }
+        assert!(report(&mut room, &blocked, FlowState::Decoded));
+        assert_eq!(audience(&room, blocked.receiver).state, AudienceState::Active);
+        assert_eq!(audience(&room, child.receiver).state, AudienceState::Preparing);
+        assert!(report(&mut room, &child, FlowState::Decoded));
+        assert_eq!(audience(&room, child.receiver).waiting_reason, None);
+        assert!(report(&mut room, &child, FlowState::VideoUnavailable));
+        room.subscribe(endpoints[&id(4)].member, id(4), id(10), false).unwrap();
+        room.reconcile_with_pairs(&endpoints, 60_001, &pairs);
+        room.subscribe(endpoints[&id(4)].member, id(4), id(10), true).unwrap();
+        room.reconcile_with_pairs(&endpoints, 60_002, &pairs);
+        assert_ne!(incoming(&room, id(4)).id, child.id);
+        assert_eq!(audience(&room, id(4)).state, AudienceState::Preparing);
+        assert_eq!(audience(&room, id(4)).waiting_reason, None);
+        assert_eq!(room.flow_state(child.id, child.receiver, child.sender, FlowState::VideoUnavailable,
+            60_003, &BTreeSet::new()), Err("unassigned_flow"));
+    }
+
+    #[test]
+    fn a_refused_transit_input_waits_for_proof_or_loses_its_selected_path() {
+        let [sender, relay, source, viewer, publication] = [1, 2, 3, 4, 10].map(Uuid::from_u128);
+        let (mut room, mut endpoints) = screen_room();
+        let selected = |room: &RoomRuntime, receiver| room.flows()
+            .find(|f| f.publication_id == publication && f.selected && f.receiver == receiver).unwrap();
+        let input = selected(&room, relay);
+        let leaf = selected(&room, viewer);
+        assert_eq!((input.sender, leaf.sender), (sender, relay));
+        let report = |room: &mut RoomRuntime, flow: &Flow, state, now| {
+            room.flow_state(flow.id, flow.receiver, flow.sender, state, now, &BTreeSet::new())
+        };
+        assert!(report(&mut room, &input, FlowState::VideoUnavailable, 1).unwrap());
+        assert!(!report(&mut room, &leaf, FlowState::Decoded, 2).unwrap());
+        let mut recovered = room.clone();
+        assert!(report(&mut recovered, &input, FlowState::Forwardable, 3).unwrap());
+        assert!(report(&mut recovered, &leaf, FlowState::Decoded, 4).unwrap());
+        assert!(recovered.publications[&publication].has_decoded_lease(viewer));
+
+        // A new confirmed pair alone is not a delivery proof or a failed old pair.
+        let mut pairs = screen_room_pairs();
+        pairs.insert((source, viewer));
+        room.reconcile_with_pairs(&endpoints, 5, &pairs);
+        assert_eq!(selected(&room, viewer).id, leaf.id);
+        assert_eq!(room.publications[&publication].video_failure(viewer), Some("video_unavailable"));
+        assert!(!room.flows().any(|f| f.publication_id == publication && !f.selected));
+
+        endpoints.remove(&relay);
+        pairs.retain(|&(a, b)| a != relay && b != relay);
+        room.reconcile_with_pairs(&endpoints, 6, &pairs);
+        let fresh = selected(&room, viewer);
+        assert_eq!(fresh.sender, source);
+        assert_ne!(fresh.id, leaf.id);
+        assert_eq!(room.publications[&publication].video_failure(viewer), None);
+        assert_eq!(report(&mut room, &input, FlowState::Forwardable, 7), Err("unassigned_flow"));
+        assert!(report(&mut room, &fresh, FlowState::Decoded, 8).unwrap());
+    }
+
+    #[test]
+    fn resubscribing_a_leaf_retires_only_an_exclusive_failed_input() {
+        let [relay, viewer, publication] = [2, 4, 10].map(Uuid::from_u128);
+        for shared in [false, true] {
+            let (mut room, endpoints) = screen_room();
+            let pairs = screen_room_pairs();
+            if shared {
+                room.subscribe(endpoints[&relay].member, relay, publication, true).unwrap();
+                room.reconcile_with_pairs(&endpoints, 1, &pairs);
+            }
+            let input = |room: &RoomRuntime| room.flows()
+                .find(|f| f.publication_id == publication && f.selected && f.receiver == relay).unwrap();
+            let old = input(&room);
+            assert!(room.flow_state(old.id, relay, old.sender, FlowState::VideoUnavailable, 2, &BTreeSet::new()).unwrap());
+            for (now, enabled) in [(3, false), (4, true)] {
+                room.subscribe(endpoints[&viewer].member, viewer, publication, enabled).unwrap();
+                room.reconcile_with_pairs(&endpoints, now, &pairs);
+            }
+            assert_eq!(input(&room).id == old.id, shared);
+            assert_eq!(room.publications[&publication].video_failure(viewer), shared.then_some("video_unavailable"));
+        }
     }
 
     #[test]
@@ -4205,6 +5236,59 @@ mod tests {
     }
 
     #[test]
+    fn reconcile_screen_changes_only_the_owned_matching_description() {
+        let [owner, viewer, screen] = [3, 4, 10].map(Uuid::from_u128);
+        let (mut room, endpoints) = screen_room();
+        let member = endpoints[&owner].member;
+        room.set_title(owner, screen, Some("Demo".into())).unwrap();
+        room.set_paused(owner, screen, true).unwrap();
+        room.set_screen_direct_limit(owner, screen, Some(2)).unwrap();
+        let before = room.publication(screen).unwrap().clone();
+        let expected = ScreenDescription {
+            source: before.screen.as_ref().unwrap().source.clone(),
+            video_settings: before.video_settings.unwrap(),
+        };
+        let mut restore = expected.clone();
+        restore.source.name = Some("  Editor  ".into());
+        restore.video_settings.strict_codec = Some(crate::wire::StrictCodec::Av1);
+        restore.video_settings.ceiling.max_framerate = 60.0;
+        let command = |expected, restore| Command::ReconcileScreen {
+            binding_id: Uuid::from_u128(30), publication_id: screen, expected, restore,
+        };
+        let request = command(expected.clone(), restore.clone());
+        for (actor, session) in [(member, viewer), (endpoints[&viewer].member, owner)] {
+            assert!(matches!(room.command(actor, session, request.clone(), &endpoints), Err("not_publication_owner")));
+        }
+        room.policy.access = RoomAccess::Private;
+        assert!(matches!(room.command(member, owner, request.clone(), &endpoints), Err("room_access_required")));
+        room.policy.access = RoomAccess::Public;
+        let mut stale = expected.clone();
+        stale.video_settings.ceiling.max_bitrate += 1;
+        assert!(matches!(room.command(member, owner, command(stale, restore.clone()), &endpoints),
+            Err("publication_identity_conflict")));
+        let mut stale = expected.clone();
+        stale.source.name = Some("Another".into());
+        assert!(matches!(room.command(member, owner, command(stale, restore.clone()), &endpoints),
+            Err("publication_identity_conflict")));
+        let mut invalid = restore.clone();
+        invalid.video_settings.ceiling.max_bitrate = 0;
+        assert!(matches!(room.command(member, owner, command(expected, invalid), &endpoints),
+            Err("invalid_video_settings")));
+        assert!(room.publication(screen).unwrap() == &before);
+        let mut after = before;
+        after.screen.as_mut().unwrap().source.name = Some("Editor".into());
+        after.video_settings = Some(restore.video_settings);
+        for _ in 0..2 {
+            room.command(member, owner, request.clone(), &endpoints).unwrap();
+            assert!(room.publication(screen).unwrap() == &after);
+            assert!(room.activity[&viewer].watching.contains(&screen));
+        }
+        room.unpublish(owner, screen).unwrap();
+        assert!(matches!(room.command(member, owner, request, &endpoints), Err("publication_unavailable")));
+        assert!(room.publication(screen).is_none());
+    }
+
+    #[test]
     fn source_title_follows_authority_and_committed_source_without_changing_routes() {
         use crate::wire::ScreenSource;
         let id = Uuid::from_u128;
@@ -4298,6 +5382,7 @@ mod tests {
         let deadline = room.next_route_deadline();
         let mut ceiling = screen_settings().unwrap();
         ceiling.ceiling.max_framerate = 59.94;
+        ceiling.strict_codec = Some(crate::wire::StrictCodec::H264);
         room.publish(
             member,
             id(3),
@@ -4320,6 +5405,7 @@ mod tests {
         room.set_paused(id(3), id(10), true).unwrap();
         let deadline = room.next_route_deadline();
         ceiling.degradation_preference = crate::wire::DegradationPreference::MaintainFramerate;
+        ceiling.strict_codec = Some(crate::wire::StrictCodec::Av1);
         room.publish(
             member,
             id(3),
@@ -4385,10 +5471,198 @@ mod tests {
         let publication = room.publication(id(10)).unwrap();
         assert_eq!(publication.video_settings, Some(ceiling));
         assert!(publication.paused);
+        ceiling.strict_codec = None;
+        room.publish(member, id(4), id(10), Kind::Screen, Some(ceiling), None, None)
+            .unwrap();
+        assert_eq!(room.publication(id(10)).unwrap().video_settings, Some(ceiling));
         room.publish(member, id(4), id(10), Kind::Screen, None, None, None)
             .unwrap();
         assert!(room.publication(id(10)).unwrap().video_settings.is_none());
         assert!(room.publication(id(10)).unwrap().paused);
+    }
+
+    #[test]
+    fn two_strict_av1_relay_refusals_keep_their_viewers_and_allow_a_direct_copy() {
+        use crate::forwarding::{ForwardingBudget, ForwardingKind};
+        use crate::wire::WaitingReason;
+        let [a, b, source, late, screen] = [1, 2, 3, 4, 10].map(Uuid::from_u128);
+        let (mut room, mut endpoints) = screen_room();
+        room.subscribe(endpoints[&late].member, late, screen, false).unwrap();
+        let mut pairs = confirmed_pairs(&[(1, 3), (2, 3), (1, 4), (2, 4)]);
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let mut settings = screen_settings().unwrap();
+        settings.strict_codec = Some(crate::wire::StrictCodec::Av1);
+        room.publish(endpoints[&source].member, source, screen, Kind::Screen, Some(settings), None, None).unwrap();
+        for viewer in [a, b] {
+            endpoints.get_mut(&viewer).unwrap().can_forward_strict_video = true;
+            room.subscribe(endpoints[&viewer].member, viewer, screen, true).unwrap();
+        }
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        let selected = |room: &RoomRuntime, viewer| room.flows()
+            .find(|f| f.selected && f.publication_id == screen && f.receiver == viewer);
+        let live = [a, b].map(|viewer| selected(&room, viewer).unwrap());
+        for flow in &live {
+            assert_eq!(flow.sender, source);
+            room.flow_state(flow.id, flow.receiver, source, FlowState::Decoded, 2, &BTreeSet::new()).unwrap();
+        }
+        let keep = |room: &RoomRuntime| {
+            for old in &live {
+                let current = selected(room, old.receiver).unwrap();
+                assert_eq!((current.id, current.proof), (old.id, Some(FlowState::Decoded)));
+            }
+        };
+        let audience = |room: &RoomRuntime| room.snapshot(endpoints[&source].member, source).unwrap().publications
+            .into_iter().find(|p| p.id == screen).unwrap().audience.into_iter().find(|v| v.session_id == late).unwrap();
+        let snapshot = |room: &RoomRuntime| sender_snapshot(room, &endpoints, source);
+        room.subscribe(endpoints[&late].member, late, screen, true).unwrap();
+
+        // Without a second path, the next repair reassigns only the outgoing copy.
+        // The relay is itself a viewer and keeps its decoded input throughout.
+        {
+            let mut retry = room.clone();
+            let only_a = confirmed_pairs(&[(1, 3), (2, 3), (1, 4)]);
+            let up = BTreeSet::new();
+            retry.reconcile_with_pairs(&endpoints, 3, &only_a);
+            let old = selected(&retry, late).unwrap();
+            assert_eq!((old.sender, old.input_flow_id), (a, Some(live[0].id)));
+            assert!(retry.flow_state(old.id, late, a, FlowState::CapacityUnavailable, 4, &up).unwrap());
+            retry.reconcile_with_pairs(&endpoints, 4, &only_a);
+            let due = 4 + REQUIRED_REPAIR_MS;
+            assert_eq!(retry.next_route_deadline(), Some(due));
+            retry.reconcile_with_pairs(&endpoints, due - 1, &only_a);
+            assert!(selected(&retry, late).is_none());
+            keep(&retry);
+            retry.reconcile_with_pairs(&endpoints, due, &only_a);
+            let fresh = selected(&retry, late).unwrap();
+            assert_ne!(fresh.id, old.id);
+            assert_eq!((fresh.sender, fresh.input_flow_id), (a, Some(live[0].id)));
+            assert!(retry.flow_state(fresh.id, late, a, FlowState::Decoded, due + 1, &up).unwrap());
+            assert_eq!(retry.flow_state(old.id, late, a, FlowState::CapacityUnavailable, due + 2, &up),
+                Err("unassigned_flow"));
+            retry.reconcile_with_pairs(&endpoints, due + 2, &only_a);
+            let retained = selected(&retry, late).unwrap();
+            assert_eq!((retained.id, retained.proof), (fresh.id, Some(FlowState::Decoded)));
+            keep(&retry);
+        }
+
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        let mut refused = BTreeSet::new();
+        for now in [4, 5] {
+            let leg = selected(&room, late).unwrap();
+            let input = live.iter().find(|old| old.receiver == leg.sender).unwrap();
+            assert_eq!(leg.input_flow_id, Some(input.id));
+            assert!(refused.insert(leg.sender));
+            // Each browser can decode the locked codec but cannot send this extra copy.
+            assert!(room.flow_state(leg.id, late, leg.sender, FlowState::CapacityUnavailable, now, &BTreeSet::new()).unwrap());
+            room.reconcile_with_pairs(&endpoints, now, &pairs);
+            keep(&room);
+        }
+        assert!(selected(&room, late).is_none());
+        assert_eq!(audience(&room).waiting_reason, Some(WaitingReason::Capacity));
+
+        let mut raised = room.clone();
+        raised.set_relay_capacity(endpoints[&a].member, a, Some(1)).unwrap();
+        raised.reconcile_with_pairs(&endpoints, 6, &pairs);
+        assert_eq!(selected(&raised, late).unwrap().sender, a);
+        keep(&raised);
+
+        let mut linked = room.clone();
+        let mut joint = endpoints.clone();
+        joint.get_mut(&a).unwrap().linked_forwarding_limit = Some(crate::identity::LinkedForwardingLimit {
+            owner: a, limit: None,
+        });
+        linked.set_relay_capacity(endpoints[&a].member, a, Some(1)).unwrap();
+        linked.reconcile_with_pairs(&joint, 6, &pairs);
+        assert!(selected(&linked, late).is_none(), "a stale standalone preference cannot raise the linked allowance");
+        joint.get_mut(&a).unwrap().linked_forwarding_limit.as_mut().unwrap().limit = Some(1);
+        linked.reconcile_with_pairs(&joint, 7, &pairs);
+        assert_eq!(selected(&linked, late).unwrap().sender, a);
+        let blocked = selected(&linked, late).unwrap();
+        linked.flow_state(blocked.id, late, a, FlowState::CapacityUnavailable, 8, &BTreeSet::new()).unwrap();
+        linked.reconcile_with_pairs(&joint, 8, &pairs);
+        assert!(selected(&linked, late).is_none());
+        joint.get_mut(&a).unwrap().linked_forwarding_limit.as_mut().unwrap().limit = None;
+        linked.reconcile_with_pairs(&joint, 9, &pairs);
+        assert_eq!(selected(&linked, late).unwrap().sender, a);
+        keep(&linked);
+
+        let before_direct = snapshot(&room);
+        pairs.insert((source, late));
+        room.reconcile_with_pairs(&endpoints, 6, &pairs);
+        let direct = selected(&room, late).unwrap();
+        assert_eq!((direct.sender, direct.input_flow_id), (source, None));
+        for full in [false, true] {
+            let mut room = room.clone();
+            let mut budget = ForwardingBudget::default();
+            assert!(budget.apply(None, &mut before_direct.clone()).is_empty());
+            assert!(budget.pending_screen_copy().is_none());
+            assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
+            let mut pending = budget.pending_screen_copy().unwrap();
+            assert_eq!((pending.pair_id, pending.flow_id), (late, direct.id));
+            if full {
+                assert!(budget.resolve_screen_copy(pending, false));
+                let commands = budget.apply(None, &mut snapshot(&room));
+                assert!(matches!(commands.as_slice(), [Command::FlowState { flow_id, state: FlowState::CapacityUnavailable, .. }] if *flow_id == direct.id));
+                assert!(room.flow_state(direct.id, late, source, FlowState::CapacityUnavailable, 7, &BTreeSet::new()).unwrap());
+                room.reconcile_with_pairs(&endpoints, 7, &pairs);
+                assert!(selected(&room, late).is_none());
+                assert_eq!(audience(&room).waiting_reason, Some(WaitingReason::Capacity));
+                keep(&room);
+                assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
+                assert!(budget.pending_screen_copy().is_none());
+                room.forwarding_available(source, Some(ForwardingKind::Screen));
+                room.reconcile_with_pairs(&endpoints, 8, &pairs);
+                let retry = selected(&room, late).unwrap();
+                assert_eq!(retry.sender, source);
+                assert_ne!(retry.id, direct.id);
+                assert!(budget.apply(None, &mut snapshot(&room)).is_empty());
+                pending = budget.pending_screen_copy().unwrap();
+                assert_eq!(pending.flow_id, retry.id);
+            }
+            assert!(budget.resolve_screen_copy(pending, true));
+            let mut admitted = snapshot(&room);
+            assert!(budget.apply(None, &mut admitted).is_empty());
+            assert_eq!(admitted.pairs.iter().map(|p| p.outgoing.len()).sum::<usize>(), 3);
+            assert!(room.flow_state(pending.flow_id, late, source, FlowState::Decoded, 9, &BTreeSet::new()).unwrap());
+            assert_eq!(audience(&room).state, AudienceState::Active);
+            assert_eq!(audience(&room).waiting_reason, None);
+            keep(&room);
+        }
+    }
+
+    #[test]
+    fn strict_screen_only_requires_forwarders_to_preserve_the_codec() {
+        let id = Uuid::from_u128;
+        let (mut room, mut endpoints) = screen_room();
+        let [source, a, b, viewer] = [3, 1, 2, 4].map(id);
+        let screen = id(10);
+        let pairs = screen_room_pairs();
+        let reaches = |room: &RoomRuntime, sender, receiver| room.flows().any(|flow|
+            flow.publication_id == screen && flow.sender == sender && flow.receiver == receiver && flow.selected);
+        let owner = endpoints[&source].member;
+        assert!(reaches(&room, b, viewer), "Auto already has a route through older readers");
+        room.subscribe(endpoints[&a].member, a, screen, true).unwrap();
+        room.publish(owner, source, id(11), Kind::Voice, None, None, None).unwrap();
+        let mut settings = screen_settings().unwrap();
+        settings.strict_codec = Some(crate::wire::StrictCodec::H264);
+        room.publish(owner, source, screen, Kind::Screen, Some(settings), None, None).unwrap();
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        assert!(reaches(&room, source, a), "an older receiver still watches directly");
+        assert!(!reaches(&room, a, b) && !reaches(&room, b, viewer));
+        assert!(room.flows().any(|f| f.publication_id == id(11) && f.receiver == viewer));
+        endpoints.get_mut(&a).unwrap().can_forward_strict_video = true;
+        room.reconcile_with_pairs(&endpoints, 2, &pairs);
+        assert!(!reaches(&room, b, viewer), "one capable relay cannot speak for the next");
+        endpoints.get_mut(&b).unwrap().can_forward_strict_video = true;
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        assert!(reaches(&room, a, b) && reaches(&room, b, viewer));
+        endpoints.get_mut(&a).unwrap().can_forward_strict_video = false;
+        room.reconcile_with_pairs(&endpoints, 4, &pairs);
+        assert!(reaches(&room, source, a));
+        assert!(!reaches(&room, a, b) && !reaches(&room, b, viewer));
+        room.publish(owner, source, screen, Kind::Screen, screen_settings(), None, None).unwrap();
+        room.reconcile_with_pairs(&endpoints, 5, &pairs);
+        assert!(reaches(&room, b, viewer));
     }
 
     #[test]
@@ -4407,6 +5681,7 @@ mod tests {
                             user_id: id(match value { 2 => 1, 6 => 5, other => other }),
                         },
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                     },
                 )
@@ -4492,6 +5767,22 @@ mod tests {
         assert!(!room.flows().any(|flow| flow.receiver == service));
         pairs.remove(&(source, viewer));
         pairs.extend([(viewer, remote_page), (source, service), (viewer, service)]);
+        // The local presentation and direct source remain eligible, but the App
+        // may not send the locked picture to a third party on the page's behalf.
+        let mut locked = room.clone();
+        let mut settings = screen_settings().unwrap();
+        settings.strict_codec = Some(crate::wire::StrictCodec::Av1);
+        locked.publish(endpoints[&source].member, source, publication, Kind::Screen, Some(settings), None, None).unwrap();
+        locked.failed_pair(source, viewer);
+        let mut linked = pairs.clone();
+        linked.insert((viewer, remote_app));
+        locked.reconcile_with_pairs(&endpoints, 3, &linked);
+        assert!(locked.flows().any(|f| f.id == remote_preview.id && f.presentation));
+        assert!(!locked.flows().any(|f| f.publication_id == publication && f.receiver == viewer));
+        let mut capable = endpoints.clone();
+        capable.get_mut(&service).unwrap().can_forward_strict_video = true;
+        locked.reconcile_with_pairs(&capable, 4, &linked);
+        assert!(locked.flows().any(|f| f.publication_id == publication && f.sender == service && f.receiver == viewer));
         let mut denied = room.clone();
         denied.set_service_relay_preference(false);
         denied.failed_pair(source, viewer);
@@ -4607,6 +5898,7 @@ mod tests {
                     linked_forwarding_limit: None,
                     member: Member { user_id: id(value) },
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 };
                 (id(value), endpoint)
@@ -4692,6 +5984,62 @@ mod tests {
     }
 
     #[test]
+    fn shared_service_withdrawal_and_revocation_precede_a_due_direct_retry() {
+        let (mut room, endpoints) = screen_room();
+        let [owner, service, source, removed, screen] = [1, 2, 3, 4, 10].map(Uuid::from_u128);
+        let none = BTreeSet::new();
+        let mut pairs = confirmed_pairs(&[(3, 2), (2, 1), (2, 4)]);
+        room.reset_routes();
+        room.policy.access = RoomAccess::Private;
+        room.policy.grants.extend([source, removed]);
+        room.subscribe(endpoints[&owner].member, owner, screen, true).unwrap();
+        room.set_network_policy(&none, ALL_KINDS);
+        let relay = crate::host::ServiceEndpoint { session_id: service, connection_id: Uuid::from_u128(12) };
+        room.service_endpoint(Some(relay), &endpoints, 1, &pairs);
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        assert_eq!(hops(&room, 10), [(3, 2), (2, 1), (2, 4)].into());
+        let upstream = room.flows().find(|flow| flow.receiver == service).unwrap().id;
+        for flow in room.flows().collect::<Vec<_>>() {
+            if flow.sender == service {
+                assert_eq!(flow.input_flow_id, Some(upstream));
+            }
+            let proof = if flow.receiver == service { FlowState::Forwardable } else { FlowState::Decoded };
+            room.flow_state(flow.id, flow.receiver, flow.sender, proof, 2, &none).unwrap();
+        }
+
+        // The owner's comparison expires. The other viewer starts one a tick later.
+        pairs.extend(confirmed_pairs(&[(3, 1)]));
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        let trial = |room: &RoomRuntime, viewer| room.flows()
+            .find(|f| !f.selected && f.sender == source && f.receiver == viewer).unwrap().id;
+        let old = trial(&room, owner);
+        let expired = 3 + SCREEN_PREPARE_MS;
+        room.reconcile_with_pairs(&endpoints, expired, &pairs);
+        let due = expired + SCREEN_PREPARE_MS;
+        assert_eq!(room.next_route_deadline(), Some(due));
+        pairs.extend(confirmed_pairs(&[(3, 4)]));
+        room.reconcile_with_pairs(&endpoints, expired + 1, &pairs);
+        let pending = trial(&room, removed);
+        room.flow_state(pending, removed, source, FlowState::Decoded, expired + 2, &none).unwrap();
+        assert_eq!(room.next_route_deadline(), Some(due + 1));
+
+        // Keep all physical pairs. Only the grants change, before the second trial can expire.
+        room.revoke(endpoints[&owner].member, endpoints[&removed].member).unwrap();
+        room.set_network_policy(&none, crate::host::TransitPolicy { screen: crate::host::TransitMode::Off, ..ALL_KINDS });
+        room.reconcile_with_pairs(&endpoints, due, &pairs);
+        room.commit_ready_switches(due, &none);
+        assert_eq!(hops(&room, 10), [(3, 1)].into());
+        assert!(!room.subscriptions(removed).contains(&screen));
+        assert_eq!(room.flow_state(pending, removed, source, FlowState::SwitchReady, due, &none), Err("unassigned_flow"));
+        let live = room.flows().find(|f| f.selected && f.receiver == owner).unwrap();
+        assert_ne!(live.id, old);
+        assert!(room.flow_state(live.id, owner, source, FlowState::Decoded, due + 1, &none).unwrap());
+        room.reconcile_with_pairs(&endpoints, due + 1, &pairs);
+        assert!(room.publications[&screen].has_decoded_lease(owner));
+        assert_eq!(room.next_route_deadline(), None);
+    }
+
+    #[test]
     fn new_room_uses_the_offered_service_until_its_manager_declines() {
         let pairs = [(1, 5), (1, 2), (2, 9)];
         let room = transit_room(Some(ALL_KINDS), false, &pairs);
@@ -4722,6 +6070,202 @@ mod tests {
     fn screen_shortcut(room: &RoomRuntime) -> Option<Flow> {
         let id = Uuid::from_u128;
         room.flows().find(|flow| flow.sender == id(3) && flow.receiver == id(2) && !flow.selected)
+    }
+
+    #[test]
+    fn silent_screen_retries_share_one_wake_without_retiring_a_decoded_viewer() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        let pairs = confirmed_pairs(&[(1, 3), (2, 3), (3, 4)]);
+        room.subscribe(endpoints[&id(4)].member, id(4), id(10), false).unwrap();
+        room.reconcile_with_pairs(&endpoints, 0, &pairs);
+        room.set_screen_direct_limit(id(3), id(10), Some(3)).unwrap();
+        let viewers = [id(1), id(2), id(4)];
+        for viewer in viewers {
+            room.subscribe(endpoints[&viewer].member, viewer, id(10), true).unwrap();
+        }
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let selected = |room: &RoomRuntime, viewer| {
+            room.flows().find(|f| f.selected && f.receiver == viewer && f.sender == id(3)).unwrap()
+        };
+        let original = selected(&room, id(4));
+        let advance = |room: &mut RoomRuntime, from, until| {
+            let mut now = from;
+            while let Some(wake) = room.next_route_deadline().filter(|wake| *wake <= until) {
+                assert!(wake > now);
+                now = wake;
+                room.reconcile_with_pairs(&endpoints, now, &pairs);
+            }
+        };
+
+        let deadline = 1 + SCREEN_PREPARE_MS;
+        advance(&mut room, 1, deadline - 1);
+        for viewer in viewers {
+            selected(&room, viewer);
+        }
+        assert_eq!(room.next_route_deadline(), Some(deadline));
+        assert_eq!(selected(&room, id(4)).id, original.id);
+
+        let mut playing = room.clone();
+        assert!(playing.flow_state(original.id, id(4), id(3), FlowState::Decoded,
+            deadline - 1, &BTreeSet::new()).unwrap());
+        playing.reconcile_with_pairs(&endpoints, deadline - 1, &pairs);
+        advance(&mut playing, deadline - 1, deadline + 3 * SCREEN_PREPARE_MS);
+        let kept = selected(&playing, id(4));
+        assert_eq!(kept.id, original.id);
+        assert_eq!(kept.proof, Some(FlowState::Decoded));
+
+        // Every still-silent sibling expires on the same wake, including the highest ID.
+        let prior = viewers.map(|viewer| selected(&room, viewer).id);
+        let repaired_at = deadline + REQUIRED_REPAIR_MS;
+        advance(&mut room, deadline - 1, repaired_at);
+        let repaired = viewers.map(|viewer| selected(&room, viewer).id);
+        for (before, after) in prior.into_iter().zip(repaired) {
+            assert_ne!(before, after);
+        }
+        advance(&mut room, repaired_at, repaired_at + SCREEN_PREPARE_MS + REQUIRED_REPAIR_MS);
+        for (viewer, previous) in viewers.into_iter().zip(repaired) {
+            assert_ne!(selected(&room, viewer).id, previous);
+        }
+    }
+
+    #[test]
+    fn late_shortcut_confirmation_cannot_cross_revocation_and_readmission() {
+        let id = Uuid::from_u128;
+        let (mut room, mut endpoints) = screen_room();
+        let (a, b, source, viewer, screen) = (id(1), id(2), id(3), id(4), id(10));
+        let owner = endpoints[&a].member;
+        let member = endpoints[&viewer].member;
+        let down = BTreeSet::new();
+        let mut links = screen_room_pairs();
+        let incoming = |r: &RoomRuntime, receiver, selected| {
+            r.flows().find(|f| f.publication_id == screen && f.receiver == receiver && f.selected == selected)
+        };
+        room.update(owner, "Friends".into(), Default::default(), RoomAccess::Private, false, None, None).unwrap();
+        let invite = room.invite(owner).unwrap();
+        let mut retry = BTreeMap::new();
+        for newcomer in [id(5), id(6)] {
+            endpoints.insert(newcomer, Endpoint { member: Member { user_id: newcomer }, ..endpoints[&viewer].clone() });
+        }
+        for endpoint in endpoints.values() {
+            room.enter(endpoint.member, None, Some(&invite), 0, &mut retry).unwrap();
+        }
+        // Keep the S -> A -> B prefix alive while V loses access.
+        room.subscribe(endpoints[&b].member, b, screen, true).unwrap();
+        for f in room.flows().collect::<Vec<_>>() {
+            room.flow_state(f.id, f.receiver, f.sender, FlowState::Decoded, 0, &down).unwrap();
+        }
+        links.insert((a, viewer));
+        room.reconcile_with_pairs(&endpoints, 1, &links);
+        let old = incoming(&room, viewer, false).unwrap();
+        assert_eq!(old.sender, a);
+        room.flow_state(old.id, viewer, a, FlowState::Decoded, 2, &down).unwrap();
+        for newcomer in [id(5), id(6)] {
+            links.insert((source, newcomer));
+            room.subscribe(endpoints[&newcomer].member, newcomer, screen, true).unwrap();
+        }
+        room.reconcile_with_pairs(&endpoints, 3, &links);
+        let direct = incoming(&room, id(5), true).unwrap();
+        assert_eq!(direct.sender, source);
+        assert_eq!(incoming(&room, id(6), true).unwrap().sender, source);
+        assert_eq!(incoming(&room, viewer, false).unwrap().id, old.id);
+        room.failed_pair(source, id(6));
+        links.remove(&(source, id(6)));
+        links.insert((a, id(6)));
+        room.reconcile_with_pairs(&endpoints, 4, &links);
+        let moved = incoming(&room, id(6), true).unwrap();
+        assert_eq!(moved.sender, a);
+        assert!(incoming(&room, viewer, false).is_none());
+        let original = incoming(&room, viewer, true).unwrap();
+        assert_eq!(original.sender, b);
+        let late = |r: &mut RoomRuntime, now| {
+            assert_eq!(r.flow_state(old.id, viewer, a, FlowState::SwitchReady, now, &down), Err("unassigned_flow"));
+        };
+        late(&mut room, 4);
+        room.revoke(owner, member).unwrap();
+        let renewed = room.invite(owner).unwrap();
+        room.reconcile_with_pairs(&endpoints, 5, &links);
+        late(&mut room, 5);
+        assert!(incoming(&room, viewer, true).is_none());
+        for f in [&direct, &moved] {
+            assert_eq!(incoming(&room, f.receiver, true).unwrap().id, f.id);
+            room.flow_state(f.id, f.receiver, f.sender, FlowState::Decoded, 6, &down).unwrap();
+        }
+
+        // Reuse both endpoints first: checking the session alone cannot reject an old flow.
+        // Then reconnect the same member on a different session.
+        for next in [viewer, id(7)] {
+            let (mut room, mut links, mut endpoints) = (room.clone(), links.clone(), endpoints.clone());
+            let peer = endpoints.remove(&viewer).unwrap();
+            endpoints.insert(next, peer);
+            links.retain(|&(p, c)| p != viewer && c != viewer);
+            links.insert((b, next));
+            assert_eq!(room.enter(member, None, Some(&invite), 7, &mut retry), Err("room_access_required"));
+            assert_eq!(room.subscribe(member, next, screen, true), Err("room_access_required"));
+            assert!(room.enter(member, None, Some(&renewed), 8, &mut retry).unwrap());
+            room.subscribe(member, next, screen, true).unwrap();
+            room.reconcile_with_pairs(&endpoints, 8, &links);
+            let current = incoming(&room, next, true).unwrap();
+            assert_eq!(current.sender, b);
+            assert_ne!(current.id, original.id);
+            room.flow_state(current.id, next, b, FlowState::Decoded, 9, &down).unwrap();
+            links.insert((a, next));
+            room.reconcile_with_pairs(&endpoints, 10, &links);
+            let fresh = incoming(&room, next, false).unwrap();
+            assert_eq!(fresh.sender, a);
+            assert_ne!(fresh.id, old.id);
+            room.flow_state(fresh.id, next, a, FlowState::Decoded, 11, &down).unwrap();
+            assert_eq!(FlowState::SwitchReady.permits_report(viewer, a, next), viewer == next);
+            late(&mut room, 12);
+            assert_eq!(incoming(&room, next, true).unwrap().id, current.id);
+            assert_eq!(incoming(&room, next, false).unwrap().id, fresh.id);
+            assert!(room.flow_state(fresh.id, next, a, FlowState::SwitchReady, 13, &down).unwrap());
+            assert_eq!(incoming(&room, next, true).unwrap().id, fresh.id);
+            for f in [&direct, &moved] {
+                assert_eq!(incoming(&room, f.receiver, true).unwrap().id, f.id);
+            }
+        }
+    }
+
+    #[test]
+    fn new_viewer_preparation_takes_priority_over_an_optional_shortcut() {
+        let id = Uuid::from_u128;
+        let (mut room, mut endpoints, mut pairs) = screen_shortcut_room();
+        let trial = screen_shortcut(&room).unwrap();
+        let playing = room.flows().find(|f| f.selected && f.receiver == id(4)).unwrap();
+        let member = Member { user_id: id(5) };
+        endpoints.insert(id(5), Endpoint { member, ..endpoints[&id(4)].clone() });
+        room.browse(member, id(5), true).unwrap();
+        room.subscribe(member, id(5), id(10), true).unwrap();
+        pairs.insert((id(1), id(5)));
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        let new = room.flows().find(|f| f.selected && f.receiver == id(5)).unwrap();
+        assert_eq!(new.sender, id(1));
+        assert_eq!(room.next_route_deadline(), Some(1 + SCREEN_PREPARE_MS));
+        assert_eq!(
+            room.flow_state(trial.id, trial.receiver, trial.sender, FlowState::SwitchReady, 2, &BTreeSet::new()),
+            Err("unassigned_flow")
+        );
+
+        // The old comparison's deadline is still inside the new viewer's first window.
+        room.reconcile_with_pairs(&endpoints, SCREEN_PREPARE_MS, &pairs);
+        assert!(!room.publications[&id(10)].delivery_failed(id(5)));
+        assert!(room.flows().any(|f| f.selected && f.id == new.id));
+
+        let mut decoded = room.clone();
+        assert!(decoded.flow_state(new.id, new.receiver, new.sender, FlowState::Decoded,
+            SCREEN_PREPARE_MS, &BTreeSet::new()).unwrap());
+        decoded.reconcile_with_pairs(&endpoints, SCREEN_PREPARE_MS + 1, &pairs);
+        for lease in [new.id, playing.id] {
+            assert!(decoded.flows().any(|f| f.selected && f.id == lease && f.proof == Some(FlowState::Decoded)));
+        }
+        assert!(!decoded.publications[&id(10)].delivery_failed(id(5)));
+        assert!(screen_shortcut(&decoded).is_none());
+
+        // The same lease without a receipt now times out.
+        room.reconcile_with_pairs(&endpoints, SCREEN_PREPARE_MS + 1, &pairs);
+        assert!(room.flows().any(|f| f.selected && f.id == playing.id && f.proof == Some(FlowState::Decoded)));
+        assert!(room.publications[&id(10)].delivery_failed(id(5)));
     }
 
     #[test]
@@ -4910,6 +6454,30 @@ mod tests {
     }
 
     #[test]
+    fn a_two_hop_viewer_keeps_its_parent_until_the_link_fails() {
+        let id = Uuid::from_u128;
+        let (mut room, endpoints) = screen_room();
+        for relay in [id(1), id(2)] {
+            room.subscribe(endpoints[&relay].member, relay, id(10), true).unwrap();
+        }
+        let mut pairs = confirmed_pairs(&[(1, 3), (2, 3), (2, 4)]);
+        room.failed_pair(id(1), id(2));
+        room.reconcile_with_pairs(&endpoints, 1, &pairs);
+        for flow in room.flows().collect::<Vec<_>>() {
+            room.flow_state(flow.id, flow.receiver, flow.sender, FlowState::Decoded, 2, &BTreeSet::new()).unwrap();
+        }
+        pairs.insert((id(1), id(4)));
+        room.reconcile_with_pairs(&endpoints, 3, &pairs);
+        assert!(room.flows().all(|f| f.selected));
+        assert!(room.flows().any(|f| f.receiver == id(4) && f.sender == id(2)));
+        room.failed_pair(id(2), id(4));
+        pairs.remove(&(id(2), id(4)));
+        room.reconcile_with_pairs(&endpoints, 4, &pairs);
+        assert!(room.flows().any(|f| f.receiver == id(4) && f.sender == id(1) && f.selected));
+    }
+
+
+    #[test]
     fn physical_recovery_uses_confirmed_pairs_without_a_room_retry_timer() {
         let id = Uuid::from_u128;
         for count in [2, 3] {
@@ -4922,6 +6490,7 @@ mod tests {
                             linked_forwarding_limit: None,
                             member: crate::Member { user_id: id(n) },
                             can_use_peer_transport: true,
+                            can_forward_strict_video: false,
                             connected: true,
                         },
                     )
@@ -5796,6 +7365,45 @@ mod tests {
     }
 
     #[test]
+    fn reconnecting_a_trial_leg_needs_fresh_permission_before_replacing_a_healthy_branch() {
+        let (baseline, endpoints, pairs, old, shadow) = branch_candidate(true);
+        let relay = shadow.iter().find(|f| f.receiver == Uuid::from_u128(2)).unwrap();
+        let child = shadow.iter().find(|f| f.receiver == Uuid::from_u128(4)).unwrap();
+        let up = BTreeSet::new();
+        let sync = |room: &mut RoomRuntime, now, disconnected: &BTreeSet<_>| {
+            room.set_network_policy(disconnected, Default::default());
+            room.reconcile_with_pairs(&endpoints, now, &pairs);
+            room.commit_ready_switches(now, disconnected);
+        };
+        let retained = |room: &RoomRuntime| old.iter().all(|f| room.flows().any(|now| now.id == f.id && now.selected));
+        for edge in [(relay.receiver, relay.sender), (relay.sender, relay.receiver)] {
+            let down = BTreeSet::from([edge]);
+            for late in [false, true] {
+                let mut room = baseline.clone();
+                room.flow_state(relay.id, relay.receiver, relay.sender, FlowState::SwitchReady, 3_000, &up).unwrap();
+                sync(&mut room, 3_100, &down);
+                room.flow_state(child.id, child.receiver, child.sender, FlowState::SwitchReady, 3_200, &down).unwrap();
+                if late {
+                    room.flow_state(relay.id, relay.receiver, relay.sender, FlowState::SwitchReady, 3_210, &down).unwrap();
+                }
+                assert!(retained(&room));
+                assert_eq!(room.next_route_deadline(), Some(22_000));
+
+                // The connection can recover before the player withdraws its old permission.
+                sync(&mut room, 3_300, &up);
+                assert!(retained(&room));
+                assert!(shadow.iter().all(|f| room.flows().any(|now|
+                    now.id == f.id && !now.selected && now.proof == Some(FlowState::Decoded))));
+                room.flow_state(relay.id, relay.receiver, relay.sender, FlowState::Decoded, 3_301, &up).unwrap();
+                assert!(retained(&room));
+                // The child's proof still counts.
+                room.flow_state(relay.id, relay.receiver, relay.sender, FlowState::SwitchReady, 3_400, &up).unwrap();
+                assert!(shadow.iter().all(|f| room.flows().any(|now| now.id == f.id && now.selected)));
+            }
+        }
+    }
+
+    #[test]
     fn watching_changes_cancel_shadow_consumers_without_changing_transit() {
         let id = Uuid::from_u128;
         let (mut room, endpoints, pairs, old, shadow) = branch_candidate(true);
@@ -5973,6 +7581,7 @@ mod tests {
                             linked_forwarding_limit: None,
                             member,
                             can_use_peer_transport: true,
+                            can_forward_strict_video: false,
                             connected: true,
                         },
                     )

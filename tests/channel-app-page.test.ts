@@ -3,7 +3,8 @@ import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { afterEach, expect, test, vi } from "vitest";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
-import { useVoiceShortcuts } from "../src/client/channel/use-voice-shortcuts";
+import { useChannelVoiceShortcuts, useVoiceShortcuts } from "../src/client/channel/use-voice-shortcuts";
+import type { ChannelController } from "../src/client/channel/types";
 import { ChannelApp, channelAppDiscovery } from "../src/client/channel/app-link";
 import { NATIVE_PAGE_METADATA_PREFIX_BYTES, NATIVE_PAGE_READ_BYTES, nativePageStateSchema } from "../src/client/native/wire";
 import { AppPageMedia, waitForWatchMedia } from "../src/client/channel/watch-media";
@@ -19,12 +20,12 @@ class Socket {
   sent: Array<Record<string, unknown>> = [];
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: (() => void) | null;
+  onclose?: ((event: CloseEvent) => void) | null;
   constructor() { Socket.current = this; }
   send(value: string) { this.sent.push(JSON.parse(value)); }
   receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
   reply(result: unknown) { this.receive({ id: this.sent.at(-1)!.id, result }); }
-  close() { this.readyState = 3; this.onclose?.(); }
+  close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
 }
 afterEach(() => vi.unstubAllGlobals());
 async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = false) {
@@ -37,6 +38,70 @@ async function setup(backgroundVoiceShortcuts = false, receiveVoiceShortcuts = f
   socket.onopen?.(); socket.reply({ sessionId: crypto.randomUUID() }); await app.ready;
   return { app, socket };
 }
+
+test.each([[1, 1], [3, 2]] as const)("App advertising %i preview slots uses %i and recovers after a long data URL", async (previewConcurrency, limit) => {
+  const { app, socket } = await setup();
+  try {
+    const sources = Array.from({ length: 4 }, (_, i) => ({ kind: "display" as const, sourceId: String(i + 1), title: "Test" }));
+    const catalog = app.sources();
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("targets"));
+    socket.reply({ sources, previewConcurrency, codecs: ["vp8"], softwareEncodingCodecs: ["vp8"],
+      videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false });
+    const targets = (await catalog).sources;
+    const pending = targets.slice(0, 3).map(target => app.preview(target));
+    const requests = () => socket.sent.filter(command => command.type === "preview");
+    // The page bounds the encoded URL. Both 65536 and 65538 bytes occupy the last allowed Base64 block.
+    const jpeg = (bytes: number) => "data:image/jpeg;base64," + btoa("a".repeat(bytes));
+    const replies = [jpeg(65536), jpeg(65538), jpeg(65539)];
+    for (const [index, result] of replies.entries()) {
+      expect(requests()).toHaveLength(Math.min(index + limit, replies.length));
+      socket.receive({ id: requests()[index]!.id, result });
+      await expect(pending[index]).resolves.toBe(index === 2 ? null : result);
+    }
+    const next = app.preview(targets[3]!);
+    expect(requests()).toHaveLength(4);
+    const image = "data:image/jpeg;base64,/9j/2Q==";
+    socket.reply(image);
+    await expect(next).resolves.toBe(image);
+  } finally { app.close(); }
+});
+
+test("only authenticated hello binds diagnostics across endpoint changes on the same control socket", async () => {
+  vi.stubGlobal("WebSocket", Socket);
+  const diagnosticInstance = crypto.randomUUID();
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me",
+    { onClose: () => {}, onCaptureState: () => {} });
+  const socket = Socket.current, target = app.diagnosticTarget;
+  expect(target.diagnosticInstance).toBeUndefined();
+  socket.onopen?.();
+  socket.reply({ sessionId: crypto.randomUUID(), diagnosticInstance });
+  await app.ready;
+  try {
+    expect(target.diagnosticInstance).toBe(diagnosticInstance);
+    expect(target.signal.aborted).toBe(false);
+    socket.receive({ type: "native_endpoint", sessionId: null });
+    expect(app.admittedEndpoint).toBeNull();
+    const next = crypto.randomUUID();
+    socket.receive({ type: "native_endpoint", sessionId: next, diagnosticInstance: crypto.randomUUID() });
+    expect(app.admittedEndpoint).toBe(next);
+    const endpoint = app.localEndpoint();
+    socket.reply({ sessionId: next });
+    await expect(endpoint).resolves.toBe(next);
+    expect(app.diagnosticTarget).toBe(target);
+    expect(target.diagnosticInstance).toBe(diagnosticInstance);
+    expect(JSON.stringify([target, socket.sent])).not.toContain(diagnosticInstance);
+    expect(await exportBrowserDebug({ includeNetworkAddresses: true })).not.toContain(diagnosticInstance);
+  } finally { app.close(); }
+  expect(target.signal.aborted).toBe(true);
+
+  const { app: legacy } = await setup();
+  try {
+    expect(legacy.connected).toBe(true);
+    expect(legacy.diagnosticTarget.diagnosticInstance).toBeUndefined();
+    expect(legacy.diagnosticTarget.signal).not.toBe(target.signal);
+  } finally { legacy.close(); }
+});
 
 test("clean App close sends a pending terminal receiver observation on its original socket", async () => {
   const { app, socket } = await setup();
@@ -55,6 +120,40 @@ test("clean App close sends a pending terminal receiver observation on its origi
     observation: { stage: "inbound_stats", kind: "video", bytesReceived: 0, framesDecoded: 0 } });
   socket.reply(null);
   await vi.waitFor(() => expect(socket.readyState).toBe(3));
+});
+
+test("draining terminal receiver stats retires App control immediately and closes the socket once", async () => {
+  const { app, socket } = await setup(true, true);
+  const publicationId = crypto.randomUUID(), captureId = crypto.randomUUID();
+  const start = app.prepareCapture(publicationId, "room", { target: { kind: "display", sourceId: "1", title: "Test" },
+    audio: true, showCaptureBorder: false, profile: QUALITY_PROFILES["1080p30"], codecMode: "vp8", encodingExecution: "auto" });
+  socket.reply({ captureId, sessionId: crypto.randomUUID(), codec: "vp8" });
+  await start;
+  const commit = app.commitCapture(publicationId, captureId);
+  socket.reply(null);
+  await commit;
+  const shortcut = vi.fn();
+  app.backgroundVoiceShortcuts!.subscribe(shortcut);
+  const close = vi.spyOn(socket, "close");
+  const stats = app.recordReceiver(crypto.randomUUID(), crypto.randomUUID(), { stage: "inbound_stats", kind: "video" });
+  const observation = socket.sent.at(-1)!;
+  const audio = app.setSourceAudio(publicationId, 128_000, 0);
+  const limit = app.setCaptureDirectLimit(publicationId, 2);
+  const edits = socket.sent.slice(-2);
+  const outcomes = Promise.all([audio, limit].map(edit => edit.then(() => "applied", error => error.message)));
+  app.close();
+  app.close();
+  socket.receive({ type: "voice_shortcut", action: "toggle_microphone", activatedAtMs: Date.now() });
+  for (const request of edits) socket.receive({ id: request.id, result: null });
+  expect(await outcomes).toEqual(["app_disconnected", "app_disconnected"]);
+  expect(shortcut).not.toHaveBeenCalled();
+  expect(app.connected).toBe(false);
+  await expect(app.sourceMicrophones()).rejects.toThrow("app_disconnected");
+  expect(socket.sent.at(-1)).toBe(edits.at(-1));
+  expect(close).not.toHaveBeenCalled();
+  socket.receive({ id: observation.id, result: null });
+  await stats;
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
 });
 
 test("App request failures remain in diagnostic exports when the caller handles them", async () => {
@@ -276,6 +375,99 @@ test("native voice bindings yield to text and remote input in the focused page o
   } finally { await act(async () => root.unmount()); app.close(); }
 });
 
+test("the background shortcut choice survives leaving voice, but the registration does not", async () => {
+  const { page, root } = voiceShortcutPage();
+  const saved = new Map<string, string>();
+  Object.assign(page, { localStorage: {
+    getItem: (key: string) => saved.get(key) ?? null,
+    setItem: (key: string, value: string) => saved.set(key, value),
+  } });
+  const { app, socket } = await setup(true, true);
+  const toggle = vi.fn(() => true);
+  const native = () => socket.receive({ type: "voice_shortcut", action: "toggle_microphone", activatedAtMs: Date.now() });
+  let shortcuts!: ReturnType<typeof useChannelVoiceShortcuts>;
+  function Dock({ joined, connecting }: { joined: boolean; connecting: boolean }) {
+    shortcuts = useChannelVoiceShortcuts({
+      sessionId: "me", state: { voice: joined ? [{ sessionId: "me" }] : [] },
+      voiceTransmission: { mode: "open" }, connection: connecting ? "reconnecting" : "connected",
+      voiceMicrophonePending: () => !joined, toggleVoiceShortcut: toggle, backgroundVoiceShortcuts: app.backgroundVoiceShortcuts,
+    } as unknown as ChannelController);
+    return null;
+  }
+  const render = (joined: boolean, connecting = false, key = "page") =>
+    act(async () => root.render(createElement(Dock, { joined, connecting, key })));
+  const registrations = () => socket.sent.filter(frame => frame.type === "voice_shortcuts").map(frame => frame.enabled);
+  try {
+    await render(false);
+    expect(shortcuts.background).toMatchObject({ available: true, enabled: false });
+    await act(async () => shortcuts.background.enable(true));
+    expect(shortcuts.background).toMatchObject({ enabled: true, idle: true, pending: false });
+    expect(registrations()).toEqual([]);
+    await render(true);
+    await replyToVoiceRegistration(socket, true);
+    native();
+    expect(toggle).toHaveBeenCalledOnce();
+    await render(false);
+    expect(shortcuts.background).toMatchObject({ enabled: true, idle: true, report: undefined });
+    expect(registrations()).toEqual([true, false]);
+    native();
+    await render(true, true);
+    expect(registrations()).toEqual([true, false]);
+    await render(true);
+    native();
+    expect(toggle).toHaveBeenCalledOnce();
+    await replyToVoiceRegistration(socket, true);
+    native();
+    expect(toggle).toHaveBeenCalledTimes(2);
+    await render(false, false, "reopened");
+    expect(shortcuts.background.enabled).toBe(true);
+    expect(registrations()).toEqual([true, false, true, false]);
+    await act(async () => shortcuts.background.enable(false));
+    await render(true, false, "reopened-again");
+    expect(shortcuts.background.enabled).toBe(false);
+    expect(registrations()).toEqual([true, false, true, false]);
+  } finally { await act(async () => root.unmount()); app.close(); }
+});
+
+test("an enabled site releases shortcuts on freeze and retries only for the current App registration", async () => {
+  const { page, root } = voiceShortcutPage();
+  const { app, socket } = await setup(true, true);
+  const toggle = vi.fn(() => true);
+  const native = () => socket.receive({ type: "voice_shortcut", action: "toggle_microphone", activatedAtMs: Date.now() });
+  let shortcuts!: ReturnType<typeof useVoiceShortcuts>;
+  function Dock({ joined }: { joined: boolean }) {
+    shortcuts = useVoiceShortcuts(joined ? "session" : undefined, toggle, app.backgroundVoiceShortcuts);
+    return null;
+  }
+  const render = (joined: boolean) => act(async () => root.render(createElement(Dock, { joined })));
+  try {
+    await render(true);
+    await act(async () => shortcuts.background.enable(true));
+    await replyToVoiceRegistration(socket, true);
+    await act(async () => { page.document.dispatchEvent(new Event("freeze")); });
+    expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: false });
+    native();
+    await render(false);
+    await act(async () => { page.document.dispatchEvent(new Event("resume")); });
+    await render(true);
+    native();
+    expect(toggle).not.toHaveBeenCalled();
+    await replyToVoiceRegistration(socket, true);
+    native();
+    expect(toggle).toHaveBeenCalledOnce();
+
+    const configure = vi.spyOn(app.backgroundVoiceShortcuts!, "configure");
+    await render(false);
+    configure.mockClear().mockRejectedValueOnce(new Error("voice_shortcuts_in_use"));
+    await render(true);
+    expect(shortcuts.background).toMatchObject({ enabled: true, pending: false, error: "in_use", recordReady: true });
+    await render(true);
+    native();
+    expect(toggle).toHaveBeenCalledOnce();
+    expect(configure).toHaveBeenCalledOnce();
+  } finally { await act(async () => root.unmount()); app.close(); }
+});
+
 test("native voice registration owns pending and active chords across dock targets", async () => {
   const { page, root } = voiceShortcutPage();
   const { app, socket } = await setup(true, true);
@@ -321,6 +513,47 @@ test("native voice registration owns pending and active chords across dock targe
     native();
     expect(toggles.mock.calls.at(-1)).toEqual(["second", "microphone"]);
     expect(toggles).toHaveBeenCalledTimes(3);
+  } finally { await act(async () => root.unmount()); app.close(); }
+});
+
+test("a single key stays in the page, and with no chord to register the page holds no registration", async () => {
+  const { page, root } = voiceShortcutPage();
+  const { app, socket } = await setup(true, true);
+  let shortcuts!: ReturnType<typeof useVoiceShortcuts>;
+  const toggle = vi.fn(() => true);
+  function Dock() { shortcuts = useVoiceShortcuts("room", toggle, app.backgroundVoiceShortcuts); return null; }
+  page.document.activeElement = { nodeType: 1, closest: () => false };
+  const single = (key: string) => ({ key, ctrl: false, alt: false, shift: false, meta: false });
+  const keydown = (key: string) => page.document.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), {
+    key, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, getModifierState: () => false }));
+  try {
+    await act(async () => root.render(createElement(Dock)));
+    await act(async () => shortcuts.background.enable(true));
+    await replyToVoiceRegistration(socket, true);
+    await act(async () => shortcuts.save({ microphone: single("M") }));
+    expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: true, microphone: null, listening: { key: "D" } });
+    // The App's reply is still pending; it will never deliver this key.
+    keydown("m");
+    expect(toggle.mock.calls).toEqual([["microphone"]]);
+    await act(async () => socket.reply({ microphone: "unbound", listening: "registered" }));
+    await act(async () => shortcuts.save({ listening: single("D") }));
+    expect(socket.sent.at(-1)).toMatchObject({ type: "voice_shortcuts", enabled: false, microphone: null, listening: null });
+    expect(shortcuts.background).toMatchObject({ enabled: true, pending: false, idle: false, report: undefined });
+    keydown("d");
+    const release = socket.sent.at(-1)!;
+    await act(async () => shortcuts.save({ microphone: { ...single("M"), shift: true } }));
+    expect(socket.sent.at(-1)).toBe(release);
+
+    // Re-enable before the old lease's release reply arrives.
+    await act(async () => shortcuts.reset());
+    await act(async () => socket.receive({ id: release.id, result: { microphone: "unbound", listening: "unbound" } }));
+    expect(shortcuts.background.pending).toBe(true);
+    const native = () => socket.receive({ type: "voice_shortcut", action: "toggle_microphone", activatedAtMs: Date.now() });
+    native();
+    expect(toggle.mock.calls).toEqual([["microphone"], ["listening"]]);
+    await replyToVoiceRegistration(socket, true);
+    native();
+    expect(toggle.mock.calls).toEqual([["microphone"], ["listening"], ["microphone"]]);
   } finally { await act(async () => root.unmount()); app.close(); }
 });
 
@@ -406,8 +639,12 @@ test("MPD inspection retains long display labels and propagates catalog-limit er
     const page = await openPage(app, socket), choiceId = crypto.randomUUID(), catalog = mpdCatalog();
     catalog.tracks[0]!.label = "v".repeat(513);
     const inspecting = page.inspectMpd(choiceId, new AbortController().signal);
+    expect(socket.sent.at(-1)).toMatchObject({ action: "inspect_mpd", retainCatalog: true });
     socket.reply(catalog);
     await expect(inspecting).resolves.toEqual(catalog);
+    const retained = page.inspectMpd(choiceId, new AbortController().signal);
+    socket.reply({ ...catalog, retainedOnStop: true });
+    await expect(retained).resolves.toMatchObject({ retainedOnStop: true, sourceId: catalog.sourceId });
     const selection = { sourceId: catalog.sourceId, videoId: catalog.tracks[0]!.id, audioId: catalog.tracks[1]!.id };
     const preparing = page.prepareMedia(selection, new AbortController().signal);
     expect(socket.sent.at(-1)).toEqual({ type: "page_media_prepare_mpd", pageId: page.id, ...selection, id: expect.any(String) });
@@ -706,18 +943,78 @@ test("page candidate descriptions can grow during another App request", async ()
     expect(app.connected).toBe(true);
   } finally { app.close(); }
 });
-test.each([undefined, -1])("invalid required candidate duration (%s) retires the App connection", async duration => {
+test.each([undefined, -1])("invalid candidate duration (%s) retires only its page", async duration => {
   const { app, socket } = await setup();
   try {
     const page = await openPage(app, socket);
-    const rejected = expect(app.relayCapacity()).rejects.toThrow("app_disconnected");
-    socket.receive({ type: "page_candidates", pageId: page.id, url: "https://video.test/page",
-      candidates: [{ pageURL: "https://video.test/page", id: crypto.randomUUID(), title: "Episode", url: null, duration }] });
-    await rejected;
-    expect(app.connected).toBe(false);
-    expect(socket.readyState).toBe(3);
+    const reading = expect(page.read()).rejects.toThrow("watch_page_closed");
+    const capacity = app.relayCapacity().catch(error => error), id = socket.sent.at(-1)!.id;
+    socket.receive({ type: "page_candidates", pageId: page.id, url: page.url,
+      candidates: [{ pageURL: page.url, id: crypto.randomUUID(), title: "Episode", url: null, duration }] });
+    await reading;
+    expect(socket.sent.at(-1)).toMatchObject({ type: "page_close", pageId: page.id });
+    const result = { sessionId: crypto.randomUUID(), relayOverride: 2, seq: 0, minValidSeq: 0, retained: null };
+    socket.receive({ id, result });
+    await expect(capacity).resolves.toEqual(result);
+    expect(app.connected).toBe(true);
   } finally { app.close(); }
 });
+
+test.each(["relay schema", "relay handler", "page listener", "input schema", "input handler", "socket"])(
+  "a committed screen survives unrelated failures but loses control on authority loss (%s)", async fault => {
+    vi.stubGlobal("WebSocket", Socket);
+    const closed = vi.fn(), fail = () => { throw new Error("fixture"); };
+    const capacity = vi.fn().mockImplementationOnce(fail);
+    const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION, token: "test-token", port: 8793, pagePlayer: true },
+      "site", "user", "credential", "Me", { onClose: closed, onCaptureState: vi.fn(), onInputState: fail, onRelayCapacity: capacity });
+    const socket = Socket.current, sessionId = crypto.randomUUID();
+    socket.onopen?.(); socket.reply({ sessionId }); await app.ready;
+    const publicationId = crypto.randomUUID(), captureId = crypto.randomUUID();
+    try {
+      const start = app.prepareCapture(publicationId, "room", { target: { kind: "display", sourceId: "1", title: "Test" },
+        audio: false, showCaptureBorder: false, profile: QUALITY_PROFILES["1080p30"], codecMode: "vp8", encodingExecution: "auto" });
+      socket.reply({ captureId, sessionId, codec: "vp8" }); await start;
+      const commit = app.commitCapture(publicationId, captureId);
+      socket.reply(null); await commit;
+      expect(app.captureId(publicationId)).toBe(captureId);
+      socket.receive({ type: "input_state", publicationId: crypto.randomUUID(), state: {} });
+      expect(app.connected).toBe(true);
+      if (fault === "socket" || fault.startsWith("input")) {
+        const page = await openPage(app, socket);
+        const retired = vi.fn();
+        page.listen(fail);
+        page.listen(retired);
+        if (fault === "socket") socket.close();
+        else socket.receive({ type: "input_state", publicationId, state: fault === "input schema" ? { mode: "ask" } :
+          { mode: "off", platform: "windows", canSetStopShortcut: false, requests: [] } });
+        expect(retired).toHaveBeenCalledWith("closed");
+        expect(closed).toHaveBeenCalledOnce();
+        expect(app.connected).toBe(false);
+        expect(app.screens.size).toBe(0);
+        return;
+      }
+      if (fault === "page listener") {
+        const page = await openPage(app, socket);
+        const next = vi.fn();
+        page.listenMediaSources(fail);
+        page.listenMediaSources(next);
+        socket.receive({ type: "page_media_changed", pageId: page.id });
+        expect(next).toHaveBeenCalledOnce();
+      } else {
+        const event = { type: "relay_capacity", sessionId, seq: 1, minValidSeq: 0, relayOverride: null, retained: null };
+        socket.receive({ ...event, seq: fault === "relay schema" ? -1 : 1 });
+        expect(capacity).toHaveBeenCalledTimes(fault === "relay schema" ? 0 : 1);
+      }
+      expect(closed).not.toHaveBeenCalled();
+      expect(app.captureId(publicationId)).toBe(captureId);
+      const stop = app.stopCapture(publicationId);
+      expect(socket.sent.at(-1)).toMatchObject({ type: "stop_selected_capture", captureId });
+      socket.reply(null); await stop;
+      expect(app.screens.size).toBe(0);
+      expect(app.connected).toBe(true);
+    } finally { app.close(); }
+  });
+
 test("cancelling prepare retires the page and ignores its late confirmation", async () => {
   const { app, socket } = await setup();
   try {
@@ -952,6 +1249,26 @@ test.each(["app-update", "domain_update_required"])("Native hello rejection %s r
   expect(Socket.current.readyState).toBe(3);
 });
 
+test("an App that cannot reach the channel is told apart from an App that was not found", async () => {
+  vi.stubGlobal("WebSocket", Socket);
+  const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
+    token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
+  Socket.current.onopen?.();
+  Socket.current.receive({ id: Socket.current.sent[0].id, error: "hosting_unavailable" });
+  await expect(app.waitReady()).rejects.toMatchObject({ message: "app_channel_unreachable", cause: { message: "hosting_unavailable" } });
+  expect(app.connected).toBe(false);
+});
+
+test("a restore without space on this device names this device", async () => {
+  const { app } = await setup();
+  try {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "restore_scratch_limit" }, { status: 507 })));
+    await expect(app.restoreRoom(new Blob())).rejects.toThrow("app_storage_full");
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "backup_room_mismatch" }, { status: 400 })));
+    await expect(app.restoreRoom(new Blob())).rejects.toThrow("backup_room_mismatch");
+  } finally { app.close(); }
+});
+
 test.each([
   { name: "no outcome", reply: {} },
   { name: "both outcomes", reply: { result: null, error: "app_failed" } },
@@ -993,6 +1310,7 @@ test.each([0, null])("an invalid App message type %s cannot confirm a valid read
 
 test.each([
   { name: "no outcome", reply: {} },
+  { name: "an invalid diagnostic instance", reply: { result: { sessionId: crypto.randomUUID(), diagnosticInstance: "invalid" } } },
   { name: "a result without a Native endpoint", reply: { result: {} } },
 ])("hello with $name leaves App control disconnected", async ({ reply }) => {
   vi.stubGlobal("WebSocket", Socket);
@@ -1140,7 +1458,7 @@ test.each(['ready', 'loading', 'removed'] as const)('prepared page candidate own
     player.calibrate(performance.now(), performance.now());
     await page.select(b, true);
     player.activate(published);
-    await player.publish(true);
+    await player.publish();
     expect(published.mock.lastCall?.[0]).toMatchObject({ paused: false, position: state.position });
     const receivedA = incumbentEvents.mock.calls.length;
     page.receive({ type: 'page_sample', pageId: page.id, candidateId: b, event: 'waiting' });

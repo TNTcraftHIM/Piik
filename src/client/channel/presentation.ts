@@ -1,24 +1,29 @@
-import { memberName } from "./member-name";
+import { duplicateMemberNames, memberName } from "./member-name";
 import { say, type Copy, type CopyKey } from "../ui/copy";
 import type { GlyphName } from "../ui/icons";
 import type { ChannelMessage, ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelUser, ChannelUserSummary, ScreenSource, WatchActivity, WatchViewing } from "./protocol";
+import { sharedWatchEmbed, watchEmbedNames } from "./watch-embed-source";
 import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 import { roomCreationPolicyFor } from "./room-creation";
-import type { ChannelView } from "./types";
+import { cannotReceiveVideoCodec, VIDEO_CODEC_NAMES } from "../webrtc/video-codec";
+import type { ChannelView, ReceiveStage } from "./types";
+import type { NativePreparation } from "./app-link";
+import type { ScreenPlaybackError } from "../media/viewer-playback";
 
 /** How a channel connection that is not up reads: the tone, words and picture each surface states it with. */
 export function connectionPresentation(connection: "connecting" | "reconnecting" | "closed") {
-  return connection === "closed" ? { tone: "bad", label: "channel.previewPage.disconnected", comic: "signal-failed" } as const
-    : connection === "reconnecting" ? { tone: "warn", label: "channel.previewPage.reconnecting", comic: "signal-recovering" } as const
-    : { tone: "busy", label: "channel.siteEntry.connecting", comic: "signal-connecting" } as const;
+  return connection === "closed" ? { tone: "bad", label: "channel.previewPage.disconnected" } as const
+    : connection === "reconnecting" ? { tone: "warn", label: "channel.previewPage.reconnecting" } as const
+    : { tone: "busy", label: "channel.siteEntry.connecting" } as const;
 }
 
 /** What a person reads about an offline room, and where this page could host it again. Each line names what its
  *  reader can do: the creator of a lightweight room reopens it, here from a saved copy or on the device that hosted
  *  it; the operator of a hosted channel checks what hosts it; everyone else waits for it. Why the room went offline
- *  changes none of these and stays in the room's state for diagnostics. */
-export function offlineRoomStatus({ state, self }: Pick<ChannelView, "state" | "self">,
+ *  changes none of these and stays in the room's state for diagnostics. Only a reason that keeps the room from opening
+ *  changes what its reader can do, and useRoomClosure puts that in place of this line. */
+export function offlineRoomStatus({ state, self, endedShareRooms, endedVoiceRooms }: Pick<ChannelView, "state" | "self" | "endedShareRooms" | "endedVoiceRooms">,
   room: ChannelRoom): { message: CopyKey; localHost?: { channelId: string; userId: string } } {
   const site = state?.channel;
   if (site?.hostingMode === "lightweight" && self?.id === room.creatorId) {
@@ -30,7 +35,9 @@ export function offlineRoomStatus({ state, self }: Pick<ChannelView, "state" | "
     }
     return { message: "room.offline.owner", localHost: { channelId: site.id, userId: self.id } };
   }
-  return { message: site?.hostingMode === "hosted" && can(site, "manage_site") ? "room.offline.operator" : "room.offline.wait" };
+  // A share or a voice that ended does not carry on when the room is back.
+  return { message: site?.hostingMode === "hosted" && can(site, "manage_site") ? "room.offline.operator"
+    : endedShareRooms?.has(room.id) || endedVoiceRooms?.has(room.id) ? "room.offline.unavailable" : "room.offline.wait" };
 }
 
 /** The payloads this room can deliver only through the site's service. */
@@ -42,9 +49,14 @@ export function requiredForwarding(room: ChannelRoom | undefined, lang: string, 
   return required.length ? new Intl.ListFormat(lang).format(required) : "";
 }
 
+export function forwardingWarning(relay: ChannelRoom["serviceRelay"], kinds: string, t: Copy["t"]): string {
+  if (!kinds || !relay || (relay.enabled && relay.available)) return "";
+  return t(relay.enabled ? "room.transit.offline" : "room.transit.declined", { kinds });
+}
+
 export type StagePeer = "site" | { name: string; sharer: boolean };
 
-export function stagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): StagePeer | undefined {
+function stagePeer(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "sessionId" | "userId">, peerId: string): StagePeer | undefined {
   const room = state.channel.rooms.find(room => room.id === publication.roomId);
   const source = peerId === publication.sessionId;
   const writer = peerId === room?.delivery?.hostSessionId;
@@ -89,16 +101,18 @@ export function roomSettingsAvailable(room: Pick<ChannelRoom, "can"> | null | un
   return can(room, "read") || can(room, "manage") || can(room, "remove");
 }
 
-/** A room's name as the channel last confirmed it: its row's, or while a fresh session recovers the room, the one its row
-    had. A room known only by its id says so instead of showing a bare id. */
-export function roomName(id: string, state: Pick<ChannelSnapshot, "channel"> | null | undefined, recovering?: ReadonlyMap<string, string>): string {
-  return state?.channel.rooms.find(room => room.id === id)?.name ?? recovering?.get(id) ?? say("channel.siteSettings.roomId", { id });
+/** A room's name as its row gives it. A room known only by its id says so instead of showing a bare id. */
+export function roomName(id: string, state: Pick<ChannelSnapshot, "channel"> | null | undefined): string {
+  return state?.channel.rooms.find(room => room.id === id)?.name ?? say("channel.siteSettings.roomId", { id });
 }
 
-/** A visit's unread divider starts at another person's message, never our own send. */
-export function firstUnreadMessageId(messages: readonly Pick<ChannelMessage, "id" | "seq" | "userId">[], after: number | undefined, selfUserId?: string | null, hasEarlier = false): string | undefined {
-  if (after !== undefined && hasEarlier && (messages[0]?.seq ?? 0) > after + 1) return undefined;
-  return after === undefined ? undefined : messages.find(message => message.seq > after && message.userId !== selfUserId)?.id;
+/** The messages that arrived while nobody was reading: those after `after`, up to and including `through`. */
+export interface UnreadRange { after?: number; through?: number }
+
+/** The unread divider starts at another person's message, never our own send. */
+export function firstUnreadMessageId(messages: readonly Pick<ChannelMessage, "id" | "seq" | "userId">[], { after, through = 0 }: UnreadRange, selfUserId?: string | null, hasEarlier = false): string | undefined {
+  if (after === undefined || hasEarlier && (messages[0]?.seq ?? 0) > after + 1) return undefined;
+  return messages.find(message => message.seq > after && message.seq <= through && message.userId !== selfUserId)?.id;
 }
 
 export function messageUsers<T extends Pick<ChannelUser, "id" | "name">>(summaries: readonly T[], profiles?: ReadonlyMap<string, T>) {
@@ -124,65 +138,166 @@ export function profileAvatar(summary: Pick<ChannelUser, "version">, profile: Ch
   return profile && profile.version === summary.version ? profile.avatar : null;
 }
 
-/** Live metadata owns names; generic source labels belong to the viewer's locale. */
-export function screenTitle(screen: { source: ScreenSource; title: string | null }, t: Copy["t"]): string {
-  return screen.title ?? screen.source.name ?? (screen.source.kind === "camera"
-    ? t("host.device.camera")
-    : t("channel.screen.shared"));
+type TitledScreen = { source: ScreenSource; title: string | null };
+const givenTitle = (screen: TitledScreen) => screen.title ?? screen.source.name;
+
+/** Live metadata owns names. A share without one is named after its person, in the viewer's language. */
+export function screenTitle(screen: TitledScreen, person: string, t: Copy["t"]): string {
+  return titleText(titleOf(screen), person, t);
 }
 
-type ShareMetadata = Extract<ChannelPublication, { kind: "screen" }> | WatchActivity;
-export type ShareDisplayTitle = { text: string; base: string; suffix?: string };
+/** `ofPerson`: the title is made from the person's name, so nothing beside it names them again. */
+export type ShareDisplayTitle = { text: string; base: string; suffix?: string; ofPerson?: boolean };
 
 export function shareTitleKey(kind: "screen" | "watch", id: string): string {
   return `${kind}:${id}`;
 }
 
 export function compareShareKeys(a: string, b: string): number {
+  const left = a.slice(a.indexOf(":") + 1), right = b.slice(b.indexOf(":") + 1);
+  if (left !== right) return left < right ? -1 : 1;
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-export function shareTitle(source: Pick<WatchActivity, "playback" | "source"> | Exclude<ShareMetadata, WatchActivity>, t: Copy["t"]): string {
-  if (!("playback" in source)) return screenTitle(source, t);
-  if (!source.source.url) return t("watch.video");
+/** What the place of a share that is gone says: its room is awaited, then the share, or it has ended. */
+export function goneShareText({ name, title, displayTitle, recovering, roomAway }: {
+  name: string; title: string; displayTitle?: ShareDisplayTitle; recovering?: boolean; roomAway?: boolean;
+}, t: Copy["t"]): string {
+  return roomAway ? t("screen.waitingForRoom")
+    : displayTitle?.ofPerson ? t(recovering ? "screen.waitingForTitle" : "screen.titleEnded", { title })
+    : t(recovering ? "screen.waitingForShare" : "screen.namedShareEnded", { name, title });
+}
+
+type ShareMetadata = Extract<ChannelPublication, { kind: "screen" }> | WatchActivity;
+type ListedScreen = NonNullable<ChannelView["recoveringShares"]>[number];
+type ListedWatch = NonNullable<ChannelView["pendingOwnedWatches"]>[number];
+
+/** Whether this page keeps the share of its own for a room that went away. Its id is already the one it returns under. */
+export function keptForRoom(channel: Pick<ChannelView, "recoveringShares" | "pendingOwnedWatches">, id: string): boolean {
+  return [...channel.recoveringShares ?? [], ...channel.pendingOwnedWatches ?? []].some(share => share.id === id);
+}
+
+/** Whether a share of this person's has this id because it returns by itself, not because they started it. */
+export function returnsByItself(channel: Pick<ChannelView, "recoveringShares" | "pendingOwnedWatches" | "nativeShares">, id: string): boolean {
+  return keptForRoom(channel, id) || !!channel.nativeShares?.some(share => share.id === id && share.returned);
+}
+
+type ShareList = { publications: readonly (ChannelPublication | ListedScreen)[]; watchActivities: readonly ListedWatch[]; users: ChannelSnapshot["users"] };
+type TitleSource = Pick<ListedScreen, "source" | "title"> | Pick<ListedWatch, "playback" | "source">;
+type Title = string | { label: "watch.video" | "screen.personCamera" | "screen.personPicture" };
+
+function titleOf(source: TitleSource): Title {
+  if (!("playback" in source)) return givenTitle(source) ?? { label: source.source.kind === "camera" ? "screen.personCamera" : "screen.personPicture" };
+  if (!source.source.url) return { label: "watch.video" };
+  const embed = sharedWatchEmbed(source.source);
+  if (embed) return watchEmbedNames[embed.provider];
   const url = new URL(source.source.url);
   return url.host + url.pathname;
 }
 
-/** Only equal titles from the same person in the same room get a number. */
-export function shareTitles(state: Pick<ChannelSnapshot, "publications" | "watchActivities"> | null, t: Copy["t"]): ReadonlyMap<string, ShareDisplayTitle> {
-  const groups = new Map<string, { title: string; keys: string[] }>();
-  for (const source of [...state?.publications.filter(publication => publication.kind === "screen") ?? [], ...state?.watchActivities ?? []]) {
-    const title = shareTitle(source, t);
-    const groupKey = JSON.stringify([source.roomId, source.userId, title]);
+function titleText(title: Title, person: string, t: Copy["t"]): string {
+  return typeof title === "string" ? title : title.label === "watch.video" ? t(title.label) : t(title.label, { name: person });
+}
+
+export function shareTitle(source: TitleSource, person: string, t: Copy["t"]): string {
+  return titleText(titleOf(source), person, t);
+}
+
+/** Only this person's shares in this room can change the number, including after a language change. */
+export interface ShareGroup {
+  user?: ChannelUserSummary;
+  distinguish: boolean;
+  titles: { key: string; title: Title }[];
+}
+
+export function shareGroups(state: ShareList): Map<string, ShareGroup> {
+  const sources = [...state.publications.filter(publication => publication.kind === "screen"), ...state.watchActivities];
+  const owners = new Set(sources.map(source => source.userId));
+  const sharers = new Map(state.users.filter(user => owners.has(user.id)).map(user => [user.id, user]));
+  const duplicates = duplicateMemberNames([...sharers.values()]);
+  const groups = new Map<string, ShareGroup>(), bySource = new Map<string, ShareGroup>();
+  for (const source of sources) {
+    const user = sharers.get(source.userId);
     const key = shareTitleKey("playback" in source ? "watch" : "screen", source.id);
-    const group = groups.get(groupKey);
-    if (group) group.keys.push(key);
-    else groups.set(groupKey, { title, keys: [key] });
+    const owner = JSON.stringify([source.roomId, source.userId]);
+    const group = groups.get(owner) ?? { user: user && { id: user.id, name: user.name, version: user.version }, distinguish: !!user && duplicates.has(user.name), titles: [] };
+    group.titles.push({ key, title: titleOf(source) });
+    groups.set(owner, group);
+    bySource.set(key, group);
   }
-  const titles = new Map<string, ShareDisplayTitle>();
-  for (const { title, keys } of groups.values()) {
+  return bySource;
+}
+
+export function groupTitles(group: ShareGroup, t: Copy["t"], titles = new Map<string, ShareDisplayTitle>()) {
+  const person = memberName(group.user?.id ?? "", group.user?.name, group.distinguish);
+  const groups = new Map<string, { ofPerson: boolean; keys: string[] }>();
+  for (const { key, title } of group.titles) {
+    const text = titleText(title, person, t);
+    const prior = groups.get(text);
+    if (prior) prior.keys.push(key);
+    else groups.set(text, { ofPerson: typeof title !== "string" && title.label !== "watch.video", keys: [key] });
+  }
+  for (const [title, { ofPerson, keys }] of groups) {
     keys.sort(compareShareKeys).forEach((key, index) => {
       const number = String(index + 1);
-      titles.set(key, keys.length === 1 ? { text: title, base: title } : {
+      titles.set(key, keys.length === 1 ? { text: title, base: title, ofPerson } : {
         text: t("screen.numberedTitle", { title, number }),
-        base: title, suffix: t("screen.numberedTitle", { title: "", number }).trimStart(),
+        base: title, ofPerson, suffix: t("screen.numberedTitle", { title: "", number }).trimStart(),
       });
     });
   }
   return titles;
 }
 
-export function receivingUdpPreparation(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "id">,
-  attempts: readonly import("./app-link").NativePreparation[] = []) {
-  if (!attempts.length) return;
+export function shareTitles(state: ShareList | null, t: Copy["t"]): ReadonlyMap<string, ShareDisplayTitle> {
+  const titles = new Map<string, ShareDisplayTitle>();
+  if (state) for (const group of new Set(shareGroups(state).values())) groupTitles(group, t, titles);
+  return titles;
+}
+
+/** Resolve the displayed peer, connection step and UDP status from the same selected input.
+ * A connection to this device's App alone says nothing about the upstream connection. */
+export function receiveStageRoute(state: ChannelSnapshot, publication: Pick<ChannelPublication, "roomId" | "id" | "sessionId" | "userId">,
+  stage: ReceiveStage | undefined, attempts: readonly NativePreparation[] = []): {
+    peer?: StagePeer; udpPreparation?: NativePreparation["state"]; step?: "connecting";
+  } {
   for (const pair of state.pairs) {
-    const flow = pair.incoming.find(flow => flow.selected && flow.publicationId === publication.id);
-    if (!flow?.inputFlowId) continue;
-    const attempt = attempts.find(attempt => attempt.direction === "receive" && attempt.roomId === publication.roomId
-      && attempt.publicationId === publication.id && attempt.flowId === flow.inputFlowId);
-    if (attempt) return attempt.state;
+    if (stage?.peerId && stage.peerId !== pair.peerId) continue;
+    const flow = pair.incoming.find(input => input.selected && input.publicationId === publication.id
+      && (!stage?.flowId || stage.flowId === input.id));
+    if (!flow) continue;
+    const binding = state.channel.rooms.find(room => room.id === publication.roomId)?.delivery?.bindingId;
+    const attempt = flow.inputFlowId && (!flow.presentation || binding) ? attempts.find(input => input.direction === "receive"
+      && input.roomId === publication.roomId && input.publicationId === publication.id
+      && input.flowId === flow.inputFlowId && (!binding || input.bindingId === binding)) : undefined;
+    const peerId = flow.presentation ? attempt?.peerId : pair.peerId;
+    return {
+      peer: stage?.peerId && peerId ? stagePeer(state, publication, peerId) : undefined,
+      udpPreparation: attempt?.state,
+      ...(flow.presentation && stage?.step === "connected" && attempt?.state !== "selected" && { step: "connecting" }),
+    };
   }
+  return {};
+}
+
+/** The step a watched screen is at, with what is known of its route and whether the room still has no place for it. */
+export type ScreenStageStatus = ReceiveStage & { peer?: StagePeer; udpPreparation?: NativePreparation["state"]; waitingForCapacity?: boolean };
+
+export function screenStageStatus(state: ChannelSnapshot, publication: ChannelPublication, sessionId: string | null,
+  stage: ReceiveStage | undefined, attempts?: readonly NativePreparation[]): ScreenStageStatus | undefined {
+  return stage && { ...stage, ...receiveStageRoute(state, publication, stage, attempts),
+    // A retry can reuse a connected pair before its sender admits the copy.
+    waitingForCapacity: stage.step !== "requesting" && stage.step !== "ready" && publication.audience.some(entry =>
+      entry.sessionId === sessionId && entry.state === "preparing" && entry.waitingReason === "capacity") };
+}
+
+/** The route of a connection being made, or of one that waits for its first picture, while its peer is known. */
+export function receiveRouteLabel(t: Copy["t"], step: ReceiveStage["step"], peer: StagePeer | undefined): string | undefined {
+  if (!peer) return;
+  if (step === "connecting") return peer === "site" ? t("screen.stage.connectingSite")
+    : t(peer.sharer ? "screen.stage.connecting" : "screen.stage.connectingThrough", { name: peer.name });
+  if (step === "connected") return t("screen.stage.connectedVia", { route: peer === "site" ? t("connection.siteForwarding")
+    : t(peer.sharer ? "voice.details.receiveFrom" : "screen.stage.through", { name: peer.name }) });
 }
 
 export const udpPreparationCopy = {
@@ -190,10 +305,19 @@ export const udpPreparationCopy = {
   selected: "connection.udpSelected", unsuccessful: "connection.udpUnsuccessful",
 } as const;
 
+/** A selected path only confirms the peer on the receiving end of this connection. */
+export function receivePreparationLabel(t: Copy["t"], peer?: StagePeer, state?: NativePreparation["state"]): string | undefined {
+  if (!state) return;
+  if (state !== "selected") return t(udpPreparationCopy[state]);
+  const name = peer === "site" ? t("room.unopened.siteServer") : peer?.name;
+  return name ? t("connection.udpSelectedPeer", { name }) : undefined;
+}
+
 export interface AudiencePerson {
   udpPreparation?: import("./app-link").NativePreparation["state"];
   /** Preparing only because the sender has no room for another copy. */
   waitingForCapacity?: true;
+  unsupportedCodec?: string;
   userId: string;
   name: string;
   avatar?: string;
@@ -204,7 +328,8 @@ export interface ParticipantActivity {
   sharing: boolean;
   controlling?: boolean;
   viewing?: ParticipantViewing;
-  failedPictures?: { name: string; title: string }[];
+  /** Pictures that failed; a title that names its person comes without the name. */
+  failedPictures?: { name?: string; title: string }[];
   sendingFiles: boolean;
   receivingFiles: boolean;
 }
@@ -246,8 +371,30 @@ function takesViewingPriority(next: ParticipantViewing, current?: ParticipantVie
 }
 
 /** The room reports delivery to this endpoint in its own audience entry: one person can watch from several endpoints. */
-export function screenDeliveryFailed(publication: ChannelPublication, sessionId: string | null): boolean {
-  return publication.audience.some(entry => entry.sessionId === sessionId && entry.state === "failed");
+export function screenDeliveryStatus(publication: ChannelPublication, sessionId: string | null) {
+  const failed = publication.audience.find(entry => entry.sessionId === sessionId && entry.state === "failed");
+  if (failed?.waitingReason === "video_unavailable") {
+    const locked = publication.videoSettings?.strictCodec;
+    return locked && cannotReceiveVideoCodec(locked)
+      ? { deliveryFailed: true, unsupportedCodec: VIDEO_CODEC_NAMES[locked] }
+      : { deliveryFailed: true, videoUnavailable: true };
+  }
+  return { deliveryFailed: !!failed, unsupportedCodec: failed && unsupportedCodec(failed) };
+}
+
+export type PictureState = "paused" | "playbackFailed" | "noRoute" | "redelivering" | "waiting" | "interrupted" | "playing";
+
+/** What a watched picture is doing, for its tile and the connection panel alike. After a failed delivery the room keeps
+ *  looking for a route, and only while a new one is connecting is the picture on its way back. The result of a retry is
+ *  the operation's own and stays beside this. */
+export function pictureState({ paused, playbackError, deliveryFailed, videoUnavailable, unsupportedCodec, stage }: {
+  paused: boolean; playbackError?: ScreenPlaybackError; deliveryFailed?: boolean; videoUnavailable?: boolean; unsupportedCodec?: string; stage?: ReceiveStage;
+}): PictureState {
+  if (paused) return "paused";
+  // An explicit video failure keeps its lease. Its connected peer is not a new delivery attempt.
+  if (playbackError !== undefined || videoUnavailable || unsupportedCodec) return "playbackFailed";
+  if (deliveryFailed) return stage?.step === "connecting" || stage?.step === "connected" ? "redelivering" : "noRoute";
+  return stage?.step !== "ready" ? "waiting" : stage.interrupted ? "interrupted" : "playing";
 }
 
 /** The navigation row describes this endpoint. A person's row can combine several endpoints. */
@@ -279,17 +426,40 @@ const idleActivity = (): RoomActivity => ({ sharing: false, sendingFiles: false,
 
 type AudienceEntry = { sessionId: string; state: string; helperSessionId?: string; waitingReason?: string };
 
+// Only an explicit failure names an unsupported format. A timeout or an unknown reason says nothing about codecs.
+function unsupportedCodec(entry: AudienceEntry) {
+  if (entry.state !== "failed") return;
+  switch (entry.waitingReason) {
+    case "codec_unsupported_av1": return VIDEO_CODEC_NAMES.av1;
+    case "codec_unsupported_hevc": return VIDEO_CODEC_NAMES.h265;
+    case "codec_unsupported_h264": return VIDEO_CODEC_NAMES.h264;
+    case "codec_unsupported_vp8": return VIDEO_CODEC_NAMES.vp8;
+  }
+}
+
 /** Each person's best receiving endpoint describes this source only. */
 function sourceViewers(endpoints: ReadonlyMap<string, string>, entries: readonly AudienceEntry[]) {
-  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing; waitingForCapacity: boolean }>();
+  const viewers = new Map<string, { receivingSessionId: string; viewing: ParticipantViewing; entry: AudienceEntry }>();
   for (const entry of entries) {
     const userId = endpoints.get(entry.sessionId);
     if (userId === undefined) continue;
     const viewing = screenAudienceViewing(entry.state);
-    if (takesViewingPriority(viewing, viewers.get(userId)?.viewing)) viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing,
-      waitingForCapacity: viewing === "preparing" && entry.waitingReason === "capacity" });
+    const current = viewers.get(userId);
+    if (takesViewingPriority(viewing, current?.viewing)
+      || current?.viewing === "failed" && unsupportedCodec(entry) && !unsupportedCodec(current.entry)) {
+      viewers.set(userId, { receivingSessionId: entry.helperSessionId ?? entry.sessionId, viewing, entry });
+    }
   }
   return viewers;
+}
+
+/** Count people from the room's own audience, even when a profile has not loaded yet. */
+export function otherViewerCounts(endpoints: ReadonlyMap<string, string>, source: ChannelPublication) {
+  const counts: Record<ParticipantViewing, number> = { active: 0, preparing: 0, failed: 0, joined: 0 };
+  for (const [person, { viewing }] of sourceViewers(endpoints, source.audience)) {
+    if (person !== source.userId) counts[viewing]++;
+  }
+  return counts;
 }
 
 function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWatchPresentation) {
@@ -315,8 +485,8 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
       if (viewing === "failed") {
         titles ??= shareTitles(state, say);
         const key = shareTitleKey("playback" in source ? "watch" : "screen", source.id);
-        const title = titles.get(key)!.text;
-        const name = memberName(source.userId, state.users.find(user => user.id === source.userId)?.name);
+        const { text: title, ofPerson } = titles.get(key)!;
+        const name = ofPerson ? undefined : memberName(source.userId, state.users.find(user => user.id === source.userId)?.name);
         (row.failedPictures ??= []).push({ name, title });
       }
     }
@@ -359,11 +529,13 @@ function sourceAudience(state: ChannelSnapshot, source: { roomId: string; userId
   viewers.delete(source.userId);
   const people: AudiencePerson[] = [];
   // An established watch can outlive signaling presence.
-  for (const [userId, { receivingSessionId, viewing, waitingForCapacity }] of viewers) {
+  for (const [userId, { receivingSessionId, viewing, entry }] of viewers) {
     const user = userProfile(state, profiles, userId);
-    const udpPreparation = preparation?.get(receivingSessionId);
+    const codec = unsupportedCodec(entry);
+    const udpPreparation = codec ? undefined : preparation?.get(receivingSessionId);
     if (user) people.push({ userId, name: user.name, avatar: user.avatar ?? undefined, state: viewing,
-      ...(udpPreparation && { udpPreparation }), ...(waitingForCapacity && { waitingForCapacity }) });
+      ...(udpPreparation && { udpPreparation }), ...(codec && { unsupportedCodec: codec }),
+      ...(viewing === "preparing" && entry.waitingReason === "capacity" && { waitingForCapacity: true }) });
   }
   for (const { userId, name, avatar } of roomPeople(state, source.roomId, profiles)) {
     if (userId !== source.userId && !viewers.has(userId)) people.push({ userId, name, avatar, state: "notWatching" });
@@ -383,11 +555,17 @@ export function screenAudience(state: ChannelSnapshot, publication: ChannelPubli
   return sourceAudience(state, publication, publication.audience, profiles, attempts);
 }
 
+/** The voices this session receives in the rooms it talks in, including while it does not listen there. */
+export function receivedVoicePublications(state: ChannelSnapshot | null, sessionId: string | null, streams: ReadonlyMap<string, MediaStream>) {
+  return state?.publications.filter(value => value.kind === "voice" && value.sessionId !== sessionId &&
+    state.voice.some(member => member.sessionId === sessionId && member.roomId === value.roomId) &&
+    state.subscriptions.includes(value.id) && streams.has(value.id)) ?? [];
+}
+
 /** Remote voice streams played by this endpoint, independently of the browsed room. */
 export function listeningVoicePublications(state: ChannelSnapshot | null, sessionId: string | null, streams: ReadonlyMap<string, MediaStream>) {
-  return state?.publications.filter(value => value.kind === "voice" && value.sessionId !== sessionId &&
-    state.voice.some(member => member.sessionId === sessionId && member.roomId === value.roomId && !member.deafened) &&
-    state.subscriptions.includes(value.id) && streams.has(value.id)) ?? [];
+  return receivedVoicePublications(state, sessionId, streams).filter(value =>
+    state!.voice.some(member => member.sessionId === sessionId && member.roomId === value.roomId && !member.deafened));
 }
 
 /** The people whose voice this session hears in a room: each of them gets the listening controls wherever they appear. */
@@ -440,21 +618,26 @@ export function roomProfileIds(state: ChannelSnapshot, selfSession: string) {
   return users;
 }
 
-/** Room membership persists through signaling recovery when media participation does. */
-export function roomPresentUserIds(state: ChannelSnapshot, roomId: string, activity = roomActivities(state, roomId)) {
+/** The people the room lists. A page that leaves says so and is gone at once, so a session that is only offline has lost
+ *  its connection: the person keeps their place, shown as offline, until they return or the channel gives them up. */
+export function roomPresentUserIds(state: ChannelSnapshot, roomId: string) {
   const sessions = new Set(state.channel.rooms.find(room => room.id === roomId)?.participantSessionIds);
-  return new Set(state.sessions.filter(session => {
-    if (!sessions.has(session.id)) return false;
-    const person = activity.get(session.userId);
-    return session.online || !!(person?.voice || person?.sharing || person?.viewing);
-  }).map(session => session.userId));
+  return new Set(state.sessions.filter(session => sessions.has(session.id)).map(session => session.userId));
+}
+
+/** People as every list of them stands: those in the room, the others online, then the rest. */
+export function presenceGroups<User extends Pick<ChannelUser, "id">>(state: ChannelSnapshot | null, roomId: string, users: readonly User[]) {
+  const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>(), online = onlineUserIds(state);
+  const groups: [User[], User[], User[]] = [[], [], []];
+  for (const user of users) groups[inRoom.has(user.id) ? 0 : online.has(user.id) ? 1 : 2].push(user);
+  return groups;
 }
 
 export function roomPeople(state: ChannelSnapshot, roomId: string, profiles: ReadonlyMap<string, ChannelUser> = new Map(), local?: LocalWatchPresentation) {
   const room = state.channel.rooms.find(value => value.id === roomId);
   if (!room) return [];
   const activity = roomActivities(state, roomId, local);
-  const users = roomPresentUserIds(state, roomId, activity);
+  const users = roomPresentUserIds(state, roomId);
   const online = onlineUserIds(state);
   return state.users.filter(user => users.has(user.id)).map(user => ({
     userId: user.id, name: user.name, avatar: profileAvatar(user, profiles.get(user.id)) ?? undefined, owner: user.id === room.creatorId,

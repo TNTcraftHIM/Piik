@@ -1,10 +1,9 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { DisclosureSummary, BackButton, Btn, Pill } from "./primitives";
+import { DisclosureSummary, BackButton, Btn } from "./primitives";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
-import { isStartupSite, type AppMode } from "../../lib/app-launch";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow, siteAddress } from "./SiteRow";
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
@@ -41,9 +40,10 @@ export interface SiteManagementProps {
   bookmarks: readonly SiteBookmark[];
   sites: readonly string[];
   currentOrigin?: string;
-  recentOrigin?: string;
-  startupSite: string;
-  ownedStartup?: AppMode;
+  /** Channels this device has opened that are not saved, or were saved from this list, the one just left first. */
+  visited?: readonly string[];
+  /** What the App opens when it starts: "" for the launcher, "owned" for its own channel, or another channel's address. */
+  startup: string;
   ownedSites: readonly string[];
   localSite?: string;
   /** The local channel's public addresses with their controls: the temporary one and the tunnel node's. */
@@ -60,22 +60,24 @@ export interface SiteManagementProps {
 
 /**
  * One site identity, with independent bookmark, device-consent and startup effects. With `onDone` it is its own dialog:
- * saving a new channel is a form over the launcher, and managing one is a settings sheet beside it.
+ * saving a new channel is a form over the launcher, and managing one is a settings sheet beside it. `launcher` lists
+ * only the channels of its place: this device's own and the saved ones in the sidebar, the visited ones elsewhere.
  */
-export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, initialOrigin, adding, onDone, sidebar, startupSite, ownedStartup, ownedSites, localSite,
-  publicAddress, addressEntry, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
-}: SiteManagementProps & { initialOrigin?: string; adding?: boolean; onDone?(): void; sidebar?: { compact: boolean; manage(origin: string): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
+export function SiteManagement({ bookmarks, sites, currentOrigin, visited = [], initialOrigin, adding, onDone, launcher, startup, ownedSites, localSite,
+  publicAddress, addressEntry, grantsOnOpen, busy: ownerBusy, accessError, onSave, onRemove, onApprove, onRevoke, onResetWebsitePermissions, onOpen
+}: SiteManagementProps & { grantsOnOpen?: boolean; initialOrigin?: string; adding?: boolean; onDone?(): void; launcher?: { place: "sidebar" | "rail" | "visited"; manage(origin: string): void; managing?: string }; addressEntry?: { origin: string; back(): void; returnFocus(): HTMLElement | null } }) {
   const { t } = useCopy();
   const id = useId();
   const panel = useRef<HTMLElement>(null);
   const accessStatus = useRef<HTMLSpanElement>(null);
-  const origins = [...new Set([...(recentOrigin ? [recentOrigin] : []), ...bookmarks.map(site => site.origin), ...sites, ...(localSite ? [localSite] : [])])];
+  const kept = launcher?.place === "visited" ? [] : [...new Set([...(localSite ? [localSite] : []), ...bookmarks.map(site => site.origin)])];
+  const origins = [...kept, ...visited];
   const focusReturn = useRef<{ origin?: string; index: number; target?(): HTMLElement | null } | null>(initialOrigin
     ? { origin: initialOrigin, index: origins.indexOf(initialOrigin) } : adding ? { index: -1 } : null);
   const savedDraft = (origin?: string): BookmarkDraft => bookmarks.find(site => site.origin === origin) ?? { name: "", origin: origin ?? currentOrigin ?? "" };
   const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft; fromAddress?: boolean } | undefined>(() =>
     initialOrigin ? { origin: initialOrigin, draft: savedDraft(initialOrigin) } : adding ? { draft: savedDraft() } : undefined);
-  const [pending, setPending] = useState<"save" | "remove">();
+  const [pending, setPending] = useState<"save" | "remove" | "access">();
   const [bookmarkError, setBookmarkError] = useState<CopyKey>();
   const busy = ownerBusy || pending !== undefined;
   const saved = detail && savedDraft(detail.origin);
@@ -92,7 +94,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
   const selectedName = selectedBookmark?.name || (selectedLocal ? t("client.sites.localChannel") : undefined);
   const siteDetails = !addressEntry || automatic && Boolean(publicAddress);
   const approved = automatic || Boolean(selected && sites.includes(selected));
-  const opensOnStart = (origin: string) => isStartupSite(origin, startupSite, ownedStartup, ownedSites);
+  const opensOnStart = (origin: string) => startup === "owned" ? ownedSites.includes(origin) : origin === startup;
   useLayoutEffect(() => {
     if (addressEntry && !detail && automatic && publicAddress) {
       edit(addressEntry.origin, true);
@@ -147,9 +149,16 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
         ? "client.bookmarks.loadFailed" : siteEntryError(detail) ?? "client.connect.saveFailed");
     } finally { setPending(undefined); }
   }
-  // Device-operation failures belong to the caller's accessError.
-  const accessAction = (work: Promise<void>) => { void work.catch(() => {}); };
-  const bookmarkForm = detail && siteDetails && selected === detail.origin && <form className="lr-site-form" onKeyDownCapture={protectFormComposition} onSubmit={event => { event.preventDefault(); void save(); }}>
+  // The changed button leaves with the change, so the focus goes to the state it changed. A failure is the caller's accessError.
+  const accessAction = (work: Promise<void>) => {
+    const status = accessStatus.current;
+    setPending("access");
+    void work.finally(() => setPending(undefined)).then(() => status?.focus(), () => {});
+  };
+  // This device's own channel always has its place in the list, and its address leads nowhere once it stops. One saved
+  // earlier can still be edited and removed.
+  const canBookmark = !automatic || selectedBookmark !== undefined;
+  const bookmarkForm = detail && siteDetails && canBookmark && selected === detail.origin && <form className="lr-site-form" onKeyDownCapture={protectFormComposition} onSubmit={event => { event.preventDefault(); void save(); }}>
     <label><span>{t("client.bookmarks.name")}</span><span className="lr-input"><Glyph name="pencil" size={18} /><input autoComplete="off" maxLength={40} disabled={busy} value={detail.draft.name} onChange={event => setDetail({ ...detail, draft: { ...detail.draft, name: event.target.value } })} /></span></label>
     <label><span>{t("client.connect.siteAddress")}</span><span className="lr-input"><Glyph name="globe" size={18} /><input inputMode="url" autoComplete="url" autoCapitalize="none" spellCheck={false} dir="ltr" required placeholder="https://friends.example" disabled={busy} value={detail.draft.origin}
       onBlur={() => setDetail({ ...detail, draft: { ...detail.draft, origin: completeSiteAddress(detail.draft.origin) } })}
@@ -160,10 +169,26 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
     <p aria-live="polite">{t(temporary ? "client.bookmarks.temporaryAddress" : "client.bookmarks.addressHint")}</p>
     <div className="lr-site-form-actions">{detail.draft.id && <Btn icon="trash" tone="danger" size="compact" title="client.bookmarks.remove" cap="client.bookmarks.remove" disabled={busy} busy={pending === "remove"} onClick={() => void save(true)} />}{canSaveBookmark && <Btn icon="check" type="submit" tone="primary" size="compact" title="client.bookmarks.save" cap="client.bookmarks.save" disabled={busy} busy={pending === "save"} />}</div>
   </form>;
+  // A row says only what sets it apart: its list already says whether the channel is saved.
+  const rows = (list: readonly string[], start = 0) => <ul className="lr-site-list">{list.map((origin, index) => {
+    const bookmark = bookmarks.find(site => site.origin === origin);
+    const grant = grantsOnOpen && origin !== localSite && !sites.includes(origin);
+    const statuses = ([
+      [grant, "lock", "client.bookmarks.allowAndOpen"],
+      [opensOnStart(origin), "play", "client.sites.startup"],
+      [origin === currentOrigin, "window", "client.sites.current"],
+    ] as const).filter(([shown]) => shown);
+    return <li key={origin} data-site-index={start + index} data-current={origin === currentOrigin || undefined}>
+      <SiteRow grant={grant} sidebar={launcher?.place === "sidebar"} compact={launcher?.place === "rail"} local={isLocal(origin)} name={bookmark?.name} origin={origin} disabled={busy} settingsOpen={launcher?.managing === origin} bookmarked={!!bookmark}
+        onOpen={() => onOpen(origin)} onManage={() => launcher ? launcher.manage(origin) : edit(origin)}
+        onBookmark={list === visited && !isQuickTunnelAddress(siteEntryURL(origin)) ? () => void save(!!bookmark, savedDraft(origin)) : undefined}
+        statuses={statuses.map(([, icon, label]) => ({ icon, label: t(label) }))} />
+    </li>;
+  })}</ul>;
   // Managing one channel beside the launcher is a sheet the channel titles, as room and channel settings are: by its
   // name, or by its address written as the row that opened the sheet writes it.
   const asSheet = onDone && !adding;
-  const page = <section ref={panel} className={sidebar ? "lr-site-management" : "c3-settings-panels lr-site-management"} aria-label={t("client.sites.title")} aria-busy={busy}>
+  const page = <section ref={panel} className={launcher ? "lr-site-management" : "c3-settings-panels lr-site-management"} aria-label={t(launcher?.place === "visited" ? "client.sites.visited" : "client.sites.title")} aria-busy={busy}>
     {detail || addressEntry ? <>
       {!onDone && <div className="lr-site-back"><BackButton onClick={back} disabled={busy} /></div>}
       {/* Under the sheet's title only the address a name hides is new. On its own page the identity heads the page. */}
@@ -172,7 +197,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
           <Glyph name={selectedLocal ? "display" : "globe"} size={22} /><div><h3>{selected ? selectedName || selected : t("client.bookmarks.add")}</h3>{selected && selectedName && <span dir="ltr">{selected}</span>}</div>
         </div>}
       {(addressEntry || automatic && publicAddress) && <section className="lr-site-section">
-        <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.publicAddress")}</span></h4>
+        <h4 data-address-heading tabIndex={addressEntry ? -1 : undefined}><Glyph name="link" size={18} /><span>{t("client.launch.link")}</span></h4>
         {automatic && publicAddress ? publicAddress : <p role="status">{t("client.launch.address.notHostedHere")}</p>}
       </section>}
       {siteDetails && selected && <section key={`access:${selected}`} className="lr-site-section">
@@ -180,47 +205,33 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, recentOrigin, 
         <p>{t(automatic ? "client.sites.automaticHint" : "client.sites.appHint")}</p>
         <div className="lr-site-consent"><span ref={accessStatus} tabIndex={-1} className="lr-site-status" role="status"><Glyph name={approved ? "check" : "lock"} size={18} /><span>{t(automatic ? "client.sites.automatic" : approved ? "client.sites.allowed" : "client.sites.notAllowed")}</span></span>
           {!automatic && (approved ? <ChannelInlineConfirm label={t("client.sites.revoke")} question={t("client.sites.revokeNote")} disabled={busy}
-            onConfirm={() => {
-              const status = accessStatus.current;
-              void onRevoke(selected).then(() => status?.focus(), () => {});
-            }} /> : <Btn icon="check" size="compact" title="client.sites.allow" cap="client.sites.allow"
-            disabled={busy} onClick={() => accessAction(onApprove(selected))} />)}</div>
+            onConfirm={() => accessAction(onRevoke(selected))} /> : <Btn icon="check" size="compact" title="client.sites.allow" cap="client.sites.allow"
+            disabled={busy} busy={pending === "access"} onClick={() => accessAction(onApprove(selected))} />)}</div>
       </section>}
       {bookmarkForm && (selected ? <details key={`bookmark:${selected}`} className="lr-site-section lr-client-access-options lr-site-bookmark">
         <DisclosureSummary>{t(selectedBookmark ? "client.bookmarks.edit" : "client.bookmarks.add")}</DisclosureSummary>
         {bookmarkForm}
       </details> : bookmarkForm)}
-      {bookmarkForm && bookmarkError && <Pill icon="alert" tone="bad" comic="signal-failed" alert label={t(bookmarkError)} />}
+      {bookmarkForm && bookmarkError && <p className="c3-settings-error" role="alert">{t(bookmarkError)}</p>}
       {siteDetails && selected && onResetWebsitePermissions &&
         <WebsitePermissions key={selected} busy={busy} reset={() => onResetWebsitePermissions(selected)} />}
     </> : <>
-      {!sidebar && <header className="lr-site-list-header"><p>{t("client.sites.hint")}</p><span data-site-add><Btn id={`${id}-add`} icon="plus" size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={() => edit()} /></span></header>}
-      {origins.length ? <ul className="lr-site-list">{origins.map((origin, index) => {
-        const bookmark = bookmarks.find(site => site.origin === origin);
-        const recent = origin === recentOrigin && !bookmark;
-        return <li key={origin} data-site-index={index} data-current={origin === currentOrigin || undefined}>
-          <SiteRow compact={sidebar?.compact} local={isLocal(origin)} name={bookmark?.name} origin={origin} disabled={busy} settingsOpen={sidebar?.managing === origin}
-            onOpen={() => onOpen(origin)} onManage={() => sidebar ? sidebar.manage(origin) : edit(origin)}
-            onBookmark={recent && !isQuickTunnelAddress(siteEntryURL(origin)) ? () => void save(false, savedDraft(origin)) : undefined}
-            statuses={<span className="lr-site-statuses">
-              {recent && <span className="lr-site-status"><Glyph name="clock" size={14} /><span>{t("client.sites.recent")}</span></span>}
-              {bookmark && <span className="lr-site-status"><Glyph name="starFilled" size={14} /><span>{t("client.sites.saved")}</span></span>}
-              {(origin === localSite || sites.includes(origin)) && <span className="lr-site-status"><Glyph name="check" size={14} /><span>{t(origin === localSite ? "client.sites.automatic" : "client.sites.allowed")}</span></span>}
-              {opensOnStart(origin) && <span className="lr-site-status"><Glyph name="play" size={14} /><span>{t("client.sites.startup")}</span></span>}
-              {origin === currentOrigin && <span className="lr-site-status"><Glyph name="window" size={14} /><span>{t("client.sites.current")}</span></span>}
-            </span>} />
-          {recent && bookmarkError && <p className="lr-site-status" role="alert">{t(bookmarkError)}</p>}
-        </li>;
-      })}</ul> : !sidebar ? <p className="lr-site-empty">{t("client.sites.empty")}</p> : !sidebar.compact && <div className="lr-site-empty is-slot">
+      {!launcher && <header className="lr-site-list-header"><p>{t("client.sites.hint")}</p><span data-site-add><Btn id={`${id}-add`} icon="plus" size="compact" title="client.bookmarks.add" cap="client.bookmarks.add" disabled={busy} onClick={() => edit()} /></span></header>}
+      {kept.length ? rows(kept) : !launcher ? <p className="lr-site-empty">{t("client.sites.empty")}</p> : launcher.place === "sidebar" && <div className="lr-site-empty is-slot">
         <span className="lr-site-row-symbol" aria-hidden="true"><Glyph name="star" size={16} /></span>
         <div>
           <strong>{t("client.sites.empty")}</strong>
           <p>{t("client.sites.emptyHint")}</p>
         </div>
       </div>}
+      {visited.length > 0 && <>
+        <h3 className="lr-site-visited-heading">{t("client.sites.visited")}</h3>
+        {rows(visited, kept.length)}
+        {bookmarkError && <p className="c3-settings-error" role="alert">{t(bookmarkError)}</p>}
+      </>}
     </>}
     {siteDetails && accessError && accessError.site === selected &&
-      <Pill icon="alert" tone="bad" comic="signal-failed" alert label={accessError.message} />}
+      <p className="c3-settings-error" role="alert">{accessError.message}</p>}
   </section>;
   if (!onDone) return page;
   // A click outside closes the sheet unless the bookmark has unsaved edits, as room and channel settings do.

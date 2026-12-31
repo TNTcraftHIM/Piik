@@ -1,50 +1,42 @@
 // Living-room control primitives. Every glyph control keeps its copy in
 // tooltip/aria; optional captions come from the same catalog.
-import { useId, useState, type AriaAttributes, type ComponentProps, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { useId, useState, type AriaAttributes, type ComponentProps, type CSSProperties, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { Tooltip } from "./Tooltip";
+import { AppIcon } from "./BrandMark";
 import { participantColor } from "./participant-color";
 import type { ComicKind } from "./Comic";
 import type { HintKind } from "./hints";
-import type { ComicTone, ComicMotion } from "./comic-presentation";
+import type { ComicTone } from "./comic-presentation";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 
-// Matches the global `button:disabled` look (styles.css) without the disabled
-// attribute, which would swallow the pointer events and focus the comic
-// tooltip needs. pointer-events: none routes hover/touch to the wrap so all
-// three show channels keep working; keyboard focus is unaffected.
-const SOFT_DISABLED_STYLE: CSSProperties = { opacity: 0.4, pointerEvents: "none" };
-
-// Activation guard for soft-disabled (aria-disabled) hint triggers: the
-// control stays focusable so its comic is reachable, but it never fires.
-function blockSoftDisabledClick(event: MouseEvent<HTMLButtonElement>): void {
-  event.preventDefault();
-  event.stopPropagation();
+// The `disabled` attribute takes a control's focus and pointer events, and a hint needs both. A control that must stay
+// focusable reads as disabled and ignores presses instead; styles.css gives both the same look.
+function availability(disabled: boolean | undefined, focusable: boolean | undefined, onClick: ((event: MouseEvent<HTMLButtonElement>) => void) | undefined) {
+  if (!disabled || !focusable) return { disabled, onClick };
+  return { disabled: false, "aria-disabled": true, onClick(event: MouseEvent<HTMLButtonElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+  } };
 }
 
-// Pointer activations blur the trigger so the comic is not pinned open by
-// focus after the action completes; keyboard clicks (detail 0) keep focus,
-// so the panel persists for genuine keyboard use. Run the action first:
-// leaving an enclosing field group may otherwise commit a superseded draft.
-function blurAfterPointerClick(event: MouseEvent<HTMLButtonElement>): void {
-  if (event.detail !== 0) event.currentTarget.blur();
-}
-
-type ControlCopy = CopyKey | { text: string };
+/** `captions` are all the texts a control shows in turn; it keeps the width of the widest. */
+type ControlCopy = CopyKey | { text: string; captions?: readonly string[] };
 
 export function Cap({ k }: { k: ControlCopy }) {
   const { t } = useCopy();
-  return <span className="lr-cap">{typeof k === "string" ? t(k) : k.text}</span>;
+  return typeof k === "string" ? <span className="lr-cap">{t(k)}</span> : <span className="lr-cap" data-captions={k.captions?.join("\n")}>{k.text}</span>;
 }
 
-export function BackButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
-  return <Btn icon="arrowLeft" title="common.back" cap="common.back" size="dense" quiet disabled={disabled} onClick={onClick} />;
+export function BackButton({ onClick, disabled, autoFocus }: { onClick: () => void; disabled?: boolean; autoFocus?: boolean }) {
+  return <Btn icon="arrowLeft" title="common.back" cap="common.back" size="dense" quiet disabled={disabled} autoFocus={autoFocus} onClick={onClick} />;
 }
 
 export function Btn({
   id,
   className,
   autoFocus,
+  movesAway,
   icon,
   cap,
   capOverflowTooltip,
@@ -69,16 +61,15 @@ export function Btn({
   hintText,
   hintVars,
   hintTone,
-  hintMotion,
   hintPlace,
   hintAlign,
   iconOverlay,
-}: {
+}: ({ icon: GlyphName | "piikApp"; cap?: ControlCopy } | { icon?: never; cap: ControlCopy }) & {
   id?: string;
   className?: string;
   autoFocus?: boolean;
-  icon: GlyphName;
-  cap?: ControlCopy;
+  /** The room must not send a second click to the control that replaces this one. */
+  movesAway?: boolean;
   /** Show guidance if the visible caption is clipped or condensed by CSS. */
   capOverflowTooltip?: boolean;
   tone?: "primary" | "danger" | "on";
@@ -105,7 +96,6 @@ export function Btn({
   hintText?: CopyKey;
   hintVars?: Record<string, string>;
   hintTone?: ComicTone;
-  hintMotion?: ComicMotion;
   hintPlace?: ComponentProps<typeof Tooltip>["place"];
   hintAlign?: ComponentProps<typeof Tooltip>["align"];
   /** Noninteractive artwork that moves with the icon, such as its input meter. */
@@ -124,11 +114,9 @@ export function Btn({
   const plainTooltipBase = capText ? (distinctHintText ?? (shortcutLabel && !disabled ? undefined : distinctLabel)) : (distinctHintText ?? label);
   const plainTooltipText = plainTooltipBase ?? label;
   const tooltipShortcut = shortcutLabel && !disabled ? shortcutLabel : undefined;
-  const wrapped = Boolean(showHint || showTextTooltip);
   // A disabled control stays focusable while it shows a hint or is busy with what its press started: the browser takes
-  // focus from a disabled button, which would drop a keyboard user to the page. Like React Aria's pending button, it
-  // reads as disabled and ignores presses.
-  const softDisabled = Boolean(disabled && (wrapped || busy));
+  // focus from a disabled button, which would drop a keyboard user to the page. React Aria's pending button does the same.
+  const focusable = showHint || showTextTooltip || busy;
   // A control whose popover, menu or dialog is open reads as on until that surface closes.
   const activeTone = tone ?? (pressed || expanded && (popoverTarget !== undefined || hasPopup !== undefined) ? "on" : undefined);
   // Dismiss, return, reload and help are round; other controls take the shape their container gives them.
@@ -137,12 +125,12 @@ export function Btn({
     <button
       id={id}
       autoFocus={autoFocus}
+      data-moves-away={movesAway ? "" : undefined}
       type={type}
       form={form}
       className={`lr-btn${size ? ` is-${size}` : ""}${quiet ? " is-quiet" : ""}${round ? " is-round" : ""}${activeTone ? ` is-${activeTone}` : ""}${className ? ` ${className}` : ""}`}
       aria-label={label}
-      disabled={disabled && !softDisabled}
-      aria-disabled={softDisabled || undefined}
+      {...availability(disabled, focusable, onClick)}
       aria-busy={busy || undefined}
       aria-pressed={pressed}
       aria-expanded={expanded}
@@ -150,17 +138,6 @@ export function Btn({
       aria-keyshortcuts={keyShortcuts}
       aria-controls={controls}
       popoverTarget={popoverTarget}
-      style={softDisabled ? SOFT_DISABLED_STYLE : undefined}
-      onClick={
-        softDisabled
-          ? blockSoftDisabledClick
-          : wrapped
-            ? (event) => {
-                onClick?.(event);
-                if (!popoverTarget && hasPopup !== "dialog") blurAfterPointerClick(event);
-              }
-            : onClick
-      }
     >
       <ControlGlyph icon={icon} busy={Boolean(busy)} />
       {iconOverlay}
@@ -168,9 +145,14 @@ export function Btn({
     </button>
   );
   return showHint && hint ? (
-    <Tooltip kind={hint} disabled={expanded} tone={hintTone} motion={hintMotion} place={hintPlace} align={hintAlign} text={resolvedHintText ?? label} shortcut={tooltipShortcut}>{button}</Tooltip>
-  ) : showTextTooltip ? <Tooltip text={plainTooltipText} shortcut={tooltipShortcut} tone={hintTone} place={hintPlace} align={hintAlign} disabled={expanded}>{button}</Tooltip> : caption ? (
-    <Tooltip overflow={{ text: caption, selector: ".lr-cap" }} disabled={expanded}>{button}</Tooltip>
+    <Tooltip kind={hint} disabled={expanded} tone={hintTone} place={hintPlace} align={hintAlign} text={resolvedHintText ?? label} shortcut={tooltipShortcut}>{button}</Tooltip>
+  ) : showTextTooltip ? (
+    <Tooltip text={plainTooltipText} shortcut={tooltipShortcut} tone={hintTone} place={hintPlace} align={hintAlign} disabled={expanded}
+      overflow={caption && distinctHintText && distinctHintText !== label ? { selector: ".lr-cap", visibleText: caption, text: label } : undefined}>
+      {button}
+    </Tooltip>
+  ) : caption ? (
+    <Tooltip overflow={{ text: caption, visibleText: caption, selector: ".lr-cap" }} disabled={expanded}>{button}</Tooltip>
   ) : (
     button
   );
@@ -181,7 +163,6 @@ export function Chip({
   disabled,
   onClick,
   title,
-  hint,
   textTooltip,
   hintText,
   name,
@@ -192,8 +173,6 @@ export function Chip({
   disabled?: boolean;
   onClick?: () => void;
   title: string;
-  /** Shared hint comic with its localized caption. */
-  hint?: HintKind;
   /** Show a compact plain-text tooltip using hintText or title. */
   textTooltip?: boolean;
   hintText?: string;
@@ -201,8 +180,6 @@ export function Chip({
   value?: string;
   children: ReactNode;
 }) {
-  const wrapped = Boolean(hint || textTooltip);
-  const softDisabled = Boolean(wrapped && disabled);
   const chip = (
     <button
       type="button"
@@ -210,27 +187,13 @@ export function Chip({
       name={name}
       value={value}
       aria-pressed={selected}
-      disabled={disabled && !softDisabled}
-      aria-disabled={softDisabled || undefined}
-      style={softDisabled ? SOFT_DISABLED_STYLE : undefined}
+      {...availability(disabled, textTooltip, onClick)}
       aria-label={disabled && hintText ? `${title}\n${hintText}` : title}
-      onClick={
-        softDisabled
-          ? blockSoftDisabledClick
-          : wrapped
-            ? (event) => {
-                onClick?.();
-                blurAfterPointerClick(event);
-              }
-            : onClick
-      }
     >
       {children}
     </button>
   );
-  return hint ? (
-    <Tooltip kind={hint} text={hintText ?? title}>{chip}</Tooltip>
-  ) : textTooltip ? (
+  return textTooltip ? (
     <Tooltip text={hintText ?? title}>{chip}</Tooltip>
   ) : (
     chip
@@ -242,12 +205,15 @@ export function SegmentedChoice<T extends string>({
   describedBy,
   options,
   value,
+  disabled,
   onChange,
 }: {
   label: string;
   describedBy?: string;
-  options: readonly { value: T; label: string; icon?: GlyphName }[];
+  options: readonly { value: T; label: ReactNode; icon?: GlyphName }[];
   value: T;
+  /** Ignores another choice while one runs, and keeps the focus where it is. */
+  disabled?: boolean;
   onChange: (value: T) => void;
 }) {
   const name = useId();
@@ -257,9 +223,9 @@ export function SegmentedChoice<T extends string>({
   } as CSSProperties;
   return <div className="lr-toggle" role="radiogroup" aria-label={label} aria-describedby={describedBy} style={style}>
     {options.map(option => <label key={option.value}>
-      <input type="radio" name={name} value={option.value} checked={value === option.value}
-        onChange={() => onChange(option.value)} />
-      <span>{option.icon && <Glyph name={option.icon} size={17} />}<Cap k={{ text: option.label }} /></span>
+      <input type="radio" name={name} value={option.value} checked={value === option.value} aria-disabled={disabled || undefined}
+        onChange={() => { if (!disabled) onChange(option.value); }} />
+      <span>{option.icon && <Glyph name={option.icon} size={17} />}<span className="lr-cap">{option.label}</span></span>
     </label>)}
   </div>;
 }
@@ -292,59 +258,36 @@ export function Notice({ tone, bar, icon, role = "status", action, onDismiss, ch
 
 export function Pill({
   icon,
-  tone,
+  tone = "warn",
   label,
-  detail,
   alert,
-  comic,
-  motion = "still",
   onDismiss,
 }: {
   icon: GlyphName;
   tone?: ComicTone;
   label: string;
-  /** Supplementary explanation distinct from label; only then expose an interactive help tooltip. */
-  detail?: string;
   alert?: boolean;
-  comic?: ComicKind | HintKind;
-  motion?: ComicMotion;
   onDismiss?: () => void;
 }) {
-  const resolvedTone = tone ?? "warn";
-  const hasDetail = Boolean(detail && detail !== label);
-  const content = (
-    <>
-      <Glyph name={icon} size={16} />
-      <span>{label}</span>
-    </>
-  );
   return (
-    <Notice tone={resolvedTone} role={alert ? "alert" : "status"} onDismiss={onDismiss}>
-      {hasDetail ? (
-        comic ? (
-          <Tooltip toggleOnClick kind={comic} motion={motion} tone={resolvedTone} text={detail!}>
-            <button type="button" className="lr-pill">{content}</button>
-          </Tooltip>
-        ) : (
-          <Tooltip toggleOnClick tone={resolvedTone} text={detail!}>
-            <button type="button" className="lr-pill">{content}</button>
-          </Tooltip>
-        )
-      ) : (
-        <span className="lr-pill">{content}</span>
-      )}
+    <Notice tone={tone} role={alert ? "alert" : "status"} onDismiss={onDismiss}>
+      <span className="lr-pill">
+        <Glyph name={icon} size={16} />
+        <span>{label}</span>
+      </span>
     </Notice>
   );
 }
 
 /** A control's icon draws when another icon replaces it, as the control enters a new state. The icon it first appears
     with, and the same icon shown again once busy ends, are simply shown. */
-function ControlGlyph({ icon, busy }: { icon: GlyphName; busy: boolean }) {
+function ControlGlyph({ icon, busy }: { icon?: GlyphName | "piikApp"; busy: boolean }) {
   const name = busy ? "loader" : icon;
   // The glyph shown, whether it drew in, and the control's icon outside busy, with which the next one is compared.
   const [shown, setShown] = useState({ name, draw: false, settled: icon });
   if (name !== shown.name) setShown({ name, draw: !busy && icon !== shown.settled, settled: busy ? shown.settled : icon });
-  return <Glyph key={name} name={name} draw={shown.draw} className={busy ? "lr-spin" : undefined} />;
+  if (!name) return null;
+  return name === "piikApp" ? <AppIcon /> : <Glyph key={name} name={name} draw={shown.draw} className={busy ? "lr-spin" : undefined} />;
 }
 
 export function DisclosureSummary({ children, className, ...props }: ComponentProps<"summary">) {
@@ -353,12 +296,40 @@ export function DisclosureSummary({ children, className, ...props }: ComponentPr
   </summary>;
 }
 
-/** The shared slider. It owns its fill, so every caller draws the same track from the value it already holds. */
-export function RangeSlider({ min, max, step, value, className, style, ...props }:
-  Omit<ComponentProps<"input">, "type" | "min" | "max" | "step" | "value"> & { min: number; max: number; step?: number | "any"; value: number }) {
-  const fill = max > min ? Math.min(100, Math.max(0, 100 * (value - min) / (max - min))) : 0;
-  return <input type="range" min={min} max={max} step={step} {...props} value={value} className={className ? `lr-range ${className}` : "lr-range"}
-    style={{ ...style, "--range-fill": `${fill}%` } as CSSProperties} />;
+/** The shared slider. It owns its fill, so every caller draws the same track from the value it already holds.
+    `rest` marks the normal value, where a dragged handle stops briefly. `bubble` stands above the handle while the slider
+    is used and shows its value where the surface has no room to print it. */
+export function RangeSlider({ min, max, step, value, rest, bubble, className, style, ...props }:
+  Omit<ComponentProps<"input">, "type" | "min" | "max" | "step" | "value" | "list"> & {
+    min: number; max: number; step?: number | "any"; value: number; rest?: number;
+    /** What the bubble says: the value's text, or how to read any place, which a resting mouse then asks for. */
+    bubble?: string | ((at: number) => string);
+  }) {
+  const restId = useId();
+  const share = (at: number) => max > min ? Math.min(1, Math.max(0, (at - min) / (max - min))) : 0;
+  // The handle stays inside the slider's ends, so its middle runs from half a handle to half a handle before the end.
+  const place = (at: number) => `calc(${100 * share(at)}% + ${.5 - share(at)} * var(--range-thumb-size))`;
+  const [aim, setAim] = useState<number | null>(null);
+  const reads = typeof bubble === "function", at = reads && aim !== null ? min + aim * (max - min) : value;
+  const point = (event: PointerEvent<HTMLInputElement>) => {
+    if (event.pointerType !== "mouse") return;
+    const { left, width } = event.currentTarget.getBoundingClientRect();
+    const handle = parseFloat(getComputedStyle(event.currentTarget).getPropertyValue("--range-thumb-size"));
+    setAim(width > handle ? Math.min(1, Math.max(0, (event.clientX - left - handle / 2) / (width - handle))) : null);
+  };
+  const rests = rest !== undefined && rest < max;
+  const slider = <>
+    <input type="range" min={min} max={max} step={step} {...reads && { onPointerMove: point, onPointerLeave: () => setAim(null), onKeyDown: () => setAim(null) }} {...props} value={value} list={rests ? restId : undefined}
+      className={className ? `lr-range ${className}` : "lr-range"}
+      style={{ ...style, "--range-fill": `${100 * share(value)}%`, "--range-rest": rests ? place(rest) : undefined } as CSSProperties} />
+    {rests && <datalist id={restId}><option value={rest} /></datalist>}
+  </>;
+  return bubble === undefined ? slider : <span className="lr-range-box">
+    {slider}<span className="lr-comic-tip is-text" aria-hidden="true" style={{
+      left: place(at),
+      "--tooltip-caret": reads ? `clamp(14px, ${100 * share(at)}%, 100% - 14px)` : undefined,
+    } as CSSProperties}>{reads ? bubble(at) : bubble}</span>
+  </span>;
 }
 
 export function HelpButton({ label, text }: { label: string; text: string }) {
@@ -373,39 +344,28 @@ export function HelpButton({ label, text }: { label: string; text: string }) {
 export function SwitchItem({
   checked,
   disabled,
-  locked,
   onChange,
   label,
   description,
   truncateDescription,
   note,
-  hint,
-  hintPlace,
   help,
 }: {
   checked: boolean;
   disabled?: boolean;
-  /** Configuration fixes this switch's value; keep the control and explain why. */
-  locked?: boolean;
   onChange: (checked: boolean) => void;
   label: string;
   /** Supporting copy shown under the name and announced as the switch's description. */
   description?: string;
   /** Show a long value on one line and offer its full text on demand. */
   truncateDescription?: boolean;
-  /** Reason why this switch is disabled or locked, or extra accessible detail. */
+  /** Reason why this switch is disabled, or extra accessible detail. */
   note?: string;
-  /** Optional shared comic shown only when disabled or locked with a distinct reason. */
-  hint?: ComicKind | HintKind;
-  hintPlace?: ComponentProps<typeof Tooltip>["place"];
   /** Help about the setting, placed after its name. */
   help?: ReactNode;
 }) {
   const id = useId();
-  const disabledReason = (disabled || locked) && note && note !== label ? note : undefined;
-  const wrapped = Boolean(disabledReason);
-  // A disabled switch that explains itself stays in the Tab order, so the explanation is reached by keyboard.
-  const softDisabled = Boolean(disabled && (wrapped || description));
+  const disabledReason = disabled && note && note !== label ? note : undefined;
   const descriptionId = `${id}-description`;
   const name = <label className="lr-cap" htmlFor={id}>{label}</label>;
   const caption = help ? <span className="lr-switch-name">{name}{help}</span> : name;
@@ -419,17 +379,8 @@ export function SwitchItem({
         aria-checked={checked}
         aria-label={accessibleName}
         aria-describedby={description ? descriptionId : undefined}
-        disabled={disabled && !softDisabled}
-        aria-disabled={softDisabled || undefined}
-        style={softDisabled ? SOFT_DISABLED_STYLE : undefined}
-        onClick={
-          softDisabled
-            ? blockSoftDisabledClick
-            : (event) => {
-                onChange(!checked);
-                if (wrapped) blurAfterPointerClick(event);
-              }
-        }
+        // A disabled switch that explains itself stays in the Tab order, so the explanation is reached by keyboard.
+        {...availability(disabled, Boolean(disabledReason || description), () => onChange(!checked))}
       />
   );
   return <span className="lr-switch-item">
@@ -437,11 +388,7 @@ export function SwitchItem({
       {caption}
       {truncateDescription ? <Tooltip overflow={{ text: description, selector: "small" }}>{detail}</Tooltip> : detail}
     </span> : caption}
-    {locked ? <Glyph name="lock" size={12} /> : null}
-    {disabledReason ? (
-      hint ? <Tooltip kind={hint} place={hintPlace} text={disabledReason}>{control}</Tooltip>
-        : <Tooltip place={hintPlace} text={disabledReason}>{control}</Tooltip>
-    ) : control}
+    {disabledReason ? <Tooltip text={disabledReason}>{control}</Tooltip> : control}
   </span>;
 }
 

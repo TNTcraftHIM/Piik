@@ -96,7 +96,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
     tx.accept(kind, sdp).await?;
     for output in [&layered, &ordinary] {
         output.confirm(tx.confirm(output.id).await?.flatten(), None);
-        output.select_layers(&layers, EncodingDemand::Original, now)?;
+        output.select_layers(&source, EncodingDemand::Original, now)?;
     }
     let layered_id = layered.id;
     let ordinary_id = ordinary.id;
@@ -304,7 +304,7 @@ async fn keyframe_feedback_preserves_rid_and_shared_siblings() -> Result<()> {
         );
 
         layers.insert("h".into(), h.clone());
-        layered.select_layers(&layers, EncodingDemand::Original, Instant::now())?;
+        layered.select_layers(&source, EncodingDemand::Original, Instant::now())?;
         let h_demand = resolve();
         ensure!(h_demand != q_demand && h_demand[0].source.as_ref().is_some_and(|v| v.same(&h)));
         ensure!(selection

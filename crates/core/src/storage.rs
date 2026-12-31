@@ -6,7 +6,8 @@ pub use domain::DomainStorage;
 use crate::{
     backup::{DeletedHistoryRow, HistoryImport, HistoryRow, LiveHistoryRow},
     history::{
-        ConfirmationInput, HistoryPage, HistoryRequest, HistoryResult, StoredMessage, HISTORY_PAGE,
+        ConfirmationInput, HistoryPage, HistoryRequest, HistoryResult, InlineImages, StoredMessage,
+        HISTORY_PAGE,
     },
     wire::ChatMessage,
     RoomState,
@@ -172,8 +173,10 @@ impl Storage {
             report_storage_error(operation, "room-store", &error);
             return;
         }
-        if let Err(error) = sqlite::checkpoint_truncate(&self.connection) {
-            report_storage_error(operation, "room-store", &error);
+        match sqlite::checkpoint_truncate(&self.connection) {
+            Ok(true) => {}
+            Ok(false) => report_storage_error(operation, "room-store", &StorageDataError("wal_checkpoint_busy".into())),
+            Err(error) => report_storage_error(operation, "room-store", &error),
         }
     }
 
@@ -247,8 +250,12 @@ impl Storage {
         mode: OpenMode,
         no_wait: bool,
     ) -> StoreResult<Self> {
+        Self::logged_open(|| Self::open_checked(path, flags, mode, no_wait))
+    }
+
+    fn logged_open(open: impl FnOnce() -> StoreResult<Self>) -> StoreResult<Self> {
         log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"started","supportedSchemaVersion":Self::SCHEMA_VERSION}));
-        let result = Self::open_checked(path, flags, mode, no_wait);
+        let result = open();
         match &result {
             Ok(_) => log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION})),
             Err(error) => report_storage_error("open", "room-store", error.as_ref()),
@@ -416,6 +423,17 @@ impl Storage {
         Ok(())
     }
 
+    // Deletion is already durable. Do not spend a second lock timeout on
+    // optional compaction before the usual WAL checkpoint.
+    fn compact_deleted_room(&self) -> rusqlite::Result<()> {
+        let timeout: u64 = self.connection.query_row("PRAGMA busy_timeout", [], |row| row.get(0))?;
+        self.connection.busy_timeout(std::time::Duration::ZERO)?;
+        let result = self.connection.query_row("PRAGMA freelist_count", [], |row| row.get::<_, u64>(0))
+            .and_then(|pages| if pages > 0 { self.connection.execute_batch("VACUUM") } else { Ok(()) });
+        self.connection.busy_timeout(std::time::Duration::from_millis(timeout))?;
+        result
+    }
+
     /// One room store loses policy and history together. An empty container is
     /// skipped by discovery; filesystem unlink is not a second commit boundary.
     pub fn delete_room(&mut self, room_id: &str) -> StoreResult<()> {
@@ -429,6 +447,11 @@ impl Storage {
         // Deletion already committed durably under WAL + FULL. Keep WAL truncation as
         // best-effort post-commit maintenance so `StoredRoomHost::dispatch` never aborts
         // after disk deletion has already succeeded.
+        // Keep the empty container and its lock. A reader or full disk can
+        // defer reclamation, but cannot undo the committed deletion.
+        if let Err(error) = self.compact_deleted_room() {
+            report_storage_error("delete-room-compact", "room-store", &error);
+        }
         self.post_commit_checkpoint("delete-room-checkpoint");
         Ok(())
     }
@@ -447,8 +470,7 @@ impl Storage {
             )
         };
         let result = (|| -> StoreResult<Self> {
-            log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"started","supportedSchemaVersion":Self::SCHEMA_VERSION}));
-            let open_result = loop {
+            let source = Self::logged_open(|| loop {
                 if cancelled() {
                     break Err("snapshot_cancelled".into());
                 }
@@ -471,17 +493,7 @@ impl Storage {
                     }
                     Err(error) => break Err(error),
                 }
-            };
-            let source = match open_result {
-                Ok(store) => {
-                    log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"open","pathRole":"room-store","outcome":"completed","schemaVersion":Self::SCHEMA_VERSION}));
-                    store
-                }
-                Err(error) => {
-                    report_storage_error("open", "room-store", error.as_ref());
-                    return Err(error);
-                }
-            };
+            })?;
             // Pin a WAL read snapshot across all backup steps so concurrent writers append new
             // frames without triggering sqlite3BackupRestart livelock.
             loop {
@@ -784,10 +796,10 @@ impl Storage {
                     .unwrap_or(u64::MAX)
                     .min(i64::MAX as u64);
                 let mut page = HistoryPage::new(*inline_images);
-                let images_column = if *inline_images {
-                    "inline_images"
-                } else {
+                let images_column = if *inline_images == InlineImages::Omit {
                     "'{}'"
+                } else {
+                    "inline_images"
                 };
                 {
                     let mut query = transaction
@@ -936,12 +948,12 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
 fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
     let reference: Option<crate::history::MessageReply> = row.get::<_, Option<String>>(10)?.as_deref()
         .map(|text| stored_json(text, 10)).transpose()?;
-    Ok(StoredMessage {
+    let stored = StoredMessage {
         message: ChatMessage {
             edited_at: row.get(11)?,
             mentions: stored_json(&row.get::<_, String>(9)?, 9)?,
             reply: reference,
-            inline_images: stored_json(&row.get::<_, String>(8)?, 8)?,
+            inline_images: stored_json(row.get_ref(8)?.as_str()?, 8)?,
             seq: row.get(0)?,
             id: read_uuid(row, 1)?,
             user_id: read_uuid(row, 2)?,
@@ -951,13 +963,54 @@ fn read_stored_message(row: &Row<'_>) -> rusqlite::Result<StoredMessage> {
             attachments: stored_json(&row.get::<_, String>(5)?, 5)?,
         },
         reactions: stored_json(&row.get::<_, String>(6)?, 6)?,
-    })
+    };
+    // Only the outgoing history page may omit the bytes of a named image.
+    if stored.message.inline_images.values().any(|image| image.data.is_empty()) {
+        return Err(rusqlite::Error::FromSqlConversionFailure(
+            8, rusqlite::types::Type::Text, "invalid_inline_images".into(),
+        ));
+    }
+    Ok(stored)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::history::MessageDraft;
+
+    #[test]
+    fn room_space_is_reclaimed_only_after_a_successful_delete() {
+        let mut store = Storage::open(Path::new(":memory:")).unwrap();
+        let pages = |store: &Storage| -> i64 {
+            store.connection.query_row("PRAGMA page_count", [], |row| row.get(0)).unwrap()
+        };
+        store.connection.execute_batch(
+            "PRAGMA foreign_keys=ON;
+             INSERT INTO checkpoint(id,body) VALUES(1,'{}');
+             INSERT INTO message(room_id,seq,id,user_id,nonce,text,time,attachments,reactions,inline_images,mentions)
+                VALUES('fixture',1,'m','u','n',zeroblob(524288),0,'[]','{}','{}','[]');
+             INSERT INTO deleted_message VALUES('fixture',2,'retired');
+             CREATE TABLE pinned(id INTEGER REFERENCES checkpoint(id) DEFERRABLE INITIALLY DEFERRED);
+             INSERT INTO pinned VALUES(1);"
+        ).unwrap();
+        let before = pages(&store);
+        assert!(store.delete_room("fixture").is_err());
+        assert_eq!(store.last_message_seq("fixture").unwrap(), 2);
+        store.connection.execute_batch("DROP TABLE pinned").unwrap();
+        store.delete_room("fixture").unwrap();
+        assert!(store.load().unwrap().is_none());
+        assert_eq!(store.last_message_seq("fixture").unwrap(), 0);
+        assert!(pages(&store) < before);
+        store.connection.busy_timeout(std::time::Duration::from_millis(123)).unwrap();
+        store.connection.execute_batch(
+            "CREATE TABLE scratch(body BLOB); INSERT INTO scratch VALUES(zeroblob(524288));
+             DROP TABLE scratch; PRAGMA query_only=ON;"
+        ).unwrap();
+        assert!(store.compact_deleted_room().is_err());
+        let timeout: u64 = store.connection.query_row("PRAGMA busy_timeout", [], |row| row.get(0)).unwrap();
+        assert_eq!(timeout, 123);
+        assert!(store.load().unwrap().is_none());
+    }
 
     #[test]
     fn storage_diagnostic_causes_retain_numeric_platform_errors_without_contents() {
@@ -1161,7 +1214,7 @@ mod tests {
             .history(&HistoryRequest::Read {
                 room_id: room.into(),
                 before,
-                inline_images: true,
+                inline_images: InlineImages::Full,
             })
             .unwrap()
         {
@@ -1339,13 +1392,13 @@ mod tests {
                 .history(&HistoryRequest::Read {
                     room_id: "images".into(),
                     before,
-                    inline_images: true,
+                    inline_images: InlineImages::Full,
                 })
                 .unwrap()
             else {
                 panic!("page expected")
             };
-            assert!(inline_images);
+            assert_eq!(inline_images, InlineImages::Full);
             assert_eq!(cursor, before);
             assert_eq!(oldest_seq, Some(1));
             assert!(!messages.is_empty());
@@ -1369,9 +1422,13 @@ mod tests {
         assert_eq!(sizes, [2, 2, 2, 1]);
         received.sort_unstable();
         assert_eq!(received, (1..=7).collect::<Vec<_>>());
-        for (before, expected) in [(None, 7), (Some(1), 0)] {
+        // Without their bytes every picture fits one page. The information still names each of them.
+        for (part, before, expected) in [
+            (InlineImages::Omit, None, 7), (InlineImages::Omit, Some(1), 0),
+            (InlineImages::Info, None, 7), (InlineImages::Info, Some(1), 0),
+        ] {
             let HistoryResult::Page {
-                inline_images: false,
+                inline_images,
                 messages,
                 has_more: false,
                 oldest_seq: Some(1),
@@ -1380,19 +1437,29 @@ mod tests {
                 .history(&HistoryRequest::Read {
                     room_id: "images".into(),
                     before,
-                    inline_images: false,
+                    inline_images: part,
                 })
                 .unwrap()
             else {
                 panic!("base history page expected")
             };
+            assert_eq!(inline_images, part);
             assert_eq!(cursor, before);
             assert_eq!(
                 messages.iter().map(|row| row.message.seq).collect::<Vec<_>>(),
                 (1..=expected).collect::<Vec<_>>(),
             );
+            let mut named = draft.inline_images.clone();
+            for image in named.values_mut() {
+                image.data.clear();
+            }
+            if part == InlineImages::Omit {
+                named.clear();
+            }
             assert!(messages.iter().all(|row| {
-                row.message.inline_images.is_empty() && row.message.attachments == draft.attachments
+                row.message.inline_images == named
+                    && row.message.inline_images.values().all(|image| image.data.capacity() == 0)
+                    && row.message.attachments == draft.attachments
             }));
         }
         assert!(page(&mut store, "images", Some(1)).0.is_empty());
@@ -1804,16 +1871,40 @@ mod tests {
         let read = |inline_images| HistoryRequest::Read {
             room_id: "reading".into(), before: None, inline_images,
         };
+        let HistoryResult::Page { messages, .. } = store.history(&read(InlineImages::Info)).unwrap() else {
+            panic!("expected image information");
+        };
+        assert!(messages[0].message.inline_images[&id].data.is_empty());
+        assert_eq!(page(&mut store, "reading", None).0[0].inline_images, draft.inline_images);
+        store.for_each_history_row("reading", |row| {
+            let HistoryRow::Message(live) = row else { panic!("expected live row") };
+            assert_eq!(live.message.message.inline_images, draft.inline_images);
+            Ok(())
+        }).unwrap();
+
+        let mut missing = image.clone();
+        missing.as_object_mut().unwrap().remove("data");
+        for invalid in [missing.clone(), {
+            missing["data"] = serde_json::json!("");
+            missing
+        }] {
+            let images = serde_json::json!({(id.to_string()): invalid}).to_string();
+            store.connection.execute("UPDATE message SET inline_images=?1", [&images]).unwrap();
+            assert!(store.history(&read(InlineImages::Omit)).is_ok());
+            assert!(store.history(&read(InlineImages::Info)).is_err());
+            assert!(store.history(&read(InlineImages::Full)).is_err());
+            assert!(store.for_each_history_row("reading", |_| Ok(())).is_err());
+        }
         let mut extended = image;
         extended["captionLanguage"] = serde_json::json!("en");
         let images = serde_json::json!({(id.to_string()): extended}).to_string();
         store.connection.execute("UPDATE message SET inline_images=?1", [&images]).unwrap();
-        let HistoryResult::Page { messages, .. } = store.history(&read(false)).unwrap() else {
+        let HistoryResult::Page { messages, .. } = store.history(&read(InlineImages::Omit)).unwrap() else {
             panic!("expected text page");
         };
         assert_eq!(messages.len(), 1);
         assert!(messages[0].message.inline_images.is_empty());
-        assert!(store.history(&read(true)).is_err());
+        assert!(store.history(&read(InlineImages::Full)).is_err());
         assert!(store.for_each_history_row("reading", |_| Ok(())).is_err());
         let saved: String = store.connection.query_row(
             "SELECT inline_images FROM message", [], |row| row.get(0),
@@ -1822,7 +1913,7 @@ mod tests {
         let mut mentions = serde_json::to_value(&draft.mentions).unwrap();
         mentions[0]["captionLanguage"] = serde_json::json!("en");
         store.connection.execute("UPDATE message SET mentions=?1", [mentions.to_string()]).unwrap();
-        assert!(store.history(&read(false)).is_err());
+        assert!(store.history(&read(InlineImages::Omit)).is_err());
         assert!(store.for_each_history_row("reading", |_| Ok(())).is_err());
     }
 
@@ -2175,6 +2266,7 @@ mod tests {
                 member: crate::identity::Member { user_id: creator },
                 connected: true,
                 can_use_peer_transport: true,
+                can_forward_strict_video: false,
                 helper_session_id: None,
                 linked_forwarding_limit: None,
             },

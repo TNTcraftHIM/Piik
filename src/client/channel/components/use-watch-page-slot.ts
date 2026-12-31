@@ -1,14 +1,7 @@
 import { elementVisible } from "../../ui/element-visible";
 import { useLayoutEffect, useRef, useState } from "react";
-
+import type {} from "../../ui/native-window";
 import { useSurfaceDocument } from "../../ui/panel-window";
-
-type PageBounds = { x: number; y: number; width: number; height: number };
-declare global {
-  interface Window {
-    piikMountWatchPage?: (pageId: string, bounds: PageBounds | null) => Promise<boolean>;
-  }
-}
 
 /** The main shell positions its local AppPage child in content-viewport CSS pixels. */
 export function useWatchPageSlot(pageId: string | undefined) {

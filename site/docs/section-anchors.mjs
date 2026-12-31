@@ -31,6 +31,7 @@ export const sectionAnchors = {
     ["finish-one-activity","停止观看或分享",["stop-watching-or-sharing","停止观看或分享"]],
     ["share-settings","更改分享设置",["change-share-settings","更改分享设置"]],
     ["name-your-share","给分享起个名字",["name-your-share","给分享起个名字"]],
+    ["watch-a-video-from-your-device-together","一起看本机视频"],
     ["watch-a-webpage-video-together","一起看网页视频",["watch-a-webpage-video-together","一起看网页视频"]],
     ["share-video-and-audio-from-obs","从-obs-分享",["share-from-obs","从-obs-分享"]],
     ["include-your-microphone","为分享添加麦克风",["add-your-microphone-to-a-share","为分享添加麦克风"]],
@@ -60,6 +61,7 @@ export const sectionAnchors = {
     ["gamepads","使用手柄",["use-a-gamepad","使用手柄"]],
     ["mouse-touch-and-permissions","使用鼠标和触摸控制",["use-mouse-and-touch-controls","使用鼠标和触摸控制"]],
     ["direct-touch","直接触摸画面",["control-the-picture-by-touch","直接触摸画面"]],
+    ["use-the-virtual-gamepad", "使用虚拟手柄"],
     ["virtual-mouse-and-keyboard","使用虚拟鼠标和键盘",["use-the-virtual-mouse-and-keyboard","使用虚拟鼠标和键盘"]],
     ["who-can-control","选择谁可以控制",["choose-who-can-control","选择谁可以控制"]]
   ],
@@ -73,6 +75,7 @@ export const sectionAnchors = {
     ["approved-site", "已授权站点", ["approved-channel", "已授权频道"]],
     ["return-to-app-or-stop-it", "返回-app-或结束运行"],
     ["data-and-backups", "数据与备份"],
+    ["move-a-desktop-channel-to-another-computer", "将桌面端频道迁到另一台电脑"],
     ["upgrading", "升级"],
     ["troubleshooting", "问题排查"],
     ["chromium-webrtc-connections", "chromium-webrtc-连接"],
@@ -137,9 +140,9 @@ export const sectionAnchors = {
   ],
   "code-signing-policy.md": [
     ["code-signing-policy", "代码签名政策"],
+    ["how-to-check-a-signature", "如何验证签名"],
     ["what-piik-signs", "签名范围"],
     ["who-reviews-and-approves-releases", "审阅与审批"],
-    ["how-to-check-a-signature", "如何验证签名"],
     ["privacy-and-removal", "隐私与卸载"]
   ],
   "network.md": [

@@ -47,6 +47,14 @@ async function request(path) {
   assert.ok(response.ok, `${path}: HTTP ${response.status}`);
   return response;
 }
+// Startup sweeps stale uploads. Inspect the live data volume before a restart can conceal a leak.
+function checkRestoreCleanup(outcome) {
+  const scratch = join(workspace, outcome);
+  mkdirSync(scratch);
+  compose("cp", "piik:/home/nonroot/tmp/.", scratch);
+  assert.ok(!readdirSync(scratch).some(name => name.startsWith("piik-restore-")),
+    `Room restore left staging files after ${outcome}`);
+}
 async function rooms(version) {
   const socket = new WebSocket("ws://127.0.0.1:8787/channel", { origin });
   let timer;
@@ -107,9 +115,11 @@ try {
   const restored = await fetch(restoreURL, { method: "PUT", headers: { ...headers, "Content-Type": "application/zip" }, body: archive, signal: AbortSignal.timeout(10_000) });
   assert.equal(restored.status, 200, "Native room restore stages its upload before replacement");
   await restored.body?.cancel();
+  checkRestoreCleanup("success");
   const invalid = await fetch(restoreURL, { method: "PUT", headers: { ...headers, "Content-Type": "application/zip" }, body: "invalid owned archive", signal: AbortSignal.timeout(10_000) });
   assert.equal(invalid.status, 400, "invalid archives fail without replacing the room");
   await invalid.body?.cancel();
+  checkRestoreCleanup("rejection");
   assert.deepEqual(await rooms(version), initial);
   const container = JSON.parse(docker("inspect", compose("ps", "-q", "piik")))[0];
   assert.equal(container.HostConfig.ReadonlyRootfs, true);
@@ -128,7 +138,7 @@ try {
   const scratch = join(workspace, "scratch");
   mkdirSync(scratch);
   compose("cp", "piik:/tmp/.", scratch);
-  assert.ok(!readdirSync(scratch).some(name => /^piik-(backup|restore)-/.test(name)), "Completed and rejected backups release their staging directories");
+  assert.ok(!readdirSync(scratch).some(name => /^piik-(backup|restore)-/.test(name)), "No backup or restore staging files remain in the system temporary directory");
   for (const file of ["channel.sqlite", ...initial.roomIds.map(id => join("rooms", initial.channelId, initial.ownerId, `${id}.sqlite`))]) {
     assert.equal(readFileSync(join(state, file)).subarray(0, 16).toString(), "SQLite format 3\0");
   }

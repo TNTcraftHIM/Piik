@@ -15,6 +15,12 @@ const repositoryFiles = execFileSync("git", ["ls-files", "--cached"], {
   .split(/\r?\n/u)
   .filter((file) => file && existsSync(resolve(root, file)));
 const markdownFiles = repositoryFiles.filter((file) => file.endsWith(".md"));
+// AGENTS.md links each required skill to the tasks that use it.
+const unlinkedSkills = new Set(
+  readFileSync(resolve(root, "scripts/required-project-paths.txt"), "utf8")
+    .split(/\r?\n/u)
+    .filter((path) => /^\.agents\/skills\/[^/]+\/SKILL\.md$/u.test(path)),
+);
 const failures = [];
 const warnings = [];
 const anchorCache = new Map();
@@ -95,6 +101,9 @@ for (const file of markdownFiles) {
   for (const raw of targets) checkLink(file, absolute, raw);
 }
 
+for (const skill of unlinkedSkills) {
+  failures.push(`AGENTS.md: missing link to required skill: ${skill}`);
+}
 checkTopLevelContextBudgets();
 
 if (warnings.length > 0) {
@@ -205,6 +214,7 @@ function checkLink(file, sourcePath, raw) {
     failures.push(`${file}: link leaves repository: ${target}`);
     return;
   }
+  if (file === "AGENTS.md") unlinkedSkills.delete(repoRelative.split(sep).join("/"));
   if (!existsSync(targetPath)) {
     failures.push(`${file}: missing link target: ${target}`);
     return;

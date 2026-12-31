@@ -105,7 +105,7 @@ export function NumberControl({ value, min, max, step, buttonSteps, unit, showUn
     const valid = field.validity.valid && Number.isFinite(field.valueAsNumber);
     if (valid) select(field.valueAsNumber); else setInvalid(true);
   }}>{children(number, select, reset)}
-    {invalid && <small ref={error} id={errorId} className="lr-quality-validation" role="alert">{invalidMessage ?? t("host.quality.invalidNumber", {
+    {invalid && <small ref={error} id={errorId} className="lr-quality-validation c3-settings-error" role="alert">{invalidMessage ?? t("host.quality.invalidNumber", {
       min: String(min), max: String(max), unit,
     })}</small>}
   </div>;

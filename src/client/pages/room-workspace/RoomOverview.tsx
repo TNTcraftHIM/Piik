@@ -1,17 +1,19 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from "react";
 import { flushSync } from "react-dom";
 import { StageTv } from "../../components/living/Stage";
 import { Btn } from "../../components/living/primitives";
+import { Tooltip } from "../../components/living/Tooltip";
 import { ChannelIdentityMark } from "../../channel/components/ChannelIdentity";
 import { ChannelLayoutChoice } from "../../channel/components/ChannelLayoutChoice";
 import { defaultRoomName } from "../../channel/components/ChannelRoomControls";
 import { RoomLinkForm } from "../../channel/components/ChannelRoomEntry";
 import { ChannelRoomListItem } from "../../channel/components/ChannelRoomListItem";
 import { ChannelSettingsError } from "../../channel/components/ChannelSettingsDialog";
-import { can, type ChannelRoom } from "../../channel/protocol";
+import { can, roomOffline, type ChannelRoom } from "../../channel/protocol";
 import { RoomCreationInterrupted, recentRoom, roomDraft, roomSettings, type roomCreationPolicyFor } from "../../channel/room-creation";
 import type { ChannelController } from "../../channel/types";
 import { readLastRoom, type RoomLayout } from "../../lib/room-preferences";
+import { whenStill } from "../../ui/animation";
 import { useCopy } from "../../ui/copy";
 import { useLayer } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
@@ -19,16 +21,26 @@ import { useSettingsAction } from "../../ui/use-settings-action";
 import type { WorkspaceLayout } from "./use-workspace-layout";
 import "./room-overview.css";
 
-/** What the page opens in a room it has just created for the person: its invitation or its share picker. */
+/** What the page opens in a room it brings the person to: its invitation or its share picker. */
 export type AfterRoomCreation = "invite" | "share";
+
+/** The same television action before and after entering a room. With no recent room it creates one. */
+export function StageShareButton({ connected, available, busy, size, onClick }: {
+  connected: boolean; available?: boolean;
+} & Pick<ComponentProps<typeof Btn>, "busy" | "size" | "onClick">) {
+  const { t } = useCopy();
+  const unavailable = !connected ? "screen.actionAfterReconnect" : available === false ? "screen.actionWhenRoomOnline" : undefined;
+  return <Btn icon="cast" size={size} tone="primary" cap="host.start" capOverflowTooltip textTooltip
+    title={unavailable ? { text: t(unavailable, { action: t("host.start") }) } : "host.start"}
+    disabled={!!unavailable || busy} busy={busy} onClick={onClick} />;
+}
 
 /** The site's overview before a room is open: the last room, the quick start, creating a room and joining by code.
     A creation belongs to the overview it started from and to the person in this channel. Entering any room closes the
     overview, and another person or site takes the overview over; either retires the creation's follow-up, so a room
     that finishes later does not pull the viewer away. */
 export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected, phone, list, onToggleList, greeting,
-  creationPolicy, creating, managedRoomId, sharesIn, onOpenRoom, onEnterRoom, onRequestPicker, onManage, onCreate, onCreated,
-  onCreationInterrupted }: {
+  creationPolicy, creating, managedRoomId, sharesIn, onOpenRoom, onEnterRoom, onManage, onCreate, onCreationInterrupted }: {
   channel: ChannelController;
   rooms: ChannelRoom[];
   layout: RoomLayout;
@@ -46,22 +58,24 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
   /** This viewer already shares a source in the room. */
   sharesIn(roomId: string): boolean;
   onOpenRoom(id: string): void;
-  onEnterRoom(id: string): void;
-  onRequestPicker(roomId: string): void;
+  onEnterRoom(id: string, open?: AfterRoomCreation): void;
   onManage(id: string): void;
   onCreate(): void;
-  onCreated(id: string, after: AfterRoomCreation): void;
   onCreationInterrupted(after: AfterRoomCreation, interruption: RoomCreationInterrupted): void;
 }) {
   const { t } = useCopy();
   const ownerDocument = useSurfaceDocument();
   const { state, self, pending } = channel;
   const canCreateRoom = can(state?.channel, "create_room");
-  const recentId = connected ? readLastRoom(state?.channel.id, self?.id) : undefined;
-  const lastRoom = recentRoom(rooms, recentId);
-  const offerCreateRoom = !lastRoom && connected && canCreateRoom && !!self;
+  const lastRoom = recentRoom(rooms, readLastRoom(state?.channel.id, self?.id));
+  // While the connection is down everything keeps its place, and what needs it says so.
+  const offerCreateRoom = !lastRoom && canCreateRoom && !!self;
   const firstRoom = offerCreateRoom && !rooms.some(value => value.creatorId === self.id);
-  const quickShare = !!lastRoom || (canCreateRoom && !!self);
+  // Someone who can only join learns why nothing else is offered.
+  const joinOnly = !lastRoom && !canCreateRoom && !!self && creationPolicy === "owner_only";
+  // An offline room, or one this viewer already shares in, is only opened.
+  const openOnly = lastRoom && (roomOffline(lastRoom) || sharesIn(lastRoom.id));
+  const quickShare = !openOnly && (!!lastRoom || canCreateRoom && !!self);
   // A creation with the form's defaults shows its failure at its button; another site retires it.
   const quickStart = useSettingsAction();
   const creatingRoom = useRef<object | null>(null);
@@ -74,7 +88,7 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
         const draft = { ...roomDraft(), name: defaultRoomName(self, t) };
         const id = await channel.createRoom(roomSettings(draft, creationPolicy === "invite_only"),
           () => creatingRoom.current === operation);
-        if (creatingRoom.current === operation) onCreated(id, after);
+        if (creatingRoom.current === operation) onEnterRoom(id, after);
       } catch (error) {
         if (creatingRoom.current !== operation) return;
         if (!(error instanceof RoomCreationInterrupted)) throw error;
@@ -83,65 +97,45 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
     });
     if (creatingRoom.current === operation) creatingRoom.current = null;
   };
-  const openOnly = lastRoom && (!lastRoom.available || sharesIn(lastRoom.id));
-  const quickStartLabel = openOnly ? "channel.previewPage.openRoom" : "host.start";
   const prepareShare = () => {
     if (!lastRoom) return createDefaultRoom("share");
     quickStart.clearError();
-    onEnterRoom(lastRoom.id);
-    if (!openOnly) onRequestPicker(lastRoom.id);
+    onEnterRoom(lastRoom.id, "share");
   };
   const createPending = pending.has("create-room");
   // The two layouts mount separate forms. Keep a submitted code in its original
   // form so that its reply can open the room or ask for the password after a layout change.
-  const [joinEntry, setJoinEntry] = useState<{ layout: RoomLayout }>();
-  const [joinExiting, setJoinExiting] = useState<{ layout: RoomLayout }>();
-  const joinSession = useRef(0);
+  const [join, setJoin] = useState<{ layout: RoomLayout; id: number; closing: boolean }>();
   const joinPanel = useRef<HTMLDivElement>(null);
   const joining = pending.has("enter-room-code");
   // Another layout closes the form unless a submitted code still waits for its reply.
   const [shownLayout, setShownLayout] = useState(layout);
   if (shownLayout !== layout) {
     setShownLayout(layout);
-    if (!joining) {
-      setJoinEntry(undefined);
-      setJoinExiting(undefined);
-    }
+    if (!joining) setJoin(undefined);
   }
-  const joinOpen = joinEntry !== undefined;
-  if (joinExiting && joinExiting.layout !== layout) setJoinExiting(undefined);
-  const activeJoin = joinEntry ?? joinExiting;
-  const joinClosing = !joinOpen && joinExiting !== undefined;
+  const joinClosing = !!join?.closing;
+  const joinOpen = !!join && !joinClosing;
+  // Another press while a form leaves mounts a fresh one.
   const openJoin = () => {
-    if (!state) return;
-    joinSession.current += 1;
-    setJoinExiting(undefined);
-    setJoinEntry({ layout });
+    if (state) setJoin(leaving => ({ layout, id: (leaving?.id ?? 0) + 1, closing: false }));
   };
-  // The form stands in the place of the entry's actions, so closing it brings Join a room back to take the focus.
+  // The form stands in the place of the entry's actions, so closing it brings Join a room back to take the focus. A form
+  // kept from the other layout has no place to leave in, so it goes at once.
   const closeJoin = () => {
-    flushSync(() => {
-      setJoinExiting(joinEntry);
-      setJoinEntry(undefined);
-    });
+    flushSync(() => setJoin(join?.layout === layout ? { ...join, closing: true } : undefined));
     ownerDocument?.getElementById("c3-join-room")?.focus();
   };
   useLayoutEffect(() => {
-    const panel = joinPanel.current;
-    if (!joinClosing || !panel) return;
-    let current = true;
-    const finish = () => { if (current) setJoinExiting(undefined); };
-    const exits = panel.getAnimations?.() ?? [];
-    if (!exits.length) finish();
-    else void Promise.allSettled(exits.map(animation => animation.finished)).then(finish);
-    return () => { current = false; };
+    if (!joinClosing) return;
+    return whenStill(joinPanel.current, () => setJoin(undefined));
   }, [joinClosing]);
-  useLayer(joinOpen && !joining && !list.coversRoom, closeJoin);
+  useLayer(joinOpen && !joining, closeJoin, "join");
   const joinRoom = <Btn id="c3-join-room" icon="door" size="compact" title="channel.previewPage.joinRoom"
     cap="channel.previewPage.joinRoom" onClick={openJoin} />;
   // The form takes the place of the last room and the actions until Back returns them. A phone's focus waits on Back
   // so that no keyboard opens before the field is tapped.
-  const joinForm = activeJoin && <div ref={joinPanel} key={joinSession.current}
+  const joinForm = join && <div ref={joinPanel} key={join.id}
     className="c3-room-join-step"
     data-entry-state={joinClosing ? "closing" : "open"}
     inert={joinClosing || undefined}
@@ -164,18 +158,19 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
     {/* Whether a last room exists decides the entry's least height, the same fact in either layout. */}
     <div className="c3-room-home" data-last-room={lastRoom ? "" : undefined}>
       <div className="c3-room-entry">
-        {(joinEntry?.layout ?? layout) === "minimal" ? <div className="c3-living-tv">
-          <StageTv hasEntry label={t(quickShare ? quickStartLabel : "channel.previewPage.joinRoom")}><div className="c3-quick-start c3-entry-swap">
+        {(join?.layout ?? layout) === "minimal" ? <div className="c3-living-tv">
+          <StageTv label={t(openOnly ? "channel.previewPage.openRoom" : quickShare ? "host.start" : "channel.previewPage.joinRoom")}><div className="c3-quick-start c3-entry-swap">
             <div className="c3-entry-panel c3-quick-start-body" data-entry-hidden={joinOpen ? "" : undefined}
               inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
-              {lastRoom && <div className="c3-quick-start-last-room">
-                <small>{t("channel.previewPage.lastRoom")}</small>
-                <p>{lastRoom.name}</p>
-              </div>}
-              {!lastRoom && quickShare && <p className="c3-tv-greeting">{greeting}</p>}
+              {/* Minimal starts sharing at once: the last room is one quiet line, which also opens it. */}
+              {lastRoom ? <Tooltip className="c3-quick-start-last-room" text={t("channel.previewPage.openRoom")} overflow={{ text: lastRoom.name, selector: "strong" }}>
+                <button type="button" className="lr-btn is-dense is-quiet" onClick={() => onOpenRoom(lastRoom.id)}><small>{t("channel.previewPage.lastRoom")}</small>{" "}<strong>{lastRoom.name}</strong></button>
+              </Tooltip> : (quickShare || joinOnly) && <p className="c3-tv-greeting">{joinOnly ? t("channel.previewPage.ownerCreatesRooms") : greeting}</p>}
               <div className="c3-quick-start-action">
-                {quickShare && <Btn icon={openOnly ? "couch" : "cast"} size="compact" tone="primary" title={quickStartLabel} cap={quickStartLabel}
-                  disabled={!connected || createPending} busy={createPending} onClick={() => { void prepareShare(); }} />}
+                {openOnly && <Btn icon="couch" size="compact" tone="primary" title="channel.previewPage.openRoom" cap="channel.previewPage.openRoom"
+                  onClick={() => onOpenRoom(lastRoom.id)} />}
+                {quickShare && <StageShareButton size="compact" connected={connected} available={lastRoom?.available}
+                  busy={createPending} onClick={() => { void prepareShare(); }} />}
                 {joinRoom}
                 <ChannelSettingsError error={quickStart.error} />
               </div>
@@ -188,6 +183,7 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
             <div className="c3-entry-panel c3-living-couch-body" data-entry-hidden={joinOpen ? "" : undefined}
               inert={joinOpen || undefined} aria-hidden={joinOpen || undefined}>
               {(lastRoom || offerCreateRoom) && <h2>{greeting}</h2>}
+              {joinOnly && <p>{t("channel.previewPage.ownerCreatesRooms")}</p>}
               {lastRoom && <div className="c3-overview-rooms">
                 <small>{t("channel.previewPage.lastRoom")}</small>
                 <ChannelRoomListItem key={lastRoom.id} overview channel={channel} room={lastRoom} selected={false}
@@ -195,21 +191,19 @@ export function RoomOverview({ channel, rooms, layout, onLayoutChange, connected
                   onOpenRoom={onOpenRoom} onManage={() => onManage(lastRoom.id)} />
               </div>}
               <div className="c3-living-couch-actions">
-                {firstRoom ? <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createYourFirstRoom" cap="channel.previewPage.createYourFirstRoom"
-                  disabled={createPending} busy={createPending}
-                  onClick={() => { void createDefaultRoom("invite"); }} />
-                : offerCreateRoom && <Btn icon="plus" size="compact" tone="primary" title="channel.previewPage.createRoom" cap="channel.previewPage.createRoom"
-                  hasPopup="dialog" expanded={creating} disabled={createPending} busy={createPending}
-                  onClick={onCreate} />}
+                {offerCreateRoom && <Btn icon="plus" size="compact" tone="primary" cap="channel.previewPage.createRoom"
+                  title={connected ? "channel.previewPage.createRoom" : { text: t("screen.actionAfterReconnect", { action: t("channel.previewPage.createRoom") }) }}
+                  hasPopup={firstRoom ? undefined : "dialog"} expanded={firstRoom ? undefined : creating} disabled={!connected || createPending} busy={createPending}
+                  onClick={firstRoom ? () => { void createDefaultRoom("invite"); } : onCreate} />}
                 {joinRoom}
+                <ChannelSettingsError error={quickStart.error} />
               </div>
-              <ChannelSettingsError error={quickStart.error} />
             </div>
             {joinForm}
           </div>
         </div>}
       </div>
-      {connected && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
+      {state && <ChannelLayoutChoice value={layout} onChange={onLayoutChange} />}
     </div>
   </section>;
 }

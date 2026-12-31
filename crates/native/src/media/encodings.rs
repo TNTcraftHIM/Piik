@@ -1,10 +1,10 @@
 //! The actual encoder instances and Input selections for one video source.
 use super::{
     clock::SourceTime,
-    video::{EncodingDemand, Input, Video, VideoAllocation},
+    video::{EncodingDemand, EncodingOrigin, Input, Video, VideoAllocation},
     H264Sps, RtpCodec, RtpCodecParameters, Source,
 };
-use crate::capture::{Encoding, EncodingControl, VideoCodec};
+use crate::capture::{Encoding, EncodingControl, EncodingExecution, VideoCodec};
 use anyhow::Result;
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use std::{
@@ -90,18 +90,20 @@ pub(crate) fn demands(
         other => Some(other),
     });
     let can_encode = target.is_some();
-    let (supply, _) = source.encoding_supply(accepts, can_encode, can_receive_large_h264);
+    let single = matches!(inputs.as_slice(), [(rid, _)] if rid.is_empty());
+    let (supply, _) = source.encoding_supply(accepts, can_encode, can_receive_large_h264, single.then_some(now));
     let feeds: Vec<_> = supply
         .0
         .iter()
         .filter_map(|(rid, video)| video.as_ref().map(|video| (rid, video, video.bitrate(now))))
         .collect();
-    let highest = feeds
+    let flowing = feeds
         .iter()
         .rev()
-        .find(|(_, _, rate)| rate.is_some_and(|bps| bps > 0))
-        .or_else(|| feeds.last())
-        .map(|(_, video, _)| *video);
+        .find(|(_, _, rate)| rate.is_some_and(|bps| bps > 0));
+    let highest = flowing.or_else(|| feeds.last());
+    let highest_idle = highest.is_some_and(|(_, _, rate)| *rate == Some(0));
+    let highest = highest.map(|(_, video, _)| *video);
     let mut remaining = match grant {
         EncodingDemand::Original => u64::MAX,
         EncodingDemand::Limited(bps) if bps > 0 && !can_encode => {
@@ -122,11 +124,28 @@ pub(crate) fn demands(
         .map(|(rid, input)| {
             let terminal = rid.is_empty();
             let feed = if terminal {
-                feeds
-                    .iter()
-                    .rev()
+                let fitting = feeds.iter().rev()
                     .find(|(_, _, rate)| rate.is_some_and(|bps| bps > 0 && bps <= remaining))
-                    .map(|(_, video, _)| *video)
+                    .map(|(_, video, _)| *video);
+                // If every measured layer exceeds this grant, use the encoder
+                // below. An unmeasured layer cannot turn that grant into a pass-through.
+                let playing = if matches!(source.origin, super::SourceOrigin::Incoming { .. })
+                    && (fitting.is_some() || flowing.is_none())
+                {
+                    input.upgrade().and_then(|reader| supply.playing_upper(&reader, grant, now))
+                } else {
+                    None
+                };
+                playing.or(fitting)
+                    .or_else(|| {
+                        // Keep the selected feed while it warms up against an idle fallback.
+                        // An unmeasured upper layer still needs its first request.
+                        if !highest_idle || !matches!(source.origin, super::SourceOrigin::Incoming { .. }) {
+                            return None;
+                        }
+                        let selected = input.upgrade()?.selected_feed()?;
+                        feeds.iter().find(|(_, video, _)| video.same(&selected)).map(|(_, video, _)| *video)
+                    })
                     .or(highest)
             } else {
                 feeds
@@ -233,11 +252,32 @@ pub(crate) struct DecodedFormat {
     pub height: u32,
     pub preference: crate::capture::DegradationPreference,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct WorkerKey {
+    codec: VideoCodec,
+    rate: std::num::NonZeroU32,
+    software: bool,
+}
+
+impl VideoDemand {
+    fn worker(&self, automatic_capture: bool) -> Option<WorkerKey> {
+        let EncodingRequest::Encode(codec, rate) = self.encoding else { return None };
+        // A Windows AV1 encoder can exceed this receiver's level or tier even at a
+        // lower bitrate. Use the observed source format before opening another worker.
+        let software = automatic_capture && codec == VideoCodec::Av1
+            && self.source.as_ref().and_then(Video::codec).is_some_and(|actual|
+                actual.mime_type.eq_ignore_ascii_case("video/AV1") && !self.accepts(actual))
+            && self.input.upgrade().is_some_and(|input| !input.wants_picture() && !input.is_carrier_supply());
+        Some(WorkerKey { codec, rate, software })
+    }
+}
+
 struct Entry {
     video: Video,
     control: EncodingControl,
     format: Option<DecodedFormat>,
-    encoding: EncodingRequest,
+    worker: Option<WorkerKey>,
 }
 impl Entry {
     fn retire(self) {
@@ -251,6 +291,9 @@ pub(crate) struct Encodings {
     derived: Vec<Entry>,
     inputs: HashMap<(Uuid, String), Weak<Input>>,
     pub pumps: FuturesUnordered<Pump>,
+    // A replaced capture can reuse the same Video. Its completed pumps
+    // must never retire the replacement by that identity.
+    pub(super) previous: FuturesUnordered<Pump>,
     time: SourceTime,
     pub changed: Arc<Notify>,
 }
@@ -262,6 +305,7 @@ impl Encodings {
             derived: Vec::new(),
             inputs: HashMap::new(),
             pumps: FuturesUnordered::new(),
+            previous: FuturesUnordered::new(),
             time,
             changed,
         }
@@ -270,7 +314,7 @@ impl Encodings {
         &mut self,
         encoding: Encoding,
         video: Video,
-        kind: EncodingRequest,
+        worker: Option<WorkerKey>,
         codec: VideoCodec,
         requests: watch::Receiver<u64>,
         external: Option<(&Arc<Input>, DecodedFormat)>,
@@ -290,30 +334,42 @@ impl Encodings {
             video,
             control,
             format: external.map(|(_, format)| format),
-            encoding: kind,
+            worker,
         }
     }
     pub fn baseline(&mut self, codec: VideoCodec, encoding: Encoding, video: Video, requests: watch::Receiver<u64>) {
-        self.baseline = Some(self.entry(encoding, video, EncodingRequest::Forward, codec, requests, None));
+        self.baseline = Some(self.entry(encoding, video, None, codec, requests, None));
     }
     /// A source-supplied representation shares the baseline's reader-driven pump
     /// and warm, bounded queue; it does not allocate per downstream output.
     pub fn supplied(&mut self, codec: VideoCodec, encoding: Encoding, video: Video) {
         let requests = video.requests();
-        self.supplied = Some(self.entry(encoding, video, EncodingRequest::Forward, codec, requests, None));
+        self.supplied = Some(self.entry(encoding, video, None, codec, requests, None));
     }
-    /// `external` is the decoder's selected upstream Input. Forward demands
-    /// reuse their supplied feed; Encode requests allocate a compatible output.
-    /// Only real demand changes call this method. Adoption merely retires unused
-    /// entries, so an allocation failure cannot spin into automatic retries.
+    #[cfg(test)]
     pub async fn reconcile(
         &mut self,
         next: &[VideoDemand],
         external: Option<(&Arc<Input>, DecodedFormat)>,
         mut encode: impl FnMut(VideoCodec, u32) -> Result<Encoding>,
     ) -> Vec<(Video, Result<()>)> {
-        self.inputs.retain(|id, input| {
-            let keep = next.iter().any(|d| d.key() == *id && d.input.ptr_eq(input));
+        self.reconcile_current(next, external, EncodingExecution::Auto, || None, |codec, rate, _| encode(codec, rate)).await
+    }
+    /// `external` is the decoder's selected upstream Input. Forward demands
+    /// reuse their supplied feed; Encode requests allocate a compatible output.
+    /// Only real demand changes call this method. Adoption merely retires unused
+    /// entries, so an allocation failure cannot spin into automatic retries.
+    pub async fn reconcile_current(
+        &mut self,
+        next: &[VideoDemand],
+        external: Option<(&Arc<Input>, DecodedFormat)>,
+        execution: EncodingExecution,
+        updates: impl FnOnce() -> Option<Vec<VideoDemand>>,
+        mut encode: impl FnMut(VideoCodec, u32, EncodingExecution) -> Result<Encoding>,
+    ) -> Vec<(Video, Result<()>)> {
+        let requested = next.iter().map(|d| ((d.output, d.rid.as_str()), &d.input)).collect::<HashMap<_, _>>();
+        self.inputs.retain(|(output, rid), input| {
+            let keep = requested.get(&(*output, rid.as_str())).is_some_and(|reader| reader.ptr_eq(input));
             if !keep {
                 if let Some(input) = input.upgrade() {
                     input.set_active(false);
@@ -328,41 +384,37 @@ impl Encodings {
             }
         }
         let mut failed = Vec::new();
-        for demand in next
-            .iter()
-            .filter(|d| d.encoding == EncodingRequest::Forward)
-        {
-            if let Some(video) = &demand.source {
-                select(demand, video, false);
-            }
-        }
-        let mut groups = std::collections::BTreeMap::<(VideoCodec, std::num::NonZeroU32), Vec<&VideoDemand>>::new();
+        let automatic_capture = cfg!(windows) && external.is_none() && execution == EncodingExecution::Auto;
+        let mut groups = std::collections::BTreeMap::<WorkerKey, Vec<&VideoDemand>>::new();
         for demand in next {
-            match demand.encoding {
-                EncodingRequest::Encode(codec, rate) => groups.entry((codec, rate)).or_default().push(demand),
-                EncodingRequest::Paused => {
-                    if let Some(input) = demand.input.upgrade() {
-                        input.set_active(false);
-                    }
+            // Only the already-proved source layers may run until the old
+            // workers exit. The capture owner then resubmits current grants.
+            if demand.encoding == EncodingRequest::Forward {
+                if let Some(video) = &demand.source {
+                    select(demand, video, false);
                 }
-                EncodingRequest::Forward => {}
+            } else if let Some(key) = demand.worker(automatic_capture).filter(|_| self.previous.is_empty()) {
+                groups.entry(key).or_default().push(demand);
+            } else if let Some(input) = demand.input.upgrade() {
+                input.set_active(false);
             }
         }
         let format = external.map(|(_, format)| format);
-        for (&(codec, rate), readers) in &groups {
-            let request = EncodingRequest::Encode(codec, rate);
+        let mut pending = Vec::new();
+        for (&key, readers) in &groups {
             let exact = self
                 .derived
                 .iter()
-                .position(|e| e.format == format && e.encoding == request);
+                .position(|e| e.format == format && e.worker == Some(key));
             let incumbent = exact.or_else(|| self.derived.iter().position(|entry| {
-                if entry.format != format || matches!(entry.encoding, EncodingRequest::Encode(family, old) if family != codec || groups.contains_key(&(family,old))) {
+                let Some(old) = entry.worker else { return false };
+                if entry.format != format || old.codec != key.codec || old.software != key.software || groups.contains_key(&old) {
                     return false;
                 }
                 let mut seen = false;
                 for d in next {
                     if d.input.upgrade().is_some_and(|input| input.needs(&entry.video)) {
-                        if d.encoding != request { return false; }
+                        if d.worker(automatic_capture) != Some(key) { return false; }
                         seen = true;
                     }
                 }
@@ -374,31 +426,54 @@ impl Encodings {
                 for d in readers {
                     selected |= select(d, &entry.video, true);
                 }
-                if selected && entry.encoding != request {
-                    if let Err(error) = entry.control.set_bitrate(rate.get()) {
+                if selected && entry.worker != Some(key) {
+                    if let Err(error) = entry.control.set_bitrate(key.rate.get()) {
                         let entry = self.derived.swap_remove(i);
                         failed.push((entry.video.clone(), Err(error)));
                         entry.retire();
                     } else {
-                        entry.encoding = request;
+                        entry.worker = Some(key);
                     }
                 }
             } else {
-                let video = Video::new(self.time.clone(), self.changed.clone());
+                let origin = if external.is_some() { EncodingOrigin::Transcoded } else { EncodingOrigin::CaptureDerived };
+                let video = Video::with_origin(self.time.clone(), self.changed.clone(), origin);
                 let requests = video.requests();
                 for d in readers {
                     select(d, &video, true);
                 }
-                failed.extend(self.join_retired().await);
+                pending.push((key, video, requests, readers));
+            }
+        }
+        // A later group may take the exact worker an earlier reader just left.
+        // Finish selecting all readers before retiring workers to free capacity.
+        if !pending.is_empty() {
+            failed.extend(self.join_retired().await);
+            // A grant may change while we join. Detach only superseded readers
+            // before the worker can publish its first frame or report failure.
+            let latest = updates();
+            let latest = latest.as_ref().map(|rows| rows.iter()
+                .map(|d| ((d.output, d.rid.as_str()), d)).collect::<HashMap<_, _>>());
+            for (key, video, requests, readers) in pending {
+                if let Some(latest) = &latest {
+                    for reader in readers {
+                        if latest.get(&(reader.output, reader.rid.as_str())) != Some(reader) {
+                            if let Some(input) = reader.input.upgrade() {
+                                input.retire(&video);
+                            }
+                        }
+                    }
+                }
                 if !video.needed() {
                     continue;
                 }
-                match encode(codec, rate.get()) {
+                let provider = if key.software { EncodingExecution::Software } else { execution };
+                match encode(key.codec, key.rate.get(), provider) {
                     Ok(encoding) => {
-                        let entry = self.entry(encoding, video, request, codec, requests, external);
+                        let entry = self.entry(encoding, video, Some(key), key.codec, requests, external);
                         self.derived.push(entry);
                     }
-                    Err(error) => failed.push((video, Err(error.context(EncoderStartup(codec))))),
+                    Err(error) => failed.push((video, Err(error.context(EncoderStartup(key.codec))))),
                 }
             }
         }
@@ -461,6 +536,21 @@ impl Encodings {
             }
         }
     }
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    pub(super) fn refresh_derived(&self, upstream: &Input, requested: &[super::video::WeakVideo]) {
+        let mut refresh = false;
+        for entry in &self.derived {
+            // The pump owns worker termination. A stopped control needs no refresh.
+            if entry.video.codec().is_some() && entry.video.awaiting_refresh()
+                && entry.control.force_keyframe().is_ok()
+            {
+                refresh = true;
+            }
+        }
+        if refresh {
+            upstream.request_unless_refreshed(requested);
+        }
+    }
     pub fn has_derived(&self) -> bool {
         !self.derived.is_empty()
     }
@@ -474,7 +564,7 @@ impl Encodings {
             })
             .collect()
     }
-    pub async fn stop(mut self) {
+    fn retire_all(&mut self) {
         if let Some(entry) = self.supplied.take() {
             entry.retire();
         }
@@ -484,7 +574,21 @@ impl Encodings {
         for entry in self.derived.drain(..) {
             entry.retire();
         }
-        while self.pumps.next().await.is_some() {}
+    }
+    pub(super) fn retire_previous(&mut self, mut previous: Self) {
+        debug_assert!(self.previous.is_empty() && previous.previous.is_empty());
+        previous.retire_all();
+        // A withdrawal can race the completed edit. Reconcile old readers
+        // against the latest grants before the reused feed writes again.
+        self.inputs = previous.inputs;
+        self.previous = previous.pumps;
+    }
+    pub async fn stop(mut self) {
+        self.retire_all();
+        tokio::join!(
+            async { while self.previous.next().await.is_some() {} },
+            async { while self.pumps.next().await.is_some() {} },
+        );
     }
 }
 pub(crate) fn select(demand: &VideoDemand, video: &Video, required: bool) -> bool {
@@ -545,6 +649,7 @@ fn pump(
     external: Option<Arc<Input>>,
     codec: VideoCodec,
 ) -> Pump {
+    if external.is_none() { video.enable_capture_replay(); }
     Box::pin(async move {
         let control = encoding.control();
         let mut sps = H264Sps::default();
@@ -563,7 +668,11 @@ fn pump(
                                 sps.access_unit(&frame.bytes)?;
                                 if let Some(actual) = sps.codec() { video.set_codec(actual)?; }
                             }
-                            video.write(frame);
+                            // The last reader can leave while recv is pending. A late
+                            // AU must not restart the sleeping feed's rate window.
+                            if video.needed() {
+                                video.write(frame);
+                            }
                         }
                         None => break,
                     },
@@ -653,9 +762,8 @@ mod tests {
 
     #[cfg(feature = "capture")]
     #[test]
-    fn manual_picture_family_keeps_floor_and_binds_only_its_trial_to_the_receiver() -> Result<()> {
+    fn optional_picture_family_keeps_floor_and_binds_only_its_trial_to_the_receiver() -> Result<()> {
         use crate::media::{MediaKind, SourceFeed, SourceOrigin};
-        use crate::capture::VideoCodecMode;
         let now = Instant::now();
         let time = SourceTime::local(now, SystemInstant::now(now));
         let changed = Arc::new(Notify::new());
@@ -668,12 +776,8 @@ mod tests {
         let formats: Vec<_> = [VideoCodec::H264, VideoCodec::Av1, hevc].into_iter().enumerate()
             .map(|(n, codec)| RtpCodecParameters { rtp_codec: codec.matching_format(), payload_type: 100 + n as u8 })
             .collect();
-        assert!(!VideoCodecMode::Auto.allows_picture(VideoCodec::Av1));
-        assert!(!VideoCodecMode::Auto.allows_picture(hevc));
-        for (mode, expected) in [(VideoCodecMode::Hevc, hevc), (VideoCodecMode::Av1, VideoCodec::Av1)] {
-            assert_eq!(mode.initial(), VideoCodec::H264);
-            let mut candidates = vec![VideoCodec::H264];
-            candidates.extend([VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }].into_iter().filter(|c| mode.allows_picture(*c)));
+        for expected in [hevc, VideoCodec::Av1] {
+            let candidates = vec![VideoCodec::H264, expected];
             let source = Source { id: Uuid::new_v4(), publication_id: Uuid::new_v4(), kind: MediaKind::Video,
                 feed: SourceFeed::Video(floor.clone()), layers: None, origin: SourceOrigin::Capture(candidates.into()) };
             let resolve = |input: &Arc<Input>, negotiated: &[RtpCodecParameters]| super::demands(
@@ -686,6 +790,100 @@ mod tests {
             assert_eq!(resolve(&trial, &formats), EncodingRequest::Encode(expected, 300_000.try_into().unwrap()));
             assert_eq!(resolve(&trial, &formats[..1]), EncodingRequest::Paused);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn advanced_primary_forwards_or_derives_only_its_own_family() -> Result<()> {
+        use crate::media::{MediaKind, SourceFeed, SourceOrigin};
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let reader = Input::new(time.clone(), Default::default());
+        for codec in [VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 186 }] {
+            let primary = Video::new(time.clone(), Default::default());
+            primary.set_codec(codec.matching_format())?;
+            primary.write(EncodedFrame {
+                bytes: vec![1; 125_000], vp8: None, keyframe: true, presentation_time: now,
+            });
+            let source = Source {
+                id: Uuid::new_v4(), publication_id: Uuid::new_v4(), kind: MediaKind::Video,
+                origin: SourceOrigin::Capture(Arc::from([codec])), layers: None, feed: SourceFeed::Video(primary),
+            };
+            assert!(source.picture_candidates().next().is_none());
+            let resolve = |source: &Source, remote: VideoCodec, forwarding| {
+                super::demands(
+                    source, Uuid::nil(), vec![(String::new(), Arc::downgrade(&reader))],
+                    VideoAllocation { forwarding, encoder_bps: 300_000 },
+                    &[RtpCodecParameters { rtp_codec: remote.matching_format(), payload_type: 100 }],
+                    false, now + Duration::from_secs(2),
+                )[0].encoding
+            };
+            assert_eq!(resolve(&source, codec, EncodingDemand::Original), EncodingRequest::Forward);
+            assert_eq!(resolve(&source, codec, EncodingDemand::Limited(300_000)),
+                EncodingRequest::Encode(codec, 300_000.try_into()?));
+            for other in [VideoCodec::H264, VideoCodec::Vp8] {
+                assert_eq!(resolve(&source, other, EncodingDemand::Original), EncodingRequest::Paused);
+            }
+            let relay = Source {
+                origin: SourceOrigin::Incoming {
+                    pair: Uuid::new_v4(), flow_id: Uuid::new_v4(), stream: "primary".into(), reader: Uuid::new_v4(),
+                }, ..source.clone()
+            };
+            assert_eq!(resolve(&relay, codec, EncodingDemand::Original), EncodingRequest::Forward);
+            if matches!(codec, VideoCodec::Hevc { .. }) {
+                let lower = VideoCodec::Hevc { main_tier_ceiling: 93 };
+                assert_eq!(resolve(&source, lower, EncodingDemand::Original),
+                    EncodingRequest::Encode(lower, 300_000.try_into()?));
+                assert_eq!(resolve(&relay, lower, EncodingDemand::Original), EncodingRequest::Paused);
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn warming_rid_respects_a_smaller_encoder_grant_and_receiver_format() -> Result<()> {
+        use crate::media::{video::Layers, MediaKind, SourceFeed, SourceOrigin};
+
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let q = Video::new(time.clone(), Default::default());
+        let h = Video::new(time.clone(), Default::default());
+        let layers = Layers::new(vec!["q".into(), "h".into()]);
+        for (rid, video) in [("q", &q), ("h", &h)] {
+            video.set_codec(RtpCodec::h264([0x42, 0xe0, 0x1f]))?;
+            layers.insert(rid.into(), video.clone());
+        }
+        let source = Source {
+            id: Uuid::new_v4(), publication_id: Uuid::new_v4(), kind: MediaKind::Video,
+            origin: SourceOrigin::Incoming {
+                pair: Uuid::new_v4(), flow_id: Uuid::new_v4(), stream: "test".into(), reader: Uuid::new_v4(),
+            },
+            feed: SourceFeed::Video(q.clone()), layers: Some(layers),
+        };
+        let reader = Input::new(time, Default::default());
+        reader.select(&h, false)?;
+        h.write(EncodedFrame { bytes: vec![0x65, 1], vp8: None, keyframe: true, presentation_time: epoch });
+        let now = Instant::now();
+        q.set_test_rate_window(now - Duration::from_secs(1), 125_000);
+        assert_eq!((q.bitrate(now), h.bitrate(now)), (Some(1_000_000), None));
+        assert!(reader.current_unblocked_feed().is_some_and(|feed| feed.same(&h)));
+        let resolve = |grant| demands(
+            &source, Uuid::nil(), vec![(String::new(), Arc::downgrade(&reader))], grant, now,
+        ).remove(0);
+        for grant in [EncodingDemand::Original, EncodingDemand::Limited(1_000_000)] {
+            let warm = resolve(grant);
+            assert_eq!(warm.encoding, EncodingRequest::Forward);
+            assert!(warm.source.unwrap().same(&h));
+        }
+        let reduced = resolve(EncodingDemand::Limited(200_000));
+        assert_eq!(reduced.encoding, EncodingRequest::Encode(VideoCodec::H264, 200_000u32.try_into()?));
+        assert!(reduced.source.unwrap().same(&q));
+        assert_eq!(resolve(EncodingDemand::Paused).encoding, EncodingRequest::Paused);
+        h.observe_large_h264();
+        let compatible = resolve(EncodingDemand::Original);
+        assert_eq!(compatible.encoding, EncodingRequest::Forward);
+        assert!(compatible.source.unwrap().same(&q));
         Ok(())
     }
 
@@ -791,6 +989,321 @@ mod tests {
         // A genuinely observed static interval still reports zero normally.
         assert_eq!(baseline.bitrate(resumed + Duration::from_secs(2)), Some(0));
         drop(sibling);
+        Ok(())
+    }
+
+    #[cfg(all(windows, feature = "capture"))]
+    #[tokio::test]
+    async fn supplied_low_layer_sleeps_across_steady_grants_and_wakes_for_a_reader() -> Result<()> {
+        use crate::media::{video::Layers, MediaKind, SourceFeed, SourceOrigin};
+        use futures_util::FutureExt;
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let changed = Arc::new(Notify::new());
+        let mut pool = Encodings::new(time.clone(), changed.clone());
+        let low = Video::new(time.clone(), changed.clone());
+        let high = Video::new(time.clone(), changed.clone());
+        let codec = VideoCodec::Vp8.matching_format();
+        low.set_codec(codec.clone())?;
+        high.set_codec(codec)?;
+        let frame = |size, ms| {
+            let mut bytes = vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1];
+            bytes.resize(size, 1);
+            EncodedFrame {
+                bytes,
+                vp8: None,
+                keyframe: true,
+                presentation_time: epoch + Duration::from_millis(ms),
+            }
+        };
+        let encoder = Encoding::with_test_frame(frame(125_000, 1));
+        let control = encoder.control();
+        pool.supplied(VideoCodec::Vp8, encoder, low.clone());
+        let layers = Layers::new(vec!["q".into(), "h".into()]);
+        layers.insert("q".into(), low.clone());
+        layers.insert("h".into(), high.clone());
+        let source = Source {
+            id: Uuid::new_v4(),
+            publication_id: Uuid::new_v4(),
+            origin: SourceOrigin::Local,
+            kind: MediaKind::Video,
+            feed: SourceFeed::Video(high.clone()),
+            layers: Some(layers.clone()),
+        };
+        let q = Input::new(time.clone(), changed.clone());
+        let h = Input::new(time.clone(), changed.clone());
+        let resolve = |grant, now| demands(
+            &source,
+            Uuid::nil(),
+            vec![("q".into(), Arc::downgrade(&q)), ("h".into(), Arc::downgrade(&h))],
+            EncodingDemand::Limited(grant),
+            now,
+        );
+        let cold = resolve(100_000, epoch);
+        assert_eq!(cold[0].encoding, EncodingRequest::Forward);
+        assert_eq!(cold[1].encoding, EncodingRequest::Paused);
+        assert!(pool.reconcile(&cold, None, |_, _| unreachable!()).await.is_empty());
+        // Deliver the first q frame and leave its next recv pending inside the pump.
+        assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+        assert_eq!(q.recv().now_or_never().flatten().unwrap().bytes.len(), 125_000);
+        high.write(frame(500_000, 1));
+        let sampled = Instant::now() + Duration::from_secs(1);
+        let cost = low.bitrate(sampled).unwrap() as u32;
+        let limited = resolve(100_000, sampled);
+        assert_eq!(limited[0].encoding, EncodingRequest::Encode(VideoCodec::Vp8, 100_000.try_into()?));
+        assert!(pool.reconcile(&limited, None, |_, _| Ok(Encoding::with_test_frame(frame(6_000, 2)))).await.is_empty());
+        assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+        assert_eq!(q.recv().now_or_never().flatten().unwrap().bytes.len(), 6_000);
+        pool.retire_unused();
+        assert!(!low.needed());
+
+        // The old receive completes after adoption. Its lone AU must not
+        // reopen the sleeping q measurement or make q look affordable.
+        control.test_output(3, frame(2_500, 3));
+        assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+        for seconds in [2, 3, 60] {
+            let now = sampled + Duration::from_secs(seconds);
+            assert_eq!(resolve(100_000, now)[0].encoding, limited[0].encoding);
+            assert_eq!(low.bitrate(now), Some(u64::from(cost)));
+        }
+        let resumed = sampled + Duration::from_secs(60);
+        let recovered = resolve(cost, resumed);
+        assert_eq!(recovered[0].encoding, EncodingRequest::Forward);
+        assert!(pool.reconcile(&recovered, None, |_, _| unreachable!()).await.is_empty());
+        assert!(low.needed());
+        control.test_output(4, frame(2_000, 4));
+        assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+        assert_eq!(q.recv().now_or_never().flatten().unwrap().bytes.len(), 2_000);
+        let sibling = low.subscribe();
+        q.close();
+        assert!(pool.join_retired().await.is_empty());
+        assert!(low.needed());
+        control.test_output(5, frame(1_000, 5));
+        assert!(futures_util::poll!(pool.pumps.next()).is_pending());
+        assert_eq!(sibling.recv().now_or_never().flatten().unwrap().bytes.len(), 1_000);
+        let refreshed = Instant::now() + Duration::from_secs(1);
+        assert!(matches!(low.bitrate(refreshed), Some(1..=100_000)));
+        assert_eq!(low.bitrate(refreshed + Duration::from_secs(1)), Some(0));
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn strict_av1_different_receiver_limits_keep_their_workers_across_rate_changes() -> Result<()> {
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let mut pool = Encodings::new(time.clone(), Default::default());
+        let primary = Video::new(time.clone(), pool.changed.clone());
+        let format = |tier| RtpCodec {
+            mime_type: "video/AV1".into(), clock_rate: 90_000,
+            sdp_fmtp_line: format!("profile=0;level-idx=9;tier={tier}"), ..Default::default()
+        };
+        primary.set_codec(format(1))?;
+        let readers = [(); 3].map(|_| Input::new(time.clone(), pool.changed.clone()));
+        let ids = readers.each_ref().map(|_| Uuid::new_v4());
+        let demands = |bps: u32| [0, 1, 2].map(|n| VideoDemand {
+            source: Some(primary.clone()), output: ids[n], rid: String::new(), input: Arc::downgrade(&readers[n]),
+            codecs: vec![RtpCodecParameters { rtp_codec: format(u8::from(n == 0)), payload_type: 45 }].into(),
+            can_receive_large_h264: false,
+            allocation: VideoAllocation { forwarding: EncodingDemand::Limited(bps), encoder_bps: bps },
+            encoding: EncodingRequest::Encode(VideoCodec::Av1, bps.try_into().unwrap()),
+        });
+        let mut opened = Vec::new();
+        for bps in [300_000, 300_000, 250_000, 300_000] {
+            assert!(pool.reconcile(&demands(bps), None, |_, _| {
+                let worker = Encoding::with_test_frame(EncodedFrame {
+                    bytes: vec![0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e,
+                        0, 0x10, 0xcc, 0x81, 0, 0x83, 2, 0x32, 1, 0x10],
+                    presentation_time: now, keyframe: true, vp8: None,
+                });
+                opened.push(worker.control());
+                Ok(worker)
+            }).await.is_empty());
+            assert_eq!(opened.len(), 2);
+            assert_eq!(pool.derived.len(), 2);
+            let wide = pool.derived.iter().find(|entry| readers[0].needs(&entry.video)).unwrap();
+            assert!(readers[1..].iter().all(|input| !input.needs(&wide.video)));
+        }
+        assert!(pool.reconcile(&demands(300_000)[..1], None, |_, _| panic!("restarted healthy AV1")).await.is_empty());
+        assert_eq!(opened.iter().filter(|worker| worker.is_stopped()).count(), 1);
+        pool.stop().await;
+        assert!(opened.iter().all(|worker| worker.is_stopped()));
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_new_reader_keeps_the_existing_worker_while_its_previous_reader_downgrades() -> Result<()> {
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let mut pool = Encodings::new(time.clone(), Default::default());
+        let first = Input::new(time.clone(), pool.changed.clone());
+        let second = Input::new(time, pool.changed.clone());
+        let demand = |reader: &Arc<Input>, output, bps| VideoDemand {
+            output,
+            rid: String::new(),
+            input: Arc::downgrade(reader),
+            source: None,
+            codecs: vec![RtpCodecParameters {
+                rtp_codec: VideoCodec::Vp8.matching_format(),
+                payload_type: 96,
+            }].into(),
+            can_receive_large_h264: false,
+            allocation: VideoAllocation { forwarding: EncodingDemand::Limited(bps), encoder_bps: bps },
+            encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(bps).unwrap()),
+        };
+        let frame = || Encoding::with_test_frame(EncodedFrame {
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1],
+            presentation_time: now,
+            keyframe: true,
+            vp8: None,
+        });
+        let id = Uuid::new_v4();
+        assert!(pool.reconcile(&[demand(&first, id, 300_000)], None, |_, _| Ok(frame())).await.is_empty());
+        let original = pool.derived[0].video.clone();
+        let control = pool.derived[0].control.clone();
+        // Before its first independent frame one subscriber moves down while
+        // another takes the exact same grant on a different output.
+        let next = [demand(&first, id, 100_000), demand(&second, Uuid::new_v4(), 300_000)];
+        let mut allocated = Vec::new();
+        assert!(pool.reconcile(&next, None, |_, bps| {
+            allocated.push(bps);
+            Ok(frame())
+        }).await.is_empty());
+        assert_eq!(allocated, [100_000]);
+        assert!(!control.is_stopped());
+        assert!(second.needs(&original) && !first.needs(&original));
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn retirement_rechecks_each_reader_before_starting_shared_encoders() -> Result<()> {
+        use tokio::sync::oneshot;
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let mut pool = Encodings::new(time.clone(), Default::default());
+        let readers = [(); 3].map(|_| Input::new(time.clone(), pool.changed.clone()));
+        let demand = |i: usize, bps| VideoDemand {
+            output: Uuid::new_v4(),
+            rid: String::new(),
+            input: Arc::downgrade(&readers[i]),
+            source: None,
+            codecs: Default::default(),
+            can_receive_large_h264: false,
+            allocation: VideoAllocation { forwarding: EncodingDemand::Limited(bps), encoder_bps: bps },
+            encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(bps).unwrap()),
+        };
+        let initial = vec![demand(0, 100_000), demand(1, 300_000), demand(2, 300_000)];
+        let (updates, latest) = watch::channel(initial.clone());
+        // The old pool can finish with the same Video that the new baseline owns.
+        let reused = Video::new(time.clone(), pool.changed.clone());
+        let mut previous = Encodings::new(time.clone(), pool.changed.clone());
+        let withdrawn = Input::new(time.clone(), pool.changed.clone());
+        let mut before = demand(0, 100_000);
+        before.input = Arc::downgrade(&withdrawn);
+        before.encoding = EncodingRequest::Forward;
+        before.source = Some(reused.clone());
+        assert!(previous.reconcile(&[before], None, |_, _| unreachable!()).await.is_empty());
+        assert!(withdrawn.needs(&reused));
+        let (exit, gate) = oneshot::channel();
+        let old = reused.clone();
+        previous.pumps.push(Box::pin(async move {
+            gate.await.unwrap();
+            (old, Err(anyhow::anyhow!("retired generation")))
+        }));
+        pool.retire_previous(previous);
+        let baseline = Encoding::with_test_frame(EncodedFrame {
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1],
+            presentation_time: now, keyframe: true, vp8: None,
+        });
+        let control = baseline.control();
+        pool.baseline(VideoCodec::Vp8, baseline, reused.clone(), reused.requests());
+        assert!(pool.reconcile(&initial, None, |_, _| panic!("previous workers still own capacity")).await.is_empty());
+        assert!(!withdrawn.is_active(), "an omitted reader cannot follow a reused source");
+        assert!(readers.iter().all(|reader| !reader.is_active()));
+        exit.send(()).unwrap();
+        assert!(pool.previous.next().await.unwrap().1.is_err());
+        assert!(pool.baseline.as_ref().is_some_and(|entry| entry.video.same(&reused)));
+        assert!(!control.is_stopped());
+        let retired = Video::new(time, pool.changed.clone());
+        let (release, joined) = oneshot::channel();
+        pool.pumps.push(Box::pin(async move {
+            joined.await.unwrap();
+            (retired, Ok(()))
+        }));
+        let mut allocated = Vec::new();
+        let mut work = Box::pin(pool.reconcile_current(&initial, None, EncodingExecution::Auto, || {
+            latest.has_changed().unwrap().then(|| latest.borrow().clone())
+        }, |_, bps, _| {
+            allocated.push(bps);
+            Ok(Encoding::with_test_frame(EncodedFrame {
+                bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1],
+                presentation_time: now,
+                keyframe: true,
+                vp8: None,
+            }))
+        }));
+        assert!(futures_util::poll!(work.as_mut()).is_pending());
+        // One group disappears; only one of the other group's two readers remains.
+        updates.send_replace(vec![initial[1].clone()]);
+        release.send(()).unwrap();
+        assert!(tokio::time::timeout(Duration::from_secs(2), work).await?.is_empty());
+        assert!(latest.has_changed()?);
+        assert_eq!(allocated, [300_000]);
+        let video = pool.derived[0].video.clone();
+        assert!(!readers[2].needs(&video));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            tokio::select! {
+                received = readers[1].recv() => assert!(received.unwrap().keyframe),
+                _ = pool.pumps.next() => panic!("worker stopped before delivery"),
+            }
+        }).await?;
+        let next = latest.borrow().clone();
+        assert!(pool.reconcile(&next, None, |_, _| unreachable!()).await.is_empty());
+        assert!(!readers[0].is_active() && !readers[2].is_active());
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn shutdown_joins_both_encoding_generations_in_either_order() -> Result<()> {
+        use tokio::sync::oneshot;
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let gated = || {
+            let pool = Encodings::new(time.clone(), Default::default());
+            let video = Video::new(time.clone(), pool.changed.clone());
+            let (release, gate) = oneshot::channel();
+            let (done, joined) = oneshot::channel();
+            pool.pumps.push(Box::pin(async move {
+                gate.await.unwrap();
+                done.send(()).unwrap();
+                (video, Ok(()))
+            }));
+            (pool, release, joined)
+        };
+        for old_first in [false, true] {
+            let (previous, old, old_done) = gated();
+            let (mut current, new, new_done) = gated();
+            current.retire_previous(previous);
+            let (first, mut finished, last, mut remaining) = if old_first {
+                (old, old_done, new, new_done)
+            } else {
+                (new, new_done, old, old_done)
+            };
+            let mut stop = Box::pin(current.stop());
+            assert!(futures_util::poll!(stop.as_mut()).is_pending());
+            first.send(()).unwrap();
+            assert!(futures_util::poll!(stop.as_mut()).is_pending());
+            assert_eq!(finished.try_recv(), Ok(()));
+            last.send(()).unwrap();
+            tokio::time::timeout(Duration::from_secs(2), stop).await?;
+            assert_eq!(remaining.try_recv(), Ok(()));
+        }
         Ok(())
     }
 

@@ -1,7 +1,7 @@
 //! Windows drivers and WGC run outside the desktop process. Each request
 //! owns its job, pipes and child, including when the picker is dismissed.
 use super::{worker, Catalog, Target, MAX_PREVIEW_BYTES};
-use anyhow::{ensure, Result};
+use anyhow::{ensure, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::{io::Write, time::Duration};
 use tokio::{io::AsyncReadExt, sync::oneshot};
@@ -51,6 +51,14 @@ pub(super) fn run() -> Result<()> {
     Ok(())
 }
 
+// The worker returns an ordinary source error by reporting its stage and
+// closing stdout. A later exchange timeout or process crash overrides it.
+fn source_failure(stage: &str, timed_out: bool, exited: Option<i32>) -> bool {
+    (stage.ends_with("_failed") || stage == "frame_timeout")
+        && !timed_out
+        && exited.is_none_or(|code| code == 1)
+}
+
 async fn request(
     request: Request,
     cancelled: impl std::future::Future,
@@ -83,23 +91,31 @@ async fn request(
         Ok(Some(bytes))
     };
     // Covers device initialization and teardown in addition to the frame wait.
+    let mut timed_out = false;
     let result: Result<_> = tokio::select! {
         biased;
         _ = cancelled => Ok(None),
         result = tokio::time::timeout(Duration::from_secs(10), exchange) =>
-            result.unwrap_or_else(|_| Err(anyhow::anyhow!("picker worker timed out"))),
+            result.unwrap_or_else(|_| {
+                timed_out = true;
+                Err(anyhow::anyhow!("picker worker timed out"))
+            }),
     };
     if !matches!(result, Ok(Some(_))) {
-        let exit = if let Some(status) = child.try_wait()? {
+        // Unconfirmed teardown must stop the batch before another preview starts.
+        let exited = child.try_wait().context("capture_picker_unavailable")?;
+        let exit = if let Some(status) = exited {
             format!("exit={:?}", status.code())
         } else {
             drop(job);
-            let status = tokio::time::timeout(Duration::from_secs(1), child.wait()).await??;
+            let status = tokio::time::timeout(Duration::from_secs(1), child.wait())
+                .await.context("capture_picker_unavailable")?
+                .context("capture_picker_unavailable")?;
             format!("stopped={:?}", status.code())
         };
         if let Err(error) = &result {
             log::warn!(target: "piik.capture", "Picker {operation} failed at {last} ({exit}): {error}");
-            if !last.ends_with("_failed") && last != "frame_timeout" {
+            if !source_failure(last, timed_out, exited.and_then(|status| status.code())) {
                 anyhow::bail!("capture_picker_unavailable");
             }
         } else {
@@ -122,9 +138,24 @@ pub(super) async fn preview(mut target: Target, mut cancelled: oneshot::Receiver
         return Ok(None);
     }
     let mut progress = crate::diagnostics::capture_preview(target.kind);
-    target.source_id.parse::<std::num::NonZeroUsize>().inspect_err(|_| progress("start_failed"))?;
+    let source = target.source_id.parse::<std::num::NonZeroUsize>().inspect_err(|_| progress("start_failed"))?;
+    // The window can be minimised or moved to another desktop after enumeration.
+    if !super::windows::can_preview(target.kind, source) {
+        return Ok(None);
+    }
     target.title.clear();
     let image = request(Request::Preview(target), cancelled, &mut progress).await?;
     if image.is_some() { progress("completed"); }
     Ok(image)
+}
+
+#[test]
+fn picker_deadline_or_crash_overrides_a_source_failure() {
+    for stage in ["start_failed", "frame_timeout", "stop_failed", "encode_failed"] {
+        assert!(source_failure(stage, false, Some(1)));
+        assert!(source_failure(stage, false, None));
+        assert!(!source_failure(stage, true, None));
+        assert!(!source_failure(stage, false, Some(0xc0000005u32 as i32)));
+    }
+    assert!(!source_failure("waiting_for_frame", false, Some(1)));
 }

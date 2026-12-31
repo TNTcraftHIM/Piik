@@ -25,6 +25,12 @@ mod catalog;
 pub use catalog::{catalog, Catalog};
 #[cfg(all(feature = "capture", target_os = "android"))]
 mod android;
+#[cfg(any(test, all(feature = "capture", target_os = "android")))]
+#[path = "android/projection_cadence.rs"]
+mod projection_cadence;
+#[cfg(any(test, all(feature = "capture", target_os = "android")))]
+#[path = "android/audio_clock.rs"]
+mod audio_clock;
 #[cfg(all(feature = "capture", target_os = "android"))]
 pub use android::{
     audio_capabilities, microphones, targets, AudioCapture, AudioControl, Capture, Control,
@@ -84,6 +90,9 @@ mod frames;
 mod gpu;
 #[cfg(all(feature = "capture", target_os = "linux"))]
 mod linux;
+#[cfg(any(test, all(feature = "capture", target_os = "linux")))]
+#[path = "linux/rates.rs"]
+mod linux_rates;
 #[cfg(all(feature = "capture", target_os = "macos"))]
 mod macos;
 #[cfg(all(feature = "capture", target_os = "windows"))]
@@ -368,6 +377,18 @@ fn hevc_worker_level_covers_later_source_grants() {
 }
 
 impl VideoCodec {
+    /// App-Link names a family. The negotiated HEVC level belongs to the media path.
+    pub const fn wire_name(self) -> &'static str {
+        match self {
+            Self::H264 => "h264",
+            Self::Vp8 => "vp8",
+            #[cfg(feature = "capture")]
+            Self::Av1 => "av1",
+            #[cfg(feature = "capture")]
+            Self::Hevc { .. } => "hevc",
+        }
+    }
+
     pub const fn supported(self) -> bool {
         #[cfg(feature = "capture")]
         if matches!(self, Self::Av1 | Self::Hevc { .. }) {return false;} // Optional formats require platform encoder discovery.
@@ -444,6 +465,9 @@ fn floor_codecs() -> anyhow::Result<Vec<VideoCodec>> {
         .collect())
 }
 
+#[cfg(all(feature = "capture", target_os = "windows"))]
+const WINDOWS_HEVC: VideoCodec = VideoCodec::Hevc { main_tier_ceiling: 30 };
+
 pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
     let mut codecs = floor_codecs()?;
     #[cfg(feature = "capture")]
@@ -451,8 +475,7 @@ pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
         #[cfg(target_os = "windows")]
         {
             codecs.push(VideoCodec::Av1); // libaom is bundled.
-            let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
-            if mf::has_encoder(None, hevc).unwrap_or(false) { codecs.push(hevc); }
+            if mf::has_encoder(None, WINDOWS_HEVC).unwrap_or(false) { codecs.push(WINDOWS_HEVC); }
         }
         #[cfg(any(target_os = "android", target_os = "linux", target_os = "macos"))]
         {
@@ -469,11 +492,18 @@ pub fn video_codecs() -> anyhow::Result<Vec<VideoCodec>> {
 #[serde(rename_all = "lowercase")]
 pub enum VideoCodecMode {
     #[default]
+    #[serde(alias = "adaptive")]
     Auto,
     H264,
     Vp8,
+    // Existing pages request an optional picture above a compatible stream.
     Av1,
     Hevc,
+    // Distinct values keep older Apps from mistaking a lock for a preference.
+    #[serde(rename = "strictAv1")]
+    StrictAv1,
+    #[serde(rename = "strictHevc")]
+    StrictHevc,
 }
 
 /// Local encoder execution intent, independent of its codec family.
@@ -484,23 +514,54 @@ pub enum EncodingExecution {
     Auto,
     Hardware,
     Software,
+    #[serde(rename = "hardwareOnly")]
+    HardwareOnly,
 }
 
 impl EncodingExecution {
     pub fn validate(self, mode: VideoCodecMode) -> anyhow::Result<()> {
-        if self == Self::Software {
-            let available = software_video_codecs()?;
-            let supported = match mode {
-                VideoCodecMode::Auto => available.contains(&VideoCodec::H264) || available.contains(&VideoCodec::Vp8),
-                VideoCodecMode::H264 => available.contains(&VideoCodec::H264),
-                VideoCodecMode::Vp8 => available.contains(&VideoCodec::Vp8),
-                VideoCodecMode::Av1 | VideoCodecMode::Hevc => available.iter().any(|c| mode.allows_picture(*c))
-                    && available.iter().any(|c| matches!(c, VideoCodec::H264 | VideoCodec::Vp8)),
-            };
-            anyhow::ensure!(supported, "unsupported_encoding_execution");
-        }
+        let available = match self {
+            Self::Auto | Self::Hardware => return Ok(()),
+            Self::Software => software_video_codecs()?,
+            Self::HardwareOnly => {
+                anyhow::ensure!(mode.strict_codec().is_some(), "unsupported_encoding_execution");
+                hardware_video_codecs(None)?
+            }
+        };
+        anyhow::ensure!(mode.can_start_with(&available), "unsupported_encoding_execution");
         Ok(())
     }
+}
+
+#[cfg(all(feature = "capture", target_os = "windows"))]
+fn windows_hardware_codecs(
+    catalog: Option<&[VideoCodec]>,
+    mut probe: impl FnMut(VideoCodec) -> anyhow::Result<bool>,
+) -> Vec<VideoCodec> {
+    [VideoCodec::H264, VideoCodec::Av1, WINDOWS_HEVC]
+        .into_iter()
+        .filter(|codec| match (catalog, codec) {
+            // HEVC is the only Windows format whose availability already proves hardware support.
+            (Some(available), VideoCodec::Hevc { .. }) => available.contains(codec),
+            _ => probe(*codec).unwrap_or(false),
+        })
+        .collect()
+}
+
+fn hardware_video_codecs(_catalog: Option<&[VideoCodec]>) -> anyhow::Result<Vec<VideoCodec>> {
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    {
+        // Enumeration is advisory. The selected adapter and its first frame are authoritative.
+        Ok(windows_hardware_codecs(_catalog, |codec| mf::has_encoder(None, codec)))
+    }
+    #[cfg(all(feature = "capture", target_os = "linux"))]
+    { linux::platform_video_codecs(EncodingExecution::HardwareOnly) }
+    #[cfg(all(feature = "capture", target_os = "android"))]
+    { android::platform_video_codecs(EncodingExecution::HardwareOnly) }
+    #[cfg(all(feature = "capture", target_os = "macos"))]
+    { macos::platform_video_codecs(EncodingExecution::HardwareOnly) }
+    #[cfg(not(all(feature = "capture", any(target_os = "windows", target_os = "linux", target_os = "android", target_os = "macos"))))]
+    { Ok(Vec::new()) }
 }
 
 /// Optional software execution choices, established from actual local components.
@@ -530,15 +591,40 @@ fn windows_software_codecs(h264: anyhow::Result<bool>) -> Vec<VideoCodec> {
 }
 
 impl VideoCodecMode {
+    pub fn strict_codec(self) -> Option<piik_core::wire::StrictCodec> {
+        use piik_core::wire::StrictCodec;
+        match self {
+            Self::H264 => Some(StrictCodec::H264),
+            Self::Vp8 => Some(StrictCodec::Vp8),
+            Self::StrictAv1 => Some(StrictCodec::Av1),
+            Self::StrictHevc => Some(StrictCodec::H265),
+            Self::Auto | Self::Av1 | Self::Hevc => None,
+        }
+    }
+
+    fn can_start_with(self, available: &[VideoCodec]) -> bool {
+        if let Some(family) = self.strict_codec() {
+            return available.iter().any(|codec| match family {
+                piik_core::wire::StrictCodec::H264 => *codec == VideoCodec::H264,
+                piik_core::wire::StrictCodec::Vp8 => *codec == VideoCodec::Vp8,
+                piik_core::wire::StrictCodec::Av1 => codec.wire_name() == "av1",
+                piik_core::wire::StrictCodec::H265 => codec.wire_name() == "hevc",
+            });
+        }
+        available.iter().any(|c| matches!(c, VideoCodec::H264 | VideoCodec::Vp8))
+            && (self == Self::Auto || available.iter().any(|c| self.allows_picture(*c)))
+    }
+
     pub(crate) fn allows_picture(self, codec: VideoCodec) -> bool {
         #[cfg(feature = "capture")]
-        { matches!((self, codec), (Self::Av1, VideoCodec::Av1) | (Self::Hevc, VideoCodec::Hevc { .. })) }
+        { matches!((self, codec), (Self::Av1, VideoCodec::Av1)
+            | (Self::Hevc, VideoCodec::Hevc { .. })) }
         #[cfg(not(feature = "capture"))]
         { let _ = codec; false }
     }
 
     #[cfg(feature = "capture")]
-    pub(crate) fn flexible_floor(self) -> bool { matches!(self, Self::Auto | Self::Av1 | Self::Hevc) }
+    pub(crate) fn flexible_floor(self) -> bool { self.strict_codec().is_none() }
 
     #[cfg(feature = "capture")]
     pub(crate) fn candidates(self, baseline: VideoCodec, execution: EncodingExecution) -> Vec<VideoCodec> {
@@ -548,7 +634,7 @@ impl VideoCodecMode {
             if let Ok(available) = available {
                 candidates.extend(available.into_iter().filter(|c| *c != baseline && (!c.is_picture_candidate() || self.allows_picture(*c))));
             }
-            if execution != EncodingExecution::Software && self != Self::Auto {
+            if matches!(self, Self::Av1 | Self::Hevc) && matches!(execution, EncodingExecution::Auto | EncodingExecution::Hardware) {
                 if let Ok(software) = software_video_codecs() {
                     candidates.extend(software.into_iter().filter(|c| self.allows_picture(*c)));
                 }
@@ -562,7 +648,20 @@ impl VideoCodecMode {
         match self {
             Self::Auto | Self::Av1 | Self::Hevc | Self::H264 => VideoCodec::H264,
             Self::Vp8 => VideoCodec::Vp8,
+            Self::StrictAv1 => VideoCodec::Av1,
+            Self::StrictHevc => VideoCodec::Hevc { main_tier_ceiling: HEVC_LEVEL_LIMITS.last().unwrap().0 },
         }
+    }
+}
+
+/// A provider could not start with the selected video settings. Only the
+/// stable code crosses the App bridge. The underlying cause stays local.
+#[derive(Debug)]
+pub struct EncoderConfigurationFailed;
+
+impl std::fmt::Display for EncoderConfigurationFailed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("capture_encoder_configuration_failed")
     }
 }
 
@@ -708,6 +807,7 @@ pub use piik_core::wire::DegradationPreference;
 impl From<Settings> for piik_core::wire::VideoSettings {
     fn from(settings: Settings) -> Self {
         Self {
+            strict_codec: None,
             ceiling: piik_core::wire::VideoCeiling {
                 resolution: piik_core::wire::VideoResolution {
                     width: settings.width,
@@ -720,7 +820,7 @@ impl From<Settings> for piik_core::wire::VideoSettings {
         }
     }
 }
-#[cfg(all(feature = "capture", any(target_os = "linux", target_os = "macos")))]
+#[cfg(any(test, all(feature = "capture", any(target_os = "linux", target_os = "macos"))))]
 pub(super) struct FramerateRequest {
     pub fps: u32,
     pub result: tokio::sync::oneshot::Sender<anyhow::Result<()>>,
@@ -816,12 +916,70 @@ mod tests {
 
     #[cfg(all(feature = "capture", target_os = "windows"))]
     #[test]
+    fn windows_catalog_probes_hevc_only_once_per_read() {
+        use super::{windows_hardware_codecs, VideoCodec::{Av1, H264, Vp8}, WINDOWS_HEVC};
+        for available in [&[H264, Vp8, Av1, WINDOWS_HEVC][..], &[H264, Vp8, Av1]] {
+            let mut checked = Vec::new();
+            let hardware = windows_hardware_codecs(Some(available), |codec| {
+                checked.push(codec);
+                Ok(codec == H264)
+            });
+            assert_eq!(checked, [H264, Av1]);
+            assert_eq!(hardware.contains(&WINDOWS_HEVC), available.contains(&WINDOWS_HEVC));
+            assert!(hardware.contains(&H264) && !hardware.contains(&Av1));
+        }
+        // Starting a hardware-only share still checks current capabilities.
+        let hardware = windows_hardware_codecs(None, |codec| {
+            if codec == H264 { anyhow::bail!("probe failed"); }
+            Ok(codec == WINDOWS_HEVC)
+        });
+        assert_eq!(hardware, [WINDOWS_HEVC]);
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[test]
     fn software_h264_probe_failure_preserves_vp8() {
         use super::{windows_software_codecs, VideoCodec};
         assert_eq!(
             windows_software_codecs(Err(anyhow::anyhow!("MFT enumeration failed"))),
             vec![VideoCodec::Vp8, VideoCodec::Av1]
         );
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn automatic_wire_modes_only_offer_compatible_formats() {
+        use super::{VideoCodec, VideoCodecMode};
+        let pictures = [VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }];
+        for wire in ["auto", "adaptive"] {
+            let mode: VideoCodecMode = serde_json::from_value(serde_json::json!(wire)).unwrap();
+            assert_eq!(mode, VideoCodecMode::Auto);
+            assert_eq!(serde_json::to_value(mode).unwrap(), "auto");
+            assert_eq!(mode.initial(), VideoCodec::H264);
+            assert!(mode.flexible_floor());
+            assert!(mode.can_start_with(&[VideoCodec::Vp8]));
+            assert!(!mode.can_start_with(&pictures));
+            assert!(pictures.iter().all(|&codec| !mode.allows_picture(codec)));
+        }
+    }
+
+    #[cfg(all(feature = "capture", target_os = "windows"))]
+    #[test]
+    fn strict_codec_startup_does_not_require_an_unrelated_encoder() {
+        use super::{EncodingExecution, VideoCodec, VideoCodecMode};
+        let hevc = VideoCodec::Hevc { main_tier_ceiling: 30 };
+        for (wire, mode, codec) in [
+            ("strictAv1", VideoCodecMode::StrictAv1, VideoCodec::Av1),
+            ("strictHevc", VideoCodecMode::StrictHevc, hevc),
+        ] {
+            assert_eq!(serde_json::to_value(mode).unwrap(), wire);
+            assert_eq!(mode.initial().wire_name(), codec.wire_name());
+            assert!(mode.can_start_with(&[codec]));
+            assert!(!mode.can_start_with(&[VideoCodec::H264, VideoCodec::Vp8]));
+            assert_eq!(mode.candidates(codec, EncodingExecution::Auto), [codec]);
+        }
+        assert!(!VideoCodecMode::Av1.can_start_with(&[VideoCodec::Av1]));
+        assert!(VideoCodecMode::Av1.can_start_with(&[VideoCodec::Av1, VideoCodec::Vp8]));
     }
 
     #[cfg(all(feature = "capture", target_os = "windows"))]

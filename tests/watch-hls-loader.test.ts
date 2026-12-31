@@ -1,12 +1,8 @@
-﻿import "./fixtures/wasm-runtime";
-import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
+﻿import Hls, { type LoaderCallbacks, type LoaderConfiguration, type LoaderContext } from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
-vi.mock("../src/shared/media-resource", () => ({
-  mediaFragmentBytes: () => 60000000,
-}));
 import { createWatchHlsLoader, watchHlsUrl } from "../src/client/channel/watch-hls-loader";
 import { type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
-import { read_window } from "../crates/browser/pkg/piik_browser";
+import { READ_WINDOW } from "../src/shared/core-limits";
 
 const id = "11111111-1111-4111-8111-111111111111";
 const bytes = Uint8Array.from({ length: 400000 }, (_, i) => i % 251);
@@ -55,17 +51,17 @@ test("HLS ranges use four overlapping 64KiB windows and real byte/time statistic
 test("concurrent HLS fetches share one read window and a fetch beyond it waits its turn", async () => {
   vi.useFakeTimers(); const reader = delayedReader(20), lifetime = new AbortController();
   const Loader = createWatchHlsLoader(reader.read, lifetime.signal);
-  const loads = Array.from({ length: read_window() + 1 }, () => ({ loader: new Loader(Hls.DefaultConfig), cb: callbacks() }));
+  const loads = Array.from({ length: READ_WINDOW + 1 }, () => ({ loader: new Loader(Hls.DefaultConfig), cb: callbacks() }));
   for (const { loader, cb } of loads) loader.load(context(), config(), cb);
   await vi.advanceTimersByTimeAsync(5);
-  expect(reader.peak()).toBe(read_window()); expect(reader.calls).toHaveLength(read_window());
+  expect(reader.peak()).toBe(READ_WINDOW); expect(reader.calls).toHaveLength(READ_WINDOW);
   expect(loads.at(-1)!.cb.onError).not.toHaveBeenCalled();
   loads[0].loader.abort();
-  await vi.advanceTimersByTimeAsync(5); expect(reader.calls).toHaveLength(read_window() + 1);
+  await vi.advanceTimersByTimeAsync(5); expect(reader.calls).toHaveLength(READ_WINDOW + 1);
   await vi.advanceTimersByTimeAsync(1000);
   expect(loads[0].cb.onAbort).toHaveBeenCalledOnce(); expect(loads[0].cb.onSuccess).not.toHaveBeenCalled();
   expect(loads.slice(1).every(x => x.cb.onSuccess.mock.calls.length === 1)).toBe(true);
-  expect(reader.peak()).toBe(read_window()); expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
+  expect(reader.peak()).toBe(READ_WINDOW); expect(reader.active()).toBe(0); expect(vi.getTimerCount()).toBe(0);
 });
 
 test("first-byte and overall deadlines cancel Reader I/O without late callbacks", async () => {

@@ -14,15 +14,16 @@
 
 .c3-diagnosis-result > .c3-diagnosis-verdict {
   color: var(--ink);
-  font-size: 1rem;
-  font-weight: 700;
+  font-size: var(--type-body-size);
+  line-height: var(--type-body-line);
+  font-weight: var(--type-weight-strong);
 }
 
-.c3-diagnosis-app, .lr-app-connect-help .lr-app-connect-install {
+.c3-diagnosis-app {
   font-size: var(--type-label-size);
   line-height: var(--type-label-line);
 }
-.c3-diagnosis-app button, .lr-app-connect-install a {
+.c3-diagnosis-app button {
   border: 0;
   background: none;
   color: var(--action);
@@ -35,7 +36,8 @@
 .c3-diagnosis-help {
   margin-block-start: 2px;
   width: 100%;
-  font-size: 13px;
+  font-size: var(--type-label-size);
+  line-height: var(--type-label-line);
 }
 
 .c3-guide-link {
@@ -85,7 +87,7 @@
   width: min(290px, 100%);
   padding: 0 12px;
   border: 1px solid var(--line);
-  border-radius: 12px;
+  border-radius: var(--control-radius);
   background: var(--wall);
   text-align: start;
 }

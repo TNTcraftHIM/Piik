@@ -7,7 +7,7 @@ import { t } from "../src/client/ui/copy";
 import { FileStore } from "../src/client/channel/file-store";
 import * as hosting from "../src/client/channel/hosting";
 import * as downloads from "../src/client/lib/download";
-import type { ChannelAttachment, ChannelCommand, ChannelFileKey, ChannelMessage, ChannelRoom } from "../src/client/channel/protocol";
+import type { ChannelAttachment, ChannelCommand, ChannelFileKey, ChannelFilePlan, ChannelMessage, ChannelRoom } from "../src/client/channel/protocol";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,6 +67,20 @@ function setupObservations() {
   update();
   return { files, room, update, command, observations };
 }
+
+test("the first room update after a picture arrives can already be a replacement history", () => {
+  const { files, update } = setupObservations();
+  const original = files.pictures(key.roomId);
+  const image = { mediaType: "image/webp" as const, width: 2, height: 1, data: "AAAA" };
+  const named = original.take({ ...message, inlineImages: { image } });
+  expect(original.get(1)?.image).toEqual(image);
+  update({ historyLineage: crypto.randomUUID(), delivery: { bindingId: "replacement", hostSessionId: "host" } });
+  const replacement = files.pictures(key.roomId);
+  replacement.take(named);
+  expect(replacement.get(1)).toBeUndefined();
+  expect(original.get(1)).toBeUndefined();
+  files.reset();
+});
 
 test("reader observations batch by room, match the current binding and clear the full replacement set", async () => {
   const { files, room, update, command, observations } = setupObservations();
@@ -212,6 +226,66 @@ test("local originals remain available when the host is offline", async () => {
   } finally { files.reset(); }
 });
 
+/** A posted file whose saved copy was refused, so only this page still holds it. */
+function setupOriginal() {
+  const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
+  vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("file_retention_limit"));
+  const file = new File(["GIF89a"], attachment.name), signal = new AbortController().signal;
+  const room = (bindingId: string, changes: Partial<ChannelRoom> = {}) =>
+    ({ id: key.roomId, can: ["read"], available: true, delivery: { bindingId }, ...changes }) as ChannelRoom;
+  const serving = { ...key, attachment, authorId: "self", sourceId: "endpoint", downstream: ["reader"], receiving: false } as unknown as ChannelFilePlan;
+  const update = (rooms: ChannelRoom[], endpoint = "endpoint", userId = "self") =>
+    files.update(endpoint, { domainId: "domain", userId }, [serving], rooms);
+  const offers = () => command.mock.calls.filter(([event]) => event.type === "file_offer" && event.available).length;
+  update([room("first")]);
+  files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file }]);
+  return { files, file, room, update, offers, content: () => files.content(key, attachment, signal) };
+}
+
+test.each([["shows the room without rights", true], ["leaves the room out", false]])(
+  "a posted original is offered again after its host returns when the channel %s meanwhile", async (_, listed) => {
+    const { files, file, room, update, offers, content } = setupOriginal();
+    try {
+      expect(offers()).toBe(1);
+      update(listed ? [room("first", { available: false, can: [] })] : []);
+      expect(files.originalAvailability(key, attachment)).toBeUndefined();
+      // Nobody may fetch the file through this page until the room gives the right back.
+      expect(delivery.setFiles).toHaveBeenLastCalledWith([]);
+      await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+      update([room("second")]);
+      expect(offers()).toBe(2);
+      await expect(content()).resolves.toBe(file);
+      await expect(files.read(key, 0, 1)).resolves.toEqual(Uint8Array.of(71));
+    } finally { files.reset(); }
+  });
+
+test("a posted original follows its person to a new session, never to another person", async () => {
+  const { files, file, room, update, offers, content } = setupOriginal();
+  try {
+    files.reset(true);
+    update([room("first")], "next-endpoint");
+    expect(offers()).toBe(2);
+    await expect(content()).resolves.toBe(file);
+
+    files.reset(true);
+    update([room("first")], "third-endpoint", "other");
+    expect(offers()).toBe(2);
+    await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+  } finally { files.reset(); }
+});
+
+test("a posted original ends with the right to read its room", async () => {
+  const { files, room, update, offers } = setupOriginal();
+  try {
+    update([room("first", { can: [] })]);
+    expect(delivery.setFiles).toHaveBeenLastCalledWith([]);
+    await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+    update([room("first")]);
+    expect(offers()).toBe(1);
+    await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+  } finally { files.reset(); }
+});
+
 test("gaining access to another room reads only its cached attachments and download receipts", async () => {
   vi.stubGlobal("window", { piikRevealDownload: vi.fn() });
   const receipts = vi.spyOn(FileStore.prototype, "receipts").mockResolvedValue([]);
@@ -348,7 +422,9 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     await vi.waitFor(() => expect(retain).toHaveBeenCalledTimes(2));
     const staleInventory = files.retained(key.roomId);
     files.update("endpoint", scope, [], [rooms[0]]);
+    command.mockClear();
     files.update("endpoint", scope, [], rooms);
+    expect(command.mock.calls).toEqual([[{ type: "file_offer", ...other.key, sha256: attachment.sha256, available: true }]]);
     command.mockClear();
 
     await files.clearLocalCache(key.roomId);
@@ -359,10 +435,8 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
     readOlderSnapshot([entry, stale, other]);
     loadOlderSnapshot([entry, stale, { ...other, authorId: "self" }]);
     expect(await staleInventory).toEqual([entry, selected]);
-    expect(command.mock.calls.filter(([event]) => event.type === "file_offer" && event.available)
-      .map(([event]) => event)).toEqual([{ type: "file_offer", ...other.key, sha256: attachment.sha256, available: true }]);
     expect(await files.retained(other.key.roomId)).toEqual([other]);
-    command.mockClear();
+    expect(command).not.toHaveBeenCalled();
     files.resume();
     expect(command).toHaveBeenCalledTimes(3);
     for (const offered of [entry, other, selected]) expect(command).toHaveBeenCalledWith({
@@ -495,6 +569,62 @@ test.each(["local", "host"] as const)("clearing the %s cache retires its complet
     expect(command).toHaveBeenCalledExactlyOnceWith({ type: "file_offer", ...selected, sha256: attachment.sha256, available: true });
     expect(await files.content(selected, attachment, signal)).toBe(upload);
   } finally { files.reset(); vi.unstubAllGlobals(); }
+});
+
+test.each(["not planned yet", "fully received", "expired while finishing"])("a host reload respects the room recovery window (%s)", async progress => {
+  const command = vi.fn(async (_command: ChannelCommand) => {}), files = setup(command);
+  const file = new File(["GIF89a"], attachment.name);
+  stubTransferStorage({ removeEntry: async () => {}, getFileHandle: async () => ({
+    getFile: async () => file, createWritable: async () => ({ close: async () => {}, abort: async () => {} }),
+  }) });
+  let kept!: (copy: { file: null; evicted: [] }) => void;
+  vi.spyOn(FileStore.prototype, "retain").mockReturnValue(new Promise(resolve => { kept = resolve; }));
+  const room = { id: key.roomId, creatorId: "owner", available: true, can: ["read"], historyLineage: "copy", delivery: { hostSessionId: "host", bindingId: "one" } } as ChannelRoom;
+  const show = (change: Partial<ChannelRoom>, waiting?: ReadonlySet<string>) =>
+    files.update("endpoint", { domainId: "domain", userId: "self" }, [], [{ ...room, ...change }], { waiting });
+  const received = () => command.mock.calls.filter(([event]) => event.type === "file_receive" && event.enabled).length;
+  try {
+    show({});
+    const read = files.content(key, attachment, new AbortController().signal);
+    await vi.waitFor(() => expect(received()).toBe(1));
+    if (progress !== "not planned yet") {
+      files.complete(key);
+      await vi.waitFor(() => expect(FileStore.prototype.retain).toHaveBeenCalledOnce());
+    }
+    const gone = { available: false, delivery: undefined, historyLineage: undefined }, waiting = new Set([key.roomId]);
+    show({ ...gone, offlineReason: "stopped" }, waiting);
+    show({ ...gone, can: [], reading: false }, waiting);
+    if (progress === "expired while finishing") {
+      files.expireRoomRecovery(new Set([key.roomId]));
+      kept({ file: null, evicted: [] });
+      await expect(read).rejects.toThrow("file_transfer_interrupted");
+      expect(files.progress(key)).toBeNull();
+      return;
+    }
+    show({ delivery: { hostSessionId: "host", bindingId: "two" } });
+    if (progress === "fully received") {
+      files.expireRoomRecovery(new Set([key.roomId])); // A completed readmission is no longer waiting.
+      kept({ file: null, evicted: [] });
+    } else {
+      await vi.waitFor(() => expect(received()).toBe(2));
+      files.complete(key);
+      await vi.waitFor(() => expect(FileStore.prototype.retain).toHaveBeenCalledOnce());
+      kept({ file: null, evicted: [] });
+    }
+    await expect(read).resolves.toBe(file);
+  } finally { files.reset(); vi.unstubAllGlobals(); }
+});
+
+test("this device's cache of a room that left the list is still counted and can be cleared", async () => {
+  const files = setup(), file = new File(["GIF89a"], attachment.name);
+  vi.mocked(FileStore.prototype.list).mockImplementation(async roomIds => !roomIds || roomIds.includes(key.roomId) ? [{ key, attachment, file }] : []);
+  const clear = vi.spyOn(FileStore.prototype, "clearRetained").mockResolvedValue();
+  try {
+    files.update("endpoint", { domainId: "domain", userId: "self" }, [], []);
+    expect(await files.roomCaches()).toEqual([{ roomId: key.roomId, files: 1, bytes: file.size }]);
+    await files.clearLocalCache(key.roomId);
+    expect(clear).toHaveBeenCalledExactlyOnceWith(key.roomId);
+  } finally { files.reset(); }
 });
 
 test("backup inventory includes confirmed and restored live files when optional retention fails", async () => {
@@ -820,13 +950,14 @@ test("a restore reports partial caching when a later file evicts an earlier file
 test("preview and download share source-unavailable guidance while other failures retain their own meaning", () => {
   for (const lang of ["en", "zh"] as const) {
     const copy = (key: Parameters<typeof t>[1]) => t(lang, key);
-    for (const error of ["attachment_unavailable", "file_unavailable", "file_source_unavailable"]) {
+    for (const error of ["attachment_unavailable", "file_source_unavailable"]) {
       for (const fallback of ["channel.attachment.downloadFailed", "channel.attachment.originalUnavailable"] as const)
         expect(channelErrorPresentation(error, copy, fallback)).toEqual({ message: copy("channel.attachment.sourceUnavailable"), connectionHelp: false });
     }
     expect(channelErrorPresentation("file_transfer_interrupted", copy).message).toBe(copy("channel.attachment.transferInterrupted"));
     expect(channelErrorPresentation("image_decode_failed", copy, "channel.attachment.previewFailed").message).toBe(copy("channel.attachment.previewFailed"));
-    expect(channelErrorPresentation("download_failed", copy, "channel.attachment.downloadFailed").message).toBe(copy("channel.attachment.saveFailed"));
+    for (const error of ["download_failed", "download_unavailable"])
+      expect(channelErrorPresentation(error, copy, "channel.attachment.downloadFailed").message).toBe(copy("channel.attachment.saveFailed"));
     expect(channelErrorPresentation("file_offer_failed", copy).message).toBe(copy("channel.attachment.fileOfferFailed"));
   }
 });
@@ -1031,7 +1162,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     files.update("endpoint", scope, [sourceGone], [room]);
     finishWrite();
     await vi.waitFor(() => expect(files.progress(key)).toEqual({ received: 3, total: attachment.size, state: "waiting-source" }));
-    expect(written).toHaveBeenCalledWith(key, 0, 3);
+    expect(written).toHaveBeenCalledWith(key, 0, 3, expect.any(Function));
     await vi.waitFor(() => expect(finishWrite).not.toBe(firstWrite));
     first.abort(); await expect(a).rejects.toMatchObject({ name: "AbortError" });
     expect(files.progress(key)?.received).toBe(3); expect(cancel).not.toHaveBeenCalled();
@@ -1076,7 +1207,7 @@ test.each(["cancel", "revoke", "identity switch"])("shared file progress survive
     try {
       if (retirement === "cancel") files.cancelDownload(key);
       else if (retirement === "revoke") files.update("endpoint", scope, [], [{ ...room, can: [], available: false }]);
-      else files.update("new-endpoint", { ...scope, userId: "successor" }, [alternate], [room]);
+      else files.update("new-endpoint", { ...scope, userId: "successor" }, [{ ...alternate, receiving: false }], [room]);
     } finally { unsubscribe(); }
     // The session's delivery, not this owner, decides whether a retired session still has an engine.
     const retiredCancels = 1;
@@ -1232,4 +1363,127 @@ test("a late receive timeout preserves the completed session file until cache cl
     await files.clearLocalCache(key.roomId);
     expect(removeEntry).toHaveBeenCalledOnce();
   } finally { files.reset(); vi.unstubAllGlobals(); }
+});
+
+test("a received file too large for the cache is counted, and stays readable while the room's host is away", async () => {
+  const files = setup(async () => {});
+  const file = new File(["GIF89a"], attachment.name), removeEntry = vi.fn(async () => {});
+  stubTransferStorage({ getFileHandle: async () => ({
+    createWritable: async () => ({ write: async () => {}, close: async () => {}, abort: async () => {} }), getFile: async () => file,
+  }), removeEntry });
+  vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("file_retention_limit"));
+  vi.spyOn(FileStore.prototype, "list").mockResolvedValue([]);
+  delivery.written.mockImplementation(() => files.complete(key));
+  const room = { id: key.roomId, creatorId: "owner", historyLineage: crypto.randomUUID(), can: ["read"], available: true,
+    delivery: { bindingId: "one", hostSessionId: "host" } } as ChannelRoom;
+  const plan = { ...key, attachment, authorId: "author", sourceId: "source", upstream: "source", downstream: [], receiving: true };
+  const update = (rooms: ChannelRoom[], plans: ChannelFilePlan[] = []) => files.update("endpoint", { domainId: "domain", userId: "self" }, plans, rooms);
+  try {
+    update([room], [plan]);
+    const signal = new AbortController().signal, read = files.content(key, attachment, signal);
+    await vi.waitFor(() => expect(files.progress(key)).not.toBeNull());
+    expect(await files.roomCaches()).toEqual([]);
+    files.write(key, 0, new TextEncoder().encode("GIF89a"));
+    await expect(read).resolves.toBe(file);
+    expect(await files.roomCaches()).toEqual([{ roomId: key.roomId, files: 1, bytes: file.size }]);
+    update([{ ...room, available: false, delivery: undefined, historyLineage: undefined }]);
+    await expect(files.content(key, attachment, signal)).resolves.toBe(file);
+    expect(removeEntry).not.toHaveBeenCalled();
+    update([{ ...room, can: [] }]);
+    await vi.waitFor(() => expect(removeEntry).toHaveBeenCalledOnce());
+    expect(await files.roomCaches()).toEqual([]);
+  } finally { files.reset(); vi.unstubAllGlobals(); }
+});
+
+test("a fast download does not ask the page to draw every piece", async () => {
+  const files = setup(async () => {}, undefined, () => true), told = vi.fn(), now = vi.spyOn(performance, "now").mockReturnValue(1_000);
+  stubTransferStorage({ getFileHandle: async () => ({ createWritable: async () => ({ write: async () => {}, abort: async () => {} }) }), removeEntry: async () => {} });
+  const plan = { ...key, attachment, authorId: "author", sourceId: "source", upstream: "source", downstream: [], receiving: true };
+  files.update("endpoint", { domainId: "domain", userId: "self" }, [plan], [{ id: key.roomId, can: ["read"], available: true } as ChannelRoom]);
+  void files.download(key, attachment).catch(() => {});
+  try {
+    files.write(key, 0, Uint8Array.of(1));
+    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 1, state: "receiving" }));
+    files.subscribe(told);
+    files.write(key, 1, Uint8Array.of(1)); files.write(key, 2, Uint8Array.of(1));
+    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 3 }));
+    expect(told).not.toHaveBeenCalled();
+    now.mockReturnValue(1_100);
+    files.write(key, 3, Uint8Array.of(1));
+    await vi.waitFor(() => expect(files.progress(key)).toMatchObject({ received: 4 }));
+    expect(told).toHaveBeenCalledOnce();
+  } finally { now.mockRestore(); files.reset(); vi.unstubAllGlobals(); }
+});
+
+test.each(["private", "public", "other copy", "other owner", "revoked", "different file", "not author", "stale reply"] as const)(
+  "only the original author reoffers after a verified writer answer (%s)", async scenario => {
+    const command = vi.fn(async (_command: ChannelCommand) => {});
+    const files = setup(command);
+    vi.spyOn(FileStore.prototype, "retain").mockRejectedValue(new Error("file_retention_limit"));
+    const file = new File(["GIF89a"], attachment.name);
+    const first = { id: key.roomId, name: "Room", creatorId: "owner", historyLineage: crypto.randomUUID(),
+      can: ["read"], available: true, reading: true, access: scenario === "public" ? "public" : "private",
+      delivery: { bindingId: "one", hostSessionId: "host" } } as ChannelRoom;
+    const delivery = { bindingId: "two", hostSessionId: "next" };
+    const update = (room: ChannelRoom, plans: ChannelFilePlan[] = []) =>
+      files.update("endpoint", { domainId: "domain", userId: "self" }, plans, [room]);
+    const offers = () => command.mock.calls.filter(([event]) => event.type === "file_offer" && event.available).length;
+    let rejectOld!: (error: Error) => void;
+    if (scenario === "stale reply") command.mockImplementationOnce(() => new Promise((_, reject) => { rejectOld = reject; }));
+    try {
+      update(first);
+      files.confirmed(key.roomId, message, [{ id: attachment.id, attachment, file }]);
+      expect(offers()).toBe(1);
+      const plan = { ...key, attachment, authorId: "self", sourceId: "endpoint", receiving: false, upstream: null, downstream: ["viewer"] };
+      update({ ...first, available: false, historyLineage: undefined, offlineReason: "disconnected" }, [plan]);
+      await expect(files.read(key, 0, 1)).resolves.toEqual(Uint8Array.of(71));
+      update({ ...first, available: false, delivery: undefined, historyLineage: undefined, reading: false });
+      const readable = scenario === "public";
+      if (readable || scenario === "private" || scenario === "stale reply" || scenario === "revoked") {
+        update({ ...first, unanswered: true, can: readable ? ["read"] : [], reading: false,
+          delivery: readable ? delivery : undefined, historyLineage: undefined });
+      }
+      expect.soft(offers()).toBe(1);
+      await expect.soft(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+      const restored = { ...first, delivery };
+      if (scenario === "revoked") update({ ...first, can: [], delivery: undefined, historyLineage: undefined });
+      if (scenario === "other copy") restored.historyLineage = crypto.randomUUID();
+      if (scenario === "other owner") restored.creatorId = "new-owner";
+      const plans = scenario === "different file" || scenario === "not author" ? [{
+        ...plan, attachment: scenario === "different file" ? { ...attachment, sha256: "b".repeat(64) } : attachment,
+        authorId: scenario === "not author" ? "someone" : "self",
+      }] : [];
+      update(restored, plans);
+      update(restored, plans);
+      const valid = scenario === "private" || scenario === "public" || scenario === "stale reply";
+      expect(offers()).toBe(valid ? 2 : 1);
+      if (scenario === "stale reply") {
+        rejectOld(new Error("attachment_unavailable"));
+        await Promise.resolve();
+        expect(files.status(key).error).toBeNull();
+      }
+      if (valid) await expect(files.read(key, 0, 1)).resolves.toEqual(Uint8Array.of(71));
+      else await expect(files.read(key, 0, 1)).rejects.toThrow("file_source_unavailable");
+    } finally { files.reset(); }
+  });
+
+test("cancelling attachment preparation does not wait for the shared room runtime", async () => {
+  let release!: () => void, loading!: () => void;
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const started = new Promise<void>(resolve => { loading = resolve; });
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeRuntime: () => { loading(); return gate; },
+    attachment_limits: () => JSON.stringify({ maxRetainedBytes: 1, maxRetainedFiles: 1, maxInlineImageBytes: 1, maxInlineImageEdge: 1 }),
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const attachments = new ChannelAttachments(async () => {}, fakeDelivery());
+  const controller = new AbortController();
+  const file = new File(["x"], "synthetic.txt");
+  const read = vi.spyOn(file, "slice");
+  const result = attachments.describe([{ id: "draft", file }], controller.signal).catch(error => error);
+  await started;
+  controller.abort();
+  try {
+    expect(await Promise.race([result, new Promise(resolve => setTimeout(() => resolve("still waiting"), 0))])).toBe(controller.signal.reason);
+  } finally { release(); await result; }
+  expect(read).not.toHaveBeenCalled();
 });

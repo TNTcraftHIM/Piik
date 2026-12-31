@@ -78,6 +78,11 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
         }).await??;
         receive(&track, 90_000).await?;
 
+        let now = Instant::now();
+        let feed = Video::new(SourceTime::local(now, SystemInstant::now(now)), Arc::default());
+        feed.set_codec(codec.clone())?;
+        let next = packets(1, 93_000)?;
+        let payload = next.iter().map(|p| p.payload.len() as u64).sum::<u64>();
         // The existing API asks the SDK to sustain the reported OBS-rate supply.
         // No fake estimate, private SDK queue mutation, loss or NACK is injected.
         demand.send(BandwidthDemand { presentation: false, minimum_bps: 8_000_000, desired: Bitrate::bps(8_000_000) })?;
@@ -98,10 +103,21 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
                 tokio::task::yield_now().await;
             }
         }).await??;
-        let held = tx.write_au(id, String::new(), codec.clone(), packets(1, 93_000)?, Instant::now(), None).await?;
-        ensure!(held.is_none(), "SDK-only padding blocked the next actual access unit");
+        // Only this second AU carries the packetizer's keyframe and size evidence.
+        let (sent, held) = tx.write_feed_au(
+            Some((feed, true)), id, String::new(), codec.clone(), next, Instant::now(), Some((960, 540)),
+        ).await?;
+        ensure!(sent && held.is_none(), "SDK-only padding blocked the next actual access unit");
         receive(&track, 93_000).await?;
-        let admitted = tx.call(move |engine| Ok(engine.outputs[&id].video_outputs[""].frames)).await?;
+        let admitted = tx.call(move |engine| {
+            let output = &engine.outputs[&id].video_outputs[""];
+            let submitted = output.last_submitted.context("missing submission sample")?;
+            ensure!(submitted.last_known_dimensions == Some((960, 540)));
+            ensure!(submitted.encoding_origin == Some(media::video::EncodingOrigin::Supplied));
+            let idrs = output.submitted_h264_idrs;
+            ensure!(idrs.confirmed == 1 && idrs.adjacent_pairs == 0 && idrs.payload_bytes == payload);
+            Ok(output.frames)
+        }).await?;
         ensure!(admitted == 2, "next access unit did not reach the real SDK sender");
 
         // The same live local ICE pair must resume ordinary pacing when the
@@ -132,7 +148,7 @@ async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
 pub async fn run() -> Result<serde_json::Value> {
     // A negotiated sender without any delivered ICE/DTLS packets has no sampled
     // send queue. None must never be interpreted as permission to enqueue AUs.
-    let unconnected = Runtime::new(None);
+    let unconnected = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let (tx, _) = add(&unconnected, pair).await?;
     let id = Uuid::new_v4();
@@ -200,8 +216,8 @@ pub async fn run() -> Result<serde_json::Value> {
     tx.close().await?;
     unconnected.close().await;
 
-    let left = Runtime::new(None);
-    let right = Runtime::new(None);
+    let left = Runtime::ipv4_loopback();
+    let right = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let (tx, _tx_events) = add(&left, pair).await?;
     let (rx, mut events) = add(&right, pair).await?;
@@ -260,7 +276,7 @@ pub async fn run() -> Result<serde_json::Value> {
     let sdp = sdp.unwrap();
     tx.accept(kind, sdp).await?;
     output.confirm(tx.confirm(output.id).await?.flatten(), None);
-    output.select_layers(&layers, EncodingDemand::Original, now)?;
+    output.select_layers(&source, EncodingDemand::Original, now)?;
     tokio::time::timeout(Duration::from_secs(5), async {
         while !tx.call(|e| Ok(e.rtc.is_connected())).await? {
             tokio::task::yield_now().await;
@@ -287,7 +303,10 @@ pub async fn run() -> Result<serde_json::Value> {
         keyframe: true,
         vp8: None,
     };
-    q.write(frame(media::MAX_AU, Instant::now()));
+    let mut first = frame(media::MAX_AU, Instant::now());
+    // A VP8 keyframe header supplies 960x540. The next, blocked AU has no size.
+    first.bytes[..10].copy_from_slice(&[0x30, 0, 0, 0x9d, 1, 0x2a, 0xc0, 3, 0x1c, 2]);
+    q.write(first);
     tokio::time::timeout(Duration::from_secs(5), async {
         loop {
             let queued = tx
@@ -482,7 +501,13 @@ pub async fn run() -> Result<serde_json::Value> {
                         let blocked = &sample["last_blocked"];
                         let submitted = &sample["last_submitted"];
                         ensure!(sample["admitted_video_aus"] == 1 && ready["keyframe"] == true);
+                        ensure!(sample["submitted_h264_idrs"] == serde_json::json!({
+                            "confirmed": 0, "adjacent_pairs": 0, "payload_bytes": 0
+                        }));
                         ensure!(blocked["reason"] == "unsent_rtp");
+                        ensure!(submitted["last_known_dimensions"] == serde_json::json!([960, 540]));
+                        ensure!(submitted["encoding_origin"] == "supplied");
+                        ensure!(blocked.get("last_known_dimensions").is_none());
                         ensure!(ready["rtp_timestamp"].is_number()
                             && ready["rtp_timestamp"] == blocked["rtp_timestamp"]
                             && submitted["rtp_timestamp"].is_number()
@@ -504,6 +529,8 @@ pub async fn run() -> Result<serde_json::Value> {
                     {
                         let submitted = &sample["last_submitted"];
                         ensure!(sample["reader"].is_null()
+                            && submitted["last_known_dimensions"].is_null()
+                            && submitted["encoding_origin"].is_null()
                             && submitted["rtp_timestamp"] == 93_000
                             && submitted["au_packet_count"] == 1
                             && submitted["au_payload_bytes"] == 4);
@@ -562,7 +589,7 @@ async fn receive(track: &Track, timestamp: u32) -> Result<()> {
 #[tokio::test]
 async fn withdrawn_av1_batch_drops_before_confirmation_and_keeps_the_floor_output() -> Result<()> {
     use crate::media::EncodedFrame;
-    let runtime = Runtime::new(None);
+    let runtime = Runtime::ipv4_loopback();
     let (tx, _events) = add(&runtime, Uuid::new_v4()).await?;
     let result = async {
         let now = Instant::now();
@@ -645,7 +672,7 @@ async fn withdrawn_av1_batch_drops_before_confirmation_and_keeps_the_floor_outpu
         );
         let (sent, queued) = tx
             .write_feed_au(
-                Some(av1),
+                Some((av1, true)),
                 id,
                 String::new(),
                 actual,
@@ -675,21 +702,19 @@ async fn withdrawn_av1_batch_drops_before_confirmation_and_keeps_the_floor_outpu
             vp8: None,
         });
         ensure!(input.recv_with_source().await.unwrap().0.same(&floor));
-        let (sent, queued) = tx
-            .write_feed_au(
-                Some(floor),
-                id,
-                String::new(),
-                h264,
-                vec![packet()],
-                now,
-                None,
-            )
-            .await?;
-        ensure!(
-            !sent && queued.is_some(),
-            "H264 must reach the existing unconnected writer's admission queue"
-        );
+        let mut pending = vec![packet()];
+        for _ in 0..2 {
+            let (sent, queued) = tx.write_feed_au(
+                Some((floor.clone(), true)), id, String::new(), h264.clone(), pending, now, Some((16, 16)),
+            ).await?;
+            ensure!(!sent);
+            pending = queued.context("H264 must reach the existing unconnected writer's admission queue")?;
+        }
+        tx.call(move |e| {
+            let output = &e.outputs[&id].video_outputs[""];
+            ensure!(output.frames == 0 && output.submitted_h264_idrs.confirmed == 0);
+            Ok(())
+        }).await?;
         Ok(())
     }
     .await;

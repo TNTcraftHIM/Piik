@@ -28,6 +28,9 @@ struct AccessUnit<D> {
     packets: BTreeMap<u64, Fragment>,
     next: Option<(u64, u64)>,
     scanned: Option<std::ops::Range<u64>>,
+    // Markers and out-of-order inserts can finish a picture beyond a gap.
+    changed: Option<(u64, u64)>,
+    delivered: u64,
     latest_time: u64,
     discontinuity: bool,
     codec: PhantomData<D>,
@@ -39,26 +42,73 @@ struct Complete {
     discontinuity: bool,
 }
 trait AuCodec: Depacketizer + Default {
-    fn chain_valid(&self, _previous: Option<bool>, _marker: bool) -> bool {
+    type Chain: Default;
+    fn chain_valid(&self, _chain: &mut Self::Chain, _packet: &Packet) -> bool {
         true
     }
-    fn continuation(&self) -> Option<bool> {
-        None
+    // A cheap necessary condition. Only the full codec parser can admit a picture.
+    fn may_start_recovery(&self, payload: &bytes::Bytes) -> bool {
+        self.is_partition_head(payload)
     }
     fn metadata(&self) -> Option<Vp8FrameMetadata> {
         None
     }
 }
-impl AuCodec for H264Packet {}
-impl AuCodec for rtc_rtp::codec::av1::Av1Depacketizer {
-    fn chain_valid(&self, previous: Option<bool>, marker: bool) -> bool {
-        self.z == previous.unwrap_or(false) && !(marker && self.y)
+impl AuCodec for H264Packet {
+    type Chain = Option<u8>;
+
+    fn may_start_recovery(&self, payload: &bytes::Bytes) -> bool {
+        use rtc_rtp::codec::h264::{FUA_NALU_TYPE, NALU_TYPE_BITMASK};
+        if !self.is_partition_head(payload) {
+            return false;
+        }
+        // A slice cannot precede the SPS/PPS needed for independent recovery.
+        let kind = payload[0] & NALU_TYPE_BITMASK;
+        let first = if kind == FUA_NALU_TYPE {
+            payload[1] & NALU_TYPE_BITMASK
+        } else {
+            kind
+        };
+        !matches!(first, 1..=5)
     }
-    fn continuation(&self) -> Option<bool> {
-        Some(self.y)
+
+    fn chain_valid(&self, open: &mut Self::Chain, packet: &Packet) -> bool {
+        use rtc_rtp::codec::h264::{
+            FUA_NALU_TYPE, FU_END_BITMASK, FU_START_BITMASK, NALU_REF_IDC_BITMASK, NALU_TYPE_BITMASK,
+        };
+        // The depacketizer silently skips orphan continuations. A valid slice
+        // before an unfinished FU-A must not make the whole picture look complete.
+        let indicator = packet.payload[0];
+        if indicator & NALU_TYPE_BITMASK != FUA_NALU_TYPE {
+            return open.is_none();
+        }
+        let header = packet.payload[1];
+        let start = header & FU_START_BITMASK != 0;
+        let end = header & FU_END_BITMASK != 0;
+        let kind = header & NALU_TYPE_BITMASK;
+        let nal = (indicator & NALU_REF_IDC_BITMASK) | kind;
+        let expected = if start { None } else { Some(nal) };
+        if !(1..=23).contains(&kind) || (start && end) || *open != expected {
+            return false;
+        }
+        *open = (!end).then_some(nal);
+        !packet.header.marker || end
+    }
+}
+impl AuCodec for rtc_rtp::codec::av1::Av1Depacketizer {
+    type Chain = bool;
+    fn chain_valid(&self, continuing: &mut bool, packet: &Packet) -> bool {
+        let previous = std::mem::replace(continuing, self.y);
+        self.z == previous && !(packet.header.marker && self.y)
+    }
+    fn may_start_recovery(&self, payload: &bytes::Bytes) -> bool {
+        // AV1 RTP aggregation header, N signals the start of a coded video sequence.
+        const NEW_SEQUENCE: u8 = 0x08;
+        self.is_partition_head(payload) && payload[0] & NEW_SEQUENCE != 0
     }
 }
 impl AuCodec for Vp8Frame {
+    type Chain = ();
     fn metadata(&self) -> Option<Vp8FrameMetadata> {
         Some(Vp8Frame::metadata(self))
     }
@@ -69,6 +119,8 @@ impl<D: AuCodec> AccessUnit<D> {
             packets: BTreeMap::new(),
             next: None,
             scanned: None,
+            changed: None,
+            delivered: 0,
             latest_time: 0,
             discontinuity: false,
             codec: PhantomData,
@@ -78,12 +130,24 @@ impl<D: AuCodec> AccessUnit<D> {
         if self.next.is_some_and(|(next, _)| sequence < next) {
             return;
         }
+        // A late packet can finish a later picture by filling a hole or
+        // supplying its head. Avoid rewalking the tail for each reversed slice.
+        let repair = self.packets.last_key_value().is_some_and(|(&last, _)| sequence < last)
+            && self.packets.contains_key(&(sequence + 1))
+            && (sequence.checked_sub(1).is_some_and(|prev| self.packets.contains_key(&prev))
+                || (!packet.payload.is_empty() && D::default().may_start_recovery(&packet.payload)));
+        let std::collections::btree_map::Entry::Vacant(slot) = self.packets.entry(sequence) else {
+            return;
+        };
         if !packet.payload.is_empty() {
             self.latest_time = self.latest_time.max(time);
         }
-        self.packets
-            .entry(sequence)
-            .or_insert(Fragment { time, packet });
+        if repair || (packet.header.marker && !packet.payload.is_empty()) {
+            let (first, last) = self.changed.get_or_insert((sequence, sequence));
+            *first = (*first).min(sequence);
+            *last = (*last).max(sequence);
+        }
+        slot.insert(Fragment { time, packet });
     }
     fn expired(&self, sequence: u64, time: u64) -> bool {
         self.packets.last_key_value().is_some_and(|(&last, _)| {
@@ -91,7 +155,115 @@ impl<D: AuCodec> AccessUnit<D> {
                 || self.latest_time.saturating_sub(time) >= MEDIA_WINDOW
         })
     }
+    fn assemble(&self, start: u64, end: u64) -> Result<Option<Complete>> {
+        let mut decoder = D::default();
+        let mut chain = D::Chain::default();
+        let mut frame = Complete {
+            timestamp: self.packets[&start].packet.header.timestamp,
+            metadata: None,
+            data: Vec::new(),
+            discontinuity: self.discontinuity,
+        };
+        for (&sequence, fragment) in self.packets.range(start..=end) {
+            let packet = &fragment.packet;
+            if packet.payload.is_empty() {
+                continue;
+            }
+            let Ok(bytes) = decoder.depacketize(&packet.payload) else {
+                return Ok(None);
+            };
+            if !decoder.chain_valid(&mut chain, packet) {
+                return Ok(None);
+            }
+            if sequence == start {
+                frame.metadata = decoder.metadata();
+            }
+            ensure!(
+                bytes.len() <= MAX_AU - frame.data.len(),
+                "access unit exceeds Native media limit"
+            );
+            frame.data.extend_from_slice(&bytes);
+        }
+        Ok(Some(frame))
+    }
+
+    fn commit(&mut self, end: u64, time: u64) {
+        self.discard_before(end + 1);
+        self.next = Some((end + 1, time));
+        self.discontinuity = false;
+    }
+
+    fn discard_before(&mut self, cutoff: u64) {
+        self.packets = self.packets.split_off(&cutoff);
+        self.scanned = None;
+        self.changed = self.changed.and_then(|(first, last)| {
+            (last >= cutoff).then_some((first.max(cutoff), last))
+        });
+    }
+
+    // A marker closes a picture, but a gap can leave just its last slice.
+    // Require the entire known timestamp, including any reordered prefix.
+    fn recovery_head(&self, end: u64, time: u64) -> Option<u64> {
+        let mut head = end;
+        for (index, (&seq, part)) in self.packets.range(..end).rev().enumerate() {
+            if part.packet.payload.is_empty() {
+                continue;
+            }
+            if part.time != time {
+                break;
+            }
+            if part.packet.header.marker || end - seq != index as u64 + 1 {
+                return None;
+            }
+            head = seq;
+        }
+        (end - head < PACKET_WINDOW
+            && D::default().may_start_recovery(&self.packets[&head].packet.payload))
+            .then_some(head)
+    }
+
+    fn recover(
+        &mut self,
+        blocked: u64,
+        mut independent: impl FnMut(&mut Vec<u8>) -> bool,
+    ) -> Option<Complete> {
+        // Only newly arrived markers or a repair before a marker can complete
+        // another picture. Leave a rejected candidate available for normal drain.
+        let (first, last) = self.changed?;
+        let markers = self.packets.range(first..)
+            .filter(|(_, f)| !f.packet.payload.is_empty() && f.packet.header.marker);
+        for (&end, tail) in markers {
+            let time = tail.time;
+            if time > blocked.max(self.delivered) {
+                let candidate = self.recovery_head(end, time)
+                    .filter(|&head| head <= last)
+                    .and_then(|head| self.assemble(head, end).ok().flatten());
+                if let Some(mut sample) = candidate {
+                    if independent(&mut sample.data) {
+                        self.commit(end, time);
+                        self.delivered = time;
+                        sample.discontinuity = false;
+                        return Some(sample);
+                    }
+                }
+            }
+            if end >= last {
+                break;
+            }
+        }
+        self.changed = None;
+        None
+    }
+
+    #[cfg(test)]
     fn pop(&mut self) -> Result<Option<Complete>> {
+        self.pop_or_recover(|_| false)
+    }
+
+    fn pop_or_recover(
+        &mut self,
+        independent: impl FnMut(&mut Vec<u8>) -> bool,
+    ) -> Result<Option<Complete>> {
         loop {
             let Some((&first, initial)) = self
                 .packets
@@ -107,13 +279,11 @@ impl<D: AuCodec> AccessUnit<D> {
                         next += 1;
                     }
                     self.next = Some((next, time));
-                    self.packets = self.packets.split_off(&next);
+                    self.discard_before(next);
                 }
                 // Before the first head, padding cannot establish a rejection floor.
                 if let Some((&last, _)) = self.packets.last_key_value() {
-                    self.packets = self
-                        .packets
-                        .split_off(&last.saturating_sub(PACKET_WINDOW - 1));
+                    self.discard_before(last.saturating_sub(PACKET_WINDOW - 1));
                 }
                 return Ok(None);
             };
@@ -152,51 +322,19 @@ impl<D: AuCodec> AccessUnit<D> {
                 }
             }
             if let (Some((head_sequence, time)), Some(end)) = (head, end) {
-                let timestamp = self.packets[&head_sequence].packet.header.timestamp;
-                let mut decoder = D::default();
-                let mut metadata = None;
-                let mut malformed = false;
-                let mut previous_fragment = None;
-                let mut data = Vec::new();
-                for (&sequence, fragment) in self.packets.range(head_sequence..=end) {
-                    if fragment.packet.payload.is_empty() {
-                        continue;
-                    }
-                    let Ok(bytes) = decoder.depacketize(&fragment.packet.payload) else {
-                        malformed = true;
-                        break;
-                    };
-                    if !decoder.chain_valid(previous_fragment, fragment.packet.header.marker) {
-                        malformed = true;
-                        break;
-                    }
-                    previous_fragment = decoder.continuation();
-                    ensure!(
-                        bytes.len() <= MAX_AU - data.len(),
-                        "access unit exceeds Native media limit"
-                    );
-                    data.extend_from_slice(&bytes);
-                    if sequence == head_sequence {
-                        metadata = decoder.metadata();
-                    }
+                let sample = self.assemble(head_sequence, end)?;
+                self.commit(end, time);
+                if sample.is_some() {
+                    self.delivered = self.delivered.max(time);
+                    return Ok(sample);
                 }
-                self.packets = self.packets.split_off(&(end + 1));
-                self.next = Some((end + 1, time));
-                if malformed {
-                    self.discontinuity = true;
-                    continue;
-                }
-                return Ok(Some(Complete {
-                    data,
-                    timestamp,
-                    metadata,
-                    discontinuity: std::mem::take(&mut self.discontinuity),
-                }));
+                self.discontinuity = true;
+                continue;
             }
             let time = head.map_or(age, |(_, time)| time);
             if !contiguous_timestamp_change && !self.expired(start, time) {
                 self.scanned = head.map(|(sequence, _)| sequence..expected);
-                return Ok(None);
+                return Ok(self.recover(time, independent));
             }
             // Retire only the blocked AU/prefix. A later complete AU remains in this same drain.
             let successor = self
@@ -235,10 +373,8 @@ impl<D: AuCodec> AccessUnit<D> {
                     self.packets.last_key_value().unwrap().0 + 1
                 }
             });
-            let remaining = self.packets.split_off(&cutoff);
-            self.discontinuity |=
-                first > start || self.packets.values().any(|f| !f.packet.payload.is_empty());
-            self.packets = remaining;
+            self.discontinuity |= first > start || first < cutoff;
+            self.discard_before(cutoff);
             self.next = Some((
                 cutoff,
                 self.packets
@@ -278,8 +414,20 @@ impl H264 {
         self.builder.push(sequence, time, packet);
     }
     pub fn pop(&mut self) -> Result<Option<EncodedFrame>> {
-        while let Some(mut sample) = self.builder.pop()? {
-            use super::h264::Picture;
+        use super::h264::{ParameterSets, Picture};
+        while let Some(mut sample) = self.builder.pop_or_recover(|data| {
+            // An intervening lost packet may have redefined an existing parameter ID.
+            let mut fresh = ParameterSets::default();
+            fresh.external_input = self.parameters.external_input;
+            let Ok(Picture::Independent(codec)) = fresh.picture(data, &mut H264Sps::default()) else {
+                return false;
+            };
+            if self.video.codec().is_some_and(|old| !super::compatible(&codec, old)) {
+                return false;
+            }
+            self.parameters = fresh;
+            true
+        })? {
             let picture = self.parameters.picture(&mut sample.data, &mut self.sps)?;
             let missing = matches!(picture, Picture::MissingParameters);
             let keyframe = matches!(picture, Picture::Independent(_));
@@ -296,7 +444,7 @@ impl H264 {
             self.waiting = false;
             return Ok(Some(EncodedFrame {
                 bytes: sample.data,
-                presentation_time: self.video.time().presentation(sample.timestamp),
+                presentation_time: self.video.time().presentation(sample.timestamp)?,
                 keyframe,
                 vp8: None,
             }));
@@ -415,7 +563,20 @@ pub(crate) struct Av1 {
 }
 impl Av1 {
     fn pop(&mut self) -> Result<Option<EncodedFrame>> {
-        while let Some(mut sample) = self.builder.pop()? {
+        while let Some(mut sample) = self.builder.pop_or_recover(|data| {
+            let mut fresh = super::av1::Sequence::default();
+            if !matches!(fresh.receive(data), Ok(Some(true))) {
+                return false;
+            }
+            let Some(point) = fresh.point() else {
+                return false;
+            };
+            if !point.fits(self.max) {
+                return false;
+            }
+            self.sequence = fresh;
+            true
+        })? {
             if sample.discontinuity {
                 self.sequence = Default::default();
                 self.waiting = true;
@@ -430,12 +591,13 @@ impl Av1 {
                 actual.fits(self.max),
                 "AV1 sequence exceeds negotiated configuration"
             );
-            if let Some(admitted) = self.video.codec() {
-                let limit = super::av1::OperatingPoint::receive(admitted);
-                ensure!(
-                    limit.is_some_and(|limit| actual.fits(limit)),
-                    "AV1 sequence exceeds announced feed format (expected within {limit:?}, actual {actual:?})"
-                );
+            if self.video.codec().is_some_and(|old| !super::compatible(&actual.rtp(), old)) {
+                if !key {
+                    self.waiting = true;
+                    self.video.request_keyframe();
+                    continue;
+                }
+                self.video = Video::new(self.video.time(), self.video.changed());
             }
             if self.waiting && !key {
                 if sample.discontinuity {
@@ -449,7 +611,7 @@ impl Av1 {
             }
             return Ok(Some(EncodedFrame {
                 bytes: sample.data,
-                presentation_time: self.video.time().presentation(sample.timestamp),
+                presentation_time: self.video.time().presentation(sample.timestamp)?,
                 keyframe: key,
                 vp8: None,
             }));
@@ -493,7 +655,10 @@ impl Vp8 {
         self.builder.push(sequence, time, packet);
     }
     fn pop(&mut self) -> Result<Option<EncodedFrame>> {
-        while let Some(sample) = self.builder.pop()? {
+        while let Some(sample) = self
+            .builder
+            .pop_or_recover(|data| vp8_keyframe_dimensions(data).is_some())?
+        {
             let Some(first) = sample.data.first() else {
                 continue;
             };
@@ -522,7 +687,7 @@ impl Vp8 {
             self.waiting = false;
             return Ok(Some(EncodedFrame {
                 bytes: sample.data,
-                presentation_time: self.video.time().presentation(sample.timestamp),
+                presentation_time: self.video.time().presentation(sample.timestamp)?,
                 keyframe,
                 vp8: sample.metadata,
             }));
@@ -582,7 +747,7 @@ mod tests {
 
     #[test]
     fn completed_idr_after_loss_does_not_request_another_keyframe() -> Result<()> {
-        for independent in [true, false] {
+        for (independent, resume_at) in [(true, 6_000), (true, 93_001), (false, 93_001)] {
             let now = Instant::now();
             let mut input = H264::new(now, 0, Arc::new(Mutex::new(None)));
             let requests = input.video.requests();
@@ -604,7 +769,7 @@ mod tests {
                     true,
                 ),
                 (
-                    93_001,
+                    resume_at,
                     if independent {
                         key.clone()
                     } else {
@@ -653,7 +818,7 @@ mod tests {
                             assert!(frame.keyframe);
                             assert_eq!(
                                 frame.presentation_time,
-                                now + Duration::from_nanos(93_001 * 1_000_000_000 / 90_000)
+                                now + Duration::from_nanos(u64::from(resume_at) * 1_000_000_000 / 90_000)
                             );
                             assert_eq!(
                                 *requests.borrow(),
@@ -883,6 +1048,171 @@ mod window_tests {
             payload: payload.to_vec().into(),
         }
     }
+    #[test]
+    fn a_final_keyframe_can_pass_a_gap_and_a_dependent_picture() -> Result<()> {
+        let mut input = Vp8::new(Instant::now(), 0, Default::default());
+        let key = [&[0x10][..], super::super::vp8::KEYFRAME_16X16].concat();
+        let delta = [0x10, 1, 1, 1];
+        input.push(10, 0, packet(10, 0, true, &key));
+        assert!(input.pop()?.unwrap().keyframe);
+        input.push(12, 3_000, packet(12, 3_000, true, &delta));
+        assert!(input.pop()?.is_none());
+        input.push(13, 6_000, packet(13, 6_000, true, &key));
+        assert!(input.pop()?.expect("no more packets on a static screen").keyframe);
+        input.push(11, 1_500, packet(11, 1_500, true, &delta));
+        assert!(input.pop()?.is_none(), "late repair cannot replay old pictures");
+        input.push(14, 9_000, packet(14, 9_000, true, &delta));
+        assert!(!input.pop()?.unwrap().keyframe);
+        assert_eq!(*input.video.requests().borrow(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn headless_start_can_recover_from_a_reversed_keyframe() -> Result<()> {
+        let mut input = Vp8::new(Instant::now(), 0, Default::default());
+        input.push(1, 0, packet(1, 0, true, &[0, 1, 1, 1]));
+        assert!(input.pop()?.is_none());
+        let key = super::super::vp8::KEYFRAME_16X16;
+        for (i, chunk) in key.chunks(8).enumerate().rev() {
+            let seq = 3 + i as u64;
+            let descriptor = if i == 0 { 0x10 } else { 0 };
+            let payload = [&[descriptor][..], chunk].concat();
+            input.push(seq, 3_000, packet(seq, 3_000, i + 1 == key.len().div_ceil(8), &payload));
+            let frame = input.pop()?;
+            if i == 0 {
+                assert_eq!(frame.unwrap().bytes, key);
+            } else {
+                assert!(frame.is_none());
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_batch_can_contain_multiple_recoveries_across_rollover() -> Result<()> {
+        let epoch = Instant::now();
+        let mut input = Vp8::new(epoch, u32::MAX - 2_999, Default::default());
+        let key = [&[0x10][..], super::super::vp8::KEYFRAME_16X16].concat();
+        for n in 0..3 {
+            let seq = 65_534 + 2 * n;
+            let time = (1u64 << 32) - 3_000 + 3_000 * n;
+            input.push(seq, time, packet(seq, time as u32, true, &key));
+        }
+        for _ in 0..3 {
+            assert!(input.pop()?.expect("drain all completed keys").keyframe);
+        }
+        assert!(input.pop()?.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn a_recovery_picture_must_advance_past_the_last_output() -> Result<()> {
+        let mut input = Vp8::new(Instant::now(), 0, Default::default());
+        let key = [&[0x10][..], super::super::vp8::KEYFRAME_16X16].concat();
+        input.push(10, 9_000, packet(10, 9_000, true, &key));
+        assert!(input.pop()?.unwrap().keyframe);
+        input.push(11, 3_000, packet(11, 3_000, false, &[0x10, 1, 1, 1]));
+        input.push(13, 6_000, packet(13, 6_000, true, &key));
+        assert!(input.pop()?.is_none(), "stale recovery would be discarded downstream");
+        input.push(14, 12_000, packet(14, 12_000, true, &key));
+        assert!(input.pop()?.unwrap().keyframe);
+        Ok(())
+    }
+
+    #[test]
+    fn rejected_recovery_keeps_the_original_parameters_and_late_repair() -> Result<()> {
+        let mut input = H264::new(Instant::now(), 0, Default::default());
+        let mut send = |seq, at: u32, marker, bytes: &[u8]| {
+            input.push(seq, at.into(), packet(seq, at, marker, bytes));
+            input.pop()
+        };
+        let sps = [0x67, 0x42, 0xc0, 0x1f, 0xd9];
+        let pps = [0x68, 0xcb, 0x83, 0xcb, 0x20];
+        let idr = [0x65, 0xb8, 0x80];
+        assert!(send(1, 0, false, &sps)?.is_none());
+        assert!(send(2, 0, false, &pps)?.is_none());
+        let original = send(3, 0, true, &idr)?.unwrap();
+        // A future SPS reuses ID 0. Neither a dependent picture nor a damaged
+        // candidate may change the parameter sets used by the delayed packet.
+        assert!(send(5, 6_000, false, &[0x67, 0x42, 0xc0, 0x1e, 0xd9])?.is_none());
+        assert!(send(6, 6_000, false, &pps)?.is_none());
+        assert!(send(7, 6_000, true, &[0x41, 0xe0, 0x80])?.is_none());
+        assert!(send(8, 9_000, true, &[0x67, 0x42, 0xc0])?.is_none());
+        let repaired = send(4, 3_000, true, &idr)?.expect("late IDR repair");
+        assert_eq!(repaired.bytes, original.bytes);
+        assert!(!input.pop()?.unwrap().keyframe);
+        assert_eq!(*input.video.requests().borrow(), 0);
+        Ok(())
+    }
+
+    #[test]
+    fn reversed_idr_slices_wait_for_a_possible_parameter_prefix() -> Result<()> {
+        let mut window = AccessUnit::<H264Packet>::new();
+        window.push(1, 0, packet(1, 0, true, &[0x61, 1, 2]));
+        assert!(window.pop()?.is_some());
+        window.push(6, 3_000, packet(6, 3_000, true, &[0x65, 0x4e, 0x80]));
+        assert!(window.pop()?.is_none());
+        window.push(5, 3_000, packet(5, 3_000, false, &[0x65, 0xb8, 0x80]));
+        assert!(window.changed.is_none(), "no reason to reassemble an IDR suffix");
+        window.push(4, 3_000, packet(4, 3_000, false, &[0x68, 0xcb, 0x83, 0xcb, 0x20]));
+        window.push(3, 3_000, packet(3, 3_000, false, &[0x67, 0x42, 0xc0, 0x1f, 0xd9]));
+        let mut probes = 0;
+        let candidate = window.pop_or_recover(|_| {
+            probes += 1;
+            true
+        })?;
+        assert!(candidate.is_some());
+        assert_eq!(probes, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn a_broken_fu_cannot_complete_an_otherwise_valid_idr() -> Result<()> {
+        for fragments in [
+            vec![0x45],       // orphan end
+            vec![0x85],       // missing end
+            vec![0xc5],       // start and end
+            vec![0x85, 0x41], // mismatched NAL type
+            vec![0x85, 0x85, 0x45], // replacement start
+        ] {
+            let mut input = H264::new(Instant::now(), 0, Default::default());
+            let mut push = |seq, marker, bytes: &[u8]| {
+                input.push(seq, 6_000, packet(seq, 6_000, marker, bytes));
+            };
+            push(1, false, &[0x67, 0x42, 0xc0, 0x1f, 0xd9]);
+            push(2, false, &[0x68, 0xcb, 0x83, 0xcb, 0x20]);
+            push(3, false, &[0x65, 0xb8, 0x80]);
+            for (i, &fu) in fragments.iter().enumerate() {
+                push(4 + i as u64, i + 1 == fragments.len(), &[0x7c, fu, 0x4e, 0x80]);
+            }
+            assert!(input.pop()?.is_none(), "accepted broken FU chain {fragments:?}");
+            assert!(input.video.codec().is_none());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_early_idr_needs_its_own_parameter_sets_even_when_reordered() -> Result<()> {
+        let mut input = H264::new(Instant::now(), 0, Default::default());
+        let mut send = |seq, at: u32, marker, payload: &[u8]| {
+            input.push(seq, at.into(), packet(seq, at, marker, payload));
+            input.pop()
+        };
+        let sps = [0x67, 0x42, 0xc0, 0x1f, 0xd9];
+        let pps = [0x68, 0xcb, 0x83, 0xcb, 0x20];
+        let idr = [0x65, 0xb8, 0x80];
+        assert!(send(1, 0, false, &sps)?.is_none());
+        assert!(send(2, 0, false, &pps)?.is_none());
+        assert!(send(3, 0, true, &idr)?.unwrap().keyframe);
+        // Packet 4 may have changed the contents of the same SPS/PPS IDs.
+        assert!(send(8, 6_000, true, &idr)?.is_none());
+        assert!(send(5, 6_000, false, &sps)?.is_none());
+        assert!(send(7, 6_000, false, &pps)?.is_none());
+        assert!(send(6, u32::MAX, true, &[])?.expect("padding closes the gap").keyframe);
+        assert!(!send(9, 9_000, true, &[0x41, 0xe0, 0x80])?.unwrap().keyframe);
+        Ok(())
+    }
+
     #[test]
     fn an_idr_tail_after_a_gap_cannot_restart_the_reference_chain() -> Result<()> {
         let mut input = H264::new(Instant::now(), 0, Default::default());

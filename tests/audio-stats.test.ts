@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  collectConnectionMetricsFromReport,
-  createStatsAccumulator,
+  collectTrackConnectionMetrics,
+  type StatsAccumulator,
 } from "../src/client/webrtc/stats.ts";
 
 function outboundReport(
@@ -70,7 +70,7 @@ function outboundReport(
 
 describe("audio stats selection", () => {
   it("uses the receiver's last RTCP loss for voice and screen sound without inheriting replaced tracks", () => {
-    const voicePrevious = createStatsAccumulator(), screenPrevious = createStatsAccumulator();
+    const voicePrevious = new Map<string, StatsAccumulator>(), screenPrevious = new Map<string, StatsAccumulator>();
     const sample = (timestamp: number, feedbackTimestamp: number, track = "audio-a", fractionLost = 0.125) => {
       const report = outboundReport(timestamp, timestamp * 10, timestamp * 20);
       report.get(track + "-out").remoteId = "audio-feedback";
@@ -78,10 +78,10 @@ describe("audio stats selection", () => {
         id: "audio-feedback", type: "remote-inbound-rtp", kind: "audio",
         timestamp: feedbackTimestamp, fractionLost,
       });
-      const voice = collectConnectionMetricsFromReport(report, "send", voicePrevious,
+      const [voice] = collectTrackConnectionMetrics(report, "send", voicePrevious,
         { kind: "audio", trackIdentifier: track, audioTrackIdentifier: track });
-      const screen = collectConnectionMetricsFromReport(report, "send", screenPrevious,
-        { trackIdentifier: "video-current", audioTrackIdentifier: track });
+      const [screen] = collectTrackConnectionMetrics(report, "send", screenPrevious,
+        { kind: "video", trackIdentifier: "video-current", audioTrackIdentifier: track });
       expect(screen.audioPacketLossPercent).toBe(voice.packetLossPercent);
       return screen.audioPacketLossPercent;
     };
@@ -95,15 +95,15 @@ describe("audio stats selection", () => {
 
   it("uses audio-only RTP identity, interval loss and transport RTT in both directions", () => {
     for (const direction of ["send", "receive"] as const) {
-      const previous = createStatsAccumulator();
-      const sample = (timestamp: number, identity = "first", candidatePair = true) => {
+      const previous = new Map<string, StatsAccumulator>();
+      const sample = (timestamp: number, identity = "first", candidatePair = true, far = "srflx") => {
         const record = (id: string, type: string, values: Record<string, unknown>) =>
           [id, { id, type, timestamp, ...values }] as const;
         const report = new Map([
           record("transport", "transport", candidatePair ? { selectedCandidatePairId: "pair" } : {}),
           record("pair", "candidate-pair", { transportId: "transport", localCandidateId: "local", remoteCandidateId: "remote", currentRoundTripTime: 0.04 }),
           record("local", "local-candidate", { candidateType: "host" }),
-          record("remote", "remote-candidate", { candidateType: "srflx" }),
+          record("remote", "remote-candidate", { candidateType: far }),
           record("codec", "codec", { transportId: "transport", mimeType: "audio/opus", clockRate: 48_000, channels: 1 }),
           record("source", "media-source", { kind: "audio", trackIdentifier: identity }),
           record("audio", direction === "send" ? "outbound-rtp" : "inbound-rtp", {
@@ -118,13 +118,14 @@ describe("audio stats selection", () => {
           }),
           record("other-source", "media-source", { kind: "audio", trackIdentifier: "other" }),
         ]) as unknown as RTCStatsReport;
-        return collectConnectionMetricsFromReport(report, direction, previous,
-          { kind: "audio", trackIdentifier: identity, audioTrackIdentifier: identity });
+        return collectTrackConnectionMetrics(report, direction, previous,
+          { kind: "audio", trackIdentifier: identity, audioTrackIdentifier: identity })[0];
       };
       expect(sample(1_000)).toMatchObject({ bitrateKbps: null, packetLossPercent: null, rttMs: 40, sampleTimestampMs: 1_000, sampleWindowMs: null });
       const measured = sample(2_000);
       expect(measured).toMatchObject({ bitrateKbps: 32, audioBitrateKbps: 32, audioCodec: "audio/opus", rttMs: 40, sampleWindowMs: 1_000,
         jitterMs: direction === "send" ? 5 : 3 });
+      expect([measured.relayed, sample(2_500, "first", true, "relay").relayed, sample(2_600, "first", false).relayed]).toEqual([false, true, null]);
       expect(measured.packetLossPercent).toBeCloseTo(direction === "send" ? 12.5 : 100 / 51);
       // A source replacement resets deltas even if the RTP stats ID is reused.
       expect(sample(3_000, "replacement", false)).toMatchObject({ bitrateKbps: null, packetLossPercent: null, sampleWindowMs: null,
@@ -134,19 +135,19 @@ describe("audio stats selection", () => {
   });
 
   it("binds exact audio tracks and resets the baseline across identity and absence", () => {
-    const accumulator = createStatsAccumulator();
+    const previous = new Map<string, StatsAccumulator>();
     const sample = (
       timestamp: number,
       audioABytes: number,
       audioBBytes: number,
       audioTrackIdentifier: string | null,
     ) =>
-      collectConnectionMetricsFromReport(
+      collectTrackConnectionMetrics(
         outboundReport(timestamp, audioABytes, audioBBytes),
         "send",
-        accumulator,
-        { trackIdentifier: "video-current", audioTrackIdentifier },
-      );
+        previous,
+        { kind: "video", trackIdentifier: "video-current", audioTrackIdentifier },
+      )[0];
 
     expect(sample(1_000, 10_000, 100_000, "audio-a")).toMatchObject({
       audioBitrateKbps: null,

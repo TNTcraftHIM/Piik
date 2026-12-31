@@ -1,4 +1,5 @@
 import { U32_MAX } from "../../shared/core-limits";
+import { debugEvent } from "../lib/debug";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { RTC_STATS_SAMPLE_MS } from "../webrtc/stats";
@@ -7,10 +8,16 @@ import type { ChannelAttachments } from "./attachments";
 import type { ByteDelivery } from "./byte-delivery";
 import type { ChannelConversation } from "./conversation";
 import type { ChannelMedia } from "./media";
-import type { ChannelCommand, ChannelSnapshot } from "./protocol";
+import { can, type ChannelCommand, type ChannelSnapshot } from "./protocol";
 import { encodeRoutingSnapshot } from "./routing-snapshot";
-import type { SenderRates } from "./sender-rates";
+import { externalScreenCopies, type SenderRates } from "./sender-rates";
 import type { ChannelView } from "./types";
+
+interface LimitedWatch {
+  updated?: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+  retired?: Set<string>;
+}
 
 interface PendingScreenCopy {
   pairId: string;
@@ -25,6 +32,15 @@ interface PendingScreenReference {
   costBps: number;
 }
 
+interface ScreenCopyDecision {
+  fits: boolean | null;
+  /** Price to delegate when the linked sender has no usable local reference. */
+  costBps: number | null;
+  referenceCostBps?: number | null;
+  availableBps?: number;
+  sentBps?: number;
+}
+
 /** What forwarding uses from the session, which keeps the connection, the App link, the media engines and the view. */
 export interface ForwardingPlanPort {
   view(): ChannelView;
@@ -32,55 +48,120 @@ export interface ForwardingPlanPort {
   snapshot(): ChannelSnapshot | undefined;
   app(): ChannelApp | undefined;
   closed(): boolean;
+  /** Whether the room lost its writer, or has it back, only a moment ago. */
+  settling(roomId: string): boolean;
   /** The shared rules, which exist once the room runtime has loaded. */
   forwardingBudget(): ReturnType<ChannelConversation["forwardingBudget"]>;
   limitedCopies(): ReturnType<ChannelConversation["limitedCopies"]>;
-  media(): Pick<ChannelMedia, "update" | "refreshLocalScreenSizes" | "screenCopyLimits" | "senderRates" | "screenCopyStartupCost" | "screenCopyInputPending">;
+  media(): Pick<ChannelMedia, "update" | "refreshLocalScreenSizes" | "screenCopyLimits" | "forgetScreenLimit" | "senderRates" | "videoSendSamples" | "screenCopyStartupCost" | "screenCopyInputPending">;
   delivery(): Pick<ByteDelivery, "update">;
   attachments(): Pick<ChannelAttachments, "update" | "reset">;
   send(command: ChannelCommand): void;
   write(command: ChannelCommand & { requestId?: string }): void;
-  action<T>(key: string, work: () => Promise<T>, reportError?: boolean): Promise<T>;
+  action<T>(key: string, work: () => Promise<T>): Promise<T>;
   /** Runs after every applied plan. */
   planned(): void;
   patch(patch: Partial<Pick<ChannelView, "forwardingLimit" | "appForwarding">>): void;
 }
 
 /**
+ * The plan while its rules are still loading: neither granted nor refused. What the page would pass on and every
+ * screen copy wait in it, since the budget and the copy rule decide both. The person's own voice, which no rule
+ * limits, goes out, and everything the page receives arrives.
+ */
+function withoutRuledOutputs({ publications, pairs, files, watchBytes }: ChannelSnapshot): Pick<ChannelSnapshot, "watchBytes" | "pairs" | "files"> {
+  const voices = new Set(publications.filter(publication => publication.kind === "voice").map(publication => publication.id));
+  const held = <Plan extends { upstream: string | null; downstream: string[] }>(plan: Plan): Plan =>
+    plan.upstream === null ? plan : { ...plan, downstream: [] };
+  return {
+    pairs: pairs.map(pair => ({ ...pair, outgoing: pair.outgoing.filter(flow => !flow.inputFlowId && voices.has(flow.publicationId)) })),
+    files: files.map(held), watchBytes: watchBytes.map(held),
+  };
+}
+
+/**
  * This page's share of the room's forwarding. It owns the admitted session's forwarding budget and copy
  * rule from the shared runtime, the watch over the screen copies it sends and the one pending measurement
- * of a copy's cost. A lost connection pauses the watch and the measurement; the session's release frees
- * the rest.
+ * of a copy's cost. A session admitted before the runtime has loaded holds its plan and offers no capacity until
+ * the rules arrive. A lost connection pauses the watch and the measurement; the session's release frees the rest.
  */
 export class ForwardingPlan {
   private forwardingBudget: ReturnType<ChannelConversation["forwardingBudget"]>;
+  /** Room binding to pending capacity request until the shared budget takes over. */
+  private readonly pendingCapacity = new Map<string, string>();
   private limitedCopies: ReturnType<ChannelConversation["limitedCopies"]>;
-  private limitedWatch?: { timer?: ReturnType<typeof setTimeout> };
-  private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; controller: AbortController };
+  private limitedWatch?: LimitedWatch;
+  private screenCopyRead?: { pending: PendingScreenCopy | PendingScreenReference; localOutputs: Set<string>; controller: AbortController };
 
   constructor(private readonly session: ForwardingPlanPort) {}
 
   /** Starts the rules for an admitted session, or tells them it resumed, and returns its forwarding limit. */
   admit(identityKey: string, resumed: boolean): number {
     const forwardingLimit = resumed ? this.session.view().forwardingLimit : readRoomPreferences("forwardingLimitByIdentity")[identityKey] ?? -1;
-    this.forwardingBudget ??= this.session.forwardingBudget();
-    this.limitedCopies ??= this.session.limitedCopies();
+    this.pendingCapacity.clear();
+    this.takeRules();
     if (resumed) this.forwardingBudget?.reconnected();
     return forwardingLimit;
   }
 
+  private takeRules(): void {
+    this.forwardingBudget ??= this.session.forwardingBudget();
+    if (this.forwardingBudget) this.pendingCapacity.clear();
+    this.limitedCopies ??= this.session.limitedCopies();
+  }
+
+  /** The runtime has loaded: a plan held until now applies under its rules. */
+  rulesLoaded(): void {
+    this.takeRules();
+    this.reapply();
+  }
+
+  /** Applies the current plan again while the session is connected, where it is still needed. */
+  reapply(needed: (state: ChannelSnapshot) => boolean = () => true): void {
+    const { sessionId, self, connection } = this.session.view(), state = this.session.snapshot();
+    if (this.session.closed() || !sessionId || !self || !state || connection !== "connected") return;
+    if (needed(state)) this.apply(sessionId, state, self.id);
+  }
+
   capacityReply(requestId: string): void {
     this.forwardingBudget?.capacity_reply(requestId);
+    for (const [binding, pending] of this.pendingCapacity) {
+      if (pending === requestId) this.pendingCapacity.delete(binding);
+    }
+  }
+
+  // Like the loaded budget, keep one outstanding request per live room binding.
+  private noCapacity(sessionId: string, { channel }: ChannelSnapshot): (ChannelCommand & { requestId: string })[] {
+    const updates: (ChannelCommand & { requestId: string })[] = [];
+    const active = new Set<string>();
+    for (const room of channel.rooms) {
+      if (!room.available || !room.delivery || !can(room, "read") || room.relayOverride === 0
+        || !(room.reading || room.participantSessionIds.includes(sessionId))) continue;
+      const { bindingId } = room.delivery;
+      active.add(bindingId);
+      if (this.pendingCapacity.has(bindingId)) continue;
+      const requestId = crypto.randomUUID();
+      this.pendingCapacity.set(bindingId, requestId);
+      updates.push({ type: "relay_capacity", roomId: room.id, capacity: 0, requestId });
+    }
+    for (const id of this.pendingCapacity.keys()) if (!active.has(id)) this.pendingCapacity.delete(id);
+    return updates;
   }
 
   forgetDeselected(previous: ChannelSnapshot | undefined, state: ChannelSnapshot): void {
-    if (previous && this.limitedCopies) {
-      const active = new Set(state.publications.filter(publication => !publication.paused).map(publication => publication.id));
-      const current = new Map(state.pairs.map(pair => [pair.id, new Set(pair.outgoing
-        .filter(flow => flow.selected && active.has(flow.publicationId)).map(flow => flow.id))]));
-      for (const pair of previous.pairs) for (const flow of pair.outgoing) {
-        if (flow.selected && !current.get(pair.id)?.has(flow.id)) this.limitedCopies.forget(pair.id, flow.id);
-      }
+    if (!previous?.pairs.length || !this.limitedCopies) return;
+    const sent = externalScreenCopies(previous.publications, new Set(previous.linkedOutputs?.localMedia));
+    const sending = externalScreenCopies(state.publications, new Set(state.linkedOutputs?.localMedia));
+    const current = new Map<string, string>();
+    for (const pair of state.pairs) for (const flow of pair.outgoing) {
+      if (sending(flow)) current.set(flow.id, pair.id);
+    }
+    for (const pair of previous.pairs) for (const flow of pair.outgoing) {
+      if (!sent(flow) || current.get(flow.id) === pair.id) continue;
+      // A finished read can still be waiting for another sender in the same batch.
+      this.limitedWatch?.retired?.add(flow.id);
+      this.session.media().forgetScreenLimit(pair.id, flow.id);
+      this.limitedCopies.forget(pair.id, flow.id);
     }
   }
 
@@ -90,13 +171,8 @@ export class ForwardingPlan {
 
   /** A received flow that this page forwards became usable, so the plan can now send its copies. */
   flowReady(command: ChannelCommand): void {
-    if (command.type === "flow_state" && (command.state === "decoded" || command.state === "forwardable")) queueMicrotask(() => {
-      const { sessionId, self, connection } = this.session.view(), state = this.session.snapshot();
-      if (this.session.closed() || !sessionId || !self || !state || connection !== "connected") return;
-      if (state.pairs.some(pair => pair.outgoing.some(flow => flow.inputFlowId === command.flowId))) {
-        this.apply(sessionId, state, self.id);
-      }
-    });
+    if (command.type === "flow_state" && (command.state === "decoded" || command.state === "forwardable")) queueMicrotask(() =>
+      this.reapply(state => state.pairs.some(pair => pair.outgoing.some(flow => flow.inputFlowId === command.flowId))));
   }
 
   rememberApp(next: NativeRelayCapacity): void {
@@ -113,7 +189,7 @@ export class ForwardingPlan {
     }
   }
 
-  apply(sessionId: string, state: ChannelSnapshot, userId: string | undefined): void {
+  apply(sessionId: string, state: ChannelSnapshot, userId: string | undefined, changedWriters?: ReadonlySet<string>): void {
     const connected = this.session.view().connection === "connected";
     if (connected && this.session.view().appForwarding) {
       const linked = state.linkedForwarding?.appSessionId;
@@ -141,11 +217,13 @@ export class ForwardingPlan {
         capacity: (ChannelCommand & { requestId: string })[];
         pending?: PendingScreenCopy | null;
         pendingReference?: PendingScreenReference | null;
-      } : { snapshot: state, commands: [], capacity: [], pending: null, pendingReference: null };
+      } : { snapshot: budget ? state : withoutRuledOutputs(state), commands: [], capacity: connected && !budget ? this.noCapacity(sessionId, state) : [],
+        pending: null, pendingReference: null };
     const { pairs, files, watchBytes } = result.snapshot;
     this.session.delivery().update(sessionId, watchBytes, pairs);
-    this.session.media().update(sessionId, { ...state, pairs }, connected);
-    if (userId) this.session.attachments().update(sessionId, { domainId: state.channel.id, userId }, files, state.channel.rooms);
+    this.session.media().update(sessionId, { ...state, pairs }, connected, roomId => this.session.settling(roomId));
+    if (userId) this.session.attachments().update(sessionId, { domainId: state.channel.id, userId }, files, state.channel.rooms,
+      { changes: changedWriters, waiting: this.session.view().recoveringRooms });
     else this.session.attachments().reset();
     for (const update of result.capacity) this.session.write(update);
     for (const command of result.commands) this.session.send(command);
@@ -160,16 +238,24 @@ export class ForwardingPlan {
    */
   private watchLimitedCopies(): void {
     const rule = this.limitedCopies;
-    if (!rule || this.limitedWatch || this.session.view().connection !== "connected") return;
-    const watch: { timer?: ReturnType<typeof setTimeout> } = this.limitedWatch = {};
+    if (!rule || this.session.view().connection !== "connected") return;
+    if (this.limitedWatch) {
+      this.limitedWatch.updated = true;
+      return;
+    }
+    const watch: LimitedWatch = this.limitedWatch = {};
     const read = async () => {
+      watch.updated = false;
       const local = new Set(this.session.snapshot()?.linkedOutputs?.localMedia);
       const resizing = this.session.media().refreshLocalScreenSizes(local);
-      const copies = await this.session.media().screenCopyLimits(local);
+      const retired = watch.retired = new Set<string>();
+      const readings = await this.session.media().screenCopyLimits(local);
       if (this.limitedWatch !== watch) return;
+      watch.retired = undefined;
+      const copies = retired.size ? readings.filter(([, id]) => !retired.has(id)) : readings;
       if (this.session.view().connection === "connected") {
         for (const command of JSON.parse(rule.observe(JSON.stringify(copies))) as ChannelCommand[]) this.session.send(command);
-        if (copies.length || resizing) {
+        if (copies.length || resizing || watch.updated) {
           watch.timer = setTimeout(read, RTC_STATS_SAMPLE_MS);
           return;
         }
@@ -186,8 +272,11 @@ export class ForwardingPlan {
 
   private observeScreenCopy(sessionId: string, copy?: PendingScreenCopy | null, reference?: PendingScreenReference | null): void {
     const pending = copy ?? reference;
-    const active = this.screenCopyRead?.pending;
-    if (pending && active) {
+    const readInProgress = this.screenCopyRead;
+    const local = this.session.snapshot()?.linkedOutputs?.localMedia ?? [];
+    if (pending && readInProgress && readInProgress.localOutputs.size === local.length
+      && local.every(id => readInProgress.localOutputs.has(id))) {
+      const active = readInProgress.pending;
       if ("pairId" in pending && "pairId" in active && active.flowId === pending.flowId && active.pairId === pending.pairId
         && active.previousFlowId === pending.previousFlowId && active.checkId === pending.checkId) return;
       if ("costBps" in pending && "costBps" in active && active.checkId === pending.checkId && active.costBps === pending.costBps) return;
@@ -196,11 +285,10 @@ export class ForwardingPlan {
     const budget = this.forwardingBudget;
     if (!pending || !budget || this.session.view().connection !== "connected") return;
     const controller = new AbortController();
-    this.screenCopyRead = { pending, controller };
+    const localOutputs = new Set(local);
+    this.screenCopyRead = { pending, controller, localOutputs };
     const signal = controller.signal;
-    const localOutputs = new Set(this.session.snapshot()?.linkedOutputs?.localMedia);
-    const read = async (): Promise<SenderRates | null> => {
-      if (await this.session.media().senderRates(localOutputs, signal) === null) return null;
+    const nextWindow = async (): Promise<SenderRates | null> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
       try {
         await waitForConnectionOperation(signal, () => new Promise<void>(resolve => {
@@ -209,46 +297,69 @@ export class ForwardingPlan {
       } finally { clearTimeout(timer); }
       return this.session.media().senderRates(localOutputs, signal);
     };
-    void read().catch(() => null).then(rates => {
+    const media = this.session.media();
+    let baseline: ReadonlySet<string> | undefined;
+    const read = async () => {
+      if (await media.senderRates(localOutputs, signal) === null || signal.aborted) return null;
+      if ("pairId" in pending && !pending.checkId) baseline = media.videoSendSamples();
+      return nextWindow();
+    };
+    const decide = (rates: SenderRates | null): void => {
       const state = this.session.snapshot(), userId = this.session.view().self?.id;
       if (signal.aborted || this.forwardingBudget !== budget || this.session.view().sessionId !== sessionId
         || this.session.view().connection !== "connected" || !state || !userId) return;
-      this.screenCopyRead = undefined;
-      const activePairs = rates ? state.pairs.filter(pair => {
-        const path = rates.paths[pair.id];
-        return path?.availableBps !== undefined && path.sentBps !== undefined
-          && (path.sentBps > 0 || pair.outgoing.some(flow => rates.sentOutputs.includes(flow.id)));
-      }) : [];
       if ("costBps" in pending) {
-        const reference = activePairs[0];
-        const fits = reference && rates
-          ? JSON.parse(budget.screen_reference_fits(encodeRoutingSnapshot(state), JSON.stringify(rates), reference.id, pending.costBps)) as boolean | null
+        this.screenCopyRead = undefined;
+        const fits = rates
+          ? JSON.parse(budget.screen_reference_fits(encodeRoutingSnapshot(state), JSON.stringify(rates), pending.costBps)) as boolean | null
           : null;
         if (budget.resolve_screen_reference(JSON.stringify(pending), fits ?? undefined)) this.apply(sessionId, state, userId);
         return;
       }
       const target = state.pairs.find(pair => pair.id === pending.pairId);
       const request = target?.outgoing.find(flow => flow.id === pending.flowId && flow.publicationId === pending.publicationId);
-      if (!target || !request) return;
-      const reference = activePairs.find(pair => pair.outgoing.some(flow => flow.publicationId === pending.publicationId
-        && (rates?.outputs[flow.id] ?? 0) > 0)) ?? activePairs[0];
+      if (!target || !request) { this.screenCopyRead = undefined; return; }
       const measuredCost = rates && state.pairs.some(pair => rates.paths[pair.id] && pair.outgoing.some(flow =>
         flow.publicationId === pending.publicationId && !flow.presentation && (rates.outputs[flow.id] ?? 0) > 0));
-      const cost = rates && (!reference || !measuredCost) ? this.session.media().screenCopyStartupCost(target, request) : undefined;
-      if (rates && !measuredCost && cost === undefined && this.session.media().screenCopyInputPending(request)) return;
-      if (!reference && pending.checkId) {
-        if (budget.resolve_screen_copy_without_reference(JSON.stringify(pending), cost)) this.apply(sessionId, state, userId);
+      const cost = rates && !measuredCost ? media.screenCopyStartupCost(target, request) : undefined;
+      if (rates && !measuredCost && cost === undefined && media.screenCopyInputPending(request)) {
+        this.screenCopyRead = undefined;
         return;
       }
-      if (reference && rates && !measuredCost && cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
-      const fits = reference && rates
-        ? JSON.parse(budget.screen_copy_fits(encodeRoutingSnapshot(state), JSON.stringify(rates), JSON.stringify(pending), reference.id)) as boolean | null
+      if (rates && cost !== undefined) rates.copyCosts[pending.publicationId] = cost;
+      const candidate = JSON.stringify(pending);
+      const decision: ScreenCopyDecision | null = rates
+        ? JSON.parse(budget.screen_copy_decision(encodeRoutingSnapshot(state), JSON.stringify(rates), candidate))
         : null;
-      const resolved = fits === null && pending.checkId
-        ? budget.resolve_screen_copy_without_reference(JSON.stringify(pending))
-        : budget.resolve_screen_copy(JSON.stringify(pending), fits === true);
-      if (resolved) this.apply(sessionId, state, userId);
-    });
+      // A first RTP counter cannot establish a rate. Allow one more window only when a
+      // real sender just started and Core could not decide. Keep the same cancellable check.
+      if (rates && baseline && decision?.fits === null) {
+        const previous = pending.previousFlowId, before = baseline;
+        // Only the previous copy can restart under the same flow id.
+        const sent = media.videoSendSamples(!!previous && before.has(previous));
+        const started = (id: string) => sent.has(id) && (id === previous || !before.has(id)) && !rates.sentOutputs.includes(id);
+        const fresh = previous ? started(previous) : cost && state.pairs.some(pair =>
+          rates.paths[pair.id]?.availableBps !== undefined && pair.outgoing.some(flow =>
+            flow.selected && !flow.presentation && !localOutputs.has(flow.id) && started(flow.id)));
+        if (fresh) {
+          baseline = undefined;
+          void nextWindow().catch(() => null).then(decide);
+          return;
+        }
+      }
+      this.screenCopyRead = undefined;
+      const resolved = decision?.fits == null && pending.checkId
+        ? budget.resolve_screen_copy_without_reference(candidate, decision?.costBps ?? undefined)
+        : budget.resolve_screen_copy(candidate, decision?.fits === true);
+      if (!resolved) return;
+      debugEvent("forwarding", "screen-copy-checked", {
+        outcome: decision === null ? "no-sample" : decision.fits === null ? "unknown" : decision.fits ? "fits" : "insufficient",
+        availableBps: decision?.availableBps ?? null, sentBps: decision?.sentBps ?? null,
+        costBps: decision?.referenceCostBps ?? decision?.costBps ?? null, linked: !!pending.checkId,
+      });
+      this.apply(sessionId, state, userId);
+    };
+    void read().catch(() => null).then(decide);
   }
 
   setLimit = (forwardingLimit: number): void => {
@@ -283,17 +394,22 @@ export class ForwardingPlan {
       if (this.session.snapshot()?.linkedForwarding?.appSessionId !== owner) throw new Error("app_context_changed");
       this.rememberApp(result);
       return result;
-    }, false);
+    });
 
   suspend(): void {
     this.cancelScreenCopyRead();
     clearTimeout(this.limitedWatch?.timer);
     this.limitedWatch = undefined;
-    const copies = this.session.snapshot()?.pairs.flatMap(pair => pair.outgoing.map(flow => [pair.id, flow.id, null])) ?? [];
-    this.limitedCopies?.observe(JSON.stringify(copies));
+    if (!this.limitedCopies) return;
+    const copies = this.session.snapshot()?.pairs.flatMap(pair => pair.outgoing.map(flow => {
+      this.session.media().forgetScreenLimit(pair.id, flow.id);
+      return [pair.id, flow.id, null];
+    })) ?? [];
+    this.limitedCopies.observe(JSON.stringify(copies));
   }
 
   release(readmit: boolean): void {
+    this.pendingCapacity.clear();
     this.cancelScreenCopyRead();
     this.forwardingBudget?.free();
     this.forwardingBudget = undefined;

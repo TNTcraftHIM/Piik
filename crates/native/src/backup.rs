@@ -139,6 +139,13 @@ fn read_archive<R: Read + Seek>(input: R, copy_submission: bool) -> Result<(ZipA
     if zip.has_duplicate_names() {
         bail!("invalid_backup_entries");
     }
+    // Reject unsupported entries before opening a decoder, including for the manifest.
+    for index in 0..zip.len() {
+        let entry = zip.by_index_data(index)?;
+        if !entry.is_file() || entry.encrypted() || entry.compression() != CompressionMethod::Stored {
+            bail!("unsupported_backup_entry");
+        }
+    }
     let metadata = Metadata::parse(&read_record(zip.by_name(MANIFEST)?)?).map_err(anyhow::Error::msg)?;
     let mut expected = BTreeSet::from([MANIFEST.to_owned()]);
     if copy_submission {
@@ -159,12 +166,6 @@ fn read_archive<R: Read + Seek>(input: R, copy_submission: bool) -> Result<(ZipA
             .any(|name| name.map_or(true, |name| !expected.contains(name.as_ref())))
     {
         bail!("invalid_backup_entries");
-    }
-    for index in 0..zip.len() {
-        let entry = zip.by_index(index)?;
-        if !entry.is_file() || entry.compression() != CompressionMethod::Stored {
-            bail!("unsupported_backup_entry");
-        }
     }
     Ok((zip, metadata))
 }
@@ -328,6 +329,24 @@ mod tests {
         }
         zip.finish().unwrap();
         bytes
+    }
+
+    #[test]
+    fn compression_is_rejected_before_the_manifest_is_read() {
+        for entry in [0, 1] {
+            let mut bytes = pack(vec![(MANIFEST, b"not JSON".to_vec()), (HISTORY, vec![])]);
+            // Mark the selected entry as Deflate in both ZIP headers. No encoder is needed.
+            for (signature, offset) in [(b"PK\x03\x04", 8), (b"PK\x01\x02", 10)] {
+                let start = bytes.windows(4).enumerate()
+                    .filter(|(_, header)| *header == signature)
+                    .nth(entry).unwrap().0;
+                bytes[start + offset] = 8;
+            }
+            for copy in [false, true] {
+                let error = read_archive(Cursor::new(&bytes), copy).err().unwrap();
+                assert_eq!(error.to_string(), "unsupported_backup_entry");
+            }
+        }
     }
 
     #[test]
@@ -598,19 +617,9 @@ mod tests {
             );
         }
         let manifest = record(&Metadata::Domain(metadata.archive_metadata().unwrap()))?;
-        let owner = metadata
-            .users()
-            .iter()
-            .find(|user| {
-                user.id
-                    == metadata
-                        .clone()
-                        .into_authority(vec![])
-                        .unwrap()
-                        .identity()
-                        .1
-            })
-            .unwrap();
+        assert_eq!(reopened.identity(), authority.identity());
+        let owner_id = reopened.identity().1;
+        let owner = metadata.users().iter().find(|user| user.id == owner_id).unwrap();
         let line = record(owner)?;
         for rows in [
             b"{}\n".to_vec(),

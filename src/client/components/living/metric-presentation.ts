@@ -4,31 +4,29 @@ import type { HintKind } from "../../ui/visual-kinds";
 
 const totalBitrate = { icon: "gauge", description: "stats.totalBitrateHint" } as const;
 const decodedFps = { icon: "frames", description: "stats.receiveFpsHint" } as const;
-const outputFps = { icon: "frames", description: "stats.sendFpsHint" } as const;
 
 // The same metric keeps its icon and concise explanation in detail cells and headings.
 export const METRIC_PRESENTATION = {
   "stats.resolution": { icon: "expand", description: "stats.resolutionHint" },
-  "stats.resolutionRange": { icon: "expand", description: "stats.resolutionHint" },
-  "stats.decodeFps": decodedFps,
-  "stats.decodeFpsRange": decodedFps,
-  "stats.outputFps": outputFps,
-  "stats.outputFpsRange": outputFps,
+  "stats.resolutionRange": { icon: "expand", description: "stats.resolutionHint", wide: true },
+  "stats.frameRate": decodedFps,
+  "stats.frameRateRange": { ...decodedFps, wide: true },
   "stats.bitrate": { icon: "gauge", description: "stats.bitrateHint" },
   "stats.totalVideoBitrate": totalBitrate,
   "stats.totalVoiceBitrate": totalBitrate,
   "stats.loss": { icon: "packetLoss", description: "stats.lossHint" },
   "stats.avgLoss": { icon: "packetLoss", description: "stats.avgLossHint" },
   "stats.rtt": { icon: "clock", description: "stats.rttHint" },
+  "stats.roundTripTime": { icon: "clock", description: "stats.roundTripTimeHint" },
   "stats.avgRtt": { icon: "clock", description: "stats.avgRttHint" },
   "stats.avgJitter": { icon: "jitter", description: "stats.jitterHint" },
   "stats.codec": { icon: "puzzle", hint: "hint-codec" },
   "voice.details.codec": { icon: "puzzle", hint: "hint-codec" },
   "stats.outgoing": { icon: "gauge", description: "stats.outgoingHint" },
   "stats.qualityState": { icon: "sliders", wrap: true },
-  "stats.capture": { icon: "share", wrap: true },
+  "stats.capture": { icon: "share", wrap: true, wide: true },
   "stats.inputFps": { icon: "frames", description: "stats.inputFpsHint" },
-  "stats.encoder": { icon: "cpu", wrap: true },
+  "stats.encoder": { icon: "cpu", wrap: true, wide: true },
   "stats.encodeMs": { icon: "clock", description: "stats.encodeMsHint" },
   "stats.jitter": { icon: "jitter", description: "stats.jitterHint" },
   "stats.dropped": { icon: "frameDrop", description: "stats.droppedHint" },
@@ -43,7 +41,7 @@ export const METRIC_PRESENTATION = {
   "stats.audioBuffer": { icon: "clock", description: "stats.bufferHint" },
   "stats.audioConcealedRate": { icon: "audioRepair", description: "stats.concealmentHint" },
   "stats.audioConcealed": { icon: "audioRepair", description: "stats.concealmentHint" },
-} satisfies Partial<Record<CopyKey, { icon: GlyphName; hint?: HintKind; description?: CopyKey; wrap?: boolean }>>;
+} satisfies Partial<Record<CopyKey, { icon: GlyphName; hint?: HintKind; description?: CopyKey; wrap?: boolean; wide?: boolean }>>;
 
 export type MetricLabel = keyof typeof METRIC_PRESENTATION;
 

@@ -21,8 +21,8 @@ use crate::{
     tunnel_protocol::{
         connection_nominated_headers, connection_nominates_protected, decode_channel_key,
         default_port_for_scheme, is_hop_by_hop, is_loopback_host, is_proxy_forwarding_header,
-        is_websocket_upgrade, parse_host_header, ws_accept_value, AxumWsSink,
-        AxumWsStream, ProblemDetails, RegisterRequest, RegisteredChannel, WsCloseState, WsIo,
+        is_websocket_upgrade, parse_host_header, ws_accept_value, ProblemDetails,
+        RegisterRequest, RegisteredChannel, WsCloseState, WsIo,
         CONTROL_HTTP_TIMEOUT, H2_INITIAL_CONN_WINDOW, H2_INITIAL_STREAM_WINDOW, H2_MAX_FRAME_SIZE,
         HEALTH_MARKER, MAX_CONCURRENT_STREAMS, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
         PING_INTERVAL, PONG_TIMEOUT, PROBLEM_ABOUT_BLANK, PROBLEM_CREDENTIAL, PROBLEM_JOIN_KEY,
@@ -78,9 +78,8 @@ pub const DEFAULT_REGISTER_RATE_PER_MINUTE: u32 = 10;
 const MINUTE: Duration = Duration::from_secs(60);
 const RATE_LIMIT_MAP_PRUNE_THRESHOLD: usize = 4_096;
 const IPV6_PREFIX48_LIMIT_MULTIPLIER: u32 = 4;
-// Matches backup.rs UPLOAD_IDLE_TIMEOUT so large remote backup uploads over slow uplinks
-// stay alive while making steady progress, while silent/stalled uploads abort promptly.
-const UPLOAD_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+// Match backup upload idle time in both directions. A progressing transfer has no total deadline.
+const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
 const CAPACITY_RETRY_AFTER_BASE: Duration = Duration::from_secs(10);
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const ADMIN_IPC_ENDPOINT: &str = "tunnel";
@@ -115,7 +114,8 @@ pub struct TunnelConfig {
     pub trusted_proxies: Vec<IpAddr>,
     /// Optional operator-configured cap on concurrent active tunnels (`PIIK_TUNNEL_MAX_TUNNELS`, default: unlimited).
     pub max_tunnels: Option<usize>,
-    /// Per-IP registration limit per minute (`PIIK_TUNNEL_REGISTER_RATE`, default: 10).
+    /// Registration attempts per minute per IPv4 address or IPv6 /64. Each IPv6 /48 shares
+    /// four times this limit (`PIIK_TUNNEL_REGISTER_RATE`, default: 10).
     pub register_rate_per_minute: Option<u32>,
     /// Optional static Web UI directory (`PIIK_TUNNEL_WEB_DIR` or `--web-dir`).
     /// When set, the server hosts the official Web UI itself for online channels and only
@@ -190,11 +190,6 @@ pub struct TunnelOverrides {
 }
 
 impl TunnelConfig {
-    /// Read and validate `piik-server tunnel` settings from environment variables.
-    pub fn from_env() -> Result<Self> {
-        Self::from_env_with(TunnelOverrides::default())
-    }
-
     /// Read and validate `piik-server tunnel` settings from environment variables with CLI overrides.
     pub fn from_env_with(overrides: TunnelOverrides) -> Result<Self> {
         Self::from_lookup(|key| std::env::var_os(key), overrides)
@@ -1038,7 +1033,7 @@ impl Shared {
         if let Some(timeout) = self.test_hooks.upload_idle_timeout {
             return timeout;
         }
-        UPLOAD_IDLE_TIMEOUT
+        STREAM_IDLE_TIMEOUT
     }
 
     fn control_timeout(&self) -> Duration {
@@ -1053,6 +1048,7 @@ impl Shared {
 #[cfg(test)]
 #[derive(Clone, Default)]
 struct TestHooks {
+    visitor_permits: Option<Arc<std::sync::OnceLock<Arc<Semaphore>>>>,
     before_publish: Option<Arc<AsyncTestBarrier>>,
     in_blocking: Option<Arc<SyncTestBarrier>>,
     in_publish_blocking: Option<Arc<StdMutex<Option<Arc<SyncTestBarrier>>>>>,
@@ -1301,7 +1297,7 @@ async fn handle_register(state: Shared, peer: SocketAddr, req: Request) -> Respo
     let source_ip = registration_client_ip(peer, &parts.headers, &config.trusted_proxies);
 
     // Rate limit BEFORE all credential, body, and joinKey checks so brute-force guesses cannot
-    // bypass the per-IP budget, without contending on SQLite or the blocking pool.
+    // bypass the registration budget, without contending on SQLite or the blocking pool.
     let rate_check = state
         .register_rate
         .lock()
@@ -1483,7 +1479,7 @@ async fn handle_connect(state: Shared, key_bytes: [u8; 32], ws: WebSocketUpgrade
 }
 
 async fn close_tunnel_ws(
-    ws_state: &WsCloseState<AxumWsStream, AxumWsSink>,
+    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
     reason: CancelReason,
 ) {
     let code = if ws_state.saw_text_frame() {
@@ -1509,10 +1505,10 @@ async fn close_tunnel_ws(
 /// immediately emits HTTP/2 GOAWAY and releases `WsIo`, then flush the matching WebSocket close
 /// code (or detach both halves so no stalled peer can keep `ConnTask` alive past shutdown).
 async fn finish_server_session(
-    ws_state: &WsCloseState<AxumWsStream, AxumWsSink>,
+    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
     sender: hyper::client::conn::http2::SendRequest<ObservedUploadBody>,
     conn: hyper::client::conn::http2::Connection<
-        TokioIo<WsIo<AxumWsStream, AxumWsSink>>,
+        TokioIo<WsIo<axum::extract::ws::WebSocket>>,
         ObservedUploadBody,
         TrackedExecutor,
     >,
@@ -1537,7 +1533,7 @@ async fn run_server_session(
 ) {
     let mut stop_rx = state.stopping.clone();
     let setup_deadline = Instant::now() + state.control_timeout();
-    let (ws_io, ws_state) = WsIo::from_axum(socket);
+    let (ws_io, ws_state) = WsIo::new(socket);
 
     let mut h2_builder =
         hyper::client::conn::http2::Builder::new(TrackedExecutor(state.tasks.clone()));
@@ -1640,6 +1636,11 @@ async fn run_server_session(
         permits: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS as usize)),
         cancel: cancel_tx.clone(),
     };
+
+    #[cfg(test)]
+    if let Some(slot) = &state.test_hooks.visitor_permits {
+        let _ = slot.set(entry.permits.clone());
+    }
 
     #[cfg(test)]
     if let Some(barrier) = state.test_hooks.before_publish.as_ref() {
@@ -2843,32 +2844,15 @@ async fn serve_with_hooks(
         let admin_state = shared.clone();
         let mut admin_stop = stop_rx.clone();
         shared.tasks.spawn(async move {
-            let mut logged_accept_error = false;
             loop {
                 tokio::select! {
                     biased;
                     _ = wait_flag(&mut admin_stop) => break,
-                    accepted = admin.accept() => {
-                        match accepted {
-                            Ok(stream) => {
-                                logged_accept_error = false;
-                                let req_state = admin_state.clone();
-                                admin_state.tasks.spawn(async move {
-                                    handle_admin_stream(req_state, stream).await;
-                                });
-                            }
-                            Err(error) => {
-                                if !logged_accept_error {
-                                    log::warn!(target: "piik.tunnel", "admin IPC accept failed: {error}");
-                                    logged_accept_error = true;
-                                }
-                                tokio::select! {
-                                    biased;
-                                    _ = wait_flag(&mut admin_stop) => break,
-                                    _ = time::sleep(Duration::from_millis(50)) => {}
-                                }
-                            }
-                        }
+                    stream = admin.accept_with_retry() => {
+                        let req_state = admin_state.clone();
+                        admin_state.tasks.spawn(async move {
+                            handle_admin_stream(req_state, stream).await;
+                        });
                     }
                 }
             }
@@ -2884,7 +2868,7 @@ async fn serve_with_hooks(
     let server = crate::web::serve_http(
         listener,
         router,
-        crate::web::HttpEntry::Channel,
+        crate::web::HttpEntry::Tunnel(STREAM_IDLE_TIMEOUT),
         async move {
             wait_flag(&mut http_stop).await;
         },

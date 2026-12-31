@@ -17,11 +17,6 @@ async function loadNoiseWasmModule(signal: AbortSignal): Promise<WebAssembly.Mod
   return compiled;
 }
 
-export function supportsStrongerSuppression(): boolean {
-  return typeof AudioContext !== "undefined" && typeof AudioWorkletNode !== "undefined"
-    && "audioWorklet" in AudioContext.prototype && typeof WebAssembly !== "undefined";
-}
-
 /** The suppression model's input rate; Web Audio resamples captured devices. */
 export const VOICE_INPUT_SAMPLE_RATE = 48_000;
 
@@ -57,10 +52,12 @@ export class MicrophoneInput {
   private readonly samples = new Float32Array(256);
   private readonly lifetime = new AbortController();
   readonly signal = this.lifetime.signal;
+  private following?: AbortController;
   private readonly releaseDebug: () => void;
 
   constructor(private captured: MediaStream, private readonly context: AudioContext,
-    volume: number, private readonly ended: () => void) {
+    volume: number, private readonly systemDefault: () => ((signal: AbortSignal) => Promise<MediaStream>) | undefined,
+    private readonly ended: (error: "microphone_unavailable" | "microphone_not_found") => void) {
     this.gain = this.context.createGain();
     this.gain.gain.value = volume;
     this.analyser = this.context.createAnalyser();
@@ -71,6 +68,7 @@ export class MicrophoneInput {
     this.stream = destination.stream;
     this.stream.getAudioTracks()[0]!.contentHint = "speech";
     captured.getAudioTracks()[0]!.onended = this.captureEnded;
+    navigator.mediaDevices?.addEventListener?.("devicechange", () => void this.follow(), { signal: this.signal });
     this.releaseDebug = registerDebugCollector("microphone", () => {
       const input = this.captured.getAudioTracks()[0]!, output = this.stream.getAudioTracks()[0]!;
       debugTrackSample(input, { role: "microphone-input", outputTrackId: output.id });
@@ -90,14 +88,48 @@ export class MicrophoneInput {
   private readonly captureEnded = (): void => {
     const track = this.captured.getAudioTracks()[0]!;
     debugTrack(track, { role: "microphone-input", event: "ended" });
-    this.ended();
+    void this.follow();
   };
+
+  /** Follow a change of default only for a live request with existing permission.
+   *  A newer device change supersedes any outstanding acquisition. */
+  async follow(): Promise<void> {
+    this.following?.abort();
+    if (this.signal.aborted) return;
+    const track = this.captured.getAudioTracks()[0]!, lost = track.readyState !== "live";
+    const open = this.systemDefault();
+    if (!open) {
+      if (lost) this.ended("microphone_unavailable");
+      return;
+    }
+    const { signal } = this.following = new AbortController();
+    let next: MediaStream | undefined;
+    try {
+      const permission = await navigator.permissions.query({ name: "microphone" as PermissionName });
+      if (signal.aborted) return;
+      const inputs = (await navigator.mediaDevices.enumerateDevices()).filter(device => device.kind === "audioinput");
+      if (signal.aborted) return;
+      if (!this.systemDefault() || permission.state !== "granted" || !inputs.length) {
+        if (lost) this.ended(inputs.length ? "microphone_unavailable" : "microphone_not_found");
+        return;
+      }
+      const listed = inputs.find(({ deviceId }) => deviceId === "default");
+      if (!lost && (!listed || listed.deviceId === track.getSettings().deviceId && listed.label === track.label)) return;
+      next = await open(signal);
+      signal.throwIfAborted();
+      if (!this.systemDefault() || permission.state !== "granted") throw new Error("microphone_unavailable");
+      await this.configure(next, Boolean(this.suppressor));
+      next = undefined;
+    } catch {
+      if (lost && !signal.aborted) this.ended("microphone_unavailable");
+    } finally { next?.getTracks().forEach(value => value.stop()); }
+  }
 
   /** Prepare before committing; the existing voice owner supplies the capture policy. */
   async configure(captured: MediaStream, enhanced: boolean): Promise<void> {
     if (this.signal.aborted) throw new DOMException('Microphone closed', 'AbortError');
-    if (enhanced && !supportsStrongerSuppression()) throw new Error('voice_noise_processing_unsupported');
-    if (captured === this.captured && enhanced === Boolean(this.suppressor)) return;
+    const processingOnly = captured === this.captured;
+    if (processingOnly && enhanced === Boolean(this.suppressor)) return;
     let prepared: AudioWorkletNode | null = null;
     try {
       // AudioWorklet.addModule has no SRI parameter and import maps do not cover
@@ -107,6 +139,8 @@ export class MicrophoneInput {
         processorOptions: { wasmModule: await this.awaitActive(loadNoiseWasmModule(this.signal)) },
       }));
       this.signal.throwIfAborted();
+      // Initial noise processing follows the active device, even if the default changed while the worklet loaded.
+      if (processingOnly) captured = this.captured;
       if (captured.getAudioTracks()[0]?.readyState !== 'live') throw new Error('microphone_unavailable');
       const next = enhanced ? prepared ?? this.suppressor : null;
       const source = this.context.createMediaStreamSource(captured);
@@ -118,9 +152,10 @@ export class MicrophoneInput {
       if (next) next.onprocessorerror = () => { if (!this.signal.aborted && this.suppressor === next) this.onProcessingError?.('voice_noise_processing_failed'); };
       prepared = null;
       if (previous && previous !== next) retireWorklet(previous);
+      if (!processingOnly) this.following?.abort();
       if (oldCapture !== captured) oldCapture.getTracks().forEach(track => { track.onended = null; track.stop(); });
     } catch (error) {
-      if (this.signal.aborted) throw error;
+      if (this.signal.aborted || (error instanceof Error && error.message === 'microphone_unavailable')) throw error;
       throw new Error('voice_noise_processing_failed', { cause: error });
     } finally {
       if (prepared) retireWorklet(prepared);
@@ -190,6 +225,7 @@ export class MicrophoneInput {
   close(): void {
     if (this.signal.aborted) return;
     this.lifetime.abort();
+    this.following?.abort();
     this.source.disconnect();
     if (this.suppressor) { retireWorklet(this.suppressor); this.suppressor = null; }
     if (this.gateNode) { retireWorklet(this.gateNode); this.gateNode = null; }

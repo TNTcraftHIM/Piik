@@ -50,7 +50,7 @@ export const remoteInputStateSchema = z.object({
   grant: z.string().regex(/^[0-9a-f]{64}$/).optional(),
   intent: z.string().regex(/^[0-9a-f]{32}$/).optional(),
   // A future diagnostic has no local copy, but differs from a reply with no reason.
-  reason: z.enum(["password", "retry", "busy", "gamepad"]).or(z.string().min(1).transform(() => null)).optional(),
+  reason: z.enum(["password", "retry", "busy", "gamepad", "route"]).or(z.string().min(1).transform(() => null)).optional(),
   capabilities: z.array(z.string().min(1)).optional(),
   inputFailed: z.boolean().optional(),
 });
@@ -62,6 +62,10 @@ export function remoteTextAvailable(state: RemoteInputState): boolean {
 
 export function remoteGamepadAvailable(state: RemoteInputState): boolean {
   return state.capabilities?.includes("gamepad") === true;
+}
+
+export function remoteControlSupported(state: RemoteInputState): boolean {
+  return state.capabilities?.includes("remoteControl") === true;
 }
 
 // Button bits follow W3C standard indices; sticks are signed 16-bit, Y down,

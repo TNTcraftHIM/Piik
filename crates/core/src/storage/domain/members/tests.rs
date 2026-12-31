@@ -28,6 +28,109 @@ fn user(n: u128) -> StoredUser {
 }
 
 #[test]
+fn failed_commit_keeps_summary_pending_only_until_the_next_successful_write() {
+    let mut db = DomainStorage::open(Path::new(":memory:")).unwrap();
+    let mut site = Authority::new("owner".into(), vec![]).unwrap();
+    db.save_header(&site).unwrap();
+    let (socket, _, id, _) = login(&mut db, &mut site, "Before", None);
+    let policy = crate::RoomState::new(
+        "room".into(),
+        "Room".into(),
+        Default::default(),
+        id,
+        crate::wire::RoomAccess::Private,
+        true,
+        None,
+    )
+    .unwrap();
+    let room = crate::remote::RemoteRoom::restored(crate::host::RoomSummary::from_policy(&policy));
+    site.channel.remote.insert("room".into(), room);
+    db.connection.execute_batch("PRAGMA foreign_keys=ON;
+        CREATE TEMP TRIGGER reject_room BEFORE INSERT ON domain_room BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    assert!(db
+        .save_checkpoint(&site, &crate::Checkpoint::HostedSummary("room".into()))
+        .is_err());
+    db.connection.execute_batch("DROP TRIGGER reject_room;
+        CREATE TABLE fault(id INTEGER REFERENCES checkpoint(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TEMP TRIGGER reject_commit AFTER UPDATE ON domain_user BEGIN INSERT INTO fault VALUES(2); END;").unwrap();
+    let edit = |name: &str| request(json!({"type":"set_profile","name":name,"requestId":"edit"}));
+    let failed = db.handle(&mut site, socket, edit("Changed"), 1);
+    assert!(
+        matches!(failed.events.as_slice(), [(_, Event::Reply {result: ReplyResult::Error {code}, ..})] if code=="storage_failed")
+    );
+    assert!(db.header_pending.get());
+    assert_eq!(db.member(id).unwrap().unwrap().name, "Before");
+    assert_eq!(site.channel.identity.users[&id].name, "Before");
+    assert!(db
+        .load()
+        .unwrap()
+        .unwrap()
+        .state
+        .header
+        .hosted_rooms
+        .is_empty());
+    db.connection
+        .execute_batch("DROP TRIGGER reject_commit")
+        .unwrap();
+    db.handle(&mut site, socket, edit("Changed"), 2);
+    assert!(!db.header_pending.get());
+    assert!(db
+        .load()
+        .unwrap()
+        .unwrap()
+        .state
+        .header
+        .hosted_rooms
+        .contains_key("room"));
+    db.connection.execute_batch("CREATE TEMP TRIGGER no_replay BEFORE INSERT ON domain_room BEGIN SELECT RAISE(ABORT,'unexpected replay'); END;").unwrap();
+    db.handle(&mut site, socket, edit("Again"), 3);
+    assert_eq!(db.member(id).unwrap().unwrap().name, "Again");
+}
+
+#[test]
+fn cached_member_and_credential_lookups_follow_the_replacement_commit() {
+    let mut db = DomainStorage::open(Path::new(":memory:")).unwrap();
+    let candidate = |n| {
+        let mut saved = Authority::new("owner".into(), vec![])
+            .unwrap()
+            .export_backup();
+        saved.state.users = vec![user(n)];
+        saved.into_authority(vec![]).unwrap()
+    };
+    db.replace(&mut candidate(1)).unwrap();
+    let check = |db: &DomainStorage, present: u128, absent: u128| {
+        let id = Uuid::from_u128(present);
+        assert_eq!(db.member(id).unwrap().unwrap().id, id);
+        assert_eq!(
+            db.user_for_credential(&present.to_string())
+                .unwrap()
+                .unwrap()
+                .id,
+            id
+        );
+        assert!(db.member(Uuid::from_u128(absent)).unwrap().is_none());
+        assert!(db
+            .user_for_credential(&absent.to_string())
+            .unwrap()
+            .is_none());
+    };
+    check(&db, 1, 2);
+    db.connection.execute_batch("PRAGMA foreign_keys=ON;
+        CREATE TABLE fault(id INTEGER REFERENCES checkpoint(id) DEFERRABLE INITIALLY DEFERRED);
+        CREATE TEMP TRIGGER reject_commit AFTER INSERT ON domain_user BEGIN INSERT INTO fault VALUES(2); END;").unwrap();
+    let mut next = candidate(2);
+    assert!(db.replace(&mut next).is_err());
+    assert!(!next.channel.identity.persistent());
+    check(&db, 1, 2);
+    db.connection
+        .execute_batch("DROP TRIGGER reject_commit")
+        .unwrap();
+    db.replace(&mut next).unwrap();
+    assert!(next.channel.identity.persistent());
+    check(&db, 2, 1);
+}
+
+#[test]
 fn startup_and_pages_leave_unreferenced_members_on_disk() {
     let path = std::env::temp_dir().join(format!("piik-cold-{}.sqlite", Uuid::new_v4()));
     let mut saved = Authority::new("owner".into(), vec![]).unwrap().export_backup();

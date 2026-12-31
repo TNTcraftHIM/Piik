@@ -3,8 +3,37 @@ use anyhow::{anyhow, ensure, Context, Result};
 use cros_codecs::codec::h265::parser::{Nalu, NaluType, Parser};
 use std::io::Cursor;
 
-// Local MFT samples contain Annex B NAL units. Only the parameter sets referenced
-// by a complete IDR describe the representation the receiver will actually see.
+// H.265 7.3.6.1. Read only the picture boundary and active PPS for routing.
+// A valid high-resolution IDR can exceed the decoder parser's entry-point table.
+pub(super) fn idr_slice(nal: &Nalu<'_>) -> Result<(bool, u8)> {
+    use h264_reader::rbsp::{BitRead, BitReader, ByteReader};
+    use std::num::NonZeroUsize;
+
+    ensure!(nal.header.type_.is_idr(), "HEVC access unit is not an IDR");
+    let mut bits = BitReader::new(ByteReader::skipping_bytes(
+        nal.as_ref(),
+        NonZeroUsize::new(2).unwrap(),
+    ));
+    let first = bits
+        .read_bit("first_slice_segment_in_pic_flag")
+        .ok()
+        .context("missing HEVC slice flag")?;
+    bits.skip(1, "no_output_of_prior_pics_flag")
+        .ok()
+        .context("missing HEVC output flag")?;
+    let id = bits
+        .read_ue("slice_pic_parameter_set_id")
+        .ok()
+        .filter(|&id| id <= 63)
+        .context("invalid HEVC PPS id")?;
+    ensure!(
+        bits.has_more_rbsp_data("slice header").unwrap_or(false),
+        "incomplete HEVC slice"
+    );
+    Ok((first, id as u8))
+}
+
+// Only the parameter sets referenced by the IDR describe the format of this Annex B picture.
 pub(super) fn independent_format(bytes: &[u8]) -> Result<RtpCodec> {
     Ok(independent_picture(bytes)?.0)
 }
@@ -36,13 +65,8 @@ pub(super) fn independent_picture(bytes: &[u8]) -> Result<(RtpCodec, Option<(u32
                 }
             }
             ty if (ty as u8) < 32 => {
-                ensure!(ty.is_idr(), "HEVC access unit is not an IDR");
-                let slice = parser.parse_slice_header(nal).map_err(|e| anyhow!(e))?;
-                ensure!(
-                    slice.header.first_slice_segment_in_pic_flag == picture.is_none(),
-                    "incomplete or multiple HEVC pictures"
-                );
-                let id = slice.header.pic_parameter_set_id;
+                let (first, id) = idr_slice(&nal)?;
+                ensure!(first == picture.is_none(), "incomplete or multiple HEVC pictures");
                 let pps = parser.get_pps(id).context("missing HEVC PPS")?;
                 let sps = parser
                     .get_sps(pps.seq_parameter_set_id)
@@ -126,15 +150,41 @@ pub(crate) fn main_tier_level(codec: &RtpCodec) -> Option<u8> {
     let profile = field("profile-id", 1)?;
     let tier = field("tier-flag", 0)?;
     let level = field("level-id", 93)?;
-    let ptl = str0m::format::FormatParams::parse_line(&format!(
-        "profile-id={profile};tier-flag={tier};level-id={level}"
-    )).h265_profile_tier_level?;
-    (ptl.profile_id() == 1 && ptl.tier_flag() == 0).then_some(ptl.level_id())
+    // str0m falls back to Main 3.1 for an invalid tuple. Check the
+    // round-trip so an unsupported level cannot acquire that default.
+    if profile != 1 || tier != 0 { return None; }
+    let ptl = str0m::format::H265ProfileTierLevel::from((profile, tier, level));
+    (ptl.level_id() == level).then_some(level)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn idr_prefix_identifies_the_first_slice_and_referenced_pps() -> Result<()> {
+        // Both IDR types have a prior-output flag before the unsigned Exp-Golomb PPS id.
+        for (bytes, expected) in [
+            (&[0x26, 1, 0xac, 0x80][..], (true, 0)),
+            (&[0x28, 1, 0x54, 0x80], (false, 1)),
+            (&[0x26, 1, 0xc0, 0x81, 0x80], (true, 63)),
+        ] {
+            let unit = [&[0, 0, 1][..], bytes].concat();
+            let nal = Nalu::next(&mut Cursor::new(unit.as_slice())).map_err(|e| anyhow!(e))?;
+            assert_eq!(idr_slice(&nal)?, expected);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn idr_prefix_requires_a_slice_and_a_supported_pps_id() -> Result<()> {
+        for payload in [&[0xa0][..], &[0xc0, 0x83, 0x80]] {
+            let unit = [&[0, 0, 1, 0x26, 1][..], payload].concat();
+            let nal = Nalu::next(&mut Cursor::new(unit.as_slice())).map_err(|e| anyhow!(e))?;
+            assert!(idr_slice(&nal).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn optional_hevc_parameters_default_individually() {
@@ -147,8 +197,17 @@ mod tests {
             assert_eq!(level(fmtp), Some(93), "{fmtp}");
         }
         assert_eq!(level("level-id=120"), Some(120));
+        // Match the negotiated format parser for every possible level,
+        // including both sides of its 3.1 fallback.
+        for id in 0..=u8::MAX {
+            let line = format!("profile-id=1;tier-flag=0;level-id={id}");
+            let negotiated = str0m::format::FormatParams::parse_line(&line)
+                .h265_profile_tier_level.map(|ptl| ptl.level_id());
+            assert_eq!(level(&line), negotiated, "{line}");
+        }
         for fmtp in ["profile-id=bad", "profile-id", "profile-id=2", "tier-flag=1",
-            "tier-flag=bad", "level-id=", "level-id=94", "level-id=93=120"] {
+            "tier-flag=bad", "level-id=", "level-id=94", "level-id=93=120",
+            "profile-id=1;PROFILE-ID=1", "profile-id=255", "tier-flag=255", "level-id=256"] {
             assert_eq!(level(fmtp), None, "{fmtp}");
         }
     }

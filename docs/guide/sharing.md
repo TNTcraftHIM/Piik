@@ -6,7 +6,7 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
 
 ## Start sharing
 
-1. In the room, select **Start sharing**. If the compact toolbar shows a share count, select that button first.
+1. In the room, select **Start sharing**. If you’re already sharing, select the share count on the toolbar first.
 2. Choose what you want to share:
    - **An application window:** In Piik App, choose **Windows**, then select the window.
    - **A whole screen:** In Piik App, choose **Screens**, then select the screen.
@@ -19,11 +19,15 @@ In a Piik room, you can share a window, screen or camera with friends. Several p
 Friends select **Watch** on your share to see it. To invite them, see [Invite friends](./getting-started.md#invite-friends).
 
 
-**Note:** Sound capture depends on the device and selected source. A camera shares picture only; add its microphone under **Share settings → Sound**. iPhone and iPad screen sharing doesn't include system sound.
+**Note:** Sound capture depends on the device and selected source. A camera shares picture only; add its sound with **Microphone** in **Share settings**. iPhone and iPad screen sharing doesn't include system sound.
 
 ## Replace what you're sharing
 
-On your own picture, select **Switch source**, then choose the new window, screen or camera. In the Piik App list, click the new source once, then select **Switch**. For a synchronized video, the same action opens **Switch video**; follow the video selection steps below.
+On your picture, select **Switch source**. On a narrow picture or an older page, open **Share settings → Source**. Choose the new window, screen or camera. In the Piik App list, click the source once, then select **Switch**.
+
+For a synchronized video, **Switch source** opens **Switch video**.
+
+To adjust the current share’s video or sound, open **Share settings** or use the controls in the source picker. Changes take effect immediately. **Switch** changes the source. When leaving OBS, the settings in the picker apply to the next capture.
 
 Check that the new picture appears before closing its source. If the replacement reports an error, follow that message and check the current share before trying again.
 
@@ -32,6 +36,8 @@ Check that the new picture appears before closing its source. If the replacement
 1. On a friend's share, select **Watch**.
 2. To watch more than one, select **Watch** on each picture you want.
 3. Select **Focus** on the picture you want to enlarge. Select **Grid view** on that picture to see them all together again.
+
+Find other shares under **Available to watch**. The list sits to the right of the pictures when it fits and below them otherwise. On a phone, when the sidebar covers the room, look at the top of the sidebar.
 
 The eye beside a share shows how many people are watching. Select it to see their names.
 
@@ -43,14 +49,14 @@ Move the pointer over a picture, or tap it, to show its playback bar. Choose an 
 
 - **Pause or change volume:** Use the playback controls for the picture you are watching. For an ordinary screen share, these changes affect only you.
 - **Change how the picture fits:** Open **Playback settings** for fit, rotation and on-screen chat.
-- **Adjust playback buffering:** Open **Playback settings → Playback & connection settings** and change **Total buffer target** if available. A larger buffer adds playback delay to incoming shared screens.
-- **Enlarge the picture:** Choose theater mode or **Fullscreen**.
+- **Adjust playback buffering:** Open **Playback settings → Playback & connection settings**. If available, turn on **Increase playback buffering** to adjust **Total buffer target**. More buffering can smooth brief stalls but adds delay for you and anyone you forward to. This affects all shared screens received on this page.
+- **Enlarge the picture:** Choose **Theater mode** or **Fullscreen**. In theater mode, the sidebar button and any current call controls stay below the picture. On supported phones, turn sideways while watching a friend’s single or focused picture to enter theater mode. Turn upright to leave it. On supported phones, fullscreen controls turn with the picture.
 - **Keep a picture above other windows:** Choose **Picture in picture** when your browser offers it.
 - **Keep chat and voice nearby:** Open the [room window](./room-tools.md#keep-the-room-beside-a-picture-or-game).
 
 **Note:** Your **Local preview** stays silent on your device. Its source-sound controls change the sound you send to friends. A preview paused in the background doesn't mean your share has stopped.
 
-To choose headphones or speakers, open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice**, then choose a **Playback device**. Website players and separate webpage windows may use the system's playback device instead.
+To choose headphones or speakers, open **Personal settings → Audio & voice**, then choose a **Playback device**. Website players and separate webpage windows may use the system's playback device instead.
 
 ## Stop watching or sharing
 
@@ -59,6 +65,10 @@ To close a picture you are watching, select **Stop watching**. Other pictures an
 Select **Pause sharing** beside **Stop sharing** to pause that picture and its audio. Select it again to resume. Room voice is separate.
 
 To end your own share, select **Stop sharing**. Its source sound, commentary and remote control also end; chat and joined room voice continue. To leave voice, select **Leave voice**.
+
+If the friend hosting the room reloads their page, keep yours open. Your browser waits up to 20 seconds for the original room to return and confirm your access. It then tries to resume sharing, voice and viewing. You can still stop sharing, leave voice or stop watching. If the App was capturing your screen, start sharing it again.
+
+The room can return before the picture you were watching. Piik waits up to another 20 seconds for that share, then shows it as ended. If another picture is still on screen, the ended share makes room for it. Otherwise, shares you can watch next appear in its place, each with a **Watch** button. Piik follows the same share again if it returns. To stop following it, select **Stop watching** while waiting or **Dismiss notice** after the share ends. Piik also stops following an ended share when you start watching another one from the same person in that room.
 
 Closing or refreshing the Piik page ends the activities started by that page. To share again after reopening it, select **Start sharing**.
 
@@ -69,16 +79,42 @@ Closing or refreshing the Piik page ends the activities started by that page. To
 
 Piik adjusts picture quality within your chosen settings as the content and network change.
 
+Expand **Fine-tune video** to set the resolution, frame rate and bitrate limits. Under **Resolution limit**, choose a preset or enter a width and height under **Custom** below the presets. Piik keeps the picture’s proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
 
-Expand **Fine-tune video** to set the resolution, frame rate and bitrate limits. **Resolution limit** keeps the picture's proportions. You can change **Video codec** during sharing if the source supports it. Otherwise, choose a codec before your next share.
+For documents or code, choose **Clarity** if **Video preference** appears under **Fine-tune video**. When bandwidth is limited, Piik prioritizes detail and motion may look less smooth. If the option is missing, zoom in on the text in the original app.
 
-For supported Piik App capture sources, **Encoding method** offers **Automatic**, **Hardware**, or **Software** (falling back to software if hardware encoding is unavailable). If the setting is locked during a share, adjust it before your next share.
+With **Video codec** set to **Auto**, Piik uses only H.264 or VP8. To use AV1 or HEVC, select it manually under **More codecs** if available.
+
+Choose a specific codec to use it from the first frame. If a viewer can't play that codec, only that video is affected. Their audio and other viewers' pictures can continue. If the App doesn't support your encoding settings, update the sharing App or set **Video codec** to **Auto**.
+
+For an App window or screen share, choosing a codec reveals **Encoding method**. Changing codecs resets the method to **Auto**. Setting **Video codec** to **Auto** hides the method and clears the previous choice. For browser capture, the browser chooses the method.
+
+- **Auto** tries hardware first, then software for the same codec.
+- **Hardware** uses only a hardware encoder.
+- **Software** uses only a software encoder.
+
+On Windows, choose **Video codec → More codecs → AV1** and **Encoding method → Software** to use the App's built-in AV1 software encoder. Sending HEVC from the Windows App requires a hardware encoder.
+
+If Piik can't start with your settings, it reports an error. Try **Auto** or choose another codec or method. If a change fails during sharing, the previous settings stay in effect. When sending statistics are available, see **Video codec** and **Encoder** under **Detailed metrics → Encoding and capture** for the actual output.
 
 ### Name your share
 
 In that share's **Share settings**, expand **Share title**, enter a name, then select **Save**.
 
-The name stays when you switch sources. Clear the field and save to use the source's name again.
+The name stays when you switch sources. Clear the field and save to use the default title again.
+
+## Watch a video from your device together
+
+1. In the room, select **Start sharing → Browser → Watch together → Choose a video on this device**. Pick an MP4 or WebM file. On Android, if **Recent** is empty, open the folder where you saved the video, such as **Downloads**.
+2. Check the picture and sound in your private preview, then select **Start watching together**. Friends select **Watch** to follow your playback.
+
+Keep the sharing page open. Your device uploads parts of the original file on demand. [Viewers and forwarding devices may save the entire file](./privacy.md), including embedded metadata. To share only what plays on screen, share the player window instead.
+
+Select **Stop sharing** on your video to end the share. Pausing playback does not stop sharing. Closing or reloading the sharing page ends the share. Even if you return as the same person, you need to select the file again.
+
+If the page stays open through a connection loss, Piik can try to resume from the same file when the original room confirms your access again. After a long interruption, if your friends no longer see the video, ask them to select **Watch** again once it is available.
+
+Older pages lack the file picker. Playback depends on each browser and the codecs in the file. Some browsers can play a WebM file on your device but cannot receive it from a friend. Try opening the channel over HTTPS or choose an MP4 that plays on both devices.
 
 ## Watch a webpage video together
 
@@ -90,6 +126,8 @@ Piik follows the sharing person's play, pause, position and speed. Each viewer c
 4. If a webpage opens, play the video there and sign in if needed. Return to Piik and select the video.
 5. If Piik shows a preview, play it to check the selection, then select **Start watching together**.
 
+If you’re sharing a video in Piik’s player, focus the video or its timeline. Space plays or pauses for everyone. When seeking is available, Left and Right move five seconds at a time. Hold an arrow to preview the position and release it to move everyone there. Push to talk takes priority if it uses the same key.
+
 Friends select **Watch** in the room. Supported direct or forwarded videos can be watched in a browser without installing Piik App.
 
 **Note:** Forwarding uses the sharing device's upload bandwidth and a room connection. Keep that App and the Piik page running. If Piik hides the source webpage, leave it open; closing it can end the shared video.
@@ -100,6 +138,8 @@ Friends select **Watch** in the room. Supported direct or forwarded videos can b
 On your shared video, select **Switch source** to open **Switch video**. Use **Choose another video on this page** to choose an episode or another player, or **Change address** for another page.
 
 If Piik selects the wrong video, use **Choose another video** or **Choose playback source** in the preview to return to the selection. Under **Choose the playback method yourself**, choose the video and then the source or tracks you want. Play the preview before confirming.
+
+If a public playlist points to a video on your home network, open the video directly on your media server before sharing. Piik App limits where a forwarded video can load its tracks and segments from.
 
 **Track options** lets you choose a video track and, where offered, its audio track. **Video only, without audio** leaves the share silent. Select **Use these tracks**, then preview and confirm.
 
@@ -127,7 +167,7 @@ In **Playback settings → Receiving method**, choose **Play directly from websi
 
 Piik may switch to receiving from the sharer when direct playback fails and a forwarded source is available. A method you select yourself stays selected.
 
-Where offered, **Audio track for me** changes your own audio track. On a device that controls playback volume itself, use its volume buttons.
+For HLS or DASH videos, open **Playback settings**. If the player offers several audio tracks, use **Audio track for me** to choose one. If subtitles are available, choose a track or **Off** under **Subtitles**. These choices affect only your playback. If your device controls the volume, use its volume buttons.
 
 </details>
 
@@ -136,7 +176,7 @@ If the video doesn't start, play it on the original website and check your acces
 ## Share from OBS
 
 1. On the computer running OBS, open Piik App and enter the room.
-2. Select **Start sharing → OBS**. Copy **Server** and **Bearer Token** into OBS under **Settings → Stream** with **Service** set to **WHIP**. Use the copy button beside the token to copy it without revealing it.
+2. Select **Start sharing → OBS**. Copy **Server** and **Bearer Token** into OBS under **Settings → Stream** with **Service** set to **WHIP**. In Piik, use the copy button beside each value. Keep the token out of screenshots and screen shares.
 3. In OBS, choose H.264 video and Opus audio, then select **Start Streaming**. You can check the input status in Piik before anyone sees the picture.
 4. Select **Start sharing** in Piik. Friends can now select **Watch** once the picture arrives.
 
@@ -166,9 +206,9 @@ local preview with what a friend sees.
 
 ## Add your microphone to a share
 
-1. On your active share, open **Share settings → Sound**.
-2. Turn on **Microphone or virtual audio input**.
-3. Choose the input device and adjust its volume.
+1. On your active share, open **Share settings**.
+2. Select **Microphone** at the top.
+3. Under **Sound**, choose the input device and adjust its volume.
 
 Viewers hear this commentary as part of the picture's sound, without joining room voice. It starts off for each new share and ends when the share stops.
 
@@ -179,13 +219,13 @@ Viewers hear this commentary as part of the picture's sound, without joining roo
 1. Select **Start sharing → Camera**.
 2. Allow camera access, then select the camera preview you want to share.
 
-A camera supplies picture only. Add its microphone through **Share settings → Sound → Microphone or virtual audio input**.
+A camera supplies picture only. To add sound, turn on **Microphone** in **Share settings**, then choose the microphone or virtual audio input under **Sound**.
 
 For OBS Virtual Camera, start the virtual camera in OBS before selecting it in Piik. To include OBS sound, configure a virtual audio input using the [OBS audio-routing guide](https://obsproject.com/kb/video-call-streaming-tutorial/), then choose that input in Piik's share sound settings. Turn off voice processing for music or audio already processed by another application.
 
 ## Exclude a voice app from screen audio
 
-Sharing system sound can include your friends' voices and send them back as an echo. When possible, choose only the game or player under **Windows**, with its own **Application sound**.
+Sharing system sound can include your friends' voices and send them back as an echo. When possible, choose only the game or player under **Windows** and turn on **Share this application’s sound**.
 
 To share the whole screen with a voice application excluded on Windows:
 

@@ -11,9 +11,8 @@ function equalLevels(previous: ReadonlyMap<string, number>, next: ReadonlyMap<st
 }
 
 /** Meter observations belong to the visible surface, not the media lifetime. */
-export function useVoiceLevels(read: ReadLevels, enabled: boolean, displayDocument?: Document | null): ReadonlyMap<string, number> {
-  const surface = useSurfaceDocument();
-  const owner = displayDocument ?? surface;
+export function useVoiceLevels(read: ReadLevels, enabled: boolean): ReadonlyMap<string, number> {
+  const owner = useSurfaceDocument();
   const [sample, setSample] = useState<{ read: ReadLevels; levels: ReadonlyMap<string, number> }>({ read, levels: empty });
   useEffect(() => {
     const view = owner?.defaultView;

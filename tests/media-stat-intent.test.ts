@@ -10,6 +10,41 @@ import { setCopy } from "../src/client/ui/copy";
 import { collectNativeConnectionMetrics, type NativeMetricSamples } from "../src/client/channel/native-connection-metrics";
 import { nativeConnectionMetricsSchema, type NativeConnectionMetrics } from "../src/client/channel/app-link";
 
+test("playout estimates require a unique picture and stay separate from receiver buffer time", () => {
+  const previous = new Map<string, StatsAccumulator>();
+  const read = (second: number, videos: string[], offset: number | null = 4) => {
+    const timestamp = second * 1000;
+    const base = { type: "inbound-rtp", timestamp, bytesReceived: second * 16_000 };
+    const records = [
+      ...videos.map(id => ({ ...base, id, kind: "video", trackIdentifier: "screen", framesDecoded: second * 30,
+        jitterBufferDelay: second * 15, jitterBufferEmittedCount: second * 30,
+        estimatedPlayoutTimestamp: timestamp - (id === "old" ? 600 : 0) })),
+      { ...base, id: "source", kind: "audio", trackIdentifier: "sound", jitterBufferDelay: second * 480,
+        jitterBufferEmittedCount: second * 48_000,
+        ...(offset === null ? {} : { estimatedPlayoutTimestamp: timestamp + offset }) },
+    ];
+    return collectTrackConnectionMetrics(new Map(records.map(row => [row.id, row])) as RTCStatsReport, "receive",
+      previous, { kind: "video", trackIdentifier: "screen", audioTrackIdentifier: "sound" });
+  };
+  const display = (sample: ReturnType<typeof read>[number]) =>
+    secondaryMetrics(sample, "receive", key => key, "video").flatMap(group => group.values);
+  read(1, ["current"]);
+  expect(display(read(2, ["current"])[0])).toEqual(expect.arrayContaining([
+    expect.objectContaining({ label: "stats.videoBuffer", value: "500.0 ms" }),
+    expect.objectContaining({ label: "stats.audioBuffer", value: "10.0 ms" }),
+    expect.objectContaining({ label: "stats.playoutDelta", value: "4.0 ms" }),
+  ]));
+  for (const samples of [read(3, ["old", "current"]), read(4, ["current", "old"])]) {
+    expect(samples).toHaveLength(2);
+    expect(samples.filter(sample => sample.audioBitrateKbps === 128)).toHaveLength(1);
+    expect(samples.flatMap(display).filter(item => item.label === "stats.playoutDelta")).toEqual([]);
+  }
+  expect(display(read(5, ["current"], -3)[0])).toContainEqual(expect.objectContaining({
+    label: "stats.playoutDelta", value: "-3.0 ms",
+  }));
+  expect(read(6, ["current"], null)[0].audioVideoPlayoutDeltaMs).toBeNull();
+});
+
 // A screen has already negotiated video, but its first picture has not arrived.
 // Its Opus source sound already produces an independent RTP/statistics row.
 test.each(["send", "receive"] as const)("a screen keeps source-sound observations before picture RTP (%s)", direction => {
@@ -51,7 +86,7 @@ test.each(["send", "receive"] as const)("a screen keeps source-sound observation
     [{ ...example, metrics: soundOnly }], key => key);
   expect(rows).toHaveLength(1);
   expect(rows[0].media).toBe("video");
-  expect(secondaryMetrics(rows[0].metrics!, direction, key => key, "video")
+  expect(secondaryMetrics(rows[0].metrics, direction, key => key, "video")
     .find(group => group.label === "stats.group.sourceAudio")?.values).toContainEqual(expect.objectContaining({ label: "stats.audio", value: "128 kbps" }));
   setCopy({ lang: "en" });
   expect(renderToStaticMarkup(createElement(ConnectionDetails, { rows }))).toContain("data-media=\"video\"");

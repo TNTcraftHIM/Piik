@@ -5,7 +5,7 @@ use crate::{
     byte_delivery::Delivery,
     data::{self, DataLink, Lane},
     media::{
-        supported, MediaKind, Output, OutputStreams, Relay, RtpCodec, Source, SourceFeed,
+        MediaKind, Output, OutputStreams, Relay, RtpCodec, Source, SourceFeed,
         SourceOrigin, TrackKey,
     },
 };
@@ -17,7 +17,7 @@ use piik_core::supports_audio_send_bitrate;
 use piik_core::wire::Snapshot;
 use piik_core::wire::{
     Candidate, Command, Description, FlowBinding, FlowState, Kind, LinkState, PairInfo,
-    PublicationInfo, Signal, Track as WireTrack, UdpSignal,
+    PublicationInfo, Signal, StrictCodec, Track as WireTrack, UdpSignal,
 };
 use rtc_rtp as rtp;
 use std::{
@@ -219,6 +219,7 @@ pub struct NativePeers {
     #[cfg(feature = "capture")]
     capture_owner: Option<Arc<RetainedCaptures>>,
     bytes: crate::byte_delivery::Receiver,
+    readers_retired: crate::byte_delivery::ReaderRetirement,
     cancel: watch::Sender<bool>,
     input: mpsc::Sender<Input>,
     task: JoinHandle<Result<()>>,
@@ -374,11 +375,12 @@ impl InputAuthority {
                 .is_some_and(|state| self.scope.is_current(state))
     }
     pub async fn retired(&mut self) {
-        while self.is_current() {
-            if self.snapshot.changed().await.is_err() {
-                break;
-            }
-        }
+        // None suspends admission while this session reconnects. An explicit loss of
+        // authority or the end of this session's snapshot owner retires the input.
+        let scope = &self.scope;
+        let _ = self.snapshot.wait_for(|state| {
+            state.as_ref().is_some_and(|state| !scope.is_current(state))
+        }).await;
     }
 }
 pub struct CaptureInput {
@@ -489,7 +491,7 @@ impl CaptureLease {
     pub fn configure_video(
         &self,
         settings: crate::capture::Settings,
-        published: impl std::future::Future<Output = Result<()>> + Send + 'static,
+        publish: impl FnOnce(piik_core::wire::VideoSettings) -> futures_util::future::BoxFuture<'static, Result<()>> + Send + 'static,
     ) -> Result<impl std::future::Future<Output = Result<()>> + Send + 'static> {
         settings.validate()?;
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
@@ -500,10 +502,12 @@ impl CaptureLease {
         };
         Ok(async move {
             #[cfg(feature = "capture")]
-            return control.configure_published_video(settings, published).await;
+            return control.configure_published_video(settings, async {
+                publish(control.publication_settings().context("capture_unavailable")?).await
+            }).await;
             #[cfg(not(feature = "capture"))]
             {
-                let _ = published;
+                let _ = publish;
                 anyhow::bail!("capture_unavailable")
             }
         })
@@ -512,17 +516,18 @@ impl CaptureLease {
         &self,
         mode: crate::capture::VideoCodecMode,
         execution: crate::capture::EncodingExecution,
+        publish: impl Fn(piik_core::wire::VideoSettings) -> futures_util::future::BoxFuture<'static, Result<()>> + Send + 'static,
     ) -> Result<impl std::future::Future<Output = Result<crate::capture::VideoCodec>> + Send + 'static> {
         #[cfg(feature = "capture")]
         let control = self.control.clone().context("capture_unavailable")?;
         Ok(async move {
             #[cfg(feature = "capture")]
             {
-                return control.configure_encoding(mode, execution).await;
+                return control.configure_encoding(mode, execution, Some(Box::new(publish))).await;
             }
             #[cfg(not(feature = "capture"))]
             {
-                let _ = (mode, execution);
+                let _ = (mode, execution, publish);
                 anyhow::bail!("capture_unavailable")
             }
         })
@@ -530,7 +535,7 @@ impl CaptureLease {
     pub fn video_settings(&self) -> Option<piik_core::wire::VideoSettings> {
         #[cfg(feature = "capture")]
         if let Some(control) = &self.control {
-            return Some(control.settings().into());
+            return control.publication_settings();
         }
         None
     }
@@ -657,7 +662,7 @@ enum Input {
     InstallCaptureFixture(CaptureScope, bool, oneshot::Sender<()>),
     #[cfg(all(test, feature = "capture", target_os = "windows"))]
     InstallSelected(CaptureScope, CaptureLifetime, oneshot::Sender<Result<SelectedFixture>>),
-    Registrations(Vec<piik_core::input::InputRegistration>),
+    Registrations(Vec<piik_core::input::InputRegistration>, Vec<piik_core::input::InputReroute>),
     Update(
         Vec<PairInfo>,
         Vec<PublicationInfo>,
@@ -667,7 +672,7 @@ enum Input {
     ),
     WithdrawForwarding(Vec<PairInfo>, Vec<FilePlan>, Vec<piik_core::wire::WatchBytePlan>, oneshot::Sender<()>),
     Signal(Uuid, Signal, oneshot::Sender<()>),
-    Resync(Vec<(Uuid, Signal)>, oneshot::Sender<()>),
+    Resync(Vec<(Uuid, Signal)>, bool, oneshot::Sender<()>),
     Resumed(oneshot::Sender<()>),
     Captures(oneshot::Sender<Vec<Uuid>>),
     ScreenCopy(Option<(ScreenCheck, oneshot::Sender<ScreenAnswer>)>),
@@ -691,9 +696,14 @@ enum Input {
         String,
         oneshot::Sender<Result<PreparedExternal>>,
     ),
-    CommitCapture(Uuid, CaptureLifetime, oneshot::Sender<Result<CaptureInput>>),
+    CommitCapture(Uuid, CaptureLifetime, bool, oneshot::Sender<Result<CaptureInput>>),
     CaptureCurrent(Uuid, bool, oneshot::Sender<bool>),
 }
+pub(crate) enum VideoReadFailure {
+    Unsupported(RtpCodec),
+    Invalid,
+}
+
 pub(crate) enum Event {
     InputMessage(Uuid, Uuid, piik_core::input::InputFrame),
     InputClosed(Uuid, Uuid, bool),
@@ -705,9 +715,9 @@ pub(crate) enum Event {
     ),
     ResumeCandidate(Uuid, Uuid, IceCandidate),
     State(Uuid, PeerState),
-    PreparedPath(Uuid, Uuid, bool),
+    PreparedPath(Uuid, Uuid, std::sync::Weak<()>, bool),
     Track(Uuid, Track),
-    Channel(Uuid, Arc<Channel>),
+    Channel(Uuid, Arc<Channel>, Option<watch::Sender<()>>),
     Dc(Uuid, Uuid, bool),
     Bulk(Uuid, Uuid, bool),
     OutputFailed {
@@ -720,6 +730,7 @@ pub(crate) enum Event {
         pair: Uuid,
         key: TrackKey,
         reader: Uuid,
+        failure: Option<VideoReadFailure>,
     },
     #[cfg(feature = "capture")]
     CaptureEnded {
@@ -798,6 +809,45 @@ fn preparation_result(outcome: PreparationOutcome) -> Option<PreparationState> {
 mod carrier;
 mod picture;
 use picture::Picture;
+struct RejectedOutput {
+    source: Uuid,
+    // A rejected companion or a sibling closed with a trial did not itself fail the flow.
+    report: Option<FlowFailure>,
+}
+
+// The socket can disappear after a terminal report is queued. Keep the
+// outcome with the media that failed, and retire it with that lease.
+struct FlowFailure {
+    publication: Uuid,
+    publisher: Uuid,
+    input: Option<Uuid>,
+    strict: Option<StrictCodec>,
+    state: FlowState,
+}
+
+impl FlowFailure {
+    fn affects(flow: &FlowBinding, info: &PublicationInfo, kind: MediaKind) -> bool {
+        !flow.selected || establishes_flow(info.kind, kind)
+    }
+
+    fn new(flow: &FlowBinding, info: &PublicationInfo, state: FlowState) -> Self {
+        Self {
+            publication: info.id,
+            publisher: info.session_id,
+            input: flow.input_flow_id,
+            strict: info.video_settings.and_then(|settings| settings.strict_codec),
+            state,
+        }
+    }
+
+    fn current(&self, flow: &FlowBinding, info: &PublicationInfo, kind: MediaKind) -> bool {
+        self.publication == info.id && self.publisher == info.session_id
+            && self.input == flow.input_flow_id
+            && self.strict == info.video_settings.and_then(|settings| settings.strict_codec)
+            && Self::affects(flow, info, kind)
+    }
+}
+
 struct Pair {
     picture: Option<Picture>,
     carriers: carrier::PairCarriers,
@@ -813,16 +863,19 @@ struct Pair {
     ignore_offer: bool,
     candidates: Vec<String>,
     remote: HashMap<String, Uuid>,
+    floors: transport::FloorTracks,
     // Receiving tasks outlive encoded-format generations on the same track.
     latest: HashMap<TrackKey, Uuid>,
+    ended_inputs: HashMap<TrackKey, EndedInput>,
     outputs: HashMap<TrackKey, Output>,
-    rejected_outputs: HashMap<TrackKey, Uuid>,
+    rejected_outputs: HashMap<TrackKey, RejectedOutput>,
     reports: OutputStreams,
     bandwidth: watch::Receiver<transport::Estimate>,
     demand: watch::Sender<BandwidthDemand>,
     tasks: HashMap<Uuid, Reader>,
     dc: Option<(Uuid, Arc<Channel>, JoinHandle<()>)>,
     bulk: Option<(Uuid, Arc<Channel>, JoinHandle<()>)>,
+    bulk_reopen_pending: bool,
     input: Option<(Uuid, Arc<Channel>, JoinHandle<()>)>,
     data: DataLink,
     state: Arc<AtomicU8>,
@@ -830,6 +883,13 @@ struct Pair {
     reported: HashSet<String>,
     overflow: Arc<AtomicBool>,
 }
+struct EndedInput {
+    mid: str0m::media::Mid,
+    track: String,
+    stream: String,
+    failure: FlowFailure,
+}
+
 struct Reader {
     key: TrackKey,
     mid: str0m::media::Mid,
@@ -852,6 +912,37 @@ fn diagnostic_publication(info: &PublicationInfo) -> serde_json::Value {
 }
 
 impl Pair {
+    fn input_failure(&self, flow: Uuid) -> Option<FlowState> {
+        [MediaKind::Video, MediaKind::Audio].into_iter()
+            .find_map(|kind| self.ended_inputs.get(&(flow, kind)).map(|end| end.failure.state))
+    }
+
+    fn rejected_source(&self, key: &TrackKey) -> Option<&Uuid> {
+        self.rejected_outputs.get(key).map(|rejected| &rejected.source)
+    }
+
+    // A cancelled driver turn leaves every unfinished reader for close_pair to join.
+    async fn close_room_lanes(&mut self) {
+        for lane in [&mut self.dc, &mut self.bulk] {
+            let Some((_, _, task)) = lane.as_mut() else { continue };
+            task.abort();
+            let _ = task.await;
+            let (_, dc, _) = lane.take().unwrap();
+            let _ = dc.close().await;
+        }
+    }
+
+    // The driver owns both close events and incoming replacements. Finish the
+    // old binding's delivery work exactly once before assigning the next token.
+    async fn retire_bulk(&mut self, bytes: &Delivery) {
+        let Some((token, dc, task)) = self.bulk.take() else { return };
+        task.abort();
+        let _ = task.await;
+        self.data.unbind(Lane::Bulk);
+        bytes.receiver().closed(self.plan.peer_id, Lane::Bulk, token).await;
+        let _ = dc.close().await;
+    }
+
     fn carrier_outputs(&self) -> impl Iterator<Item = (Uuid, &Output)> {
         self.carriers.outputs.iter().filter_map(|carrier| {
             let floor = self.outputs.get(&(carrier.flow, MediaKind::Video))?;
@@ -919,6 +1010,7 @@ impl Pair {
             pair_id: self.plan.id,
             connection_id: measured.connection_id,
             peer_id: self.plan.peer_id,
+            relayed: measured.relayed,
             sample_timestamp_ms: measured.sample_timestamp_ms,
             age_ms: measured.age_ms,
             rtt_ms: measured.rtt_ms,
@@ -985,8 +1077,9 @@ impl Pair {
             .chain(self.carriers.outputs.iter().map(|supply| &supply.output)).map(|output| output.id).collect()
     }
 
-    async fn confirm_outputs(&mut self, offered: Option<HashSet<Uuid>>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<()> {
+    async fn confirm_outputs(&mut self, offered: Option<HashSet<Uuid>>, capture_source: impl Fn(Uuid) -> Option<Source>) -> Result<HashSet<Uuid>> {
         let mut stable = HashSet::new();
+        let mut incompatible = HashSet::new();
         for output in self
             .outputs
             .values_mut()
@@ -1009,7 +1102,11 @@ impl Pair {
             }
             #[cfg(feature = "capture")]
             let previous = (output.trial_attempt.is_some() || output.wants_picture()).then(|| output.picture_receive_points());
+            let explicit = codec.as_ref().is_some_and(|formats| !formats.is_empty());
             let available = output.confirm(codec, capture_source(output.source).as_ref());
+            if !available && explicit {
+                incompatible.insert(output.id);
+            }
             #[cfg(feature = "capture")]
             if let Some(old)=previous {
                 let current=output.picture_receive_points();
@@ -1028,7 +1125,7 @@ impl Pair {
             }
         }
         self.stable_outputs = Some(stable);
-        Ok(())
+        Ok(incompatible)
     }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1047,20 +1144,21 @@ pub(crate) enum ScreenAnswer {
 impl ScreenCheck {
     fn without_reference(self, snapshot: &Snapshot, rates: &SenderRates) -> ScreenAnswer {
         let ScreenCheck::Candidate(candidate) = self else { return ScreenAnswer::Unavailable };
-        if candidate.check_id.is_none()
-            || candidate.previous_flow_id.is_some_and(|id| !rates.sent_outputs.contains(&id))
-        {
-            return ScreenAnswer::Unavailable;
-        }
-        rates.screen_copy_cost(snapshot, candidate.publication_id, candidate.pair_id)
+        rates.delegated_copy_cost(snapshot, candidate)
             .map_or(ScreenAnswer::Unavailable, ScreenAnswer::NeedsReference)
     }
+}
+
+enum CopyCost {
+    Measured(u64),
+    Configured(u64),
 }
 
 struct ScreenCopyCheck {
     pending: ScreenCheck,
     result: oneshot::Sender<ScreenAnswer>,
     reference: Option<ScreenCopyReference>,
+    sample_by: Option<tokio::time::Instant>,
 }
 
 struct ScreenCopyReference {
@@ -1075,6 +1173,7 @@ struct ScreenCopyReference {
 
 struct Driver {
     screen_copy: Option<ScreenCopyCheck>,
+    local_media: std::collections::BTreeSet<Uuid>,
     limited_copies: LimitedCopies,
     limited_readings: bandwidth::LimitedReadings,
     started: Instant,
@@ -1156,6 +1255,7 @@ impl NativePeers {
         let bandwidth_changed = Arc::new(Notify::new());
         let bytes = Delivery::new(session_id);
         let readers = bytes.receiver();
+        let readers_retired = bytes.retired.clone();
         let (retirement_failed, mut failure) = mpsc::channel(1);
         #[cfg(feature = "capture")]
         let capture_owner = retained.map(Arc::new);
@@ -1165,6 +1265,7 @@ impl NativePeers {
             let transport = transport::Runtime::new(server_udp.clone());
             let mut d = Driver {
                 screen_copy: None,
+                local_media: Default::default(),
                 limited_copies: LimitedCopies::default(),
                 limited_readings: Default::default(),
                 started: Instant::now(),
@@ -1202,6 +1303,7 @@ impl NativePeers {
                 inputs: input::Inputs::new(session_id, snapshot, desktop),
             };
             let mut tick = tokio::time::interval(Duration::from_secs(1));
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             enum Turn {
                 Authority,
                 Input(Input),
@@ -1217,6 +1319,7 @@ impl NativePeers {
                 Tick(tokio::time::Instant),
             }
             let result = loop {
+                let sample_by = d.screen_copy.as_ref().and_then(|check| check.sample_by);
                 let turn = tokio::select! {
                     Ok(()) = d.snapshot.changed() => Turn::Authority,
                     _=cancelled.changed()=>break Ok(()),
@@ -1229,6 +1332,7 @@ impl NativePeers {
                     Some((video,reply))=d.inputs.replies.next()=>Turn::Reply(video,reply),
                     Some(publication)=d.inputs.presence.next()=>Turn::InputPresence(publication),
                     _=bandwidth_changed.notified()=>Turn::Bandwidth,
+                    _ = async { tokio::time::sleep_until(sample_by.unwrap()).await }, if sample_by.is_some() => Turn::Bandwidth,
                     due=tick.tick()=>Turn::Tick(due + tick.period()),
                 };
                 let refresh_preparation = matches!(&turn,
@@ -1256,14 +1360,15 @@ impl NativePeers {
                         Turn::Authority => {
                             // Without the signaling carrier these tasks cannot exchange their terminal messages.
                             if d.snapshot.borrow().is_none() {
+                                d.inputs.signaling_lost();
                                 for id in d.preparings.keys().copied().collect::<Vec<_>>() {
                                     d.close_preparation(id, PreparationStop::SignalingLost).await;
                                 }
                             }
                         }
                         Turn::Input(Input::ObservePreparation(updates)) => d.preparation_updates = Some(updates),
-                        Turn::Input(Input::Registrations(registrations)) => {
-                            for outgoing in d.inputs.registrations(registrations) {
+                        Turn::Input(Input::Registrations(registrations, rerouting)) => {
+                            for outgoing in d.inputs.registrations(registrations, rerouting) {
                                 d.send_input(outgoing).await;
                             }
                         }
@@ -1278,7 +1383,7 @@ impl NativePeers {
                         }
                         Turn::Input(Input::ScreenCopy(pending)) => {
                             d.screen_copy = pending.map(|(pending, result)| ScreenCopyCheck {
-                                pending, result, reference: None,
+                                pending, result, reference: None, sample_by: None,
                             });
                         }
                         Turn::Input(Input::LocalDiagnostics(done)) => {
@@ -1296,8 +1401,8 @@ impl NativePeers {
                             d.resumed().await;
                             let _ = done.send(());
                         }
-                        Turn::Input(Input::Resync(candidates, done)) => {
-                            d.resync().await;
+                        Turn::Input(Input::Resync(candidates, resumed, done)) => {
+                            if resumed { d.resync().await; }
                             for (id, payload) in candidates {
                                 let Some(pair) = d.pairs.get(&id) else { continue };
                                 let Some(candidate) = &payload.candidate else { continue };
@@ -1370,8 +1475,8 @@ impl NativePeers {
                         Turn::Input(Input::PrepareCapture(scope, replaces, options, done)) => {
                             let _ = done.send(d.prepare_capture(scope, replaces, options).await);
                         }
-                        Turn::Input(Input::CommitCapture(id, lifetime, done)) => {
-                            let _ = done.send(d.commit_capture(id, lifetime).await);
+                        Turn::Input(Input::CommitCapture(id, lifetime, control_off, done)) => {
+                            let _ = done.send(d.commit_capture(id, lifetime, control_off).await);
                         }
                         #[cfg(feature = "capture")]
                         Turn::Input(Input::PrepareExternal(scope, replaces, offer, done)) => {
@@ -1405,10 +1510,10 @@ impl NativePeers {
                                 Event::Negotiate(id)
                                 | Event::Candidate(id, _, _)
                                 | Event::ResumeCandidate(id, _, _)
-                                | Event::PreparedPath(id, _, _)
+                                | Event::PreparedPath(id, ..)
                                 | Event::State(id, _)
                                 | Event::Track(id, _)
-                                | Event::Channel(id, _)
+                                | Event::Channel(id, ..)
                                 | Event::Dc(id, _, _)
                                 | Event::Bulk(id, ..) => Some(*id),
                             };
@@ -1429,8 +1534,7 @@ impl NativePeers {
                         }
                         turn @ (Turn::Tick(_) | Turn::Bandwidth) => {
                             if let Turn::Tick(next_due) = turn {
-                                d.retire_unavailable_preparations().await;
-                                d.retire_direct_preparations().await;
+                                d.retire_obsolete_preparations().await;
                                 d.report_limited_copies(next_due).await;
                             }
                             d.reconcile_pair_events().await;
@@ -1469,6 +1573,7 @@ impl NativePeers {
             #[cfg(feature = "capture")]
             capture_owner,
             bytes: readers,
+            readers_retired,
             cancel,
             input,
             task,
@@ -1503,8 +1608,9 @@ impl NativePeers {
         resource: Uuid,
         reader: Arc<dyn crate::byte_delivery::Reader>,
     ) -> Result<watch::Receiver<bool>> {
+        let retired = self.readers_retired.subscribe();
+        anyhow::ensure!(!*retired.borrow(), "watch_source_retired");
         self.bytes.register(resource, reader).await?;
-        let retired = self.cancel.subscribe();
         anyhow::ensure!(!*retired.borrow(), "watch_source_retired");
         Ok(retired)
     }
@@ -1514,8 +1620,9 @@ impl NativePeers {
     pub async fn input_registrations(
         &self,
         registrations: Vec<piik_core::input::InputRegistration>,
+        rerouting: Vec<piik_core::input::InputReroute>,
     ) -> Result<()> {
-        self.input.send(Input::Registrations(registrations)).await?;
+        self.input.send(Input::Registrations(registrations, rerouting)).await?;
         Ok(())
     }
     pub async fn signal(&self, pair_id: Uuid, payload: Signal) -> Result<()> {
@@ -1524,9 +1631,17 @@ impl NativePeers {
         Ok(rx.await?)
     }
     pub async fn resync(&self, candidates: Vec<(Uuid, Signal)>) -> Result<()> {
-        let (tx, rx) = oneshot::channel();
-        self.input.send(Input::Resync(candidates, tx)).await?;
-        Ok(rx.await?)
+        let submit = self.reserve_resync().await?;
+        Ok(submit(candidates, true).await?)
+    }
+    // Reserve while the session is still draining peer output. Submission itself cannot suspend.
+    pub(crate) async fn reserve_resync(&self) -> Result<impl FnOnce(Vec<(Uuid, Signal)>, bool) -> oneshot::Receiver<()>> {
+        let permit = self.input.clone().reserve_owned().await?;
+        Ok(move |candidates, resumed| {
+            let (tx, rx) = oneshot::channel();
+            permit.send(Input::Resync(candidates, resumed, tx));
+            rx
+        })
     }
     /// The session resumed: call before its first state is applied.
     pub async fn resumed(&self) -> Result<()> {
@@ -1554,9 +1669,9 @@ impl NativePeers {
             anyhow::bail!("capture_unavailable")
         }
     }
-    pub async fn commit_capture(&self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
+    pub async fn commit_capture(&self, id: Uuid, lifetime: CaptureLifetime, control_off: bool) -> Result<CaptureInput> {
         let (tx, rx) = oneshot::channel();
-        self.input.send(Input::CommitCapture(id, lifetime, tx)).await?;
+        self.input.send(Input::CommitCapture(id, lifetime, control_off, tx)).await?;
         rx.await?
     }
     pub async fn prepare_external(
@@ -1650,6 +1765,7 @@ impl NativePeers {
     }
 
     pub(crate) async fn disconnect(&mut self) -> Result<()> {
+        self.readers_retired.retire();
         let _ = self.cancel.send(true);
         (&mut self.task).await?.inspect_err(|error| {
             log::warn!("Native peer driver stopped: {error:#}");
@@ -1664,6 +1780,28 @@ pub(crate) fn codec() -> RtpCodec {
         clock_rate: 48000,
         channels: 2,
         sdp_fmtp_line: format!("minptime=10;useinbandfec=1;stereo=1;{OPUS_RECEIVE_BITRATE_FMTP}"),
+    }
+}
+
+fn strict_video(flow: &FlowBinding, publication: &PublicationInfo, kind: MediaKind) -> Option<StrictCodec> {
+    if !flow.selected || flow.publication_id != publication.id || publication.kind != Kind::Screen || kind != MediaKind::Video {
+        return None;
+    }
+    publication.video_settings?.strict_codec
+}
+
+// A disabled MID or an unrelated output failure says nothing about decoder support.
+fn rejected_video(codec: StrictCodec, refused: Option<&RtpCodec>) -> FlowState {
+    let (mime, reason) = match codec {
+        StrictCodec::Av1 => ("video/AV1", FlowState::CodecUnsupportedAv1),
+        StrictCodec::H265 => ("video/H265", FlowState::CodecUnsupportedHevc),
+        StrictCodec::H264 => ("video/H264", FlowState::CodecUnsupportedH264),
+        StrictCodec::Vp8 => ("video/VP8", FlowState::CodecUnsupportedVp8),
+    };
+    if refused.is_some_and(|actual| actual.mime_type.eq_ignore_ascii_case(mime)) {
+        reason
+    } else {
+        FlowState::VideoUnavailable
     }
 }
 
@@ -1721,8 +1859,13 @@ impl Driver {
         #[cfg(feature = "capture")]
         {
             #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-            for (_, mut producer) in self.derived.drain() {
-                producer.stop().await;
+            {
+                for producer in self.derived.values_mut() {
+                    producer.request_stop();
+                }
+                for (_, mut producer) in self.derived.drain() {
+                    producer.stop().await;
+                }
             }
             for capture in self.local_producers.values() {
                 if let Some(details) = capture.producer.capture() {
@@ -1752,19 +1895,55 @@ impl Driver {
             return Some(ScreenAnswer::Unavailable);
         }
         let pending = check.pending;
-        let Ok((rates, samples)) = self.sender_rates().await else {
+        let Ok((mut rates, samples)) = self.sender_rates().await else {
             return Some(ScreenAnswer::Unavailable);
         };
         let check = self.screen_copy.as_ref()?;
         let snapshot = self.snapshot.borrow();
         let Some(snapshot) = snapshot.as_ref() else { return Some(ScreenAnswer::Unavailable) };
+        let mut trial_needs_sample = false;
         if let ScreenCheck::Candidate(candidate) = pending {
-            if !snapshot.pairs.iter().any(|pair| pair.id == candidate.pair_id
-                && pair.outgoing.iter().any(|flow| flow.id == candidate.flow_id
-                    && flow.publication_id == candidate.publication_id && !flow.presentation
-                    && !snapshot.linked_outputs.local_media.contains(&flow.id)))
-            {
-                return Some(ScreenAnswer::Unavailable);
+            let Some(target) = snapshot.pairs.iter().find(|pair| pair.id == candidate.pair_id)
+            else { return Some(ScreenAnswer::Unavailable) };
+            let Some(flow) = target.outgoing.iter().find(|flow| flow.id == candidate.flow_id
+                && flow.publication_id == candidate.publication_id && !flow.presentation
+                && !snapshot.linked_outputs.local_media.contains(&flow.id))
+            else { return Some(ScreenAnswer::Unavailable) };
+            if rates.screen_copy_cost(snapshot, flow.publication_id, candidate.pair_id).is_none() {
+                let Some(publication) = snapshot.publications.iter().find(|p| p.id == flow.publication_id
+                    && p.kind == Kind::Screen && !p.paused)
+                else { return Some(ScreenAnswer::Unavailable) };
+                // A trial branch can forward an input before it becomes the selected picture.
+                // Price and wait for the exact parent assigned to this copy.
+                let parent = if let Some(input) = flow.input_flow_id {
+                    let Some(pair) = self.pairs.values().find(|pair| pair.plan.incoming.iter().any(|binding|
+                        binding.id == input && binding.publication_id == flow.publication_id && !binding.presentation))
+                    else { return Some(ScreenAnswer::Unavailable) };
+                    Some(pair)
+                } else { None };
+                if let Some(cost) = self.screen_copy_startup_cost(flow) {
+                    let bps = match cost {
+                        CopyCost::Measured(bps) => bps,
+                        CopyCost::Configured(bps) => {
+                            // A recovery can also be unselected. If the receiver is known to
+                            // be waiting, use the configuration immediately. A transit-only
+                            // snapshot deliberately omits the audience.
+                            trial_needs_sample = parent.is_some() && !flow.selected
+                                && publication.audience.iter().find(|viewer| viewer.session_id == target.peer_id)
+                                    .is_none_or(|viewer| viewer.state == piik_core::wire::AudienceState::Active);
+                            bps
+                        }
+                    };
+                    rates.copy_costs.insert(flow.publication_id, bps);
+                } else if check.reference.is_none() && check.sample_by.is_none()
+                    && candidate.previous_flow_id.is_none_or(|id| rates.sent_outputs.contains(&id))
+                    && parent.is_some_and(|pair| {
+                        let state = pair.state.load(Ordering::Acquire);
+                        state == PeerState::New as u8 || state == PeerState::Connected as u8
+                    })
+                {
+                    return None;
+                }
             }
         }
         if let Some(reference) = &check.reference {
@@ -1796,31 +1975,19 @@ impl Driver {
             return Some(fits.map_or(ScreenAnswer::Unavailable, ScreenAnswer::Measured));
         }
         if let Some(reference) = self.screen_copy_reference(snapshot, pending, &rates, &samples) {
-            self.screen_copy.as_mut()?.reference = Some(reference);
+            let check = self.screen_copy.as_mut()?;
+            check.sample_by = None;
+            check.reference = Some(reference);
             return None;
         }
         let answer = pending.without_reference(snapshot, &rates);
-        if let ScreenCheck::Candidate(candidate) = pending {
-            if answer == ScreenAnswer::Unavailable
-                && candidate.previous_flow_id.is_none_or(|id| rates.sent_outputs.contains(&id))
-                && rates.screen_copy_cost(snapshot, candidate.publication_id, candidate.pair_id).is_none()
-                && snapshot.publications.iter().any(|p| p.id == candidate.publication_id && p.kind == Kind::Screen && !p.paused)
-            {
-                let input = snapshot.pairs.iter().find(|pair| pair.id == candidate.pair_id)
-                    .and_then(|pair| pair.outgoing.iter().find(|flow| flow.id == candidate.flow_id))
-                    .and_then(|flow| flow.input_flow_id);
-                if let Some(input) = input {
-                    // The relay plan can precede its first incoming picture. Its owner
-                    // will retire the grant if the input fails or is withdrawn.
-                    if self.pairs.values().any(|pair| {
-                        let state = pair.state.load(Ordering::Acquire);
-                        (state == PeerState::New as u8 || state == PeerState::Connected as u8)
-                            && pair.plan.incoming.iter().any(|flow| flow.id == input
-                                && flow.publication_id == candidate.publication_id && flow.selected && !flow.presentation)
-                    }) {
-                        return None;
-                    }
-                }
+        if trial_needs_sample && matches!(answer, ScreenAnswer::NeedsReference(_)) {
+            // A delegated check fixes the price before the linked member samples its path.
+            // Wake once at the sample boundary even if the periodic tick falls just before it.
+            let now = tokio::time::Instant::now();
+            let deadline = self.screen_copy.as_mut()?.sample_by.get_or_insert(now + crate::media::RATE_WINDOW);
+            if now < *deadline {
+                return None;
             }
         }
         Some(answer)
@@ -1833,32 +2000,26 @@ impl Driver {
         rates: &SenderRates,
         samples: &HashMap<Uuid, metrics::TransportSendRates>,
     ) -> Option<ScreenCopyReference> {
-        self.pairs.iter()
-            .filter_map(|(&id, pair)| {
-                let sample = samples.get(&id)?;
-                let sent = sample.path.sent_bps?;
-                sample.path.available_bps?;
-                let (publication, extra_bps) = match request {
-                    ScreenCheck::Candidate(candidate) => (Some(candidate.publication_id), rates.screen_copy_cost(snapshot, candidate.publication_id, id)?),
-                    ScreenCheck::Reference(reference) => (None, reference.cost_bps),
-                };
-                let (preferred, bps, flow, output) = pair.plan.outgoing.iter()
-                    .filter(|flow| flow.selected && !flow.presentation
-                        && !snapshot.linked_outputs.local_media.contains(&flow.id))
-                    .filter_map(|flow| {
-                        let bps = rates.outputs.get(&flow.id).copied().unwrap_or(0);
-                        let output = pair.outputs.get(&(flow.id, MediaKind::Video))?.id;
-                        sample.observed_video.contains(&output)
-                            .then_some((Some(flow.publication_id) == publication, bps, flow.id, output))
-                    })
-                    .max()?;
-                Some(((preferred, bps, sent, id), ScreenCopyReference {
-                    pair: id, instance: pair.pc.instance, flow, output,
-                    path_since: sample.path_since, started_at: Instant::now(), extra_bps,
-                }))
-            })
-            .max_by_key(|(order, _)| *order)
-            .map(|(_, reference)| reference)
+        let publication = match request {
+            ScreenCheck::Candidate(candidate) => Some(candidate.publication_id),
+            ScreenCheck::Reference(_) => None,
+        };
+        let (id, flow) = rates.screen_reference(snapshot, publication, |id, flow| {
+            let Some((pair, sample)) = self.pairs.get(&id).zip(samples.get(&id)) else { return false };
+            sample.path.available_bps.is_some() && sample.path.sent_bps.is_some()
+                && pair.plan.outgoing.iter().any(|binding| binding.id == flow && binding.selected)
+                && pair.outputs.get(&(flow, MediaKind::Video))
+                    .is_some_and(|out| sample.observed_video.contains(&out.id))
+        })?;
+        let pair = &self.pairs[&id];
+        let extra_bps = match request {
+            ScreenCheck::Candidate(candidate) => rates.screen_copy_cost(snapshot, candidate.publication_id, id)?,
+            ScreenCheck::Reference(reference) => reference.cost_bps,
+        };
+        Some(ScreenCopyReference {
+            pair: id, instance: pair.pc.instance, flow, output: pair.outputs[&(flow, MediaKind::Video)].id,
+            path_since: samples[&id].path_since, started_at: Instant::now(), extra_bps,
+        })
     }
 
     async fn sender_rates(&self) -> Result<(SenderRates, HashMap<Uuid, metrics::TransportSendRates>)> {
@@ -1872,7 +2033,6 @@ impl Driver {
         let mut rates = SenderRates::default();
         rates.paths.extend(self.admitted.iter().filter(|id| !self.pairs.contains_key(id))
             .map(|id| (*id, PathRate { available_bps: None, sent_bps: Some(0) })));
-        let mut measured_publications = HashSet::new();
         let measured: HashMap<_, _> = self.transport.sender_rates(requested).await?.into_iter().collect();
         for (&pair_id, measured) in &measured {
             rates.paths.insert(pair_id, measured.path);
@@ -1905,49 +2065,38 @@ impl Driver {
                 });
                 if let Some(total) = total {
                     rates.outputs.insert(flow.id, total);
-                    if total > 0 {
-                        measured_publications.insert(publication.id);
-                    }
                 }
-            }
-        }
-        let now = Instant::now();
-        for publication in self.publications.values()
-            .filter(|p| !p.paused && !measured_publications.contains(&p.id))
-        {
-            let input = self.pairs.values()
-                .flat_map(|pair| &pair.plan.incoming)
-                .find(|flow| flow.publication_id == publication.id && flow.selected && !flow.presentation)
-                .map(|flow| flow.id);
-            let sources: Vec<_> = self.sources.values().filter(|source| {
-                source.publication_id == publication.id && match source.origin {
-                    SourceOrigin::Incoming { flow_id, .. } => input == Some(flow_id),
-                    #[cfg(any(feature = "capture", test))]
-                    SourceOrigin::Capture(_) | SourceOrigin::Local => publication.session_id == self.session,
-                }
-            }).collect();
-            if !sources.iter().any(|source| establishes_flow(publication.kind, source.kind)) {
-                continue;
-            }
-            let mut video_bps = 0;
-            let total = sources.into_iter().try_fold(0u64, |sum, source| {
-                let cost = if source.video().is_some() {
-                    source.video_supply(|_| true).payload_bitrate(now)
-                } else {
-                    self.relay.payload_bitrate(source.id, now)
-                }?;
-                if source.kind == MediaKind::Video {
-                    video_bps = cost;
-                }
-                Some(sum.saturating_add(cost))
-            });
-            let cost = total.filter(|_| video_bps > 0)
-                .or_else(|| publication.video_settings.map(|settings| u64::from(settings.ceiling.max_bitrate)));
-            if let Some(cost) = cost.filter(|cost| *cost > 0) {
-                rates.copy_costs.insert(publication.id, cost);
             }
         }
         Ok((rates, measured))
+    }
+
+    fn screen_copy_startup_cost(&self, flow: &FlowBinding) -> Option<CopyCost> {
+        let publication = self.publications.get(&flow.publication_id)?;
+        if publication.paused || (flow.input_flow_id.is_none() && publication.session_id != self.session) {
+            return None;
+        }
+        let sources: Vec<_> = self.sources.values().filter(|source| source.matches(flow, source.kind)).collect();
+        if !sources.iter().any(|source| source.kind == MediaKind::Video) {
+            return None;
+        }
+        let now = Instant::now();
+        let mut video_bps = 0;
+        let total = sources.into_iter().try_fold(0u64, |sum, source| {
+            let cost = if source.video().is_some() {
+                source.video_supply(|_| true).payload_bitrate(now)
+            } else {
+                self.relay.payload_bitrate(source.id, now)
+            }?;
+            if source.kind == MediaKind::Video {
+                video_bps = cost;
+            }
+            Some(sum.saturating_add(cost))
+        });
+        total.filter(|_| video_bps > 0).map(CopyCost::Measured).or_else(|| {
+            let ceiling = publication.video_settings?.ceiling.max_bitrate;
+            (ceiling > 0).then_some(CopyCost::Configured(u64::from(ceiling)))
+        })
     }
 
     #[cfg(test)]
@@ -2077,20 +2226,36 @@ impl Driver {
         Ok(connections)
     }
     fn request_pending_keyframes(&self) {
-        // A PLI is best effort. Keep the existing request watch live while an
-        // active consumer still awaits refresh; adoption/cancellation ends it.
-        for source in self.sources.values() {
-            if !matches!(source.origin, SourceOrigin::Incoming { .. }) {
-                continue;
+        // Both an upstream PLI and an encoder refresh are best effort.
+        #[cfg(feature = "capture")]
+        for capture in self.local_producers.values() {
+            let Some(owner) = capture.producer.capture() else { continue };
+            if capture.selected && !owner.producer.control.is_stopped() {
+                owner.producer.request_pending_keyframes();
             }
-            if let Some(layers) = &source.layers {
-                for (_, video) in layers.snapshot() {
-                    if let Some(video) = video {
-                        video.request_pending_keyframe();
+        }
+        for source in self.sources.values() {
+            let mut requested: Vec<crate::media::video::WeakVideo> = Vec::new();
+            if matches!(source.origin, SourceOrigin::Incoming { .. }) {
+                let mut refresh = |video: &crate::media::video::Video| {
+                    if !requested.iter().any(|feed| feed.points_to(video)) && video.request_pending_keyframe() {
+                        requested.push(video.downgrade());
                     }
+                };
+                if let Some(layers) = &source.layers {
+                    for (_, video) in layers.snapshot() {
+                        if let Some(video) = video {
+                            refresh(&video);
+                        }
+                    }
+                } else if let Some(video) = source.video() {
+                    refresh(video);
                 }
-            } else if let Some(video) = source.video() {
-                video.request_pending_keyframe();
+            }
+            // External inputs can also own a decoder, even though they are local publications.
+            #[cfg(all(feature = "capture", any(windows, target_os = "linux", target_os = "macos")))]
+            if let Some(producer) = self.derived.get(&source.id) {
+                producer.refresh(requested);
             }
         }
     }
@@ -2179,18 +2344,11 @@ impl Driver {
         }
     }
 
-    fn fails_flow(
-        publications: &HashMap<Uuid, PublicationInfo>,
-        flow: &FlowBinding,
-        media: MediaKind,
-    ) -> bool {
-        !flow.selected
-            || publications
-                .get(&flow.publication_id)
-                .map_or(media == MediaKind::Video, |p| establishes_flow(p.kind, media))
+    async fn output_failed(&mut self, pair: Uuid, key: TrackKey, source: Uuid, output: Uuid) {
+        self.retire_output(pair, key, source, output, false).await;
     }
 
-    async fn output_failed(&mut self, pair: Uuid, key: TrackKey, source: Uuid, output: Uuid) {
+    async fn retire_output(&mut self, pair: Uuid, key: TrackKey, source: Uuid, output: Uuid, incompatible: bool) {
         let Some(p) = self.pairs.get_mut(&pair) else {
             return;
         };
@@ -2244,10 +2402,23 @@ impl Driver {
             .iter()
             .find(|flow| flow.id == key.0)
             .copied();
-        p.rejected_outputs.insert(key, source);
         p.outputs.remove(&key).unwrap().close(&p.pc).await;
-        if binding.is_some_and(|flow| Self::fails_flow(&self.publications, &flow, key.1)) {
+        let Some(flow) = binding else { return };
+        let Some(publication) = self.publications.get(&flow.publication_id) else { return };
+        let report = if let Some(codec) = strict_video(&flow, publication, key.1) {
+            let Some(current) = self.sources.get(&source).filter(|s| s.matches(&flow, key.1)) else { return };
+            Some(rejected_video(codec, incompatible.then(|| current.codec())))
+        } else {
+            FlowFailure::affects(&flow, publication, key.1).then_some(FlowState::Failed)
+        };
+        p.rejected_outputs.insert(key, RejectedOutput {
+            source,
+            report: report.map(|state| FlowFailure::new(&flow, publication, state)),
+        });
+        if report == Some(FlowState::Failed) {
             self.fail_flow(pair, key.0).await;
+        } else if let Some(state) = report {
+            self.send(Command::FlowState { pair_id: pair, flow_id: flow.id, state }).await;
         }
     }
 
@@ -2266,14 +2437,16 @@ impl Driver {
                 .collect();
             for key in keys {
                 let output = p.outputs.remove(&key).unwrap();
-                p.rejected_outputs.insert(key, output.source);
+                p.rejected_outputs.insert(key, RejectedOutput { source: output.source, report: None });
                 output.close(&p.pc).await;
             }
         }
+        let strict = p.plan.outgoing.iter().find(|binding| binding.id == flow)
+            .and_then(|binding| strict_video(binding, self.publications.get(&binding.publication_id)?, MediaKind::Video));
         self.send(Command::FlowState {
             flow_id: flow,
             pair_id: pair,
-            state: FlowState::Failed,
+            state: if strict.is_some() { FlowState::VideoUnavailable } else { FlowState::Failed },
         })
         .await;
     }
@@ -2348,7 +2521,6 @@ impl Driver {
                 self.ready_sources.clone(),
                 self.events.clone(),
                 self.relay.clone(),
-                self.cancel.clone(),
             );
             let owner = CaptureAudio::new(scope.room_id.clone(), audio.control.clone());
             self.capture_audio
@@ -2498,10 +2670,10 @@ impl Driver {
         }
     }
 
-    async fn commit_capture(&mut self, id: Uuid, lifetime: CaptureLifetime) -> Result<CaptureInput> {
+    async fn commit_capture(&mut self, id: Uuid, lifetime: CaptureLifetime, control_off: bool) -> Result<CaptureInput> {
         #[cfg(not(feature = "capture"))]
         {
-            let _ = (id, lifetime);
+            let _ = (id, lifetime, control_off);
             anyhow::bail!("capture_unavailable");
         }
         #[cfg(feature = "capture")]
@@ -2521,12 +2693,9 @@ impl Driver {
             {
                 let capture = self.local_producers.get_mut(&video).unwrap();
                 let details = capture.producer.capture_mut().unwrap();
+                let (_, audio) = self.capture_audio.get(&capture.scope.publication_id).context("capture_unavailable")?;
                 let (_, input) = details.pending_audio.take().unwrap();
-                self.capture_audio[&capture.scope.publication_id]
-                    .1
-                    .control
-                    .commit_system(&input)
-                    .await?;
+                audio.control.commit_system(&input).await?;
                 details.producer.replace_system_audio(input);
                 let prepared = std::mem::take(&mut capture.prepared);
                 self.commit_prepared_sources(prepared).await;
@@ -2552,15 +2721,12 @@ impl Driver {
             let (source, input) = if let Some(details) = capture.producer.capture() {
                 let target = details.target.clone();
                 if !details.stage_system_audio {
-                    self.capture_audio[&publication]
-                        .1
-                        .control
-                        .commit_system(details.producer.system_audio())
-                        .await?;
+                    let (_, audio) = self.capture_audio.get(&publication).context("capture_unavailable")?;
+                    audio.control.commit_system(details.producer.system_audio()).await?;
                 }
                 let input = self
                     .inputs
-                    .source(publication, id, target.clone())
+                    .source(publication, id, target.clone(), control_off)
                     .unwrap_or_else(|error| {
                         log::warn!("Native input unavailable: {error}");
                         None
@@ -2727,11 +2893,18 @@ impl Driver {
     }
 
     async fn send(&self, command: Command) {
-        if *self.cancel.borrow() {
-            return;
+        if let Some(slot) = self.command_slot().await {
+            slot.send(NativeEvent::Command(command));
         }
+    }
+    async fn command_slot(&self) -> Option<mpsc::Permit<'_, NativeEvent>> {
         let mut cancel = self.cancel.clone();
-        tokio::select! { _=cancel.changed()=>{}, _=self.commands.send(NativeEvent::Command(command))=>{} }
+        if *cancel.borrow() { return None; }
+        tokio::select! {
+            biased;
+            _ = cancel.changed() => None,
+            slot = self.commands.reserve() => slot.ok(),
+        }
     }
     async fn update(
         &mut self,
@@ -2767,12 +2940,9 @@ impl Driver {
             }
         }
         self.publications = publications.into_iter().map(|p| (p.id, p)).collect();
-        for pair in self.pairs.values() {
-            for flow in &pair.plan.outgoing {
-                if self.publications.get(&flow.publication_id).is_some_and(|p| p.kind == Kind::Screen && p.paused) {
-                    self.limited_copies.forget(pair.plan.id, flow.id);
-                }
-            }
+        // Signaling loss clears the authority snapshot, but the applied outputs keep their roles.
+        if let Some(snapshot) = self.snapshot.borrow().as_ref() {
+            self.local_media.clone_from(&snapshot.linked_outputs.local_media);
         }
         let needed: HashSet<_> = plans
             .iter()
@@ -2875,7 +3045,9 @@ impl Driver {
             if let Err(error) = result {
                 log::warn!("Native pair update failed: {error}");
                 crate::diagnostics::rtc_pair_setup_failed(id);
-                self.fail(id, RetirementReason::SetupFailed).await;
+                // Later pairs still have the old publication set. Refresh once after all plans are installed.
+                self.retire_pair(id, RetirementReason::SetupFailed).await;
+                self.send(Command::LinkState { pair_id: id, state: LinkState::Failed }).await;
             }
         }
         self.refresh_outputs().await;
@@ -2931,7 +3103,9 @@ impl Driver {
                 ignore_offer: false,
                 candidates: vec![],
                 remote: HashMap::new(),
+                floors: Default::default(),
                 latest: HashMap::new(),
+                ended_inputs: HashMap::new(),
                 outputs: HashMap::new(),
                 picture: None,
                 carriers: Default::default(),
@@ -2942,6 +3116,7 @@ impl Driver {
                 tasks: HashMap::new(),
                 dc: None,
                 bulk: None,
+                bulk_reopen_pending: false,
                 input: None,
                 data,
                 state,
@@ -2976,6 +3151,12 @@ impl Driver {
             !retained.iter().any(|binding| binding.id == flow.id)
         }).await;
         p.plan = plan;
+        p.ended_inputs.retain(|key, end| {
+            p.remote.get(&end.stream) == Some(&key.0) && p.plan.incoming.iter().any(|flow| {
+                flow.id == key.0 && self.publications.get(&flow.publication_id)
+                    .is_some_and(|info| end.failure.current(flow, info, key.1))
+            })
+        });
         p.latest.retain(|(flow_id, _), _| {
             p.plan.incoming.iter().any(|flow| {
                 flow.id == *flow_id && self.publications.contains_key(&flow.publication_id)
@@ -3002,12 +3183,12 @@ impl Driver {
             task.task.abort();
             let _ = task.task.await;
         }
+        if !p.plan.rooms.is_empty() && self.bytes.stopped() {
+            self.fail_room_data(id).await;
+            return self.ensure_input(id).await;
+        }
         if retired_room_data {
-            for (_, dc, task) in [p.dc.take(), p.bulk.take()].into_iter().flatten() {
-                task.abort();
-                let _ = task.await;
-                let _ = dc.close().await;
-            }
+            p.close_room_lanes().await;
             p.data.unbind(Lane::Control);
             p.data.unbind(Lane::Bulk);
         } else if !p.plan.rooms.is_empty() && !p.polite && !p.room_data_failed && p.dc.is_none() {
@@ -3018,8 +3199,18 @@ impl Driver {
         self.ensure_input(id).await
     }
 
-    async fn ensure_bulk(&mut self, id: Uuid) -> Result<()> {
+    async fn reopen_bulk(&mut self, id: Uuid) {
         let p = &self.pairs[&id];
+        if p.bulk_reopen_pending && p.connected() && p.data.control_open() {
+            if let Err(error) = self.ensure_bulk(id).await {
+                log::warn!("Native bulk channel could not reopen: {error}");
+            }
+        }
+    }
+
+    async fn ensure_bulk(&mut self, id: Uuid) -> Result<()> {
+        let p = self.pairs.get_mut(&id).expect("installed pair");
+        p.bulk_reopen_pending = false;
         if !p.plan.rooms.is_empty() && !p.polite && !p.room_data_failed && p.bulk.is_none() {
             let dc = p.pc.create_channel("piik-file").await?;
             self.install_dc(id, dc).await?;
@@ -3036,33 +3227,46 @@ impl Driver {
         Ok(())
     }
 
-    async fn retire_unavailable_preparations(&mut self) {
-        let unavailable: Vec<_> = self.preparings.iter()
-            .filter(|(_, pending)| pending.source_unavailable())
-            .map(|(&id, _)| id)
-            .collect();
-        if !unavailable.is_empty() {
-            for id in unavailable { self.stop_preparation(id, PreparationStop::SourceUnavailable).await; }
-            self.publish_preparation();
-        }
-    }
-
-    async fn retire_direct_preparations(&mut self) {
-        let mut direct = Vec::new();
+    async fn retire_obsolete_preparations(&mut self) {
+        let mut check = Vec::new();
+        let mut unavailable = Vec::new();
         for (&id, pending) in &self.preparings {
-            if let Some(pair) = self.pairs.get(&id).filter(|pair| pair.pc.instance == pending.exchange.connection_id) {
-                if pair.pc.selected_direct().await.unwrap_or(false) { direct.push(id); }
+            if pending.source_unavailable() {
+                unavailable.push(id);
+            } else if self.pairs.get(&id).is_some_and(|pair| pair.pc.instance == pending.exchange.connection_id) {
+                check.push((id, pending.exchange.connection_id));
             }
         }
-        if !direct.is_empty() {
-            for id in direct { self.stop_preparation(id, PreparationStop::DirectSelected).await; }
-            self.publish_preparation();
+        // A refusal can precede the ordinary path or a later ICE nomination.
+        check.extend(self.pairs.iter().filter_map(|(&id, pair)| {
+            (pair.preparation_result == Some(PreparationState::Unsuccessful)
+                && !self.preparings.contains_key(&id)).then_some((id, pair.pc.instance))
+        }));
+        // Release known failures before awaiting the pump. Release the entire
+        // batch before a full signaling queue can hold up a sibling's turn.
+        let mut notices = Vec::new();
+        let mut changed = false;
+        for id in unavailable {
+            notices.extend(self.close_preparation(id, PreparationStop::SourceUnavailable).await);
+            changed = true;
         }
+        if let Ok(direct) = self.transport.direct_paths(check).await {
+            for id in direct {
+                if self.preparings.contains_key(&id) {
+                    notices.extend(self.close_preparation(id, PreparationStop::DirectSelected).await);
+                } else if let Some(pair) = self.pairs.get_mut(&id) {
+                    pair.preparation_result = None;
+                }
+                changed = true;
+            }
+        }
+        if changed { self.publish_preparation(); }
+        for notice in notices { self.send(notice.command(UdpSignal::Unavailable {})).await; }
     }
 
     async fn stop_preparation(&mut self, id: Uuid, reason: PreparationStop) {
-        if let Some(exchange) = self.close_preparation(id, reason).await {
-            self.send(exchange.command(UdpSignal::Unavailable {})).await;
+        if let Some(notice) = self.close_preparation(id, reason).await {
+            self.send(notice.command(UdpSignal::Unavailable {})).await;
         }
     }
 
@@ -3070,15 +3274,16 @@ impl Driver {
     async fn close_preparation(&mut self, id: Uuid, reason: PreparationStop) -> Option<preparation::Exchange> {
         let pending = self.preparings.remove(&id)?;
         let exchange = pending.exchange;
-        let instance = pending.exchange.connection_id;
         let outcome = pending.close(reason).await;
-        if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance) {
+        if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == exchange.connection_id) {
             pair.preparation_result = preparation_result(outcome);
         }
         (!matches!(outcome, PreparationOutcome::PeerRefused)).then_some(exchange)
     }
 
     async fn resumed(&mut self) {
+        // Resume can win the select before the snapshot notification.
+        self.inputs.signaling_lost();
         self.transport.cancel_resume_observations().await;
         self.resuming_pairs = self.pairs.iter().map(|(&id, pair)| (id, pair.pc.instance)).collect();
         for command in self.inputs.current_presence() { self.send(command).await; }
@@ -3091,12 +3296,7 @@ impl Driver {
     ) {
         let id = pending.exchange.pair;
         let refused = matches!(pending.outcome, PreparationOutcome::PeerRefused);
-        let prepared = pending.joined(result);
-        if !refused && prepared.is_none() {
-            // The task has ended, so its sockets and permits are already back.
-            pending.candidate_source.take();
-            self.send(pending.exchange.command(UdpSignal::Unavailable {})).await;
-        }
+        let mut prepared = pending.joined(result);
         let Some(pair) = self.pairs.get_mut(&id).filter(|pair| {
             pair.pc.instance == pending.exchange.connection_id && pair.plan.udp_preparation.is_some_and(|grant| grant.0 == pending.exchange.grant)
         }) else {
@@ -3106,6 +3306,13 @@ impl Driver {
             pair.preparation_result = preparation_result(PreparationOutcome::PeerRefused);
             return;
         }
+        // Completion removes the task from the periodic source check before adoption.
+        if prepared.is_some() && pending.source_unavailable() {
+            pending.exchange.stopped(PreparationStop::SourceUnavailable);
+            pending.outcome = PreparationOutcome::Failed;
+            prepared = None;
+        }
+        let notify = prepared.is_none();
         if let Some(prepared) = prepared {
             pending.outcome = match pair.pc.adopt(prepared).await {
                 Ok(true) => PreparationOutcome::Succeeded,
@@ -3118,6 +3325,10 @@ impl Driver {
             };
         }
         pair.preparation_result = preparation_result(pending.outcome);
+        if notify {
+            pending.candidate_source.take();
+            self.send(pending.exchange.command(UdpSignal::Unavailable {})).await;
+        }
     }
 
     fn local_signal(p: &Pair, exchange: Uuid, description: Description) -> Signal {
@@ -3171,12 +3382,13 @@ impl Driver {
             if let Some(state) = state {
                 self.send(Command::LinkState { pair_id: id, state }).await;
             }
-            if pair.room_data_failed || (pair.connected() && pair.data.control_open()) {
+            let failed = pair.room_data_failed || self.bytes.stopped();
+            if failed || (pair.connected() && pair.data.control_open()) {
                 for room_id in &pair.plan.rooms {
                     self.send(Command::RoomDataState {
                         room_id: room_id.clone(),
                         pair_id: id,
-                        ready: !pair.room_data_failed,
+                        ready: !failed,
                     })
                     .await;
                 }
@@ -3194,13 +3406,31 @@ impl Driver {
                 },
             )
             .await;
+            for flow in &pair.plan.incoming {
+                if let Some(state) = pair.input_failure(flow.id) {
+                    self.send(Command::FlowState { pair_id: id, flow_id: flow.id, state }).await;
+                }
+            }
+            for flow in &pair.plan.outgoing {
+                if let Some(state) = [MediaKind::Video, MediaKind::Audio].into_iter().find_map(|kind| {
+                    pair.rejected_outputs.get(&(flow.id, kind))?.report.as_ref().map(|report| report.state)
+                }) {
+                    self.send(Command::FlowState { pair_id: id, flow_id: flow.id, state }).await;
+                    continue;
+                }
+                if !self.external_screen_copy(flow) { continue; }
+                let state = if self.limited_copies.reported(id, flow.id) { FlowState::Limited } else { FlowState::Clear };
+                self.send(Command::FlowState { pair_id: id, flow_id: flow.id, state }).await;
+            }
             self.replay_pending(id).await;
         }
         for source in self.sources.values() {
             let Some((pair_id, flow_id)) = self.incoming_source_flow(source) else {
                 continue;
             };
-            if self.pairs[&pair_id].connected()
+            let pair = &self.pairs[&pair_id];
+            // A trial's companion can fail while its primary reader is still live.
+            if pair.connected() && pair.input_failure(flow_id).is_none()
                 && self
                     .publications
                     .get(&source.publication_id)
@@ -3242,7 +3472,9 @@ impl Driver {
         };
         let outputs = p.output_ids();
         let exchange=Uuid::new_v4();
-        if let Some(trial)=&mut p.picture {trial.exchange=Some(exchange);trial.accepted=false;trial.output.set_paused(true);}
+        if let Some(trial) = &mut p.picture {
+            trial.begin_exchange(exchange);
+        }
         let offer = Self::local_signal(p, exchange, description);
         p.pending_offer = Some(PendingOffer {
             signal: offer.clone(),
@@ -3323,9 +3555,7 @@ impl Driver {
             let admitted: Vec<_> = signal.tracks.unwrap_or_default().into_iter()
                 .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
                 .collect();
-            p.remote = admitted.iter().filter(|track| track.family.is_none())
-                .map(|track| (track.stream_id.clone(), track.flow_id)).collect();
-            let answer = p
+            let transport::AcceptedMedia { answer, floors, supplies } = p
                 .pc
                 .accept_flows(
                     description.kind,
@@ -3340,7 +3570,14 @@ impl Driver {
                     }).collect(),
                 )
                 .await?;
-            let mut supplies: HashMap<_, _> = p.pc.carrier_supplies().await?.into_iter()
+            p.floors = floors;
+            p.remote = admitted.iter().filter(|track| track.family.is_none())
+                .map(|track| (track.stream_id.clone(), track.flow_id)).collect();
+            p.ended_inputs.retain(|key, end| p.remote.get(&end.stream) == Some(&key.0)
+                && !p.floors.supersedes(*key, end.mid, &end.track));
+            p.latest.retain(|key, reader| p.tasks.get(reader)
+                .is_some_and(|reader| !p.floors.supersedes(*key, reader.mid, &reader.track)));
+            let mut supplies: HashMap<_, _> = supplies.into_iter()
                 .map(|supply| (supply.stream_id.clone(), supply)).collect();
             // A flow's declarations carry its publisher's encoding preference.
             p.carriers.supplies = admitted.into_iter()
@@ -3357,16 +3594,17 @@ impl Driver {
             };
             #[cfg(not(feature = "capture"))]
             let capture_source = |_| None;
+            let incompatible;
             if let Some(description) = answer {
                 let answer = Self::local_signal(p, exchange, description);
                 let confirmed = collision.then(|| p.stable_outputs.clone().unwrap_or_default());
-                p.confirm_outputs(confirmed, capture_source).await?;
+                incompatible = p.confirm_outputs(confirmed, capture_source).await?;
                 p.answer = Some(answer.clone());
                 self.send_signal(id, answer).await;
             } else {
                 let offered = p.pending_offer.take().unwrap().outputs;
                 p.answer = None;
-                p.confirm_outputs(Some(offered), capture_source).await?;
+                incompatible = p.confirm_outputs(Some(offered), capture_source).await?;
                 if let Some(trial) = p.picture.as_ref().filter(|trial| trial.exchange == Some(exchange)) {
                     let picture_received = signal.picture.is_some();
                     let has_floor = trial.floor_format_negotiated();
@@ -3382,6 +3620,17 @@ impl Driver {
                 }
                 if let Some(receipt)=signal.picture { self.picture_receipt(id,receipt).await; }
             }
+            // Retire rejected primary video in this exchange, before a queued
+            // OutputFailed can outlive the format evidence that explains it.
+            if !incompatible.is_empty() {
+                let rejected: Vec<_> = self.pairs[&id].outputs.iter()
+                    .filter(|(key, out)| key.1 == MediaKind::Video && incompatible.contains(&out.id))
+                    .map(|(key, out)| (*key, out.source, out.id))
+                    .collect();
+                for (key, source, output) in rejected {
+                    self.retire_output(id, key, source, output, true).await;
+                }
+            }
             if self.pairs[&id].negotiate {
                 self.offer(id).await?;
             }
@@ -3390,7 +3639,8 @@ impl Driver {
         } else if let Some(c) = signal.candidate {
             // Native admits ordinary ICE only, including before the first remote description.
             if !p.ignore_offer && c.origin.is_none() {
-                let candidate = c.candidate.unwrap_or_default();
+                // An empty candidate ends the remote gathering round. It has no address to parse.
+                let Some(candidate) = c.candidate.filter(|s| !s.is_empty()) else { return Ok(()) };
                 if p.pc.remote_description().await {
                     let _ = p.pc.add_candidate(candidate).await;
                 } else {
@@ -3402,16 +3652,30 @@ impl Driver {
     }
     async fn install_dc(&mut self, id: Uuid, dc: Arc<Channel>) -> Result<()> {
         let p = self.pairs.get_mut(&id).unwrap();
+        if !dc.belongs_to(&p.pc) {
+            let _ = dc.close().await;
+            return Ok(());
+        }
         let label = dc.label.clone();
         let Some(lane) = Lane::from_label(&label) else {
             dc.close().await?;
             return Ok(());
         };
+        if lane != Lane::Input && self.bytes.stopped() {
+            let _ = dc.close().await;
+            return Ok(());
+        }
+        // The pump marks a channel closed before its reader posts Event::Bulk.
+        if lane == Lane::Bulk && p.polite && !data::terminal(&p.state) && !dc.is_closed()
+            && p.bulk.as_ref().is_some_and(|(_, old, _)| old.is_closed())
+        {
+            p.retire_bulk(&self.bytes).await;
+        }
         // DCEP can precede this endpoint's room projection on an existing media
         // pair. Physical slots do not grant access to bytes; the Core engine admits.
         if data::terminal(&p.state)
             || (lane == Lane::Control && p.dc.is_some())
-            || (lane == Lane::Bulk && p.bulk.is_some())
+            || (lane == Lane::Bulk && (p.bulk.is_some() || dc.is_closed()))
             || (lane == Lane::Input && p.input.is_some())
         {
             dc.close().await?;
@@ -3466,7 +3730,7 @@ impl Driver {
                     ChannelEvent::Close => {
                         let was_open = ready.open();
                         if ready.set(false) {
-                            if lane != Lane::Input {
+                            if lane == Lane::Control {
                                 bytes.closed(peer, lane, token).await;
                             }
                             let event = if lane == Lane::Control {
@@ -3487,6 +3751,7 @@ impl Driver {
         if lane == Lane::Control {
             p.dc = value;
         } else if lane == Lane::Bulk {
+            p.bulk_reopen_pending = false;
             p.bulk = value;
         } else {
             p.input = value;
@@ -3494,6 +3759,10 @@ impl Driver {
         Ok(())
     }
     async fn report_room_data_ready(&mut self, id: Uuid) {
+        if self.bytes.stopped() {
+            self.fail_room_data(id).await;
+            return;
+        }
         let Some(p) = self.pairs.get_mut(&id) else {
             return;
         };
@@ -3524,16 +3793,13 @@ impl Driver {
             return;
         }
         p.room_data_failed = true;
+        p.bulk_reopen_pending = false;
         p.reported.clear();
         let rooms = p.plan.rooms.clone();
         self.bytes.lost(p.plan.peer_id).await;
         p.data.unbind(Lane::Control);
         p.data.unbind(Lane::Bulk);
-        for (_, dc, task) in [p.dc.take(), p.bulk.take()].into_iter().flatten() {
-            task.abort();
-            let _ = task.await;
-            let _ = dc.close().await;
-        }
+        p.close_room_lanes().await;
         for room_id in rooms {
             self.send(Command::RoomDataState {
                 room_id,
@@ -3628,11 +3894,11 @@ impl Driver {
             .map(|(source, reader)| (*source, reader.key))
             .collect();
         for (source, key) in retired {
-            self.source_ended(pair, key, source).await;
+            self.source_ended(pair, key, source, None).await;
         }
         Ok(())
     }
-    async fn source_ended(&mut self, pair: Uuid, key: TrackKey, reader: Uuid) {
+    async fn source_ended(&mut self, pair: Uuid, key: TrackKey, reader: Uuid, failure: Option<VideoReadFailure>) {
         if self.finish_carrier_reader(pair, key.0, reader).await {
             return;
         }
@@ -3664,7 +3930,7 @@ impl Driver {
                         && p.latest.get(&key) == Some(&reader)
                         && p.remote.get(&current.stream) == Some(&flow.id)
                 })
-                .copied()
+                .map(|flow| (*flow, current.stream.clone(), current.mid, current.track.clone()))
         });
         if let Some(p) = self.pairs.get_mut(&pair) {
             if p.latest.get(&key) == Some(&reader) {
@@ -3690,13 +3956,19 @@ impl Driver {
                 }
             }
         }
-        if assigned_latest.is_some_and(|flow| Self::fails_flow(&self.publications, &flow, key.1)) {
-            self.send(Command::FlowState {
-                flow_id: key.0,
-                pair_id: pair,
-                state: FlowState::Failed,
-            })
-            .await;
+        if let Some((flow, stream, mid, track)) = assigned_latest {
+            let Some(info) = self.publications.get(&flow.publication_id)
+                .filter(|info| FlowFailure::affects(&flow, info, key.1)) else { return };
+            let strict = strict_video(&flow, info, key.1);
+            let state = match (strict, failure) {
+                (Some(codec), Some(VideoReadFailure::Unsupported(actual))) => rejected_video(codec, Some(&actual)),
+                (Some(_), Some(VideoReadFailure::Invalid)) => FlowState::VideoUnavailable,
+                _ => FlowState::Failed,
+            };
+            self.pairs.get_mut(&pair).unwrap().ended_inputs.insert(key, EndedInput {
+                stream, mid, track, failure: FlowFailure::new(&flow, info, state),
+            });
+            self.send(Command::FlowState { flow_id: key.0, pair_id: pair, state }).await;
         }
     }
     async fn send_candidate(
@@ -3706,12 +3978,11 @@ impl Driver {
         origin: Option<piik_core::wire::CandidateOrigin>,
     ) -> Result<()> {
         if let Some(p) = self.pairs.get_mut(&id) {
-            if origin.is_some()
-                && !p
-                    .pc
-                    .current_candidate(candidate.ufrag().unwrap_or_default().to_owned(), true)
-                    .await
-            {
+            let Some(ufrag) = candidate.ufrag().map(str::to_owned) else { return Ok(()) };
+            let pc = p.pc.clone();
+            if origin.is_some() {
+                if !pc.current_candidate(ufrag.clone(), true).await { return Ok(()); }
+            } else if !pc.if_trickling(&ufrag, || {}) {
                 return Ok(());
             }
             let mapped =
@@ -3721,15 +3992,13 @@ impl Driver {
                     None
                 };
             if self.server_udp.is_none() && origin.is_none() && !p.pc.shares_ipv4() {
-                if let Some(mapping) = &p.mapping {
-                    mapping.observe(&candidate);
-                } else {
-                    p.mapping = mapping::Mapping::start(&candidate, p.pc.clone());
-                }
+                mapping::Mapping::observe_or_start(&mut p.mapping, &candidate, || {
+                    mapping::Mapping::start(&candidate, p.pc.clone())
+                });
             }
             for candidate in std::iter::once(candidate).chain(mapped) {
                 let candidate = signal_candidate(candidate, origin.clone());
-                self.send(Command::Signal {
+                let signal = Command::Signal {
                     pair_id: id,
                     payload: Signal {
                         picture: None,
@@ -3740,8 +4009,13 @@ impl Driver {
                         resync: None,
                         exchange_id: None,
                     },
-                })
-                .await;
+                };
+                // Nomination can happen while the queue is full or between
+                // a host candidate and its server mapping.
+                let Some(permit) = self.command_slot().await else { return Ok(()) };
+                if !pc.if_trickling(&ufrag, || permit.send(NativeEvent::Command(signal))) {
+                    return Ok(());
+                }
             }
         }
         Ok(())
@@ -3777,7 +4051,7 @@ impl Driver {
                     }
                 }
             },
-            Event::SourceEnded { pair, key, reader } => self.source_ended(pair, key, reader).await,
+            Event::SourceEnded { pair, key, reader, failure } => self.source_ended(pair, key, reader, failure).await,
             #[cfg(feature = "capture")]
             Event::CaptureEnded {
                 publication_id,
@@ -3855,7 +4129,9 @@ impl Driver {
             Event::Candidate(id, candidate, origin) => {
                 self.send_candidate(id, candidate, origin).await?;
             }
-            Event::PreparedPath(id, instance, selected) => {
+            Event::PreparedPath(id, instance, path, selected) => {
+                // A retained connection can have adopted another path while this event was queued.
+                if path.upgrade().is_none() { return Ok(()); }
                 if let Some(pair) = self.pairs.get_mut(&id).filter(|pair| pair.pc.instance == instance
                     && matches!(pair.preparation_result, Some(PreparationState::Prepared | PreparationState::Selected))) {
                     pair.preparation_result = Some(if selected { PreparationState::Selected } else { PreparationState::Prepared });
@@ -3870,15 +4146,17 @@ impl Driver {
                 }
                 if self.pairs.contains_key(&id) {
                     if state == PeerState::Connected {
+                        let notice = if self.preparings.contains_key(&id) && self.pairs[&id].pc.selected_direct().await.unwrap_or(false) {
+                            self.close_preparation(id, PreparationStop::DirectSelected).await
+                        } else { None };
                         self.reopen_input(id).await;
+                        self.reopen_bulk(id).await;
                         self.send(Command::LinkState {
                             pair_id: id,
                             state: LinkState::Connected,
                         })
                         .await;
-                        if self.preparings.contains_key(&id) && self.pairs[&id].pc.selected_direct().await.unwrap_or(false) {
-                            self.stop_preparation(id, PreparationStop::DirectSelected).await;
-                        }
+                        if let Some(notice) = notice { self.send(notice.command(UdpSignal::Unavailable {})).await; }
                         self.report_room_data_ready(id).await;
                     } else if state == PeerState::Disconnected {
                         self.send(Command::LinkState {
@@ -3899,7 +4177,8 @@ impl Driver {
                     }
                 }
             }
-            Event::Channel(id, dc) => {
+            Event::Channel(id, dc, _installed) => {
+                // Dropping the sender also releases the control reader on rejection.
                 if self.pairs.contains_key(&id) {
                     self.install_dc(id, dc).await?;
                 } else {
@@ -3910,6 +4189,7 @@ impl Driver {
                 if let Some(p) = self.pairs.get_mut(&id) {
                     if p.dc.as_ref().is_some_and(|(t, _, _)| *t == token) {
                         if open {
+                            self.reopen_bulk(id).await;
                             self.report_room_data_ready(id).await;
                         } else {
                             let terminal = data::terminal(&p.state);
@@ -3933,17 +4213,10 @@ impl Driver {
                         .as_ref()
                         .is_some_and(|(current, _, _)| *current == token)
                     {
-                        p.data.unbind(Lane::Bulk);
-                        if let Some((_, dc, task)) = p.bulk.take() {
-                            task.abort();
-                            let _ = task.await;
-                            let _ = dc.close().await;
-                        }
-                        if was_open && p.connected() && p.data.control_open() {
-                            if let Err(error) = self.ensure_bulk(id).await {
-                                log::warn!("Native bulk channel could not reopen: {error}");
-                            }
-                        }
+                        p.retire_bulk(&self.bytes).await;
+                        // A bulk lane that never opened waits for a new plan.
+                        p.bulk_reopen_pending = was_open && !p.polite;
+                        self.reopen_bulk(id).await;
                     }
                 }
             }
@@ -3960,7 +4233,8 @@ impl Driver {
         let stream = track.stream.clone();
         let carrier_family = track.carrier_family;
         let Some(flow_id) = track.flow_id.filter(|flow| carrier_family.is_some() ||
-            p.remote.get(&stream) == Some(flow)) else {
+            p.remote.get(&stream) == Some(flow)
+                && !p.floors.supersedes((*flow, track.kind), track.mid, &track.id)) else {
             return Ok(());
         };
         let Some(binding) = p.plan.incoming.iter().find(|flow| flow.id == flow_id) else {
@@ -3984,19 +4258,21 @@ impl Driver {
         if !crate::media::incoming::Incoming::supported_format(&codec, kind)
             || (kind == MediaKind::Video && !establishes_flow(publication.kind, kind))
         {
-            if carrier_family.is_none() && Self::fails_flow(&self.publications, binding, kind) {
-                self.send(Command::FlowState {
-                    flow_id,
-                    pair_id: id,
-                    state: FlowState::Failed,
-                })
+            if carrier_family.is_none() && FlowFailure::affects(binding, publication, kind) {
+                let state = strict_video(binding, publication, kind)
+                    .map_or(FlowState::Failed, |required| rejected_video(required, Some(&codec)));
+                if !p.latest.contains_key(&(flow_id, kind)) {
+                    p.ended_inputs.insert((flow_id, kind), EndedInput {
+                        stream, mid, track: track_id, failure: FlowFailure::new(binding, publication, state),
+                    });
+                }
+                self.send(Command::FlowState { flow_id, pair_id: id, state })
                 .await;
             }
             return Ok(());
         }
         let key = (flow_id, kind);
         let reader = Uuid::new_v4();
-        let (keyframes, mut requests) = watch::channel(0u64);
         let report: crate::media::SourceReport = track.report(ssrc);
         let mut source = Source {
             id: Uuid::new_v4(),
@@ -4010,7 +4286,6 @@ impl Driver {
             kind,
             feed: SourceFeed::Rtp {
                 codec: codec.clone(),
-                keyframes,
                 report: report.clone(),
             },
             layers: layered.then(|| crate::media::video::Layers::new(rids.clone())),
@@ -4028,7 +4303,11 @@ impl Driver {
         } else {
             None
         };
-        if let Some(previous) = carrier.is_none().then(|| p.latest.insert(key, reader)).flatten() {
+        let previous = carrier.is_none().then(|| {
+            p.ended_inputs.remove(&key);
+            p.latest.insert(key, reader)
+        }).flatten();
+        if let Some(previous) = previous {
             if !self.sources.values().any(
                 |s| matches!(s.origin, SourceOrigin::Incoming { reader, .. } if reader == previous),
             ) {
@@ -4039,13 +4318,14 @@ impl Driver {
             }
         }
         let ready_sources = self.ready_sources.clone();
+        let bandwidth_changed = self.bandwidth_changed.clone();
         let relay = self.relay.clone();
         let events = self.events.clone();
         // A finished reader still owns its queued terminal event until Driver handles it.
         let task = spawn_reader(events, id, key, reader, async move {
             let mut first = true;
             let mut input_codec = codec;
-            let framed = crate::media::incoming::Incoming::supports(&input_codec.mime_type);
+            let framed = kind == MediaKind::Video;
             struct Layer {
                 rid: String,
                 codec: RtpCodec,
@@ -4061,13 +4341,6 @@ impl Driver {
                         Some(event) => event,
                         None => break,
                     },
-                    result = requests.changed(), if kind == MediaKind::Video && !framed => {
-                        if result.is_err() {
-                            break;
-                        }
-                        let _ = track.request_keyframe(ssrc).await;
-                        continue;
-                    }
                     ssrc = async {
                         // Requests have their own durable watch version. The Video
                         // Notify belongs to encoder selection, not upstream RTCP.
@@ -4140,7 +4413,7 @@ impl Driver {
                             }
                             if format_changed && !crate::media::compatible(&input_codec, &codec) {
                                 if !crate::media::incoming::Incoming::supported_format(&codec, kind) {
-                                    break 'reading;
+                                    return Some(VideoReadFailure::Unsupported(codec));
                                 }
                                 source.id = Uuid::new_v4();
                                 input_codec = codec;
@@ -4180,7 +4453,13 @@ impl Driver {
                                     &input_codec,
                                     next_time.clone(),
                                     changed.clone(),
-                                ){Ok(input)=>input,Err(error)=>{log::warn!("Native encoded input failed: {error}");break 'reading;}};
+                                ) {
+                                    Ok(input) => input,
+                                    Err(error) => {
+                                        log::warn!("Native encoded input failed: {error}");
+                                        return Some(VideoReadFailure::Invalid);
+                                    }
+                                };
                                 let requests = input.video().requests();
                                 if time.is_none() {
                                     time = Some(next_time);
@@ -4225,12 +4504,19 @@ impl Driver {
                                             }
                                         } else {
                                             input.video().write(frame);
+                                            if let Some(group) = &source.layers {
+                                                group.check_stall(
+                                                    input.video(),
+                                                    Instant::now(),
+                                                    &bandwidth_changed,
+                                                );
+                                            }
                                         }
                                     }
                                     Ok(None) => break,
                                     Err(error) => {
                                         log::warn!("Native encoded input failed: {error}");
-                                        break 'reading;
+                                        return Some(VideoReadFailure::Invalid);
                                     }
                                 }
                             }
@@ -4279,13 +4565,17 @@ impl Driver {
                         // A layer may miss its first keyframe while waiting for SRs
                         // or after a lost PLI. Retry until it can emit an independent frame.
                         if framed {
-                            for (ssrc, layer) in &layers {
+                            for (ssrc, layer) in &mut layers {
                                 if layer
                                     .input
                                     .as_ref()
                                     .is_none_or(|(input, _)| input.waiting_for_keyframe())
                                     && layer.report.lock().unwrap().is_some()
                                 {
+                                    // This retry also covers requests already pending on this SSRC.
+                                    if let Some((_, requests)) = &mut layer.input {
+                                        requests.mark_unchanged();
+                                    }
                                     let _ = track.request_keyframe(*ssrc).await;
                                 }
                             }
@@ -4293,6 +4583,7 @@ impl Driver {
                     }
                 }
             }
+            None
         });
         p.tasks.insert(
             reader,
@@ -4483,6 +4774,7 @@ impl Driver {
                         publication,
                         source.id,
                         video.clone(),
+                        source.layers.clone(),
                         codec,
                         self.publications[&publication].video_settings.map_or(
                             piik_core::wire::DegradationPreference::Balanced,
@@ -4539,7 +4831,9 @@ impl Driver {
                 }
             }
         }
-        if let Some((pair_id, flow_id)) = forwardable {
+        if let Some((pair_id, flow_id)) = forwardable.filter(|(pair_id, flow_id)| {
+            self.pairs.get(pair_id).is_some_and(|pair| pair.input_failure(*flow_id).is_none())
+        }) {
             self.send(Command::FlowState {
                 flow_id,
                 pair_id,
@@ -4555,11 +4849,14 @@ impl Driver {
             pair.rejected_outputs.retain(|key, rejected| {
                 pair.plan.outgoing.iter().any(|flow| {
                     flow.id == key.0
+                        && rejected.report.as_ref().is_none_or(|report| {
+                            self.publications.get(&flow.publication_id).is_some_and(|info| report.current(flow, info, key.1))
+                        })
                         && self
                             .sources
                             .values()
                             .find(|source| source.matches(flow, key.1))
-                            .is_some_and(|source| source.id == *rejected)
+                            .is_some_and(|source| source.id == rejected.source)
                 })
             });
             let retired: Vec<_> = pair
@@ -4595,7 +4892,7 @@ impl Driver {
         }
         let budgets = self.bandwidth_plans(Instant::now());
         let copies = self.screen_copy_limits(&budgets);
-        self.limited_readings.read(self.started.elapsed().as_millis() as u64, &copies);
+        self.limited_readings.refresh(self.started.elapsed().as_millis() as u64, &copies, &mut self.limited_copies);
         for (id, budget) in &budgets {
             for flow in &budget.rejected {
                 if self.pairs[id].plan.outgoing.iter().any(|f|f.id==*flow) { self.fail_flow(*id, *flow).await; }
@@ -4623,7 +4920,7 @@ impl Driver {
                     {
                         continue;
                     }
-                    if p.rejected_outputs.get(&output_key) == Some(&source.id) {
+                    if p.rejected_source(&output_key) == Some(&source.id) {
                         continue;
                     }
                     if !p.outputs.contains_key(&output_key) {
@@ -4653,17 +4950,21 @@ impl Driver {
                             Ok(next) => next,
                             Err(error) => {
                                 log::warn!("Native encoded track attach failed: {error}");
-                                p.rejected_outputs.insert(output_key, source.id);
-                                if Self::fails_flow(&self.publications, binding, source.kind) {
+                                let info = &self.publications[publication];
+                                let report = FlowFailure::affects(binding, info, source.kind).then(|| {
                                     failed.insert((binding.id, *id));
-                                }
+                                    let state = if strict_video(binding, info, source.kind).is_some() {
+                                        FlowState::VideoUnavailable
+                                    } else {
+                                        FlowState::Failed
+                                    };
+                                    FlowFailure::new(binding, info, state)
+                                });
+                                p.rejected_outputs.insert(output_key, RejectedOutput { source: source.id, report });
                                 continue;
                             }
                         };
                         p.outputs.insert(output_key, next);
-                        if matches!(source.feed, SourceFeed::Rtp { .. }) {
-                            source.request_keyframe();
-                        }
                     }
                     p.outputs[&output_key].set_paused(self.publications[publication].paused);
                     targets.extend(p.outputs[&output_key].rtp_sink());
@@ -4694,12 +4995,12 @@ fn spawn_reader(
     pair: Uuid,
     key: TrackKey,
     reader: Uuid,
-    read: impl std::future::Future<Output = ()> + Send + 'static,
+    read: impl std::future::Future<Output = Option<VideoReadFailure>> + Send + 'static,
 ) -> JoinHandle<()> {
     use futures_util::FutureExt;
     tokio::spawn(async move {
-        let _ = std::panic::AssertUnwindSafe(read).catch_unwind().await;
-        let _ = events.send(Event::SourceEnded { pair, key, reader }).await;
+        let failure = std::panic::AssertUnwindSafe(read).catch_unwind().await.ok().flatten();
+        let _ = events.send(Event::SourceEnded { pair, key, reader, failure }).await;
     })
 }
 

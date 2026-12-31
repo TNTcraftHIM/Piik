@@ -2,12 +2,14 @@
 
 import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { once } from "node:events";
+import { createConnection, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { appPackageTarget, appPackagePaths, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
 import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
+import { checkWindowsVersion, sha256 } from "./package-files.mjs";
 import { checkWebSourceIdentity } from "./container-web-identity.mjs";
 import { spawnProcess, requestShutdown } from "./process-shutdown.mjs";
 
@@ -87,6 +89,25 @@ async function reservePort() {
       );
     });
   });
+}
+
+// An idle listener can time out or reset HTTP without releasing the port.
+export async function waitForAppPortClosed(port, timeoutMs = 5_000) {
+  const signal = AbortSignal.timeout(timeoutMs);
+  do {
+    const socket = createConnection({ host: "127.0.0.1", port });
+    try {
+      await once(socket, "connect", { signal });
+    } catch (error) {
+      if (error.code === "ECONNREFUSED") return;
+      if (signal.aborted) break;
+      throw error;
+    } finally {
+      socket.destroy();
+    }
+    await delay(100);
+  } while (!signal.aborted);
+  fail("Packaged App left its loopback server listening");
 }
 
 async function waitForExit(child, timeoutMs) {
@@ -208,19 +229,7 @@ async function verifyLocalPackage({ app, resources }, version, revision, tempora
         `Packaged App did not stop cleanly (${exitCode ?? child.signalCode ?? "unknown"})${detail ? `: ${detail}` : ""}`,
       );
     }
-    const closeDeadline = Date.now() + 5_000;
-    while (Date.now() < closeDeadline) {
-      try {
-        const response = await fetch(discoveryURL, {
-          signal: AbortSignal.timeout(300),
-        });
-        await response.arrayBuffer();
-      } catch {
-        return;
-      }
-      await delay(100);
-    }
-    fail("Packaged App left its loopback server listening");
+    await waitForAppPortClosed(port);
   } finally {
     await stopSmokeChild(child);
   }
@@ -281,10 +290,7 @@ async function verifyMacLifecycle({ app, bundle }, version, revision, temporaryR
         if (quit.preflight === -1744 && quit.quitSent === false) continue;
       }
       await waitForStop(launched.pid);
-      const stillListening = await fetch(`${origin}/connect-discovery`, {
-        signal: AbortSignal.timeout(500),
-      }).then(async response => { await response.body?.cancel(); return true; }, () => false);
-      if (stillListening) fail("LaunchServices App left its loopback listener running");
+      await waitForAppPortClosed(port);
       process.stderr.write(`macOS App lifecycle ${missingWeb ? "early-core-error" : "quit"}: exited, port closed\n`);
     } finally {
       // Retire our bundle after a failed or unexecuted case. SIGTERM cleanup
@@ -365,7 +371,7 @@ function verifyPlatformAssets(root, target, { app, bundle, resources }) {
 
 
 /** Inspect an existing package without executing its App or bundled helper. */
-export async function checkAppPackageStatic(root, target, revision) {
+export async function checkAppPackageStatic(root, target, revision, version) {
   if (!/^[0-9a-f]{40}$/.test(revision)) fail("App package check requires a full source revision");
   const paths = appPackagePaths(root, target);
   const { app, tunnel, resources } = paths;
@@ -376,7 +382,9 @@ export async function checkAppPackageStatic(root, target, revision) {
       fail("App package license text is missing: " + file);
   }
   assertTargetExecutable(app, target, "App executable");
+  if (target.goos === "windows") checkWindowsVersion(app, version, revision);
   assertTargetExecutable(tunnel, target, "Public tunnel runtime");
+  if (sha256(tunnel) !== target.tunnelSha256) fail("Packaged cloudflared differs from its pin.");
   const web = join(resources, "web");
   await checkWebSourceIdentity(readFileSync(join(web, "index.html"), "utf8"), revision,
     async asset => readFileSync(join(web, asset.slice(1)), "utf8"));
@@ -406,7 +414,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (!["static", "runtime"].includes(phase) || !target || !directory || !version || !revision || extra.length)
     fail("Usage: node scripts/check-app-package.mjs static|runtime <target> <package-directory> <version> <full-revision>");
   const root = resolve(directory);
-  await checkAppPackageStatic(root, target, revision);
+  await checkAppPackageStatic(root, target, revision, version);
   if (phase === "runtime") {
     const temporaryRoot = mkdtempSync(join(tmpdir(), "piik-package-check-"));
     try { await checkAppPackageRuntime(root, target, version, revision, temporaryRoot, resolve(dirname(fileURLToPath(import.meta.url)), "..")); }

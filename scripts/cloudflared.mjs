@@ -1,13 +1,14 @@
 import { spawnSync, execFileSync } from 'node:child_process';
+import { hash } from 'node:crypto';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { tarExecutable } from './archive-tool.mjs';
 import { CLOUDFLARED_VERSION, CLOUDFLARED_SOURCE_SHA256 } from './app-package-targets.mjs';
 import { resetBuildWorkspace } from './build-workspace.mjs';
 import { sha256 } from './package-files.mjs';
 
-export async function prepareCloudflared(root, { android = false } = {}) {
-  const directory = android ? 'android-cloudflared' : 'desktop-cloudflared';
+export async function prepareAndroidTunnel(root) {
+  const directory = 'android-cloudflared';
   function run(command, args, options = {}) {
     const result = spawnSync(command, args, { cwd: root, env: process.env, stdio: 'inherit', windowsHide: true, ...options });
     if (result.error) throw result.error;
@@ -47,7 +48,7 @@ export async function prepareCloudflared(root, { android = false } = {}) {
     join(adapter, 'edge-fallback.patch'), join(adapter, 'quick-throttle.patch')]);
   const overlay = join(cache, 'overlay.json');
   writeFileSync(overlay, JSON.stringify({ Replace: {
-    ...(android && { [join(source, 'cmd', 'cloudflared', 'piik_android_dns.go')]: join(adapter, 'android_dns.go') }),
+    [join(source, 'cmd', 'cloudflared', 'piik_android_dns.go')]: join(adapter, 'android_dns.go'),
     ...replace,
     [join(source, quick, 'piik_quick_throttle_test.go')]: join(adapter, 'quick_throttle_test.go'),
     [join(source, 'supervisor', 'piik_fallback_test.go')]: join(adapter, 'fallback_test.go'),
@@ -61,12 +62,22 @@ export async function prepareCloudflared(root, { android = false } = {}) {
   return { source, cache, overlay };
 }
 
-export async function buildDesktopTunnel(target, output) {
-  const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-  const { source, overlay } = await prepareCloudflared(root);
-  mkdirSync(dirname(output), { recursive: true });
-  execFileSync('go', ['build', '-mod=readonly', `-overlay=${overlay}`, '-trimpath', '-buildvcs=false',
-    `-ldflags=-s -w -X main.Version=${CLOUDFLARED_VERSION} -X main.BuildTime=source-pinned`,
-    '-o', resolve(output), './cmd/cloudflared'], { cwd: source, windowsHide: true, stdio: 'inherit',
-    env: { ...process.env, GOOS: target.goos, GOARCH: target.goarch, CGO_ENABLED: '0', GOWORK: 'off' } });
+async function downloadAsset(name) {
+  const response = await fetch(`https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/${name}`);
+  if (!response.ok) throw new Error(`Cloudflared download failed for ${name}: ${response.status}`);
+  return Buffer.from(await response.arrayBuffer());
+}
+
+export async function installDesktopTunnel(target, output, asset) {
+  const bytes = asset ? readFileSync(asset) : await downloadAsset(target.tunnelAsset);
+  if (hash('sha256', bytes) !== (target.tunnelArchiveSha256 ?? target.tunnelSha256)) {
+    throw new Error(`Cloudflared asset differs from the pinned release: ${target.tunnelAsset}`);
+  }
+  if (target.tunnelArchiveSha256) {
+    // macOS ships a signed executable inside the release tarball. Extract only that member.
+    execFileSync(tarExecutable(), ['-xzf', '-', '-C', dirname(output), target.tunnelName], { input: bytes, windowsHide: true });
+    if (sha256(output) !== target.tunnelSha256) throw new Error('Extracted cloudflared differs from its pin.');
+  } else {
+    writeFileSync(output, bytes, { flag: 'wx' });
+  }
 }

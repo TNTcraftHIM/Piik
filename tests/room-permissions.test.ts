@@ -54,9 +54,9 @@ test("what the site lets a viewer remove without a row is a name where it has on
     channel: controller(listed, "lightweight"), room, compact, open: false, onOpen() {}, onClose() {}, deleting: false, error: null, onDelete: async () => {},
   }));
   expect(row(named)).toContain('aria-label="Den"');
-  expect(row(named)).toContain("<strong>Den</strong>");
+  expect(row(named)).toContain("<strong><span>Den</span>");
   const label = t("en", "channel.siteSettings.roomId", { id: "a20d8954" });
-  expect(row(identified)).toContain(`<strong>${label}</strong>`);
+  expect(row(identified)).toContain(`<strong><span>${label}</span>`);
   // Nothing in it claims an availability the site did not give.
   expect(row(named)).not.toContain("data-offline");
   expect(row(named, true)).not.toContain("<strong>");

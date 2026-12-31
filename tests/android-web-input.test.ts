@@ -103,7 +103,7 @@ it.each(["default", "shared", "shared-lib", "shared-replaced", "mismatched", "ov
     vi.resetModules();
     const android = import("../scripts/build-android.mjs");
     if (scenario === "mismatched" || scenario === "overlap") {
-      await expect(android).rejects.toThrow(scenario === "overlap" ? "Shared Web input overlaps" : "Shared Web build identity mismatch");
+      await expect(android).rejects.toThrow(scenario === "overlap" ? "Build input overlaps" : "Shared Web build identity mismatch");
       expect(source.commands).toEqual([]);
       expect(readFileSync(join(source.web, "assets/index-fixture.js"), "utf8")).toBe(source.revision);
     } else {

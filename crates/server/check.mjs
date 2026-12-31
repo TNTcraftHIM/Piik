@@ -416,6 +416,34 @@ test("lightweight room creation, liveness and another join settle before cancell
   assert.equal((await owner.request({ type: "leave" })).result.type, "done");
 });
 
+test("a full join opts into directory pages by capability, and future flow notices stay silent", { timeout: 30_000 }, async t => {
+  const inline = await connect(t, { ownerKey, minor: version.minor + 1 });
+  const paged = await connect(t, { ownerKey, minor: 2, canPageRoomRemovals: true, canForwardStrictVideo: true });
+  const baseline = inline.welcome.state.channel;
+  assert.equal(baseline.removableRoomCount, undefined);
+  assert.equal(paged.welcome.state.channel.removableRoomCount, baseline.removableRooms.length);
+  const page = (await paged.request({ type: "removable_rooms" })).result;
+  const sorted = [...baseline.removableRooms].sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  assert.deepEqual(page, {
+    type: "removable_rooms", rooms: sorted.slice(0, 32), nextCursor: sorted.length > 32 ? sorted[31].id : null,
+  });
+
+  const report = { type: "flow_state", pairId: randomUUID(), flowId: randomUUID(), state: "future_state" };
+  const replies = [];
+  inline.socket.on("message", bytes => {
+    const event = JSON.parse(bytes.toString());
+    if (event.type === "reply" || event.type === "error") replies.push(event.requestId);
+  });
+  // The next two correlated replies fence the notification without a timer.
+  inline.socket.send(JSON.stringify(report));
+  const rejected = await inline.request(report);
+  assert.equal(rejected.result.type, "error");
+  assert.equal(rejected.result.code, "unsupported");
+  const fence = await inline.request({ type: "profiles", ids: [] });
+  assert.equal(fence.result.type, "profiles");
+  assert.deepEqual(replies, [rejected.requestId, fence.requestId]);
+});
+
 test("Node text participant updates its own saved profile", { timeout: 20_000 }, async t => {
   const { TextParticipant } = await import("../browser/node/text-participant.ts");
   const reader = await connect(t, { name: "Profile reader" });

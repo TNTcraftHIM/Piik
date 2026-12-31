@@ -148,7 +148,7 @@ impl FrameDropper {
     }
     pub fn should_drop_at_rate(&mut self, target_kbps: f32, fps: f32) -> bool {
         self.set_rates(target_kbps, fps);
-        self.leak(fps.round() as u32);
+        self.leak(fps.round().max(1.0) as u32);
         self.drop_frame()
     }
 
@@ -220,6 +220,32 @@ impl FrameDropper {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rate_updates_do_not_spend_another_input_turn() {
+        let mut dropper = FrameDropper::new();
+        dropper.set_rates(300., 30.);
+        dropper.fill(40_000, true);
+        assert!(dropper.should_drop_at_rate(300., 30.));
+        let debt = dropper.accumulator;
+        let count = dropper.drop_count;
+        for target in [300., 1_000., 30_000.] {
+            dropper.set_rates(target, 30.);
+            assert_eq!(dropper.accumulator, debt);
+            assert_eq!(dropper.drop_count, count);
+        }
+        assert!(!dropper.should_drop_at_rate(30_000., 30.));
+    }
+
+    #[test]
+    fn sparse_inputs_drain_at_most_one_second_of_budget_per_picture() {
+        let mut dropper = FrameDropper::new();
+        dropper.set_rates(300.0, 0.1);
+        dropper.accumulator = 450.0;
+        dropper.should_drop_at_rate(300.0, 0.1);
+        assert_eq!(dropper.accumulator, 150.0);
+    }
+
     // Port of upstream TrafficVolumeAboveAvailableBandwidth, with one recovery
     // phase to check that input admission does not remain suppressed afterward.
     #[test]

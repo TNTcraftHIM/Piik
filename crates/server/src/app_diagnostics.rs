@@ -1,6 +1,8 @@
 //! The local launcher owns combined diagnostic downloads.
 use super::{App, BUILD_REVISION, BUILD_VERSION, PACKAGE_TARGET};
-use axum::extract::State;
+use axum::extract::{State, ws::{Message, WebSocket, WebSocketUpgrade}};
+use axum::{http::{header, HeaderMap}, response::IntoResponse};
+use futures_util::{SinkExt, StreamExt};
 use std::sync::Arc;
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -109,12 +111,131 @@ pub(super) async fn export(State(app): State<Arc<App>>, body: axum::body::Bytes)
     };
     let snapshot = app_snapshot(&app, scope.as_deref()).await.with_page_report(Value::Object(page));
     let partial = snapshot.partial();
+    Ok(report_response(archive(snapshot, options), partial))
+}
+
+fn archive(snapshot: diagnostics::Snapshot, options: ExportOptions) -> Response {
     // The snapshot releases the recorder lock before ZIP serialization begins.
-    Ok(report_response(crate::backup::archive(
+    crate::backup::archive(
         "piik-app-diagnostics.zip",
         None,
         move |writer| snapshot.write_archive(writer, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, options),
-    ), partial))
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkedScope {
+    scope: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkedReport {
+    page: serde_json::Map<String, Value>,
+    options: ExportOptions,
+}
+
+// The launcher middleware checks the local Host. Require a single, matching
+// Origin as well: an approved site must never be able to read the ZIP.
+fn same_launcher(headers: &HeaderMap) -> bool {
+    let mut origins = headers.get_all(header::ORIGIN).iter();
+    let mut hosts = headers.get_all(header::HOST).iter();
+    let (Some(origin), Some(host)) = (origins.next(), hosts.next()) else { return false };
+    origins.next().is_none() && hosts.next().is_none()
+        && origin.as_bytes().strip_prefix(b"http://") == Some(host.as_bytes())
+}
+
+pub(super) async fn linked(
+    State(app): State<Arc<App>>, headers: HeaderMap, ws: WebSocketUpgrade,
+) -> Response {
+    if !same_launcher(&headers) || !super::request_origin(&headers).is_some_and(|s| super::local_origin(&app, &s)) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    ws.max_frame_size(super::MAX_PAGE_REPORT_BYTES)
+        .max_message_size(super::MAX_PAGE_REPORT_BYTES)
+        .on_upgrade(move |socket| async move {
+            let (mut writer, mut reader) = socket.split();
+            let mut closing = app.closing.subscribe();
+            if *closing.borrow() { return; }
+            // Bound the entire one-shot transfer, including a client that stops reading.
+            let exchange = async {
+                if let Err(status) = linked_exchange(&app, &mut writer, &mut reader).await {
+                    let _ = super::send_control(&mut writer, json!({"error":status.as_u16()})).await;
+                }
+            };
+            tokio::select! {
+                biased;
+                _ = closing.changed() => {},
+                _ = tokio::time::timeout(std::time::Duration::from_secs(30), exchange) => {}
+            }
+        })
+}
+
+async fn read_request<T: serde::de::DeserializeOwned>(
+    reader: &mut futures_util::stream::SplitStream<WebSocket>, limit: usize,
+) -> Result<T, StatusCode> {
+    loop {
+        match reader.next().await {
+            Some(Ok(Message::Text(text))) if text.len() > limit => return Err(StatusCode::PAYLOAD_TOO_LARGE),
+            Some(Ok(Message::Text(text))) => return serde_json::from_str(&text).map_err(|_| StatusCode::BAD_REQUEST),
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => continue,
+            _ => return Err(StatusCode::BAD_REQUEST),
+        }
+    }
+}
+
+async fn linked_exchange(
+    app: &App,
+    writer: &mut futures_util::stream::SplitSink<WebSocket, Message>,
+    reader: &mut futures_util::stream::SplitStream<WebSocket>,
+) -> Result<(), StatusCode> {
+    let hello: LinkedScope = read_request(reader, super::MAX_REQUEST_BYTES).await?;
+    let scope = super::web::origin(&hello.scope).map_err(|_| StatusCode::FORBIDDEN)?;
+    let permission = app.registry.lock().await.permission(&scope).cloned().ok_or(StatusCode::FORBIDDEN)?;
+    let mut revoked = permission.revoked.subscribe();
+    if *revoked.borrow() { return Err(StatusCode::FORBIDDEN); }
+    tokio::select! {
+        biased;
+        _ = revoked.changed() => return Ok(()),
+        sent = super::send_control(writer, json!({"diagnosticInstance":permission.diagnostic_instance})) => {
+            if sent.is_err() { return Ok(()); }
+        }
+    }
+    let LinkedReport { page, options } = tokio::select! {
+        biased;
+        _ = revoked.changed() => return Err(StatusCode::FORBIDDEN),
+        body = read_request(reader, super::MAX_PAGE_REPORT_BYTES) => body?,
+    };
+    let send = async {
+        if !app.registry.lock().await.permission(&scope).is_some_and(|p| Arc::ptr_eq(p, &permission)) {
+            return Err(StatusCode::FORBIDDEN);
+        }
+        let snapshot = app_snapshot(app, Some(&scope)).await.with_page_report(Value::Object(page));
+        if super::send_control(writer, json!({"partial":snapshot.partial()})).await.is_err() {
+            return Ok(());
+        }
+        let mut bytes = archive(snapshot, options).into_body().into_data_stream();
+        while let Some(chunk) = bytes.next().await {
+            let chunk = chunk.map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            if !matches!(tokio::time::timeout(super::IO_TIMEOUT, writer.send(Message::Binary(chunk))).await, Ok(Ok(()))) {
+                return Ok(());
+            }
+        }
+        let _ = super::send_control(writer, json!({"complete":true})).await;
+        Ok(())
+    };
+    let disconnected = async {
+        while matches!(reader.next().await, Some(Ok(Message::Ping(_) | Message::Pong(_)))) {}
+    };
+    // Never send another frame after cancelling a write. SplitSink may still
+    // hold that frame, and a subsequent error response would flush it.
+    tokio::select! {
+        biased;
+        _ = revoked.changed() => Ok(()),
+        _ = disconnected => Ok(()),
+        result = send => result,
+    }
 }
 
 fn report_filename() -> String {
@@ -125,13 +246,13 @@ fn report_filename() -> String {
 pub(super) async fn export_runtime(app: Arc<App>) -> anyhow::Result<std::path::PathBuf> {
     let snapshot = app_snapshot(&app, None).await;
     let directory = app.config.data_root.join("diagnostics");
-    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, ExportOptions::default())).await?
+    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory)).await?
 }
 
 #[cfg(test)]
 pub(super) async fn export_to_directory(directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
     let snapshot = local_snapshot(&directory, true);
-    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory, ExportOptions::default())).await?
+    tokio::task::spawn_blocking(move || write_snapshot(snapshot, directory)).await?
 }
 
 fn local_snapshot(directory: &std::path::Path, local_export: bool) -> diagnostics::Snapshot {
@@ -146,11 +267,11 @@ fn local_snapshot(directory: &std::path::Path, local_export: bool) -> diagnostic
     snapshot
 }
 
-fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf, options: ExportOptions) -> anyhow::Result<std::path::PathBuf> {
+fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf) -> anyhow::Result<std::path::PathBuf> {
     std::fs::create_dir_all(&directory)?;
     let path = directory.join(report_filename());
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&path)?;
-    if let Err(error) = snapshot.write_archive(&mut file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, options) {
+    if let Err(error) = snapshot.write_archive(&mut file, BUILD_VERSION, BUILD_REVISION, PACKAGE_TARGET, ExportOptions::default()) {
         drop(file);
         let _ = std::fs::remove_file(&path);
         return Err(error);
@@ -161,6 +282,65 @@ fn write_snapshot(snapshot: diagnostics::Snapshot, directory: std::path::PathBuf
 #[cfg(test)]
 mod terminal_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn archive_failure_never_becomes_a_clean_end_of_stream() {
+        use std::io::Write;
+        for prefix in [b"".as_slice(), b"PK".as_slice()] {
+            let response = crate::backup::archive("fixture.zip", None, move |mut writer| {
+                writer.write_all(prefix)?;
+                anyhow::bail!("fixture failed before ZIP finalization")
+            });
+            let mut body = response.into_body().into_data_stream();
+            let mut received = Vec::new();
+            loop {
+                match body.next().await {
+                    Some(Ok(chunk)) => received.extend_from_slice(&chunk),
+                    Some(Err(_)) => break,
+                    None => panic!("a truncated archive would trigger complete"),
+                }
+            }
+            assert_eq!(received.as_slice(), prefix);
+        }
+    }
+
+    #[tokio::test]
+    async fn dropping_archive_reader_releases_a_blocked_writer() {
+        use std::io::Write;
+        let (done, stopped) = tokio::sync::oneshot::channel();
+        let response = crate::backup::archive("fixture.zip", None, move |mut writer| {
+            let result = writer.write_all(&vec![0; 256 * 1024]);
+            let _ = done.send(result.is_err());
+            Ok(())
+        });
+        let mut body = response.into_body().into_data_stream();
+        assert!(!body.next().await.unwrap().unwrap().is_empty());
+        drop(body);
+        assert!(tokio::time::timeout(super::super::IO_TIMEOUT, stopped).await.unwrap().unwrap());
+    }
+
+    #[test]
+    fn linked_download_needs_one_matching_launcher_origin_and_host() {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::HOST, HeaderValue::from_static("127.0.0.1:39721"));
+        assert!(!same_launcher(&headers));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("http://localhost:39721"));
+        assert!(!same_launcher(&headers));
+        headers.insert(header::ORIGIN, HeaderValue::from_static("http://127.0.0.1:39721"));
+        assert!(same_launcher(&headers));
+        headers.append(header::ORIGIN, HeaderValue::from_static("https://approved.example"));
+        assert!(!same_launcher(&headers));
+    }
+
+    #[test]
+    fn linked_report_cannot_replace_the_negotiated_scope() {
+        for extra in [json!({"mode":"local"}), json!({"mode":"linked","scope":"https://other.example"})] {
+            let body = json!({"source":extra,"page":{},"options":{}});
+            assert!(serde_json::from_value::<LinkedReport>(body).is_err());
+        }
+        assert!(serde_json::from_value::<LinkedReport>(json!({"page":{},"options":{}})).is_ok());
+    }
+
     #[tokio::test]
     async fn terminal_export_uses_the_native_snapshot_zip_and_new_destination() -> anyhow::Result<()> {
         diagnostics::install()?;

@@ -264,7 +264,6 @@ describe("asset integrity generation and release staging", () => {
       writeFileSync(join(webDir, "assets", "mod-444.wasm"), MINIMAL_WASM);
       // Precompressed and non-asset files must not be staged onto GitHub Pages.
       writeFileSync(join(webDir, "assets", "index-111.js.br"), "fake-br");
-      writeFileSync(join(webDir, "assets", "index-111.js.gz"), "fake-gz");
 
       const manifest = writeAssetIntegrity(webDir, "v3.2.0");
       expect(manifest.version).toBe("v3.2.0");

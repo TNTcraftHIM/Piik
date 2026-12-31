@@ -11,13 +11,17 @@ import type { ProfileUpdate } from "../protocol";
 import { MAX_USER_NAME_UNITS } from "../../../shared/core-limits";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
-import { layerHistoryChange } from "../../ui/layer-history";
+import { layerHistoryChange, openDialog } from "../../ui/layer-history";
 import { useSurfaceDocument } from "../../ui/panel-window";
 import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import "./channel-profile-editor.css";
 
-export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, triggerStyle, editLabel: customEditLabel, dialogTitle, hint, openRequested, onOpenRequestHandled }: {
-  userId: string; siteId?: string; askUnnamedMemberName: boolean; triggerStyle: "name" | "pawn";
+export function ChannelProfileEditor({ name, displayName, avatar, color, connection, profileReady, busy, onSave, userId, siteId, askUnnamedMemberName, roomName, settings, editLabel: customEditLabel, dialogTitle, hint, openRequested, onOpenRequestHandled }: {
+  userId: string; siteId?: string; askUnnamedMemberName: boolean;
+  /** The open room, which a first visit's question for a name leads into. */
+  roomName?: string;
+  /** In a folded rail the face stands for the settings, where `ProfileSettingsRow` is the first row. */
+  settings?: { id?: string; label: string; onOpen(trigger: HTMLButtonElement): void };
   displayName: string;
   name: string; avatar: string | null; color: string; connection: ChannelView["connection"]; profileReady: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>;
@@ -37,7 +41,7 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     if (!owner || open || !canPrompt || !identityKey || dismissed.current || readRoomPreferences("nicknamePromptDismissedByIdentity")[identityKey]) return;
     // The question waits behind a task that already holds the page.
     const promptWhenAvailable = () => {
-      if (!owner.querySelector("dialog:modal")) setOpen(current => current ?? "prompt");
+      if (!owner.querySelector(openDialog)) setOpen(current => current ?? "prompt");
     };
     owner.addEventListener(layerHistoryChange, promptWhenAvailable);
     promptWhenAvailable();
@@ -60,30 +64,42 @@ export function ChannelProfileEditor({ name, displayName, avatar, color, connect
     setOpen(null);
   };
   const editLabel = customEditLabel ?? t("channel.profileEditor.editProfile");
-  const profileName = triggerStyle === "name" ? displayName : undefined;
+  const face = <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />;
   return <>
     <span className="c3-profile-editor">
-      <Tooltip text={editLabel}
-        overflow={profileName ? { text: profileName, selector: "strong" } : undefined} disabled={!!open}>
-        <button type="button" className={"lr-btn is-dense is-quiet c3-profile-" + triggerStyle} disabled={disabled}
-          aria-label={profileName && profileName !== editLabel ? `${profileName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
+      {settings ? <Tooltip text={settings.label}>
+        <button id={settings.id} type="button" className="lr-btn is-dense is-quiet c3-profile-pawn" aria-label={settings.label} aria-haspopup="dialog"
+          onClick={event => settings.onOpen(event.currentTarget)}>{face}</button>
+      </Tooltip> : <Tooltip text={editLabel} overflow={{ text: displayName, selector: "strong" }} disabled={!!open}>
+        <button type="button" className="lr-btn is-dense is-quiet c3-profile-name" disabled={disabled}
+          aria-label={displayName !== editLabel ? `${displayName} ${editLabel}` : editLabel} aria-haspopup="dialog" aria-expanded={!!open}
           onClick={() => setOpen("edit")}>
-          <PawnSvg centered color={color} identity={userId} avatar={avatar ?? undefined} />
-          {triggerStyle === "name" && <span className="c3-profile-label">
-            <strong>{profileName}</strong><Glyph name="pencil" size={14} />
-          </span>}
+          {face}
+          <span className="c3-profile-label"><strong>{displayName}</strong></span>
         </button>
-      </Tooltip>
+      </Tooltip>}
     </span>
-    {open && <ProfileDialog connection={connection} prompt={open === "prompt"} name={name} displayName={displayName} avatar={avatar} color={color} editable={editable}
+    {open && <ProfileDialog connection={connection} prompt={open === "prompt"} roomName={open === "prompt" ? roomName : undefined} name={name} displayName={displayName} avatar={avatar} color={color} editable={editable}
       waiting={!disabled && !profileReady} busy={busy} onSave={onSave} onClose={close}
       title={dialogTitle} hint={hint}
       onSaved={unnamed => { if (askUnnamedMemberName && unnamed) dismissPrompt(); setOpen(null); }} />}
   </>;
 }
 
-function ProfileDialog({ connection, prompt, name, displayName, avatar, color, editable, waiting, busy, onSave, onSaved, onClose, title, hint }: {
-  connection: ChannelView["connection"]; prompt: boolean; name: string; displayName: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
+/** The first row of a settings list says whose settings these are and leads to their profile, as a phone's settings do. */
+export function ProfileSettingsRow({ name, hint, identity, color, avatar, disabled, onEdit }: {
+  name: string; hint: string; identity: string; color: string; avatar: string | null; disabled?: boolean; onEdit(): void;
+}) {
+  return <button type="button" className="lr-disclosure-summary c3-settings-page-row c3-settings-profile-row" aria-haspopup="dialog"
+    aria-disabled={disabled || undefined} onClick={() => { if (!disabled) onEdit(); }}>
+    <span className="c3-settings-page-glyph"><PawnSvg centered color={color} identity={identity} avatar={avatar ?? undefined} /></span>
+    <span><strong>{name}</strong><small>{hint}</small></span>
+    <Glyph name="pencil" size={16} />
+  </button>;
+}
+
+function ProfileDialog({ connection, prompt, roomName, name, displayName, avatar, color, editable, waiting, busy, onSave, onSaved, onClose, title, hint }: {
+  connection: ChannelView["connection"]; prompt: boolean; roomName?: string; name: string; displayName: string; avatar: string | null; color: string; editable: boolean; waiting: boolean; busy: boolean;
   onSave(profile: ProfileUpdate): Promise<void>; onSaved(unnamed: boolean): void; onClose(): void;
   title?: string; hint?: string;
 }) {
@@ -96,7 +112,8 @@ function ProfileDialog({ connection, prompt, name, displayName, avatar, color, e
   const picture = pictureDraft === undefined ? avatar : pictureDraft;
   useEffect(() => { input.current?.focus({ preventScroll: true }); }, []);
   const dismissLabel = prompt ? { text: t("channel.profileEditor.skipNickname") } : "common.cancel" as const;
-  return <ChannelSettingsDialog connection={connection} compact closeDisabled={busy} error={error} onClose={onClose}
+  const submitLabel = roomName ? "room.entry.enter" : "channel.profileEditor.saveProfile";
+  return <ChannelSettingsDialog connection={connection} compact closeDisabled={busy} error={error} onClose={onClose} caption={roomName}
     title={title ?? t(prompt ? "channel.profileEditor.chooseNickname" : "channel.profileEditor.editProfile")}>
     <form id={id} className="c3-settings-panels c3-profile-form" onSubmit={event => {
       event.preventDefault();
@@ -120,8 +137,8 @@ function ProfileDialog({ connection, prompt, name, displayName, avatar, color, e
     </form>
     <ChannelSettingsActions>
       <Btn icon="x" size="compact" quiet title={dismissLabel} cap={dismissLabel} disabled={busy} onClick={onClose} />
-      <Btn icon="check" type="submit" form={id} size="compact" tone="primary" title={{ text: t("channel.profileEditor.saveProfile") }}
-        cap={{ text: t("channel.profileEditor.saveProfile") }} busy={busy} disabled={!editable || preparing} />
+      <Btn icon={roomName ? "door" : "check"} type="submit" form={id} size="compact" tone="primary" title={submitLabel} cap={submitLabel}
+        busy={busy} disabled={!editable || preparing} />
     </ChannelSettingsActions>
   </ChannelSettingsDialog>;
 }

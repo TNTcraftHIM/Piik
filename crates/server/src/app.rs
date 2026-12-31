@@ -77,7 +77,7 @@ use tower_http::services::ServeDir;
 use uuid::Uuid;
 
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
-const EXTERNAL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const EXTERNAL_OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 const LAUNCHER_OPEN_PATH: &str = "/api/app-launcher/open";
 const MAX_PAGE_REPORT_BYTES: usize = 16 * 1024 * 1024;
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -125,11 +125,34 @@ pub use session::QuitImpact;
 pub use sites::QuitPreference;
 pub use crate::app_tls::Trust as SiteTrust;
 
-/// The native shell asks the running App only when its user requests Quit.
+pub(crate) const WINDOW_CONTROLS: &str = include_str!("../../../src/client/ui/window-controls.json");
+
+pub(crate) fn quit_copy(language: &str, impact: QuitImpact) -> (&'static Value, &'static str) {
+    static CONTROLS: std::sync::LazyLock<Value> = std::sync::LazyLock::new(|| {
+        serde_json::from_str(WINDOW_CONTROLS).expect("window controls")
+    });
+    let labels = &CONTROLS["labels"];
+    let copy = labels.get(language).unwrap_or(&labels["en"]);
+    let key = match (impact.rooms, impact.sharing) {
+        (true, true) => "quitBoth",
+        (true, false) => "quitRooms",
+        _ => "quitSharing",
+    };
+    (copy, copy[key].as_str().expect("quit message"))
+}
+
+/// Query live App state from the shell without keeping a retired runtime alive.
 #[derive(Clone, Default)]
 pub struct QuitCheck(Arc<std::sync::OnceLock<(Weak<App>, tokio::runtime::Handle)>>);
 
 impl QuitCheck {
+    #[cfg(all(windows, feature = "capture"))]
+    pub(crate) fn pending_control(&self, publication: Uuid, controller: Uuid, intent: Uuid) -> bool {
+        self.0.get().and_then(|(app, _)| app.upgrade()).is_some_and(|app| {
+            app.window_navigation_available() && app.desktop.pending_control(publication, controller, intent)
+        })
+    }
+
     // Native dialogs commit the preference on the UI thread before stopping the App.
     pub fn remember(&self, choice: QuitPreference) -> Result<()> {
         let app = self.0.get().and_then(|(app, _)| app.upgrade())
@@ -169,6 +192,11 @@ pub struct Config {
     pub ice_servers: Vec<Value>,
 }
 
+/// Plain entry for a local launcher. Invitations and auto-start parameters belong to the initial entry only.
+pub(crate) fn launcher_address(port: u16) -> String {
+    format!("http://127.0.0.1:{port}/app")
+}
+
 /// Which URL the browser fallback opens when handing off from a native window.
 #[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,10 +209,33 @@ pub(crate) enum BrowserTarget {
 
 /// Native confirmation fallback when a pending Quit handoff cannot start an interactive TUI.
 #[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
-pub(crate) type NativeQuitConfirm =
-    Box<dyn FnOnce(QuitImpact) -> oneshot::Receiver<bool> + Send>;
+pub(crate) struct NativeQuitConfirm {
+    pub(crate) start: Box<dyn FnOnce(QuitImpact, oneshot::Sender<bool>) -> Result<()> + Send>,
+    pub(crate) tray: Option<Box<dyn FnOnce(Option<bool>) + Send>>,
+}
 
-/// A one-shot transition from an embedded native window to the system browser and App terminal.
+impl NativeQuitConfirm {
+    async fn ask(self, impact: QuitImpact) -> Result<bool> {
+        let (send, receive) = oneshot::channel();
+        let decision = match (self.start)(impact, send) {
+            Ok(()) => receive.await.map_err(|_| anyhow!("Piik quit confirmation closed without an answer")),
+            Err(error) => Err(error),
+        };
+        // A tray handoff keeps the original prompt active until we release it for another Exit.
+        if let Some(tray) = self.tray {
+            if let Err(error) = &decision {
+                log::warn!(target: "piik.app", "Keeping Piik running: {error:#}");
+            }
+            if !matches!(decision, Ok(true)) {
+                tray(decision.ok());
+                return Ok(false);
+            }
+        }
+        decision
+    }
+}
+
+/// A one-shot transition from an embedded window to the browser, retaining the tray or terminal.
 #[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
 pub(crate) struct BrowserModeRequest {
     pub(crate) notice: Option<TerminalNotice>,
@@ -196,12 +247,15 @@ pub(crate) struct BrowserModeRequest {
 }
 struct Permission {
     data_id: Uuid,
+    // Scoped to this live approval, even when a restart restores the same data directory.
+    diagnostic_instance: Uuid,
     revoked: watch::Sender<bool>,
 }
 impl Permission {
     fn new(data_id: Uuid) -> Self {
         Self {
             data_id,
+            diagnostic_instance: Uuid::new_v4(),
             revoked: watch::channel(false).0,
         }
     }
@@ -756,7 +810,7 @@ impl App {
     }
 
     fn launcher_url(&self) -> String {
-        format!("http://127.0.0.1:{}/app", self.port)
+        launcher_address(self.port)
     }
 
     fn embedded_window_retired(&self) -> bool {
@@ -897,6 +951,17 @@ pub async fn listen(port: Option<u16>) -> Result<TcpListener> {
     bail!("Piik App discovery ports are occupied")
 }
 
+#[derive(Debug)]
+pub(crate) struct AppDirectoryInUse(pub(crate) std::fs::File);
+
+impl std::fmt::Display for AppDirectoryInUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This App data directory is already in use")
+    }
+}
+
+impl std::error::Error for AppDirectoryInUse {}
+
 // The file is the guard: closing it releases the process's directory ownership.
 pub(crate) fn lock_directory(directory: &std::path::Path) -> Result<std::fs::File> {
     std::fs::create_dir_all(directory)?;
@@ -906,13 +971,162 @@ pub(crate) fn lock_directory(directory: &std::path::Path) -> Result<std::fs::Fil
         .create(true)
         .truncate(false)
         .open(directory.join("app.lock"))?;
-    piik_native::hosted_room::try_lock_file(&owner).map_err(|error| {
-        match error.kind() {
-            std::io::ErrorKind::WouldBlock => anyhow!("This App data directory is already in use"),
-            _ => error.into(),
+    match piik_native::hosted_room::try_lock_file(&owner) {
+        Ok(()) => Ok(owner),
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            Err(AppDirectoryInUse(owner).into())
         }
-    })?;
-    Ok(owner)
+        Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+pub(crate) async fn claim_busy(
+    profile: &std::path::Path, mut busy: AppDirectoryInUse, wait: Duration, open: bool,
+) -> Result<Option<std::fs::File>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    // Share one deadline across a delayed WebView, a terminal response and a draining owner.
+    let deadline = tokio::time::Instant::now() + wait;
+    let mut waited = false;
+    loop {
+        #[cfg(windows)]
+        if crate::app_windows::window_owner(&busy.0, open) {
+            return if open { Ok(None) } else { Err(busy.into()) };
+        }
+        let read_port = async {
+            let mut connection = crate::operator_ipc::connect(profile, "app-launcher").await.ok()?;
+            let port = connection.read_u16().await.ok()?;
+            // Only the owner can open a browser. A late join can share its initial launch.
+            connection.write_u8(if !open { b'P' } else if waited { b'J' } else { b'O' }).await.ok()?;
+            (port != 0).then_some(port)
+        };
+        if let Ok(Some(port)) = tokio::time::timeout_at(deadline, read_port).await {
+            println!("{}", launcher_address(port));
+            return Ok(None);
+        }
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() { return Err(busy.into()); }
+        waited = true;
+        drop(busy.0);
+        tokio::time::sleep(remaining.min(Duration::from_millis(150))).await;
+        match lock_directory(profile) {
+            Ok(owner) => return Ok(Some(owner)),
+            Err(error) => busy = error.downcast::<AppDirectoryInUse>()?,
+        }
+    }
+}
+
+#[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+pub async fn serve_desktop(
+    port: Option<u16>, config: Config, stop: impl Future<Output = ()> + Send + 'static,
+) -> Result<()> {
+    let mut stop = Box::pin(stop);
+    let _owner = match lock_directory(&config.data_root) {
+        Ok(owner) => owner,
+        Err(error) => {
+            let busy = error.downcast()?;
+            let owner = tokio::select! {
+                biased;
+                _ = &mut stop => return Ok(()),
+                result = claim_busy(&config.data_root, busy, EXTERNAL_OPEN_TIMEOUT, config.open_browser) => result?,
+            };
+            let Some(owner) = owner else { return Ok(()) };
+            owner
+        }
+    };
+    serve_session(listen(port).await?, config, stop, None, None, SiteTrust::default()).await
+}
+
+#[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+#[tokio::test]
+async fn launcher_handoff_is_scoped_to_the_live_profile_lock() -> Result<()> {
+    let profile = tempfile::tempdir()?;
+    let root = profile.path();
+    let owner = lock_directory(root)?;
+    let busy = || lock_directory(root).unwrap_err().downcast::<AppDirectoryInUse>().unwrap();
+    let wait = Duration::from_secs(2);
+    // A second CLI start can receive a shutdown signal before the owner advertises its endpoint.
+    let config = Config {
+        data_root: root.into(), assets: root.into(), open_browser: false,
+        terminal_notice: None, page_player: None, website_permission_reset: None,
+        window_navigation: None, cloudflared: PathBuf::new(), ice_servers: vec![],
+    };
+    let (quit, stopped) = oneshot::channel();
+    {
+        let mut start = Box::pin(serve_desktop(None, config, async move { let _ = stopped.await; }));
+        assert!(futures_util::poll!(&mut start).is_pending());
+        quit.send(()).unwrap();
+        timeout(wait, start).await??;
+    }
+    assert!(lock_directory(root).is_err());
+    let unavailable = claim_busy(root, busy(), Duration::ZERO, false).await.unwrap_err();
+    assert!(unavailable.is::<AppDirectoryInUse>());
+    {
+        // The App has its own endpoint even when the other operators share the directory.
+        let _owner_endpoint = crate::operator_ipc::Listener::bind(root, "owner")?;
+        let _tunnel_endpoint = crate::operator_ipc::Listener::bind(root, "tunnel")?;
+        let mut requests = Box::pin(launcher_requests(root, 39725).unwrap());
+        for (open, expected) in [(false, b'P'), (true, b'O')] {
+            let (request, result) = timeout(wait, async {
+                tokio::join!(requests.next(), claim_busy(root, busy(), wait, open))
+            }).await?;
+            assert_eq!(request, Some(expected));
+            assert!(result?.is_none());
+        }
+    }
+    let delayed = async {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        let mut requests = Box::pin(launcher_requests(root, 39725).unwrap());
+        requests.next().await
+    };
+    let (result, request) = timeout(wait, async {
+        tokio::join!(claim_busy(root, busy(), wait, true), delayed)
+    }).await?;
+    assert!(result?.is_none());
+    assert_eq!(request, Some(b'J'));
+    assert!(!should_open_launcher(b'J', Some(Duration::ZERO)));
+    assert!(should_open_launcher(b'J', None));
+    assert!(should_open_launcher(b'J', Some(EXTERNAL_OPEN_TIMEOUT)));
+    assert!(!should_open_launcher(b'P', None));
+    assert!(should_open_launcher(b'O', Some(Duration::ZERO)));
+    // The endpoint is retired while the old service still owns the directory.
+    let (next, ()) = tokio::join!(claim_busy(root, busy(), wait, false), async {
+        tokio::task::yield_now().await;
+        drop(owner);
+    });
+    let next = next?.expect("new owner after shutdown");
+    assert!(lock_directory(root).is_err());
+    drop(next);
+    lock_directory(root)?;
+    Ok(())
+}
+
+// Scoped to the terminal service loop. There is no port file to survive a crash.
+#[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+fn should_open_launcher(command: u8, since_open: Option<Duration>) -> bool {
+    // A second start that waited for this owner can share its successful launch.
+    // An ordinary request to reopen an established launcher always takes effect.
+    command == b'O' || (command == b'J' && since_open.is_none_or(|age| age >= EXTERNAL_OPEN_TIMEOUT))
+}
+
+#[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+fn launcher_requests(profile: &std::path::Path, port: u16) -> Option<impl futures_util::Stream<Item = u8>> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = crate::operator_ipc::Listener::bind(profile, "app-launcher")
+        .inspect_err(|_| log::warn!(target: "piik.app", "Cannot advertise App launcher to a second start")).ok()?;
+    // Retain a partial exchange across unrelated service events. Dropping the stream
+    // retires both the endpoint and any active client before shutdown starts.
+    Some(futures_util::stream::unfold(listener, move |mut listener| async move {
+        loop {
+            let mut connection = listener.accept_with_retry().await;
+            if let Ok(Ok(command)) = timeout(IO_TIMEOUT, async {
+                connection.write_u16(port).await?;
+                connection.read_u8().await
+            }).await {
+                return Some((command, listener));
+            }
+        }
+    }))
 }
 
 /// Local approval and persistent room hosting share one process, not page lifetime.
@@ -934,6 +1148,13 @@ pub async fn serve_with_shell(
     trust: SiteTrust,
 ) -> Result<()> {
     let _owner = lock_directory(&config.data_root)?;
+    serve_session(listener, config, stop, ready, quit, trust).await
+}
+
+async fn serve_session(
+    listener: TcpListener, config: Config, stop: impl Future<Output = ()> + Send + 'static,
+    ready: Option<oneshot::Sender<String>>, quit: Option<QuitCheck>, trust: SiteTrust,
+) -> Result<()> {
     let session = session_history::Session::for_profile(&config.data_root);
     let result = serve_owned(listener, config, stop, ready, quit, trust, None).await;
     if let Err(error) = &result {
@@ -1067,6 +1288,7 @@ async fn serve_owned_with_hooks(
         )
         .route(LAUNCHER_OPEN_PATH, post(open_window))
         .route("/api/app-launcher/website-permissions", post(reset_website_permissions))
+        .route("/api/app-launcher/debug/linked", get(diagnostics::linked))
         .route(
             "/api/app-launcher/debug/export",
             post(diagnostics::export).layer(DefaultBodyLimit::max(MAX_PAGE_REPORT_BYTES)),
@@ -1102,7 +1324,9 @@ async fn serve_owned_with_hooks(
     // Only a quit transferred from a failed window has a browser entry to resume.
     let mut resume_launch = None;
     let mut fallback_confirmation: Option<(QuitImpact, Option<NativeQuitConfirm>)> = None;
-    let mut native_quit_confirm: Option<oneshot::Receiver<bool>> = None;
+    let mut native_quit_confirm = None;
+    let mut confirmation_error = None;
+    let stop_error = &mut confirmation_error;
     let shutdown_app = app.clone();
     let shutdown = async move {
         shutdown_app.desktop.revoke();
@@ -1114,6 +1338,12 @@ async fn serve_owned_with_hooks(
     let result = crate::web::serve_http(listener, router, crate::web::HttpEntry::App, async move {
         tokio::pin!(stop);
         let mut closing = app.closing.subscribe();
+        #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+        let advertise = || launcher_requests(&app.config.data_root, address.port()).map(Box::pin);
+        #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+        let mut launcher = browser_handoff.is_none().then(advertise).flatten();
+        #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+        let mut last_open = None::<Instant>;
         let mut desktop_timer = None;
         let mut refresh = tokio::time::interval(Duration::from_secs(1));
         refresh.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1121,6 +1351,14 @@ async fn serve_owned_with_hooks(
         let mut report = JoinSet::new();
         loop {
             if *closing.borrow() {
+                break;
+            }
+            // Console setup can yield after registering shutdown. Do not launch
+            // a browser for a service that has already been told to stop.
+            if launch.is_some() && (stop.as_mut().now_or_never().is_some()
+                || console_shutdown.as_mut().is_some_and(|signal| signal.as_mut().now_or_never().is_some())
+                || terminal_interrupt.as_ref().is_some_and(|interrupt| interrupt.notified().now_or_never().is_some()))
+            {
                 break;
             }
             if let Some((url, message)) = launch.take() {
@@ -1139,10 +1377,10 @@ async fn serve_owned_with_hooks(
             if terminal.is_none() {
                 if let Some((impact, confirm)) = fallback_confirmation.take() {
                     let Some(confirm) = confirm else {
-                        eprintln!("Quit confirmation unavailable; stopping Piik App.");
+                        *stop_error = Some(anyhow!("Piik quit confirmation unavailable"));
                         break;
                     };
-                    native_quit_confirm = Some(confirm(impact));
+                    native_quit_confirm = Some(Box::pin(confirm.ask(impact)));
                 }
             }
             tokio::select! {
@@ -1160,6 +1398,23 @@ async fn serve_owned_with_hooks(
                     }
                 } => break,
                 _ = closing.changed() => break,
+                _request = async {
+                    #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+                    if let Some(requests) = &mut launcher { return requests.next().await; }
+                    std::future::pending::<Option<u8>>().await
+                } => {
+                    #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+                    match _request {
+                        None => launcher = None,
+                        Some(command) if should_open_launcher(command, last_open.map(|time| time.elapsed()))
+                            && opening.is_none() && resume_launch.is_none()
+                            && !terminal.as_ref().is_some_and(terminal::Terminal::confirming_quit) =>
+                        {
+                            launch = Some((app.launcher_url(), terminal::Message::OpeningLauncher));
+                        }
+                        _ => {}
+                    }
+                }
                 handoff = async {
                     match browser_handoff.as_mut() {
                         Some(receiver) => receiver.await,
@@ -1188,6 +1443,8 @@ async fn serve_owned_with_hooks(
                         BrowserTarget::InitialEntry => entry.clone(),
                     };
                     if request.console_attached {
+                        #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+                        { launcher = advertise(); }
                         let current_language = app
                             .sites_io(|sites| sites.console_language())
                             .await
@@ -1208,6 +1465,7 @@ async fn serve_owned_with_hooks(
                         } else {
                             let fallback_console = console::Console::new(current_language.as_deref());
                             fallback_console.startup(BUILD_VERSION, BUILD_REVISION, address.port());
+                            hosted::show_current(&app, &fallback_console).await;
                             if let Some(notice) = &request.notice {
                                 eprintln!("{notice}");
                             }
@@ -1236,7 +1494,18 @@ async fn serve_owned_with_hooks(
                         None => std::future::pending().await,
                     }
                 } => {
-                    if !matches!(decision, Ok(false)) { break; }
+                    match decision {
+                        Ok(true) => break,
+                        Ok(false) => {}
+                        Err(error) if console_shutdown.is_some() => {
+                            eprintln!("Piik is still running. Press Ctrl+C to quit. / Piik 仍在运行，按 Ctrl+C 退出。 {error:#}");
+                        }
+                        Err(error) => {
+                            // No tray, terminal input or console interrupt remains.
+                            *stop_error = Some(error);
+                            break;
+                        }
+                    }
                     native_quit_confirm = None;
                     launch = resume_launch.take();
                 }
@@ -1255,6 +1524,8 @@ async fn serve_owned_with_hooks(
                             terminal_interrupt = None;
                             terminal.take().unwrap().input_closed();
                             app.terminal_active.store(false, std::sync::atomic::Ordering::Relaxed);
+                            let lines = console::Console::new(handoff_console_language.get().copied());
+                            hosted::show_current(&app, &lines).await;
                         }
                         terminal::Command::Quit => {
                             if app.quit_preference().await == QuitPreference::Quit {
@@ -1301,10 +1572,9 @@ async fn serve_owned_with_hooks(
                         command @ (terminal::Command::Launcher | terminal::Command::Site) => {
                             let (url, message) = if command == terminal::Command::Launcher {
                                 (app.launcher_url(), terminal::Message::OpeningLauncher)
-                            } else if let Ok(target) = hosted::owner_target(&app).await {
+                            } else if let Some(target) = view.launch_id().and_then(|id| hosted::terminal_target(&app, id)) {
                                 (target, terminal::Message::OpeningChannel)
                             } else {
-                                // The channel's only refusal is that it is not ready yet.
                                 view.feedback(terminal::Message::ChannelNotReady);
                                 continue;
                             };
@@ -1327,6 +1597,8 @@ async fn serve_owned_with_hooks(
                     opening = None;
                     let error = match result {
                         Ok(Ok(())) => {
+                            #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+                            { last_open = Some(Instant::now()); }
                             if let Some(view) = &mut terminal { view.opened(); }
                             continue;
                         }
@@ -1340,6 +1612,8 @@ async fn serve_owned_with_hooks(
                 }
             }
         }
+        #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+        drop(launcher);
         refreshing.shutdown().await;
         report.shutdown().await;
         terminal.take();
@@ -1348,6 +1622,7 @@ async fn serve_owned_with_hooks(
     .await;
     shutdown.await;
     result?;
+    if let Some(error) = confirmation_error { return Err(error); }
     console::Console::new(console_language.get().copied()).stopped();
     Ok(())
 }
@@ -1428,7 +1703,17 @@ async fn check_access(app: Arc<App>, request: HttpRequest<axum::body::Body>, nex
         let local = origin.as_ref().is_some_and(|site| local_origin(&app, site));
         if matches!(*request.method(), axum::http::Method::GET | axum::http::Method::HEAD) {
             let mut sites = headers.get_all("sec-fetch-site").iter();
-            if !sites.next().is_some_and(|site| site == "same-origin") || sites.next().is_some() {
+            // Chrome omits Fetch Metadata on WebSocket upgrades. The linked handler
+            // additionally requires one exact local Origin matching the Host.
+            let linked_upgrade = path == "/api/app-launcher/debug/linked"
+                && request.method() == axum::http::Method::GET
+                && local
+                && headers.get(header::UPGRADE).is_some_and(|v| v.as_bytes().eq_ignore_ascii_case(b"websocket"));
+            let valid = match sites.next() {
+                Some(site) => site == "same-origin" && sites.next().is_none(),
+                None => linked_upgrade,
+            };
+            if !valid {
                 return StatusCode::FORBIDDEN.into_response();
             }
         }
@@ -1609,12 +1894,9 @@ fn launcher_state_from_snapshot(
         Some(hosted::Mode::Tunnel) => Some(&hosted::Mode::Link),
         other => other,
     };
+    // The start form keeps the saved address in publication. Only a live site offers a link.
     let public_origin = match running {
         Some(local) if matches!(local.mode, hosted::Mode::External) => invitation.as_deref(),
-        None if matches!(startup, sites::StartupIntent::Owned) => publication
-            .as_ref()
-            .filter(|record| matches!(record.mode, hosted::Mode::External))
-            .and_then(|record| record.public_origin.as_deref()),
         _ => None,
     };
     let mut state = json!({"sites":registry.approvals.keys().collect::<Vec<_>>(),"startupSite":site,"startupMode":startup_mode,
@@ -1647,7 +1929,8 @@ fn launcher_state(registry: &Registry, sites: &sites::Sites, port: u16) -> Resul
     launcher_state_from_snapshot(registry, &snapshot, port)
 }
 
-async fn read_launcher_state(app: &App, include_quit: bool) -> Result<Value> {
+async fn read_launcher_state(app: &App, full: bool) -> Result<Value> {
+    let include_quit = full && app.quit_settings;
     let snapshot = app
         .sites_io(move |sites| {
             Ok(LauncherSitesSnapshot {
@@ -1658,9 +1941,17 @@ async fn read_launcher_state(app: &App, include_quit: bool) -> Result<Value> {
             })
         })
         .await?;
-    let registry = app.registry.lock().await;
-    let mut state = launcher_state_from_snapshot(&registry, &snapshot, app.port)?;
-    drop(registry);
+    // Stop and restart own the launch slot through retirement. Sample the live
+    // site and its progress together, after waiting for that slot.
+    let mut state = {
+        let launch = if full { Some(app.launch.lock().await) } else { None };
+        let registry = app.registry.lock().await;
+        let mut state = launcher_state_from_snapshot(&registry, &snapshot, app.port)?;
+        if let Some(launch) = launch {
+            hosted::describe_launch(launch.as_ref(), &mut state);
+        }
+        state
+    };
     if let Some(choice) = snapshot.quit_preference {
         state["quitPreference"] = json!(app.normalize_quit_preference(choice));
     }
@@ -1680,11 +1971,11 @@ const READ_LAUNCHER: &str = "App launcher state could not be read";
 const READ_BOOKMARKS: &str = "App bookmarks could not be read";
 const SAVE_SETTINGS: &str = "App settings could not be saved";
 async fn launcher_view(app: &App) -> anyhow::Result<Value> {
-    let mut state = read_launcher_state(app, app.quit_settings).await?;
+    let mut state = read_launcher_state(app, true).await?;
     state["windowNavigation"] = json!(app.window_navigation_available());
     state["quitBackgroundSupported"] = json!(app.supports_quit_background());
     state["websitePermissionReset"] = json!(app.website_permission_reset().is_some());
-    hosted::describe(app, &mut state).await?;
+    hosted::describe_network(app, &mut state).await?;
     if let Some(tunnel) = app.tunnel.snapshot() {
         state["tunnel"] = tunnel;
     }
@@ -1892,6 +2183,12 @@ async fn verify_launcher_site(
     // Its ephemeral HTTPS certificate belongs to that listener only.
     let (local, external_open) = {
         let registry = app.registry.lock().await;
+        // A bookmark stores an address. Opening it still verifies the channel.
+        if matches!(check, SiteCheck::Bookmark)
+            && registry.approvals.get(origin).is_some_and(|permission| !*permission.revoked.borrow())
+        {
+            return Ok(());
+        }
         let external_open = matches!(check, SiteCheck::Open(_))
             && !local_origin(app, origin) && !is_local_origin(&registry, origin);
         (registry.owned_loopback(origin).map(str::to_owned), external_open)
@@ -1945,11 +2242,12 @@ async fn verify_launcher_site(
         Some(client) => client,
         None => plain_probe_client_for_proxy(proxy).await?,
     };
+    let direct_https = target.scheme() == "https" && proxy == crate::outbound::TargetProxy::Direct;
     let mut request = client.get(target);
     if external_open {
         request = request.timeout(EXTERNAL_OPEN_TIMEOUT);
     }
-    let response = send_probe(request, observation).await?;
+    let response = send_probe(request, observation, direct_https).await?;
     let certificate = attempt.and_then(|attempt| attempt.take());
     if let Some(cert) = &certificate {
         let peer = response.extensions().get::<reqwest::tls::TlsInfo>()
@@ -2048,42 +2346,21 @@ async fn plain_probe_client_for_proxy(
 async fn send_probe(
     request: reqwest::RequestBuilder,
     observation: Option<&LauncherOpenObservation>,
+    direct_https: bool,
 ) -> std::result::Result<reqwest::Response, SiteCheckError> {
     log::info!(target: "piik.app", "{}", json!({"event":"site_probe_request_started"}));
     if let Some(observation) = observation {
         observation.mark(|milestones| &mut milestones.probe_send_ms);
     }
-    let response = request.send().await.map_err(probe_failure)?;
+    let response = request.send().await.map_err(|error| probe_failure_for(error, direct_https))?;
     if let Some(observation) = observation {
         observation.mark(|milestones| &mut milestones.probe_headers_ms);
     }
     Ok(response)
 }
 
-async fn probe_site(
-    target: url::Url,
-    tls: Option<rustls::ClientConfig>,
-    observation: Option<&LauncherOpenObservation>,
-) -> std::result::Result<reqwest::Response, SiteCheckError> {
-    let client = if let Some(tls) = tls {
-        let check_target = target.clone();
-        tokio::task::spawn_blocking(move || {
-            let mut builder = reqwest::Client::builder()
-                .redirect(reqwest::redirect::Policy::none())
-                .timeout(IO_TIMEOUT)
-                .tls_backend_preconfigured(tls)
-                .tls_info(true);
-            if matches!(crate::outbound::inspect_proxy(&check_target), crate::outbound::TargetProxy::Direct) {
-                builder = builder.no_proxy();
-            }
-            builder.build()
-        })
-        .await
-        .map_err(|_| site_unavailable())?
-        .map_err(probe_failure)?
-    } else {
-        plain_probe_client(&target).await?
-    };
+async fn probe_site(target: url::Url) -> std::result::Result<reqwest::Response, SiteCheckError> {
+    let client = plain_probe_client(&target).await?;
     let wan_target = match target.host() {
         Some(url::Host::Domain(host)) => !host.eq_ignore_ascii_case("localhost"),
         Some(url::Host::Ipv4(ip)) => !ip.is_loopback(),
@@ -2094,10 +2371,15 @@ async fn probe_site(
     if wan_target {
         request = request.timeout(EXTERNAL_OPEN_TIMEOUT);
     }
-    send_probe(request, observation).await
+    send_probe(request, None, false).await
 }
 
 fn probe_failure(error: reqwest::Error) -> SiteCheckError {
+    probe_failure_for(error, false)
+}
+
+fn probe_failure_for(error: reqwest::Error, direct_https: bool) -> SiteCheckError {
+    let mut unexpected_record = false;
     let timeout = error.is_timeout();
     let connect = error.is_connect();
     let error = error.without_url();
@@ -2107,14 +2389,23 @@ fn probe_failure(error: reqwest::Error) -> SiteCheckError {
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(&error);
     while let Some(cause) = current {
         causes.push(cause.to_string());
-        if let Some(code) = cause.downcast_ref::<std::io::Error>().and_then(|e| e.raw_os_error()) {
-            errno = Some(code);
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            errno = io.raw_os_error().or(errno);
+            // TLS connectors nest io::Error. Its source() skips the wrapped error itself.
+            if let Some(inner) = io.get_ref() {
+                current = Some(inner);
+                continue;
+            }
         }
+        unexpected_record |= matches!(cause.downcast_ref::<rustls::Error>(),
+            Some(rustls::Error::InvalidMessage(rustls::InvalidMessage::InvalidContentType)));
         current = cause.source();
     }
     log::warn!(target: "piik.app", "{}", json!({"event":"site_probe_failed","timeout":timeout,
         "connect":connect,"causes":causes,"osError":errno,"certificate":certificate}));
-    if timeout { probe_unavailable("timeout") } else { site_unavailable() }
+    if timeout { probe_unavailable("timeout") }
+    else if direct_https && connect && unexpected_record { probe_unavailable("https_response") }
+    else { site_unavailable() }
 }
 
 fn probe_unavailable(reason: &str) -> SiteCheckError {
@@ -2122,7 +2413,7 @@ fn probe_unavailable(reason: &str) -> SiteCheckError {
 }
 
 async fn verify_site(origin: &str) -> std::result::Result<(), SiteCheckError> {
-    verify_marker(probe_site(health_target(origin)?, None, None).await?).await
+    verify_marker(probe_site(health_target(origin)?).await?).await
 }
 
 async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(), SiteCheckError> {
@@ -2332,17 +2623,20 @@ enum Startup {
     Owned(bool),
 }
 async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> ApiResult {
-    if matches!(change, Startup::Owned(false)) {
-        return Err(invalid_request("Expected owned to be true"));
-    }
+    let selected = match change {
+        Startup::Owned(false) => return Err(invalid_request("Expected owned to be true")),
+        Startup::Owned(true) => None,
+        Startup::Site(site) => Some(site),
+    };
+    let require_publication = selected.is_none();
     let sites_guard = app.sites.clone().lock_owned().await;
     if *app.closing.borrow() {
         drop(sites_guard);
         return Err(operation_failure(SAVE_SETTINGS)(anyhow!("App is closing")));
     }
-    let intent = match change {
-        Startup::Site(site) if site.is_empty() => Some(sites::StartupIntent::None),
-        Startup::Site(site) => {
+    let intent = match selected {
+        Some(site) if site.is_empty() => Some(sites::StartupIntent::None),
+        Some(site) => {
             let registry = app.registry.lock().await;
             if registry.permission(&site).is_some() {
                 if registry.local.as_ref().is_some_and(|local| {
@@ -2356,50 +2650,30 @@ async fn startup(State(app): State<Arc<App>>, Json(change): Json<Startup>) -> Ap
                 None
             }
         }
-        Startup::Owned(true) => {
-            let saved = tokio::task::spawn_blocking(move || {
-                let sites = sites_guard;
-                let publication = sites.publication()?;
-                if !can_start_owned(publication.as_ref()) {
-                    return Ok::<bool, anyhow::Error>(false);
-                }
-                sites.set_startup(&sites::StartupIntent::Owned)?;
-                Ok(true)
-            })
-            .await
-            .map_err(|error| operation_failure(SAVE_SETTINGS)(error.into()))?
-            .map_err(operation_failure(SAVE_SETTINGS))?;
-            if !saved {
-                return Err((
-                    StatusCode::CONFLICT,
-                    Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
-                ));
+        None => Some(sites::StartupIntent::Owned),
+    };
+    let saved = if let Some(intent) = intent {
+        tokio::task::spawn_blocking(move || {
+            let sites = sites_guard;
+            if require_publication && !can_start_owned(sites.publication()?.as_ref()) {
+                return Ok::<bool, anyhow::Error>(false);
             }
-            return read_launcher_state(&app, false)
-                .await
-                .map(Json)
-                .map_err(operation_failure(READ_LAUNCHER));
-        }
-        Startup::Owned(false) => unreachable!(),
-    };
-    let Some(intent) = intent else {
-        drop(sites_guard);
-        return Err((
-            StatusCode::CONFLICT,
-            Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?),
-        ));
-    };
-    tokio::task::spawn_blocking(move || {
-        let sites = sites_guard;
-        sites.set_startup(&intent)
-    })
-    .await
-    .map_err(|error| operation_failure(SAVE_SETTINGS)(error.into()))?
-    .map_err(operation_failure(SAVE_SETTINGS))?;
-    read_launcher_state(&app, false)
+            sites.set_startup(&intent)?;
+            Ok(true)
+        })
         .await
-        .map(Json)
-        .map_err(operation_failure(READ_LAUNCHER))
+        .map_err(|error| operation_failure(SAVE_SETTINGS)(error.into()))?
+        .map_err(operation_failure(SAVE_SETTINGS))?
+    } else {
+        drop(sites_guard);
+        false
+    };
+    let state = Json(read_launcher_state(&app, false).await.map_err(operation_failure(READ_LAUNCHER))?);
+    if saved {
+        Ok(state)
+    } else {
+        Err((StatusCode::CONFLICT, state))
+    }
 }
 async fn upgrade(
     State(app): State<Arc<App>>,
@@ -2461,7 +2735,7 @@ fn control_request(text: &str) -> Result<std::result::Result<Request, Value>> {
     let Ok(mut request) = request else {
         return Ok(Err(invalid()));
     };
-    if matches!(request.operation, Operation::TunnelAddress(ref req) if req.is_unknown())
+    if matches!(request.operation, Operation::TunnelAddress(ref req) if req.is_unknown() || req.launcher_only())
         || matches!(
             request.operation,
             Operation::TemporaryAddress { action: hosted::AddressAction::Unknown }
@@ -2557,6 +2831,8 @@ enum Operation {
     CommitPreparedCapture {
         publication_id: Uuid,
         capture_id: Uuid,
+        #[serde(default)]
+        control_off: bool,
     },
     CaptureAudioSettings {
         publication_id: Uuid,
@@ -2622,9 +2898,11 @@ enum Operation {
         controller_session_id: Uuid,
         intent: Uuid,
         allow: bool,
+        stop_shortcut: Option<u8>,
     },
     InputShortcut {
         publication_id: Uuid,
+        capture_id: Option<Uuid>,
         key: u8,
     },
     VoiceShortcuts(voice_shortcuts::Settings),
@@ -2750,7 +3028,11 @@ async fn connection(
                 };
                 match result {
                     Ok(((host, preparation, ready, relay_capacity, endpoint), creator_id, channel_id)) => {
-                        send_control(&mut writer, control_reply(request.id, Ok(json!({"sessionId": endpoint})))).await?;
+                        let result = json!({
+                            "sessionId": endpoint,
+                            "diagnosticInstance": permission.diagnostic_instance,
+                        });
+                        send_control(&mut writer, control_reply(request.id, Ok(result))).await?;
                         break ((host, preparation, ready, relay_capacity), creator_id, channel_id);
                     }
                     Err(error) => send_control(&mut writer, control_reply(request.id, Err(error))).await?,
@@ -2773,11 +3055,13 @@ async fn connection(
             let mut voice_shortcuts = app.voice_shortcuts.connect();
             let mut captures = PageCaptures::new(host.clone(), &app.external_inputs, app.port);
             let mut operations = FuturesUnordered::new();
+            let mut page_replies: FuturesUnordered<BoxFuture<'_, Value>> = FuturesUnordered::new();
             let mut opening = None;
             let mut metrics = None;
             let mut targets = None;
             let mut microphones = None;
-            let mut previews = [None, None];
+            // Two jobs per connection let another preview progress while one waits for a frame or stops.
+            let mut previews = [const { None }; PREVIEW_CONCURRENCY];
             loop {
                 let [first_preview, second_preview] = &mut previews;
                 let message = tokio::select! {
@@ -2824,7 +3108,24 @@ async fn connection(
                         continue;
                     }
                     _ = host.closed() => return Ok("host_queue_closed"),
-                    message = queue.recv() => message,
+                    // One extra slot lets window controls such as close pass a full set of script waits.
+                    message = queue.recv(), if page_replies.len() <= queue.max_capacity() => message,
+                    Some(response) = page_replies.next(), if !page_replies.is_empty() => {
+                        // Selection facts (including the current top-level URL) precede confirmation.
+                        for _ in 0..event_queue.len() {
+                            let Ok(event) = event_queue.try_recv() else {
+                                break;
+                            };
+                            timeout(
+                                IO_TIMEOUT,
+                                writer.send(control_event_message(&pages, event)),
+                            )
+                            .await??;
+                        }
+                        send_page_media_changes(&mut writer, pages.take_media_changes()).await?;
+                        send_control(&mut writer, response).await?;
+                        continue;
+                    }
                     response = async {
                         tokio::select! {
                             response = catalog_reply(&mut targets) => response,
@@ -2963,7 +3264,8 @@ async fn connection(
                                 page_id, candidate_id,
                                 choice_id,
                                 read_id,
-                            } => match pages.inspect_mpd(page_id, candidate_id, choice_id, read_id) {
+                                retain_catalog,
+                            } => match pages.inspect_mpd(page_id, candidate_id, choice_id, read_id, retain_catalog) {
                                 Ok(work) => {
                                     operations.push(
                                         async move { control_reply(request.id, work.await) }.boxed(),
@@ -3013,43 +3315,25 @@ async fn connection(
                             }
                         }
                     }
-                    Operation::Page(page::Operation::PageMediaStop { page_id, candidate_id }) => {
-                        if let Some(candidate) = candidate_id {
-                            pages.cancel_candidate(page_id, candidate);
-                            pages.request(page::Operation::PageMediaStop { page_id, candidate_id }).await
-                        } else {
-                            pages.stop_media(page_id);
-                            Ok(Value::Null)
-                        }
+                    Operation::Page(page::Operation::PageMediaStop { page_id, candidate_id: None }) => {
+                        pages.stop_media(page_id);
+                        Ok(Value::Null)
                     }
+                    Operation::Page(
+                        page::Operation::PagePrepare { .. }
+                        | page::Operation::PageRead { .. }
+                        | page::Operation::PageReadElement { .. }
+                        | page::Operation::PagePatchCandidate { .. }
+                        | page::Operation::PageSelect { .. },
+                    ) if page_replies.len() >= queue.max_capacity() => Err(anyhow!("request_pending")),
                     Operation::Page(operation) => {
-                        let source_page =
-                            if let page::Operation::PageMediaSources { page_id, candidate_id } =
-                                &operation
-                            {
-                                Some((*page_id, *candidate_id))
-                            } else {
-                                None
-                            };
-                        let mut result = pages.request(operation).await;
-                        if let (Some(page), Ok(value)) = (source_page, &mut result) {
-                            let sources = pages.media_sources(page.0, page.1);
-                            value["reader"] = serde_json::to_value(sources.reader)?;
-                            value["byteSource"] = serde_json::to_value(sources.byte_source)?;
+                        if let page::Operation::PageMediaStop { page_id, candidate_id: Some(candidate) } = &operation {
+                            pages.cancel_candidate(*page_id, *candidate);
                         }
-                        // Selection facts (including the current top-level URL) precede confirmation.
-                        for _ in 0..event_queue.len() {
-                            let Ok(event) = event_queue.try_recv() else {
-                                break;
-                            };
-                            timeout(
-                                IO_TIMEOUT,
-                                writer.send(control_event_message(&pages, event)),
-                            )
-                            .await??;
-                        }
-                        send_page_media_changes(&mut writer, pages.take_media_changes()).await?;
-                        result
+                        let work = pages.request(operation);
+                        let id = request.id;
+                        page_replies.push(async move { control_reply(id, work.await) }.boxed());
+                        continue;
                     }
                     Operation::Unknown => Err(anyhow!("unsupported")),
                     Operation::Hello { .. } => Err(anyhow!("already_initialized")),
@@ -3197,8 +3481,9 @@ async fn connection(
                     Operation::CommitPreparedCapture {
                         publication_id,
                         capture_id,
+                        control_off,
                     } => {
-                        match captures.commit(&request.id, publication_id, capture_id) {
+                        match captures.commit(&request.id, publication_id, capture_id, control_off) {
                             Ok(()) => continue,
                             Err(error) => Err(error),
                         }
@@ -3276,7 +3561,7 @@ async fn connection(
                         match captures.configure_encoding(publication_id, capture_id, codec_mode, encoding_execution) {
                             Ok(work) => {
                                 operations.push(async move {
-                                    control_reply(request.id, work.await.map(|codec| json!({ "codec": codec })))
+                                    control_reply(request.id, work.await.map(|codec| json!({ "codec": codec.wire_name() })))
                                 }.boxed());
                                 continue;
                             }
@@ -3392,14 +3677,16 @@ async fn connection(
                         controller_session_id,
                         intent,
                         allow,
+                        stop_shortcut,
                     } => captures
-                        .decide_input(publication_id, controller_session_id, intent, allow)
+                        .decide_input(publication_id, controller_session_id, intent, allow, stop_shortcut)
                         .map(|()| Value::Null),
                     Operation::InputShortcut {
                         publication_id,
+                        capture_id,
                         key,
                     } => {
-                        let shortcut = captures.set_input_shortcut(publication_id, key);
+                        let shortcut = captures.set_input_shortcut(publication_id, capture_id, key);
                         match shortcut {
                             Ok(shortcut) => {
                                 let desktop = app.desktop.clone();
@@ -3478,19 +3765,19 @@ fn empty_capture_catalog() -> Value {
     json!({"sources": [], "codecs": [], "softwareEncodingCodecs": [], "processAudio": false, "processAudioExclusion": false, "systemAudio": false, "captureBorderControl": false, "videoAdaptation": false, "liveEncoding": false})
 }
 
+const PREVIEW_CONCURRENCY: usize = 2;
+
 async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
     #[cfg(feature = "capture")]
     {
         use piik_native::capture::{self, VideoCodec};
-        let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(|codec| match codec {
-            VideoCodec::H264 => "h264", VideoCodec::Vp8 => "vp8",
-            VideoCodec::Av1 => "av1", VideoCodec::Hevc { .. } => "hevc",
-        }).collect::<Vec<_>>();
+        let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(VideoCodec::wire_name).collect::<Vec<_>>();
         let catalog = capture::catalog().await?;
         let audio = catalog.audio;
         let codecs = names(catalog.codecs);
         let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
-            "previewConcurrency": 2,
+            "strictEncoding": true, "hardwareEncodingCodecs": names(catalog.hardware),
+            "previewConcurrency": PREVIEW_CONCURRENCY,
             "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
             "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
             "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
@@ -3501,6 +3788,9 @@ async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
         {
             if !catalog.window_icons.is_empty() {
                 result["windowIcons"] = json!(catalog.window_icons);
+            }
+            if !catalog.cloaked_windows.is_empty() {
+                result["cloakedWindows"] = json!(catalog.cloaked_windows);
             }
             if catalog.cursor { result["captureCursorControl"] = json!(true); }
             result["renderEndpoints"] = json!(catalog.endpoints);
@@ -3771,9 +4061,14 @@ mod lifecycle_tests {
         let site = "https://owned.test".to_string();
         let key = (site.clone(), Uuid::from_u128(1), Uuid::from_u128(2));
         let permission = Arc::new(Permission::new(Uuid::from_u128(3)));
+        let instance = permission.diagnostic_instance;
+        assert_eq!(instance.get_version_num(), 4);
+        assert_ne!(instance, Permission::new(permission.data_id).diagnostic_instance);
         let other_site = "https://other.test".to_string();
         let other_key = (other_site.clone(), key.1, key.2);
         let other_permission = Arc::new(Permission::new(Uuid::from_u128(4)));
+        let other_instance = other_permission.diagnostic_instance;
+        assert_ne!(instance, other_instance);
         let (commands, mut receiver) = mpsc::channel(1);
         let (ready, admitted) = watch::channel(None);
         let (stop, mut stopped) = watch::channel(false);
@@ -3980,7 +4275,7 @@ mod lifecycle_tests {
         assert_eq!(exchange(&mut delayed_hello, json!({
             "id":"late-hello","type":"hello","channelId":key.1,
             "userId":key.2,"credential":"owned","name":"Test"
-        })).await, json!({"id":"late-hello","result":{"sessionId":endpoint}}));
+        })).await, json!({"id":"late-hello","result":{"sessionId":endpoint,"diagnosticInstance":instance}}));
         delayed_hello.close(None).await.unwrap();
         let connected = app
             .hello(
@@ -4007,7 +4302,7 @@ mod lifecycle_tests {
             );
             assert_eq!(
                 exchange(&mut socket, hello.clone()).await,
-                json!({"id":"hello","result":{"sessionId":endpoint}})
+                json!({"id":"hello","result":{"sessionId":endpoint,"diagnosticInstance":instance}})
             );
             let initial: Value = serde_json::from_str(socket.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
             assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
@@ -4055,6 +4350,7 @@ mod lifecycle_tests {
                 let mut other_request = request.clone();
                 let other_origin = if revoke { &other_site } else { &site };
                 let expected_endpoint = if revoke { other_endpoint } else { endpoint };
+                let expected_instance = if revoke { other_instance } else { instance };
                 other_request.headers_mut().insert("Origin", other_origin.parse().unwrap());
                 let (mut other, _) = connect_async(other_request).await.unwrap();
                 assert_eq!(
@@ -4062,7 +4358,7 @@ mod lifecycle_tests {
                         "id":"hello","type":"hello","channelId":key.1,
                         "userId":key.2,"credential":"owned","name":"Other tab"
                     })).await,
-                    json!({"id":"hello","result":{"sessionId":expected_endpoint}})
+                    json!({"id":"hello","result":{"sessionId":expected_endpoint,"diagnosticInstance":expected_instance}})
                 );
                 let initial: Value = serde_json::from_str(other.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
                 assert_eq!(initial, json!({"type":"native_preparation","attempts":[]}));
@@ -4333,8 +4629,10 @@ mod lifecycle_tests {
         let (_retire, retired) = watch::channel(false);
         let (page_calls, mut held_pages) = mpsc::unbounded_channel();
         let dispatch: page::Dispatcher = Arc::new(move |command| {
-            if let page::Command::Request { operation: page::Operation::PageFocus { .. }, reply, .. } = command {
-                page_calls.send(reply).unwrap();
+            if let page::Command::Request { operation: page::Operation::PageRead { .. }, reply, events, .. } = command {
+                page_calls.send((reply, events)).unwrap();
+            } else if let page::Command::Request { operation: page::Operation::PageClose { .. }, reply, .. } = command {
+                let _ = reply.send(Ok(Value::Null));
             } else if let page::Command::Request { operation: page::Operation::PageMediaStop { candidate_id: Some(_), .. }, reply, .. } = command {
                 let _ = reply.send(Err("page_player_closed".into()));
             } else if let page::Command::Request { operation: page::Operation::PageMediaSources { .. }, reply, .. } = command {
@@ -4353,6 +4651,7 @@ mod lifecycle_tests {
         });
         let mut app = fixture_app(dir.path(), address.port(), sites);
         app.config.page_player = Some(dispatch);
+        let instance = permission.diagnostic_instance;
         app.registry.get_mut().approvals = BTreeMap::from([(site.clone(), permission)]);
         app.registry.get_mut().hosts = BTreeMap::from([((site.clone(), channel, user), host)]);
         let app = Arc::new(app);
@@ -4405,12 +4704,13 @@ mod lifecycle_tests {
         );
         let admitted = receive!();
         assert_eq!(admitted["id"], "hello");
+        assert_eq!(admitted["result"]["diagnosticInstance"], json!(instance));
         let endpoint = admitted["result"]["sessionId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).unwrap();
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
         socket.close(None).await.unwrap();
         (socket, _) = connect_async(request.clone()).await.unwrap();
         send!(json!({"id":"resume","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
-        assert_eq!(receive!(), json!({"id":"resume","result":{"sessionId":endpoint}}));
+        assert_eq!(receive!(), json!({"id":"resume","result":{"sessionId":endpoint,"diagnosticInstance":instance}}));
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts": &*updates.borrow()}));
         updates.send_replace(vec![]);
         assert_eq!(receive!(), json!({"type":"native_preparation","attempts":[]}));
@@ -4551,27 +4851,53 @@ mod lifecycle_tests {
             send!(json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owned"}));
             let admitted = receive!();
             assert_eq!(admitted["id"], "hello");
+            assert_eq!(admitted["result"]["diagnosticInstance"], json!(instance));
             assert!(admitted["result"]["sessionId"].as_str().and_then(|id| Uuid::parse_str(id).ok()).is_some());
             assert_eq!(receive!()["type"], "native_preparation");
-            send!(json!({"id":"focus","type":"page_focus","pageId":page}));
-            let mut held = timeout(IO_TIMEOUT, held_pages.recv()).await.unwrap().unwrap();
-            // Leave the processor waiting on a real page command while the reader receives a burst.
+            send!(json!({"id":"held","type":"page_read","pageId":page}));
+            let (mut held, events) = timeout(IO_TIMEOUT, held_pages.recv()).await.unwrap().unwrap();
+            // Hold a website reply while independent control traffic crosses the same socket.
             for id in 0..96 {
                 let request = json!({"id":id.to_string(),"type":"cancel_preview","requestId":"idle"});
                 socket.feed(WsMessage::Text(request.to_string().into())).await.unwrap();
             }
             socket.flush().await.unwrap();
-            assert!(timeout(Duration::from_millis(100), socket.next()).await.is_err());
+            for id in 0..96 {
+                assert_eq!(receive!(), json!({"id":id.to_string(),"result":null}));
+            }
+            assert!(!held.is_closed());
             if shutdown {
                 app.closing.send_replace(true);
                 timeout(IO_TIMEOUT, held.closed()).await.unwrap();
             } else {
+                events.send(ControlEvent::PageShareRequested { page_id: page });
+                events.send(ControlEvent::PageMediaChanged { page_id: page });
                 held.send(Ok(Value::Null)).unwrap();
-                assert_eq!(receive!(), json!({"id":"focus","result":null}));
-                for id in 0..96 {
-                    assert_eq!(receive!(), json!({"id":id.to_string(),"result":null}));
+                let mut kinds = [receive!()["type"].as_str().unwrap().to_owned(), receive!()["type"].as_str().unwrap().to_owned()];
+                kinds.sort();
+                assert_eq!(kinds, ["page_media_changed", "page_share_requested"]);
+                assert_eq!(receive!(), json!({"id":"held","result":null}));
+
+                // Fill the window reply budget. The next slow command must not
+                // reach the window, and cancellation and close must still run.
+                let mut stalled = Vec::new();
+                for id in 0..64 {
+                    send!(json!({"id":format!("read-{id}"),"type":"page_read","pageId":page}));
                 }
+                for _ in 0..64 {
+                    stalled.push(timeout(IO_TIMEOUT, held_pages.recv()).await.unwrap().unwrap().0);
+                }
+                send!(json!({"id":"busy","type":"page_read","pageId":page}));
+                assert_eq!(receive!(), json!({"id":"busy","error":"request_pending"}));
+                send!(json!({"id":"cancel","type":"cancel_preview","requestId":"idle"}));
+                assert_eq!(receive!(), json!({"id":"cancel","result":null}));
+                send!(json!({"id":"close","type":"page_close","pageId":page}));
+                assert_eq!(receive!(), json!({"id":"close","result":null}));
+                assert!(held_pages.try_recv().is_err());
                 socket.close(None).await.unwrap();
+                timeout(Duration::from_secs(3), async {
+                    for mut reply in stalled { reply.closed().await; }
+                }).await.unwrap();
             }
         }
         app.registry.lock().await.hosts.values().for_each(|h| {
@@ -4717,6 +5043,35 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn launcher_distinguishes_plain_reply_on_https_from_a_closed_connection() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let directory = tempfile::tempdir().unwrap();
+        let app = fixture_app(directory.path(), 39799, sites::Sites::open(directory.path()).unwrap());
+        for plain in [true, false] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let origin = format!("https://{}", listener.local_addr().unwrap());
+            let reply = async {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                assert_eq!(socket.read_u8().await.unwrap(), 0x16);
+                if plain {
+                    socket.write_all(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n").await.unwrap();
+                }
+                socket.shutdown().await.unwrap();
+                let _ = tokio::io::copy(&mut socket, &mut tokio::io::sink()).await;
+            };
+            let observation = LauncherOpenObservation::new();
+            let probe = verify_launcher_site(&app, &origin, SiteCheck::Open(&observation));
+            let (result, ()) = timeout(IO_TIMEOUT, async { tokio::join!(probe, reply) }).await.unwrap();
+            let (status, Json(body)) = result.unwrap_err();
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            let mut expected = json!({"detail":"site_unavailable"});
+            if plain { expected["reason"] = json!("https_response"); }
+            assert_eq!(body, expected);
+            assert!(app.registry.lock().await.permission(&origin).is_none());
+        }
+    }
+
+    #[tokio::test]
     async fn launcher_open_probe_distinguishes_headers_from_a_completed_marker() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -4736,7 +5091,8 @@ mod lifecycle_tests {
         for (path, expected_status) in [("complete", StatusCode::OK), ("partial", StatusCode::SERVICE_UNAVAILABLE)] {
             let observation = LauncherOpenObservation::new();
             let url = url::Url::parse(&format!("{origin}/{path}")).unwrap();
-            let response = probe_site(url, None, Some(&observation)).await.unwrap();
+            let client = plain_probe_client(&url).await.unwrap();
+            let response = send_probe(client.get(url), Some(&observation), false).await.unwrap();
             let result = verify_marker(response).await;
             let status = result.as_ref().map_or_else(|error| error.0, |_| StatusCode::OK);
             let milestones = observation.milestones.lock().unwrap();
@@ -5203,6 +5559,26 @@ mod lifecycle_tests {
                 assert_eq!(response.status(), expected);
             }
             assert!(app.registry.lock().await.permission(&origin).is_none());
+            if status == StatusCode::SERVICE_UNAVAILABLE {
+                // An approved exact origin can be saved while offline, but opening still checks it.
+                app.grant_site(&origin).await.unwrap();
+                let permission = app.registry.lock().await.permission(&origin).unwrap().clone();
+                let save = || save_bookmark(State(app.clone()), Json(SaveBookmark {
+                    id: None, origin: origin.clone(), name: "Offline".into(),
+                }));
+                let _ = save().await.unwrap();
+                assert_eq!(save().await.unwrap_err().0, StatusCode::CONFLICT);
+                let response = client.post(&open).header("Origin", &local).header("Content-Type", "application/json")
+                    .body(json!({"url":origin}).to_string()).send().await.unwrap();
+                assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+                assert!(Arc::ptr_eq(&permission, app.registry.lock().await.permission(&origin).unwrap()));
+                let sites = app.sites.lock().await;
+                let entry = sites.bookmarks().unwrap().into_iter().find(|b| b.origin == origin).unwrap();
+                sites.delete_bookmark(entry.id).unwrap();
+                drop(sites);
+                app.revoke_site(&origin).await.unwrap();
+                assert_eq!(save().await.unwrap_err().0, StatusCode::SERVICE_UNAVAILABLE);
+            }
             server.abort();
             let _ = server.await;
         }
@@ -5612,13 +5988,14 @@ mod lifecycle_tests {
             assert_eq!(stale.status(), StatusCode::CONFLICT);
             assert!(*permission.revoked.borrow());
             assert_eq!(access_status(&local).await, StatusCode::FORBIDDEN);
+            assert_eq!(access_status(remote).await, StatusCode::OK);
             let current = state().await;
             assert!(current.get("localSite").is_none());
             assert!(current.get("launchId").is_none() && current.get("target").is_none());
             // The stopped site is still known as it was published: the form opens from this.
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
             assert_eq!(current["startupMode"], "external");
-            assert_eq!(current["publicOrigin"], invitation);
+            assert!(current.get("publicOrigin").is_none());
             assert_eq!(post("startup-site", json!({"site":""})).await.status(), StatusCode::OK);
             let current = state().await;
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
@@ -5636,6 +6013,7 @@ mod lifecycle_tests {
             assert_eq!(failed.status(), StatusCode::SERVICE_UNAVAILABLE);
             let current = state().await;
             assert_eq!(current["sitePort"], port);
+            assert!(current.get("publicOrigin").is_none());
             assert_eq!(current["publication"], json!({"mode":"external", "publicOrigin":invitation}));
             assert!(app.sites.lock().await.console_language().unwrap().is_none());
             // The App starts the site again from its own record: the page that asks names nothing.
@@ -5649,9 +6027,18 @@ mod lifecycle_tests {
             assert_eq!(state().await["launchId"], current["launchId"]);
             assert_eq!(access_status(&local).await, StatusCode::OK);
             assert!(health_for(&local).await.get("canManageSiteAddress").is_none());
-            app.launch.lock().await.take().unwrap().close().await;
+            let previous = &current["launchId"];
+            let restart = json!({"launchId":previous, "request":{"mode":"link","port":port}});
+            assert_eq!(post("restart", restart.clone()).await.status(), StatusCode::OK);
+            let restarted = state().await;
+            assert!(restarted["launchId"].is_string());
+            assert_ne!(&restarted["launchId"], previous);
+            assert_eq!(restarted["localSite"], local);
+            assert!(restarted.get("publicOrigin").is_none());
+            assert_eq!(restarted["publication"]["publicOrigin"], invitation);
+            assert_eq!(post("restart", restart).await.status(), StatusCode::CONFLICT);
+            assert_eq!(state().await["launchId"], restarted["launchId"]);
             assert_eq!(access_status(remote).await, StatusCode::OK);
-            assert_eq!(post("launch", json!({"mode":"link", "port":port})).await.status(), StatusCode::OK);
             assert_eq!(health_for(&local).await["canManageSiteAddress"], true);
             assert!(health_for(remote).await.get("canManageSiteAddress").is_none());
             app.launch.lock().await.take().unwrap().close().await;
@@ -5704,7 +6091,7 @@ mod lifecycle_tests {
     }
 
     #[test]
-    fn launcher_origin_uses_live_mode_or_the_owned_publication() {
+    fn launcher_origin_requires_a_live_external_site() {
         let directory = tempfile::tempdir().unwrap();
         let sites = sites::Sites::open(directory.path()).unwrap();
         let mut registry = Registry {
@@ -5715,7 +6102,7 @@ mod lifecycle_tests {
         let saved = "https://saved.example";
         let live = "https://live.example";
         let port = 8787;
-        for (mode, expected) in [("local", None), ("external", Some(saved))] {
+        for mode in ["local", "external"] {
             let record = serde_json::from_value(json!({"mode":mode,"publicOrigin":saved})).unwrap();
             sites.set_started(port.try_into().unwrap(), &record, None).unwrap();
             sites.set_startup(&sites::StartupIntent::None).unwrap();
@@ -5726,7 +6113,8 @@ mod lifecycle_tests {
             sites.set_startup(&sites::StartupIntent::Owned).unwrap();
             let state = launcher_state(&registry, &sites, port).unwrap();
             assert_eq!(state["startupMode"], mode);
-            assert_eq!(state.get("publicOrigin").and_then(Value::as_str), expected);
+            assert!(state.get("publicOrigin").is_none());
+            assert_eq!(state["publication"]["publicOrigin"], saved);
         }
 
         for (mode, expected) in [(hosted::Mode::Link, None), (hosted::Mode::External, Some(live))] {
@@ -5769,6 +6157,7 @@ mod lifecycle_tests {
             assert_eq!(state["canStartOwned"], true);
             assert_eq!(state["startupMode"], "external");
             assert_eq!(state["startupSite"], "");
+            assert!(state.get("publicOrigin").is_none());
             assert!(app.launch.lock().await.is_none());
             assert!(matches!(app.sites.lock().await.startup().unwrap(), sites::StartupIntent::Owned));
         }
@@ -5882,6 +6271,42 @@ mod lifecycle_tests {
         ));
         assert_eq!(cleared["startupSite"], "");
         assert!(cleared["startupMode"].is_null());
+    }
+
+    #[test]
+    fn capture_commit_only_carries_an_optional_control_opt_out() {
+        let mut wire = json!({"id":"commit","type":"commit_prepared_capture",
+            "publicationId":Uuid::new_v4(),"captureId":Uuid::new_v4()});
+        for value in [None, Some(true), Some(false)] {
+            if let Some(off) = value { wire["controlOff"] = json!(off); }
+            let request = control_request(&wire.to_string()).unwrap().unwrap();
+            assert!(matches!(request.operation, Operation::CommitPreparedCapture { control_off, .. }
+                if control_off == value.unwrap_or(false)));
+        }
+        wire["controlOff"] = json!("true");
+        assert!(control_request(&wire.to_string()).unwrap().is_err());
+    }
+
+    #[test]
+    fn input_decision_accepts_current_and_earlier_shortcut_preferences() {
+        let mut wire = json!({"id":"decision","type":"input_decide","publicationId":Uuid::new_v4(),
+            "controllerSessionId":Uuid::new_v4(),"intent":Uuid::new_v4(),"allow":true});
+        for key in [None, Some(8)] {
+            if let Some(key) = key { wire["stopShortcut"] = json!(key); }
+            let request = control_request(&wire.to_string()).unwrap().unwrap();
+            assert!(matches!(request.operation, Operation::InputDecide { stop_shortcut, .. } if stop_shortcut == key));
+        }
+    }
+
+    #[test]
+    fn input_shortcut_keeps_the_selected_capture_identity_when_supplied() {
+        let capture_id = Uuid::new_v4();
+        let mut wire = json!({"id":"key","type":"input_shortcut","publicationId":Uuid::new_v4(),"key":9});
+        for expected in [None, Some(capture_id)] {
+            if let Some(id) = expected { wire["captureId"] = json!(id); }
+            let request = control_request(&wire.to_string()).unwrap().unwrap();
+            assert!(matches!(request.operation, Operation::InputShortcut { capture_id, .. } if capture_id == expected));
+        }
     }
 
     #[test]
@@ -6115,6 +6540,7 @@ mod lifecycle_tests {
             })),
         };
         let mut app = fixture_app(directory.path(), address.port(), sites::Sites::open(directory.path()).unwrap());
+        let instance = permission.diagnostic_instance;
         app.registry.get_mut().approvals = BTreeMap::from([(site.clone(), permission)]);
         app.registry.get_mut().hosts = BTreeMap::from([((site.clone(), channel, user), host)]);
         let app = Arc::new(app);
@@ -6144,7 +6570,7 @@ mod lifecycle_tests {
             let (mut ws, _) = connect_async(request.clone()).await.unwrap();
             let hello = json!({"id":"hello","type":"hello","channelId":channel,"userId":user,"credential":"owned","name":"Owner"});
             ws.send(WsMessage::Text(hello.to_string().into())).await.unwrap();
-            assert_eq!(next_json(&mut ws).await, json!({"id":"hello","result":{"sessionId":endpoint}}));
+            assert_eq!(next_json(&mut ws).await, json!({"id":"hello","result":{"sessionId":endpoint,"diagnosticInstance":instance}}));
             assert_eq!(next_json(&mut ws).await, json!({"type":"native_preparation","attempts":[]}));
             assert_eq!(next_json(&mut ws).await, ControlEvent::RelayCapacity(initial.clone()).into_value());
             ws
@@ -6650,6 +7076,7 @@ mod lifecycle_tests {
 
     #[tokio::test]
     async fn queued_cancelled_grant_and_shutdown_in_flight_http_request_do_not_commit() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
         let directory = tempfile::tempdir().unwrap();
         let site_a = "https://queued-cancel.example";
         let site_b = "https://shutdown-inflight.example";
@@ -7116,6 +7543,25 @@ fn actual_browser_mpd_commands_deserialize_at_app_boundary() {
 
 #[cfg(test)]
 #[test]
+fn tunnel_replacement_is_local_to_the_launcher() {
+    for action in ["retry", "renew", "retire", "replace", "future"] {
+        let command = json!({
+            "id": "address", "type": "tunnel_address", "action": action,
+            "tunnelServer": "https://node.example", "url": "https://room.node.example"
+        });
+        let local: tunnel::Request = serde_json::from_value(command.clone()).unwrap();
+        assert_eq!(local.launcher_only(), action == "replace");
+        assert_eq!(local.is_unknown(), action == "future");
+        let request = control_request(&command.to_string()).unwrap().unwrap();
+        match action {
+            "replace" | "future" => assert!(matches!(request.operation, Operation::Unknown)),
+            _ => assert!(matches!(request.operation, Operation::TunnelAddress(_))),
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn control_actions_require_strings() {
     let command = json!({"id":"address", "type":"temporary_address", "action":"replace"});
     let request = control_request(&command.to_string()).unwrap().unwrap();
@@ -7377,10 +7823,11 @@ async fn browser_handoff_keeps_service_alive_retires_window_capabilities_and_ope
 async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff() {
     use std::sync::atomic::AtomicUsize;
 
-    for (target, open_browser, console_attached, expect_start_query) in [
-        (BrowserTarget::InitialEntry, true, true, true),
-        (BrowserTarget::Launcher, true, false, false),
-        (BrowserTarget::Launcher, false, true, false),
+    for (target, open_browser, console_attached, expect_start_query, interrupted) in [
+        (BrowserTarget::InitialEntry, true, true, true, false),
+        (BrowserTarget::Launcher, true, false, false, false),
+        (BrowserTarget::Launcher, false, true, false, false),
+        (BrowserTarget::InitialEntry, true, true, true, true),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let assets = directory.path().join("assets");
@@ -7457,6 +7904,10 @@ async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff()
                     if let Some(notify) = registered_notify.lock().unwrap().take() {
                         let _ = notify.send(());
                     }
+                    if interrupted {
+                        // Ctrl+C arrives after console registration, before handoff finishes.
+                        return Ok(std::future::ready(()).boxed());
+                    }
                     Ok(std::future::pending().boxed())
                 }
             },
@@ -7475,6 +7926,12 @@ async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff()
             .ok()
             .unwrap();
 
+        if interrupted {
+            tokio::time::timeout(Duration::from_secs(5), server).await.unwrap().unwrap().unwrap();
+            assert_eq!(shutdown_registers.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert!(opened_urls.lock().unwrap().is_empty());
+            continue;
+        }
         if open_browser {
             tokio::time::timeout(Duration::from_secs(5), opened_rx)
                 .await
@@ -7612,19 +8069,23 @@ async fn browser_handoff_keeps_service_alive_when_browser_launch_fails() {
 
 #[cfg(test)]
 #[tokio::test]
-async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exits_cleanly() {
+async fn browser_handoff_pending_quit_without_terminal_requires_an_explicit_answer() {
     use std::sync::atomic::AtomicUsize;
 
     let impact = QuitImpact { rooms: true, sharing: false };
 
-    // 1) Native fallback confirmation returns true (Quit): exits cleanly without opening browser.
-    // 2) Native fallback confirmation returns false (Keep running): stays alive and opens browser once.
-    // 3) No native fallback confirmation available: exits cleanly instead of leaving a headless zombie.
-    for (decision, target) in [
-        (Some(true), BrowserTarget::Launcher),
-        (Some(false), BrowserTarget::Launcher),
-        (Some(false), BrowserTarget::InitialEntry),
-        (None, BrowserTarget::InitialEntry),
+    #[derive(Clone, Copy)]
+    enum Decision { Answer(bool), SpawnFailed, Disconnected, Unavailable }
+    use Decision::*;
+    for (decision, target, has_tray) in [
+        (Answer(true), BrowserTarget::Launcher, true),
+        (Answer(false), BrowserTarget::Launcher, true),
+        (Answer(false), BrowserTarget::InitialEntry, true),
+        (SpawnFailed, BrowserTarget::Launcher, true),
+        (Disconnected, BrowserTarget::InitialEntry, true),
+        (SpawnFailed, BrowserTarget::Launcher, false),
+        (Disconnected, BrowserTarget::InitialEntry, false),
+        (Unavailable, BrowserTarget::InitialEntry, false),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let assets = directory.path().join("assets");
@@ -7695,14 +8156,24 @@ async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exit
         ));
 
         assert_eq!(ready_rx.await.unwrap(), expected_entry);
-        let confirm = decision.map(|confirmed| -> NativeQuitConfirm {
+        let (released, mut release) = oneshot::channel();
+        let confirm = (!matches!(decision, Unavailable)).then(|| {
             let seen_impact = seen_impact.clone();
-            Box::new(move |received| {
-                *seen_impact.lock().unwrap() = Some(received);
-                let (tx, rx) = oneshot::channel();
-                let _ = tx.send(confirmed);
-                rx
-            })
+            NativeQuitConfirm {
+                start: Box::new(move |received, send| {
+                    *seen_impact.lock().unwrap() = Some(received);
+                    match decision {
+                        Answer(answer) => send.send(answer).unwrap(),
+                        SpawnFailed => bail!("could not start test prompt"),
+                        Disconnected => drop(send),
+                        Unavailable => unreachable!(),
+                    }
+                    Ok(())
+                }),
+                tray: if has_tray {
+                    Some(Box::new(move |answer| { released.send(answer).unwrap(); }))
+                } else { None },
+            }
         });
         handoff_tx
             .send(BrowserModeRequest {
@@ -7716,8 +8187,8 @@ async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exit
             .ok()
             .unwrap();
 
-        match decision {
-            Some(true) => {
+        match (decision, has_tray) {
+            (Answer(true), _) => {
                 tokio::time::timeout(Duration::from_secs(5), server)
                     .await
                     .unwrap()
@@ -7726,12 +8197,13 @@ async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exit
                 assert_eq!(*seen_impact.lock().unwrap(), Some(impact));
                 assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 0);
             }
-            Some(false) => {
+            (Answer(false) | SpawnFailed | Disconnected, true) => {
                 tokio::time::timeout(Duration::from_secs(5), opened_rx)
                     .await
                     .unwrap()
                     .unwrap();
                 assert_eq!(*seen_impact.lock().unwrap(), Some(impact));
+                assert_eq!(release.try_recv().unwrap(), matches!(decision, Answer(false)).then_some(false));
                 assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 1);
                 let expected = match target {
                     BrowserTarget::Launcher => expected_launcher,
@@ -7755,12 +8227,19 @@ async fn browser_handoff_pending_quit_without_terminal_confirms_declines_or_exit
                 let _ = stop_tx.send(());
                 server.await.unwrap().unwrap();
             }
-            None => {
-                tokio::time::timeout(Duration::from_secs(5), server)
+            _ => {
+                let error = tokio::time::timeout(Duration::from_secs(5), server)
                     .await
                     .unwrap()
                     .unwrap()
-                    .unwrap();
+                    .unwrap_err();
+                let expected = match decision {
+                    SpawnFailed => "could not start test prompt",
+                    Disconnected => "closed without an answer",
+                    Unavailable => "confirmation unavailable",
+                    Answer(_) => unreachable!(),
+                };
+                assert!(error.to_string().contains(expected));
                 assert_eq!(open_count.load(std::sync::atomic::Ordering::SeqCst), 0);
             }
         }

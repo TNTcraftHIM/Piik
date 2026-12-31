@@ -1,0 +1,4 @@
+<resources>
+    <string name="webview_download_failed">無法開始下載。</string>
+    <string name="webview_download_cancelled">下載已取消，請重試。</string>
+</resources>

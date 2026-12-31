@@ -82,13 +82,22 @@ struct LocalNamespace {
     namespace: Uuid,
 }
 
+fn read_setting(db: &Connection, key: &str) -> Result<Option<String>> {
+    Ok(db.query_row("SELECT value FROM app_setting WHERE key=?1", [key], |row| row.get(0)).optional()?)
+}
+
+fn write_setting(db: &Connection, key: &str, value: &str) -> Result<()> {
+    db.prepare_cached(
+        "INSERT INTO app_setting(key,value) VALUES(?1,?2)
+         ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+    )?.execute((key, value))?;
+    Ok(())
+}
+
 impl Sites {
     // The database key stays stable across the public rename, including pending revocations.
     pub fn tunnel(&self, server: &str) -> Result<Option<super::tunnel::Registration>> {
-        let value: Option<String> = self.0.query_row(
-            "SELECT value FROM app_setting WHERE key=?1",
-            [format!("relay:{server}")], |row| row.get(0),
-        ).optional()?;
+        let value = read_setting(&self.0, &format!("relay:{server}"))?;
         value.map(|text| Ok(serde_json::from_str(&text)?)).transpose()
     }
 
@@ -100,28 +109,36 @@ impl Sites {
         let mut rows = query.query([])?;
         let mut pending = Vec::new();
         while let Some(row) = rows.next()? {
-            if let Ok(record @ super::tunnel::Registration::Owned { retiring: true, .. }) =
-                serde_json::from_str(&row.get::<_, String>(1)?)
-            {
-                pending.push((row.get(0)?, record));
+            if let Ok(record) = serde_json::from_str::<super::tunnel::Registration>(&row.get::<_, String>(1)?) {
+                if record.retiring() {
+                    pending.push((row.get(0)?, record));
+                }
             }
         }
         Ok(pending)
     }
 
     pub fn set_tunnel(&self, server: &str, record: &super::tunnel::Registration) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES(?1,?2)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            params![format!("relay:{server}"), serde_json::to_string(record)?],
-        )?;
-        Ok(())
+        write_setting(&self.0, &format!("relay:{server}"), &serde_json::to_string(record)?)
+    }
+
+    // A sites_io turn owns the settings lock across both operations. Never overwrite a
+    // newer decision with a stale view or the completion of an older network request.
+    pub fn update_tunnel(
+        &self,
+        server: &str,
+        expected: &super::tunnel::Registration,
+        next: &super::tunnel::Registration,
+    ) -> Result<bool> {
+        if self.tunnel(server)?.as_ref() != Some(expected) {
+            return Ok(false);
+        }
+        self.set_tunnel(server, next)?;
+        Ok(true)
     }
 
     pub fn tunnel_cooldown(&self) -> Result<Option<Cooldown>> {
-        let saved: Option<String> = self.0.query_row(
-            "SELECT value FROM app_setting WHERE key='tunnel_cooldown'", [], |row| row.get(0),
-        ).optional()?;
+        let saved = read_setting(&self.0, "tunnel_cooldown")?;
         let Some(saved) = saved else { return Ok(None) };
         let cooldown: SavedCooldown = serde_json::from_str(&saved)?;
         Ok(cooldown.restore(SystemTime::now(), Instant::now()))
@@ -139,51 +156,28 @@ impl Sites {
             manual_remaining: Some(cooldown.manual_at.saturating_duration_since(now)),
             saved: SystemTime::now(),
         };
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('tunnel_cooldown',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&saved)?],
-        )?;
-        Ok(())
+        write_setting(&self.0, "tunnel_cooldown", &serde_json::to_string(&saved)?)
     }
 
     pub fn quit_preference(&self) -> Result<QuitPreference> {
-        let saved: Option<String> = self.0.query_row(
-            "SELECT value FROM app_setting WHERE key='quit_preference'", [], |row| row.get(0),
-        ).optional()?;
+        let saved = read_setting(&self.0, "quit_preference")?;
         Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
     }
     pub fn set_quit_preference(&self, choice: QuitPreference) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('quit_preference',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(&choice)?],
-        )?;
-        Ok(())
+        write_setting(&self.0, "quit_preference", &serde_json::to_string(&choice)?)
     }
     pub fn default_profile(&self) -> Result<DefaultProfile> {
-        let saved: Option<String> = self.0.query_row(
-            "SELECT value FROM app_setting WHERE key='default_profile'", [], |row| row.get(0),
-        ).optional()?;
+        let saved = read_setting(&self.0, "default_profile")?;
         Ok(saved.map(|value| serde_json::from_str(&value)).transpose()?.unwrap_or_default())
     }
     pub fn set_default_profile(&self, profile: &DefaultProfile) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('default_profile',?1)
-             ON CONFLICT(key) DO UPDATE SET value=excluded.value", [serde_json::to_string(profile)?],
-        )?;
-        Ok(())
+        write_setting(&self.0, "default_profile", &serde_json::to_string(profile)?)
     }
     pub fn schema_version(&self) -> Result<u32> {
         Ok(self.0.query_row("PRAGMA user_version", [], |row| row.get(0))?)
     }
     pub fn domain_port(&self) -> Result<Option<NonZeroU16>> {
-        let saved: Option<String> = self
-            .0
-            .query_row(
-                "SELECT value FROM app_setting WHERE key='domain_port'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let saved = read_setting(&self.0, "domain_port")?;
         saved
             .map(|value| value.parse().map_err(Into::into))
             .transpose()
@@ -198,16 +192,10 @@ impl Sites {
         console_language: Option<&str>,
     ) -> Result<()> {
         let write = Transaction::new_unchecked(&self.0, TransactionBehavior::Immediate)?;
-        {
-            let mut set = write.prepare(
-                "INSERT INTO app_setting(key,value) VALUES(?1,?2)
-                 ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            )?;
-            set.execute(("domain_port", port.to_string()))?;
-            set.execute(("publication", serde_json::to_string(publication)?))?;
-            if let Some(language) = console_language {
-                set.execute(("console_language", language))?;
-            }
+        write_setting(&write, "domain_port", &port.to_string())?;
+        write_setting(&write, "publication", &serde_json::to_string(publication)?)?;
+        if let Some(language) = console_language {
+            write_setting(&write, "console_language", language)?;
         }
         write.commit()?;
         Ok(())
@@ -308,14 +296,7 @@ impl Sites {
         .collect()
     }
     pub fn startup(&self) -> Result<StartupIntent> {
-        let saved: Option<String> = self
-            .0
-            .query_row(
-                "SELECT value FROM app_setting WHERE key = 'startup'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let saved = read_setting(&self.0, "startup")?;
         // An unreadable preference should still let the launcher open.
         Ok(saved
             .and_then(|value| serde_json::from_str(&value).ok())
@@ -326,14 +307,7 @@ impl Sites {
     /// Only an actual start may retain a new address. Editing a different mode keeps
     /// the saved fields, never a server the launcher merely suggested.
     pub fn saved_publication(&self) -> Result<Option<super::hosted::Publication>> {
-        let saved: Option<String> = self
-            .0
-            .query_row(
-                "SELECT value FROM app_setting WHERE key = 'publication'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let saved = read_setting(&self.0, "publication")?;
         // An unreadable record leaves the form as on a first run. The launcher still opens.
         Ok(saved.and_then(|value| serde_json::from_str(&value).ok()))
     }
@@ -343,24 +317,10 @@ impl Sites {
     /// The language the console of the App last spoke, so that a start with nobody at the
     /// launcher speaks it again. It is the App's presentation and belongs to no site.
     pub fn console_language(&self) -> Result<Option<String>> {
-        Ok(self
-            .0
-            .query_row(
-                "SELECT value FROM app_setting WHERE key = 'console_language'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?)
+        read_setting(&self.0, "console_language")
     }
     pub fn local_namespace(&self) -> Result<Uuid> {
-        let saved: Option<String> = self
-            .0
-            .query_row(
-                "SELECT value FROM app_setting WHERE key = 'domain'",
-                [],
-                |row| row.get(0),
-            )
-            .optional()?;
+        let saved = read_setting(&self.0, "domain")?;
         if let Some(saved) = saved {
             return Ok(serde_json::from_str::<LocalNamespace>(&saved)?.namespace);
         }
@@ -379,12 +339,7 @@ impl Sites {
                 bail!("site_not_approved");
             }
         }
-        self.0.execute(
-            "INSERT INTO app_setting(key,value) VALUES('startup',?1)
-            ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-            [serde_json::to_string(startup)?],
-        )?;
-        Ok(())
+        write_setting(&self.0, "startup", &serde_json::to_string(startup)?)
     }
     pub fn approve(
         &mut self,

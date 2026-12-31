@@ -106,9 +106,11 @@ fn profile_version(name: &str, avatar: &Option<String>) -> String {
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct PeerCapabilities {
+    pub can_page_room_removals: bool,
     pub can_use_peer_transport: bool,
     pub can_prepare_udp: bool,
     pub can_receive_video_layers: bool,
+    pub can_forward_strict_video: bool,
     pub can_receive_large_h264: bool,
 }
 
@@ -192,6 +194,8 @@ pub struct Endpoint {
     pub member: Member,
     pub connected: bool,
     pub can_use_peer_transport: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_forward_strict_video: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub helper_session_id: Option<Uuid>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -378,6 +382,7 @@ impl Identity {
                         member: self.member(session.user_id).expect("admitted session"),
                         connected: session.connection.is_some(),
                         can_use_peer_transport: session.capabilities.can_use_peer_transport,
+                        can_forward_strict_video: session.capabilities.can_forward_strict_video,
                         helper_session_id: session.helper_session_id,
                         linked_forwarding_limit: None,
                     },
@@ -552,6 +557,8 @@ impl Identity {
         }
         let peer_transport_withdrawn = session.capabilities.can_use_peer_transport
             && !input.capabilities.can_use_peer_transport;
+        let strict_forwarding_withdrawn = session.capabilities.can_forward_strict_video
+            && !input.capabilities.can_forward_strict_video;
         let relay_blocked = previous_limit != session.app_forwarding_limit
             && session.app_forwarding_limit == Some(Some(0));
         session.capabilities = input.capabilities;
@@ -574,7 +581,7 @@ impl Identity {
             credential,
             replaced_connection,
             relisted,
-            invalidate_projection: peer_transport_withdrawn || relay_blocked,
+            invalidate_projection: peer_transport_withdrawn || strict_forwarding_withdrawn || relay_blocked,
         }
     }
 
@@ -949,6 +956,25 @@ mod tests {
     }
 
     #[test]
+    fn strict_forwarding_is_an_endpoint_promise_not_a_layer_or_version_check() {
+        let mut identity = Identity::new("owner".into());
+        let mut relay = input(None, None, None);
+        relay.capabilities.can_forward_strict_video = true;
+        let first = identity.admit(&BTreeSet::new(), relay, Uuid::new_v4(), 0).unwrap();
+        let serialized = serde_json::to_value(&identity.endpoints()[&first.session_id]).unwrap();
+        assert_eq!(serialized["canForwardStrictVideo"], true);
+        let session = first.session_id.to_string();
+        let mut older = input(None, Some(&first.credential), Some(&session));
+        older.capabilities.can_receive_video_layers = true;
+        let next = identity.admit(&BTreeSet::new(), older, Uuid::new_v4(), 1).unwrap();
+        assert_eq!(next.session_id, first.session_id);
+        assert!(next.invalidate_projection);
+        let old = serde_json::to_value(&identity.endpoints()[&next.session_id]).unwrap();
+        assert!(old.get("canForwardStrictVideo").is_none());
+        assert!(!serde_json::from_value::<Endpoint>(old).unwrap().can_forward_strict_video);
+    }
+
+    #[test]
     fn session_replacement_fences_stale_close_and_recovery_cannot_extend_expiry() {
         let mut identity = Identity::new("owner".into());
         let first_connection = Uuid::new_v4();
@@ -992,6 +1018,28 @@ mod tests {
             )
             .unwrap();
         assert_ne!(first.session_id, fresh.session_id);
+    }
+
+    #[test]
+    fn returning_credential_preserves_user_across_the_unwitnessed_session_deadline() {
+        for elapsed in [RECOVERY_MS - 1, RECOVERY_MS] {
+            let mut identity = Identity::new("owner".into());
+            let connection = Uuid::new_v4();
+            let first = identity
+                .admit(&BTreeSet::new(), input(None, None, None), connection, 0)
+                .unwrap();
+            identity.disconnect(first.session_id, connection, 1_000);
+            let next = identity
+                .admit(
+                    &BTreeSet::new(),
+                    input(None, Some(&first.credential), Some(&first.session_id.to_string())),
+                    Uuid::new_v4(),
+                    1_000 + elapsed,
+                )
+                .unwrap();
+            assert_eq!(user(&identity, &next), user(&identity, &first));
+            assert_eq!(next.session_id == first.session_id, elapsed < RECOVERY_MS);
+        }
     }
 
     #[test]

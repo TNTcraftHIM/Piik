@@ -107,9 +107,38 @@ export function h(tag, attrs, parent) {
   if (parent) parent.appendChild(el);
   return el;
 }
+/**
+ * An SVG element's setAttribute. A frame states all of its attributes and most of them stand from one frame to the
+ * next, yet the browser lays out and paints again whatever is written: only a new value is. What is wholly transparent
+ * is not laid out at all.
+ */
+function write(attr, value) {
+  const next = String(value), name = attr === 'opacity' ? this.fade : attr;
+  if (this.kept[name] === next) return;
+  this.kept[name] = next;
+  const { setAttribute, removeAttribute } = SVGElement.prototype;
+  setAttribute.call(this, name, next);
+  if (attr === 'opacity') { if (Number(next)) removeAttribute.call(this, 'display'); else setAttribute.call(this, 'display', 'none'); }
+}
+function drop(name) {
+  if (this.kept[name] === undefined) return;
+  delete this.kept[name];
+  SVGElement.prototype.removeAttribute.call(this, name);
+}
+const SHAPES = new Set(['path', 'rect', 'circle', 'ellipse']);
+/**
+ * What an element's opacity is written as. A shape with one paint fades by that paint's own: an opacity over it would
+ * have the browser keep a layer for the shape.
+ */
+function fadeOf(tag, a, parent) {
+  if (!SHAPES.has(tag) || !a || a['fill-opacity'] !== undefined) return 'opacity';
+  if (a.fill === 'none') return a.stroke ? 'stroke-opacity' : 'opacity';
+  return a.fill && !a.stroke && !parent?.closest('[stroke]') ? 'fill-opacity' : 'opacity';
+}
 /** Create an SVG element (use tag 'svg' for a root). */
 export function s(tag, attrs, parent) {
   const el = document.createElementNS(SVGNS, tag);
+  el.kept = {}; el.fade = fadeOf(tag, attrs, parent); el.setAttribute = write; el.removeAttribute = drop;
   applyAttrs(el, attrs, true);
   if (parent) parent.appendChild(el);
   return el;
@@ -167,13 +196,15 @@ export class Film {
     this.scenes = [];
     this.layers = [];
   }
-  /** Add a scene visible during [t0, t1). build(root) returns update(localTime, globalTime). */
-  scene(name, t0, t1, build, z = 0) {
-    const root = h('div', { class: 'scene', 'data-scene': name }, this.stage);
+  /**
+   * Add a scene visible during [t0, t1). build(root) returns update(localTime, globalTime). During `covers` ([from,
+   * to)) its paper hides the whole frame: nothing under it is drawn.
+   */
+  scene(name, t0, t1, build, z = 0, covers = null) {
+    const root = h('div', { class: 'scene', 'data-scene': name, 'data-off': '' }, this.stage);
     root.style.zIndex = z;
-    root.style.display = 'none';
     const update = build(root, { t0, t1, dur: t1 - t0 }) || (() => {});
-    this.scenes.push({ name, t0, t1, root, update, on: false });
+    this.scenes.push({ name, t0, t1, z, covers, root, update, on: false });
     return root;
   }
   /** Always-on layer (grain, flashes, letterbox). build(root) returns update(t). */
@@ -181,16 +212,17 @@ export class Film {
     const root = h('div', { class: 'scene layer', 'data-layer': name }, this.stage);
     root.style.zIndex = z;
     const update = build(root) || (() => {});
-    this.layers.push({ name, root, update });
+    this.layers.push({ name, z, root, update, on: true });
     return root;
   }
   /** Render time t. */
   render(t) {
-    for (const sc of this.scenes) {
-      const on = t >= sc.t0 && t < sc.t1;
-      if (on !== sc.on) { sc.root.style.display = on ? '' : 'none'; sc.on = on; }
-      if (on) sc.update(t - sc.t0, t);
-    }
-    for (const l of this.layers) l.update(t);
+    const over = this.scenes.find(sc => sc.covers && t >= sc.covers[0] && t < sc.covers[1])?.z ?? -1;
+    const draw = (part, on, ...at) => {
+      if (on !== part.on) { part.root.toggleAttribute('data-off', !on); part.on = on; }
+      if (on) part.update(...at);
+    };
+    for (const sc of this.scenes) draw(sc, t >= sc.t0 && t < sc.t1 && sc.z >= over, t - sc.t0, t);
+    for (const l of this.layers) draw(l, l.z >= over, t);
   }
 }

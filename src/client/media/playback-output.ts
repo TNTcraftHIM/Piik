@@ -1,20 +1,38 @@
+import { readRoomPreferences } from "../lib/room-preferences";
+
 type Sink = { sinkId?: unknown; setSinkId?: (device: string) => Promise<void> };
 type Output = { setDevice(id: string): Promise<void>; applied(): void; failed: boolean };
 const targets = new Map<Sink, Output>();
 const events = new EventTarget();
 let selected = "";
+// The device chosen on an earlier page. Until an output here accepts it, a missing or refused device
+// means the system default without a failure.
+let saved = readRoomPreferences("playbackDeviceId");
 let requested: { id: string } | undefined;
-let changeFailed = false;
 let deviceMissing = false;
 let pending = Promise.resolve();
 
 // Output choice and device observation live for the page; players register only their sinks.
 const devices = globalThis.navigator?.mediaDevices;
+async function listed(id: string): Promise<boolean> {
+  return (await devices!.enumerateDevices()).some(device => device.kind === "audiooutput" && device.deviceId === id);
+}
+async function restoreSaved(): Promise<void> {
+  const id = saved, outputs = [...targets.values()];
+  if (!await listed(id)) selected = "";
+  else if (selected !== id) {
+    try { for (const output of outputs) await output.setDevice(id); }
+    catch { await Promise.all(outputs.map(output => output.setDevice("").catch(() => {}))); return; }
+    selected = id;
+    if (outputs.length) saved = "";
+  }
+  events.dispatchEvent(new Event("change"));
+}
 devices?.addEventListener("devicechange", () => {
   pending = pending.then(async () => {
+    if (saved) return restoreSaved();
     if (!selected) return;
-    const available = await devices.enumerateDevices();
-    deviceMissing = !available.some(device => device.kind === "audiooutput" && device.deviceId === selected);
+    deviceMissing = !await listed(selected);
     if (!deviceMissing) for (const output of [...targets.values()]) {
       if (!output.failed) continue;
       try { await output.setDevice(selected); output.applied(); }
@@ -26,7 +44,7 @@ devices?.addEventListener("devicechange", () => {
 
 export const playbackOutput = {
   get selected() { return selected; },
-  get failed() { return changeFailed || deviceMissing || [...targets.values()].some(output => output.failed); },
+  get failed() { return deviceMissing || [...targets.values()].some(output => output.failed); },
   failedFor(target: HTMLMediaElement | AudioContext | null | undefined) {
     const output = target && targets.get(target as Sink);
     return !!output && (output.failed || deviceMissing);
@@ -39,7 +57,7 @@ export const playbackOutput = {
     const sink = target as Sink;
     let resolve!: () => void;
     const ready = new Promise<void>(done => { resolve = done; });
-    let waiting = !!sink.setSinkId && !!(selected || requested?.id || sink.sinkId);
+    let waiting = !!sink.setSinkId && !!(selected || requested?.id || sink.sinkId || (saved && devices));
     const output: Output = {
       failed: false,
       // Voice stream replacement can register the same element again during a switch.
@@ -61,7 +79,13 @@ export const playbackOutput = {
     targets.set(sink, output);
     pending = pending.then(async () => {
       try {
-        if (selected || sink.sinkId) await output.setDevice(selected);
+        if (selected || sink.sinkId) await output.setDevice(selected).catch(async error => {
+          if (!saved) throw error;
+          selected = "";
+          events.dispatchEvent(new Event("change"));
+          await output.setDevice("");
+        });
+        if (selected && targets.get(sink) === output) saved = "";
         output.applied();
       } catch { output.failed = true; events.dispatchEvent(new Event("change")); }
     });
@@ -79,17 +103,15 @@ export const playbackOutput = {
         for (const output of changed) output.applied();
         if (deviceMissing && selected === id && devices) {
           // Reapplying the same sink ID may resolve without checking the device.
-          const available = await devices.enumerateDevices();
-          deviceMissing = !available.some(device => device.kind === "audiooutput" && device.deviceId === id);
+          deviceMissing = !await listed(id);
         } else if (selected !== id) deviceMissing = false;
         selected = id;
-        changeFailed = false;
+        saved = "";
       } catch (error) {
         await Promise.all(changed.map(async output => {
           try { await output.setDevice(selected); output.applied(); }
           catch { output.failed = true; }
         }));
-        changeFailed = true;
         throw error;
       } finally {
         if (requested === request) requested = undefined;
@@ -98,5 +120,10 @@ export const playbackOutput = {
     });
     pending = change.catch(() => {});
     return change;
-  }
+  },
+  /** Plays on the device chosen on an earlier page once the browser lists it. */
+  restore() {
+    pending = pending.then(() => saved && devices ? restoreSaved() : undefined).catch(() => {});
+  },
 };
+playbackOutput.restore();

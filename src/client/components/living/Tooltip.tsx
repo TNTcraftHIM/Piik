@@ -15,6 +15,7 @@
 // Styling in styles.css under "comic tooltip" / "glyph draw-in". SSR-safe:
 // handlers only run in the browser.
 
+import { elementVisible } from "../../ui/element-visible";
 import { surfaceViewport } from "../../ui/window-appearance";
 import {
   cloneElement,
@@ -24,7 +25,6 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 import { Comic, type ComicKind } from "./Comic";
@@ -36,7 +36,6 @@ import { observePopover } from "../../ui/layer-history";
 import { useTouchHold } from "./use-touch-hold";
 import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } from "./comic-presentation";
 
-const TOUCH_HOLD_TOLERANCE_PX = 10;
 const TOUCH_HIDE_MS = 1500;
 export const HOVER_ENTER_MS = 380;
 export const HOVER_WARM_ENTER_MS = 40;
@@ -47,6 +46,10 @@ export const CONTROL_GROUP_SELECTOR = "[data-tooltip-controls]";
 export const HOVER_EXIT_GRACE_MS = 140;
 // Paper panel before its mounted content is measured.
 const FALLBACK_PANEL_HEIGHT = 96;
+
+function playbackNotice(bar?: HTMLElement | null) {
+  return bar?.dataset.tooltipControls === "playback" ? bar.querySelector(".lr-notice") : null;
+}
 
 type TooltipCoordinator = { active: (() => void) | null; lastClosedAt: number };
 const coordinators = new WeakMap<Document, TooltipCoordinator>();
@@ -64,10 +67,10 @@ function getCoordinator(doc: Document | null | undefined): TooltipCoordinator | 
 type Align = "center" | "start" | "end";
 type Placement = "above" | "below" | "left" | "right";
 // The selector identifies only the visible text, excluding icons and captions.
-type OverflowText = { text: string; selector: string };
+type OverflowText = { text: string; selector: string; visibleText?: string };
 type TooltipContent =
   | { kind: ComicKind | HintKind; text?: string; shortcut?: string; content?: ReactNode; overflow?: OverflowText }
-  | { kind?: never; text: string; shortcut?: string; content?: ReactNode; overflow?: OverflowText }
+  | { kind?: ComicKind | HintKind; text: string; shortcut?: string; content?: ReactNode; overflow?: OverflowText }
   | { kind?: never; text?: string; shortcut?: string; content: ReactNode; overflow?: OverflowText }
   | { kind?: never; text?: string; shortcut?: string; content?: ReactNode; overflow: OverflowText };
 
@@ -109,7 +112,7 @@ export function Tooltip({
   const tooltipId = useId();
   const wrapRef = useRef<HTMLSpanElement | null>(null);
   const tipRef = useRef<HTMLSpanElement | null>(null);
-  const hold = useTouchHold(ownerDocument?.defaultView, TOUCH_HOLD_TOLERANCE_PX);
+  const hold = useTouchHold(ownerDocument?.defaultView);
   const hideTimer = useRef<number | null>(null);
   const hoverTimer = useRef<number | null>(null);
   const panelUnmountTimer = useRef<number | null>(null);
@@ -119,7 +122,6 @@ export function Tooltip({
   const [pressOpen, setPressOpen] = useState(false);
   const [panelMounted, setPanelMounted] = useState(false);
   const [overflowing, setOverflowing] = useState(false);
-  const [position, setPosition] = useState({ left: 0, top: 0, caret: 0, placement: place as Placement });
   // True while the current gesture is a touch, so contextmenu can tell a
   // long-press from a mouse right-click without reading vendor event fields.
   const touchGesture = useRef(false);
@@ -153,31 +155,40 @@ export function Tooltip({
   // Overflow-only hints and focusable wrappers still need the measurement up front.
   const measureOverflow = panelMounted || trigger?.type !== "button" || disabledTrigger || !hasHint;
   useLayoutEffect(() => {
-    const element = overflow && measureOverflow ? wrapRef.current?.querySelector<HTMLElement>(overflow.selector) : null;
-    const view = element?.ownerDocument.defaultView;
-    if (!element || !overflow || !view) {
+    const elements = overflow && measureOverflow
+      ? Array.from(wrapRef.current?.querySelectorAll<HTMLElement>(overflow.selector) ?? [])
+      : [];
+    const view = elements[0]?.ownerDocument.defaultView;
+    if (elements.length === 0 || !overflow || !view) {
       setOverflowing(false);
       return;
     }
     let disposed = false, frame = 0;
     const measure = () => {
       if (disposed) return;
-      if (element instanceof view.HTMLSelectElement) {
-        // Native selects hide clipped text inside browser chrome. Measure the
-        // current option at its intrinsic width with the same native styling.
-        const option = element.selectedOptions[0];
-        if (!option || !overflow.text) { setOverflowing(false); return; }
-        const probe = element.cloneNode(false) as HTMLSelectElement;
-        probe.removeAttribute("id");
-        probe.style.cssText = "position: absolute; visibility: hidden; width: max-content; max-width: none";
-        probe.append(option.cloneNode(true));
-        element.after(probe);
-        setOverflowing(probe.offsetWidth > element.offsetWidth);
-        probe.remove();
+      if (elements.length === 1) {
+        const element = elements[0];
+        if (element instanceof view.HTMLSelectElement) {
+          // Native selects hide clipped text inside browser chrome. Measure the
+          // current option at its intrinsic width with the same native styling.
+          const option = element.selectedOptions[0];
+          if (!option || !overflow.text) { setOverflowing(false); return; }
+          const probe = element.cloneNode(false) as HTMLSelectElement;
+          probe.removeAttribute("id");
+          probe.style.cssText = "position: absolute; visibility: hidden; width: max-content; max-width: none";
+          probe.append(option.cloneNode(true));
+          element.after(probe);
+          setOverflowing(probe.offsetWidth > element.offsetWidth);
+          probe.remove();
+          return;
+        }
+        // SVG topology labels are shortened before rendering; HTML names use CSS.
+        const hidden = overflow.visibleText !== undefined && !elementVisible(element);
+        setOverflowing(hidden || element.textContent !== (overflow.visibleText ?? overflow.text)
+          || element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight);
         return;
       }
-      // SVG topology labels are shortened before rendering; HTML names use CSS.
-      setOverflowing(element.textContent !== overflow.text || element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight);
+      setOverflowing(elements.some(element => element.scrollWidth > element.clientWidth || element.scrollHeight > element.clientHeight));
     };
     measure();
     // A clipped label can change its focus wrapper; measure outside resize delivery.
@@ -185,11 +196,11 @@ export function Tooltip({
       view.cancelAnimationFrame(frame);
       frame = view.requestAnimationFrame(measure);
     });
-    observer.observe(element);
+    for (const element of elements) observer.observe(element);
     // Font loading can change text overflow without changing the clipped box.
-    void element.ownerDocument.fonts?.ready.then(measure);
+    void elements[0].ownerDocument.fonts?.ready.then(measure);
     return () => { disposed = true; observer.disconnect(); view.cancelAnimationFrame(frame); };
-  }, [overflow?.selector, overflow?.text, trigger?.type, trigger?.key, ownerDocument, measureOverflow]);
+  }, [overflow?.selector, overflow?.text, overflow?.visibleText, trigger?.type, trigger?.key, ownerDocument, measureOverflow]);
 
   useLayoutEffect(() => {
     // A hover/hold from the old window cannot pin guidance in the new one.
@@ -202,14 +213,14 @@ export function Tooltip({
     dismissPanel();
   }, [enabled]);
 
-  const mountPanel = (replay = false) => {
+  const mountPanel = () => {
     if (panelUnmountTimer.current !== null) {
       window.clearTimeout(panelUnmountTimer.current);
       panelUnmountTimer.current = null;
     }
     // A fresh gesture may reuse a panel still exiting or held by another input
     // channel. Its finished animations need the same replay as a fresh mount.
-    const comic = replay && panelMounted ? tipRef.current?.querySelector("svg") : null;
+    const comic = panelMounted ? tipRef.current?.querySelector("svg") : null;
     if (comic) replaySvgAnimations(comic);
     setPanelMounted(true);
   };
@@ -249,6 +260,8 @@ export function Tooltip({
     const controlBar = insideSurface(wrap.closest<HTMLElement>(CONTROL_GROUP_SELECTOR));
     const playback = controlBar?.dataset.tooltipControls === "playback";
     const avoid = controlBar?.getBoundingClientRect() ?? rect;
+    // Clear the notice above the playback bar, including when its own close button has focus.
+    const above = playbackNotice(controlBar)?.getBoundingClientRect().top ?? avoid.top;
     const player = playback ? insideSurface(wrap.closest<HTMLElement>("[data-tooltip-player]"))?.getBoundingClientRect() : undefined;
     const below = player?.bottom ?? avoid.bottom;
     const measured = panelMounted ? (tipRef.current?.offsetWidth ?? 0) : 0;
@@ -257,7 +270,7 @@ export function Tooltip({
     // and the panel would be cut off by the viewport edge.
     const panelHeight =
       (panelMounted ? tipRef.current?.offsetHeight : 0) || FALLBACK_PANEL_HEIGHT;
-    const fitsAbove = avoid.top - panelHeight - EDGE_MARGIN >= y + EDGE_MARGIN;
+    const fitsAbove = above - panelHeight - EDGE_MARGIN >= y + EDGE_MARGIN;
     const fitsBelow = !vh || below + panelHeight + EDGE_MARGIN <= bottom - EDGE_MARGIN;
     let livePlace: Placement =
       place === "above"
@@ -296,7 +309,7 @@ export function Tooltip({
       align,
       ...(["center", "start", "end"] as Align[]).filter((a) => a !== align),
     ];
-    let top = livePlace === "below" ? below + EDGE_MARGIN : avoid.top - panelHeight - EDGE_MARGIN;
+    let top = livePlace === "below" ? below + EDGE_MARGIN : above - panelHeight - EDGE_MARGIN;
     top = Math.max(y + EDGE_MARGIN, Math.min(top, bottom - panelHeight - EDGE_MARGIN));
     // Within the viewport, keep guidance off neighbouring control groups.
     // Reserve auto-hidden controls too: entering the player can reveal them.
@@ -316,7 +329,7 @@ export function Tooltip({
     if (livePlace === "above" || livePlace === "below") {
       const opposite = livePlace === "above" ? "below" : "above";
       const oppositeFits = opposite === "above" ? fitsAbove : fitsBelow;
-      const oppositeTop = opposite === "above" ? avoid.top - panelHeight - EDGE_MARGIN : below + EDGE_MARGIN;
+      const oppositeTop = opposite === "above" ? above - panelHeight - EDGE_MARGIN : below + EDGE_MARGIN;
       if (oppositeFits && overlap(left, oppositeTop) < overlap(left)) {
         livePlace = opposite;
         top = oppositeTop;
@@ -344,26 +357,14 @@ export function Tooltip({
       top = sideTop;
       caret = Math.max(14, Math.min(centerY - top, panelHeight - 14));
     }
-    const border = tipRef.current ? parseFloat(view.getComputedStyle(tipRef.current).borderLeftWidth) || 0 : 0;
-    const nextCaret = caret - border;
-    if (tipRef.current) {
-      tipRef.current.style.setProperty("--tooltip-left", `${left}px`);
-      tipRef.current.style.setProperty("--tooltip-top", `${top}px`);
-      tipRef.current.style.setProperty("--tooltip-caret", `${nextCaret}px`);
-      tipRef.current.style.left = `${left}px`;
-      tipRef.current.style.top = `${top}px`;
-    }
-    setPosition((prev) =>
-      prev.left === left && prev.top === top && prev.caret === nextCaret && prev.placement === livePlace
-        ? prev
-        : {
-            left,
-            top,
-            // The caret's absolute position starts inside the panel's border.
-            caret: nextCaret,
-            placement: livePlace,
-          },
-    );
+    const tip = tipRef.current;
+    if (!tip) return;
+    tip.style.left = `${left}px`;
+    tip.style.top = `${top}px`;
+    // The caret's absolute position starts inside the panel's border.
+    const border = parseFloat(view.getComputedStyle(tip).borderLeftWidth) || 0;
+    tip.style.setProperty("--tooltip-caret", `${caret - border}px`);
+    tip.setAttribute("data-placement", livePlace);
   };
 
   // Single owner of panel placement: while the tooltip may be open (hover,
@@ -373,7 +374,7 @@ export function Tooltip({
   pickAlignRef.current = pickAlign;
   useEffect(() => {
     if (!autoOpen || !enabled) return;
-    mountPanel(true);
+    mountPanel();
     pickAlignRef.current();
     setPressOpen(true);
   }, [autoOpen, enabled, kind, text, ownerDocument]);
@@ -385,7 +386,7 @@ export function Tooltip({
       const view = tip?.ownerDocument.defaultView;
       if (!tip || !view) return;
       const openAndPlace = () => {
-        if (!tip.matches?.(":popover-open")) tip.showPopover?.();
+        if (!tip.matches(":popover-open")) tip.showPopover();
         pickAlignRef.current();
       };
       try {
@@ -397,10 +398,8 @@ export function Tooltip({
         });
         return () => view.cancelAnimationFrame(frame);
       }
-    } else if (tip) {
-      if (!tip.matches || tip.matches(":popover-open")) {
-        try { tip.hidePopover?.(); } catch { /* already closed */ }
-      }
+    } else if (tip?.matches(":popover-open")) {
+      try { tip.hidePopover(); } catch { /* already closed */ }
     }
   }, [panelMounted, caption, kind]);
   useLayoutEffect(() => {
@@ -435,16 +434,32 @@ export function Tooltip({
       if (!entries.at(-1)?.isIntersecting) dismissPanel();
     });
     if (anchor) visibility.observe(anchor);
+    const bar = wrapRef.current?.closest<HTMLElement>(CONTROL_GROUP_SELECTOR);
+    let notice = playbackNotice(bar);
     for (const element of [wrapRef.current, wrapRef.current?.firstElementChild,
-      wrapRef.current?.closest(CONTROL_GROUP_SELECTOR), tipRef.current, surface]) if (element) observer.observe(element);
+      bar, notice, tipRef.current, surface]) if (element) observer.observe(element);
     const containsControls = (node: Node) => node instanceof view.Element
       && (node.matches(CONTROL_GROUP_SELECTOR) || node.querySelector(CONTROL_GROUP_SELECTOR) !== null);
     const controls = new MutationObserver(records => {
+      if (bar?.dataset.tooltipControls === "playback" && records.some(record => bar.contains(record.target))) {
+        const next = playbackNotice(bar);
+        if (next !== notice) {
+          if (notice) observer.unobserve(notice);
+          if (next) observer.observe(next);
+          notice = next;
+          schedulePick();
+          return;
+        }
+      }
       if (records.some(record => Array.from(record.addedNodes).some(containsControls)
         || Array.from(record.removedNodes).some(containsControls))) schedulePick();
     });
     // A remote share can add an actionable offer while a hint is open.
     controls.observe(surface ?? ownerDocument.body, { childList: true, subtree: true });
+    // A moving ancestor can carry a focused trigger without resizing it or the whole toolbar.
+    const moved = (event: TransitionEvent) => {
+      if (event.target instanceof view.Element && event.target.contains(anchor ?? null)) schedulePick();
+    };
     const movement = new MutationObserver(schedulePick);
     if (surface) movement.observe(surface, { attributes: true, attributeFilter: ["style"] });
     schedulePick();
@@ -453,6 +468,8 @@ export function Tooltip({
     viewport?.addEventListener("scroll", schedulePick);
     view.addEventListener("resize", schedulePick);
     view.addEventListener("scroll", schedulePick, true);
+    view.addEventListener("transitionend", moved, true);
+    view.addEventListener("transitioncancel", moved, true);
     return () => {
       view.cancelAnimationFrame(frame);
       observer.disconnect();
@@ -463,6 +480,8 @@ export function Tooltip({
       viewport?.removeEventListener("scroll", schedulePick);
       view.removeEventListener("resize", schedulePick);
       view.removeEventListener("scroll", schedulePick, true);
+      view.removeEventListener("transitionend", moved, true);
+      view.removeEventListener("transitioncancel", moved, true);
     };
   }, [panelMounted, interactionOpen, caption, kind, ownerDocument]);
 
@@ -542,7 +561,6 @@ export function Tooltip({
       return style?.visibility === "visible" && style.opacity !== "0" ? dismissPanel : null;
     }, toggleOnClick && pressOpen);
   }, [interactionOpen, ownerDocument, toggleOnClick, pressOpen]);
-  const placeClass = position.placement === "above" ? "" : ` is-${position.placement}`;
   return (
     <span
       ref={wrapRef}
@@ -565,7 +583,7 @@ export function Tooltip({
         hoverTimer.current = window.setTimeout(() => {
           hoverTimer.current = null;
           pickAlignRef.current();
-          mountPanel(true);
+          mountPanel();
           setHoverOpen(true);
         }, delay);
       }}
@@ -586,7 +604,7 @@ export function Tooltip({
         pickAlign();
         if ((event.target as HTMLElement).matches(":focus-visible")) {
           cancelHover();
-          mountPanel(true);
+          mountPanel();
           setFocusOpen(true);
         }
       }}
@@ -615,7 +633,7 @@ export function Tooltip({
         if (!enabled || event.pointerType !== "touch") return;
         hold.start(event, () => {
           longPressed.current = true;
-          mountPanel(true);
+          mountPanel();
           pickAlign();
           setPressOpen(true);
         });
@@ -680,7 +698,7 @@ export function Tooltip({
         if (pressOpen) {
           dismissPanel();
         } else {
-          mountPanel(true);
+          mountPanel();
           pickAlign();
           setPressOpen(true);
         }
@@ -694,8 +712,8 @@ export function Tooltip({
       <span ref={tipRef} id={tooltipId} popover="manual"
         onToggle={event => { if (event.newState === "closed" && pressOpen) dismissPanel(); }}
         data-tone={resolvedTone}
-        style={{ ...comicStyle(resolvedTone), left: position.left, top: position.top, "--tooltip-left": `${position.left}px`, "--tooltip-top": `${position.top}px`, "--tooltip-caret": `${position.caret}px` } as CSSProperties}
-        className={`lr-comic-tip${kind ? " has-comic" : ""}${hasContent ? " has-structured" : ""}${caption !== undefined ? " is-text" : ""}${placeClass}`}
+        style={comicStyle(resolvedTone)}
+        className={`lr-comic-tip${kind ? " has-comic" : ""}${hasContent ? " has-structured" : ""}${caption !== undefined ? " is-text" : ""}`}
         role="tooltip" aria-label={caption || hasContent ? undefined : triggerLabel} aria-hidden={!interactionOpen || (!caption && !hasContent && !triggerLabel)}>
         {panelMounted ? <span className="lr-comic-tip-content">
           {kind ? isHintKind(kind)

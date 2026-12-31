@@ -1,6 +1,6 @@
 //! Measures the NAT in front of this machine and prints what the model reads from it.
 //!
-//! It asks a few public STUN servers and a server of our own which address they see, from two
+//! It asks public STUN servers and any explicit observers which address they see, from two
 //! sockets and then from more when the answers differ, one request at a time, and prints a report
 //! to copy. It sends nothing else anywhere, and the report shows only half of the public address
 //! unless `--full` is given.
@@ -12,7 +12,7 @@ use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, ToSocketAddrs, UdpSoc
 use std::time::{Duration, Instant};
 
 /// Public observers. The first [`PRODUCT_DEFAULTS`] are the servers the product asks by default,
-/// in its order: its observation needs every one of them to answer, so a report says how many
+/// in its order. A partial observation can still help. The report says how many
 /// did from this network. Several of the others answer on two ports of one address, which shows
 /// whether a mapping follows the destination's port.
 /// `stun.chat.bilibili.com:3479` is left out: in seven field surveys it alone reported an address
@@ -33,11 +33,6 @@ const OBSERVERS: [&str; 11] = [
 ];
 /// How many of [`OBSERVERS`], from the first, the product asks by default.
 const PRODUCT_DEFAULTS: usize = 3;
-/// A server of our own, `piik-nat-observer` on a run of ports of one address. The public servers
-/// do not answer from elsewhere (six networks, none let such an answer in, open ones among them),
-/// and none offers many ports of one address: this one answers from its next port when asked,
-/// and its run shows whether a mapping follows the destination's port or only its address.
-const OWN_OBSERVER: &str = "stun.piik.tv:3481-3496";
 /// An observer answers this many requests to answer from elsewhere per address of its own.
 const FILTERING_PER_ADDRESS: usize = 2;
 /// One answer is waited for this long, twice.
@@ -202,39 +197,54 @@ fn local_address(target: &str) -> Option<IpAddr> {
     Some(socket.local_addr().ok()?.ip())
 }
 
-const USAGE: &str = "usage: piik-nat-lab [--full] [--own-only] [--observer <host>:<first port>-<last port>]\n\nAsks public STUN servers and a server of our own which address they see for this machine and\nprints what that says about the NAT in front of it. Nothing else is sent anywhere.\n\n  --full       show the whole public address in the report (it shows half by default)\n  --observer   ask this server of our own, on each port of the run, in place of the built-in\n               one; may be given more than once. The report calls each port own1:<port>\n  --own-only   ask no public server\n  --help       show this text";
+const USAGE: &str = "usage: piik-nat-lab [--full] [--own-only] [--observer <host>:<first port>-<last port>]\n\nAsks public STUN servers and any explicit observers which address they see for this machine and\nprints what that says about the NAT in front of it. Nothing else is sent anywhere.\n\n  --full       show the whole public address in the report (it shows half by default)\n  --observer   also ask this observer on each port of the run; may be given more than once.\n               The report calls each port own1:<port>\n  --own-only   ask only the observers given with --observer\n  --help       show this text";
+
+struct SurveyOptions<'a> {
+    full: bool,
+    public: bool,
+    observers: Vec<(&'a str, u16, u16)>,
+}
+
+fn options<'a>(mut rest: impl Iterator<Item = &'a str>) -> Result<SurveyOptions<'a>, String> {
+    let mut options = SurveyOptions { full: false, public: true, observers: Vec::new() };
+    while let Some(argument) = rest.next() {
+        match argument {
+            "--full" => options.full = true,
+            "--own-only" => options.public = false,
+            "--observer" => {
+                let observer = rest.next().and_then(|run| {
+                    let (host, ports) = run.rsplit_once(':')?;
+                    let (low, high) = ports.split_once('-')?;
+                    Some((host, low.parse().ok()?, high.parse().ok()?))
+                });
+                options.observers.push(observer.filter(|(host, low, high)| !host.is_empty() && *low > 0 && low <= high)
+                    .ok_or("--observer takes <host>:<first port>-<last port>")?);
+            }
+            _ => return Err(format!("unknown argument: {argument}")),
+        }
+    }
+    if !options.public && options.observers.is_empty() {
+        return Err("--own-only requires --observer".into());
+    }
+    Ok(options)
+}
 
 fn main() {
-    // Arguments are read before any name is resolved or any socket opened.
+    // Check every observer before resolving a name or opening a socket.
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     if arguments.iter().any(|argument| argument == "--help" || argument == "-h") {
         return println!("{USAGE}");
     }
-    let (mut full, mut public, mut own) = (false, true, Vec::new());
-    let mut rest = arguments.iter();
-    while let Some(argument) = rest.next() {
-        match (argument.as_str(), rest.clone().next()) {
-            ("--full", _) => full = true,
-            ("--own-only", _) => public = false,
-            ("--observer", Some(run)) => {
-                own.push(run.clone());
-                rest.next();
-            }
-            _ => {
-                eprintln!("unknown argument: {argument}\n\n{USAGE}");
-                std::process::exit(2);
-            }
-        }
-    }
-    if own.is_empty() {
-        own.push(OWN_OBSERVER.to_string());
-    }
+    let SurveyOptions { full, public, observers } = options(arguments.iter().map(String::as_str)).unwrap_or_else(|error| {
+        eprintln!("{error}\n\n{USAGE}");
+        std::process::exit(2);
+    });
     println!("piik-nat-lab {}: asking STUN servers which address they see.", env!("CARGO_PKG_VERSION"));
     let mut survey = Survey { answered: 0, bracket_attempts: 0, addresses: Vec::new(), started: Instant::now(), samples: Vec::new(), unanswered: 0, local_ports: Vec::new(), brackets: Vec::new(), filtering: Vec::new() };
     let (Some((first, first_number)), Some((second, second_number))) = (survey.socket(), survey.socket()) else {
         return println!("Could not open a UDP socket.");
     };
-    // Each observer that resolves and answers the first socket takes part. A server of our own
+    // Each observer that resolves and answers the first socket takes part. An explicit observer
     // is asked on every port of its run and named by its address's number and its port, so a
     // report does not carry its host. A run whose first port does not answer is not asked further.
     let resolve = |name: &str| {
@@ -246,15 +256,7 @@ fn main() {
     let mut candidates: Vec<(String, SocketAddrV4, Option<SocketAddrV4>)> =
         OBSERVERS.iter().filter(|_| public).filter_map(|name| Some((name.to_string(), resolve(name)?, None))).collect();
     let mut own_addresses: Vec<Ipv4Addr> = Vec::new();
-    for run in &own {
-        let ports = run.rsplit_once(':').and_then(|(host, ports)| {
-            let (low, high) = ports.split_once('-')?;
-            Some((host, low.parse::<u16>().ok()?, high.parse::<u16>().ok()?))
-        });
-        let Some((host, low, high)) = ports.filter(|(_, low, high)| low <= high) else {
-            eprintln!("--observer takes <host>:<first port>-<last port>\n\n{USAGE}");
-            std::process::exit(2);
-        };
+    for (host, low, high) in observers {
         if let Some(address) = resolve(&format!("{host}:{low}")) {
             let gate = SocketAddrV4::new(*address.ip(), low);
             let group = own_addresses.iter().position(|known| known == address.ip()).unwrap_or_else(|| {
@@ -345,7 +347,7 @@ fn closing(observers: &[(String, SocketAddrV4)]) {
 }
 
 /// The product's default servers that are not among the observers that answered. A name that did
-/// not resolve and a server that stayed silent both end the product's observation, so they are
+/// not resolve and a server that stayed silent both leave a sample missing, so they are
 /// counted together.
 fn silent_defaults(observers: &[(String, SocketAddrV4)]) -> Vec<&'static str> {
     OBSERVERS[..PRODUCT_DEFAULTS].iter().copied().filter(|name| observers.iter().all(|(known, _)| known != name)).collect()
@@ -529,6 +531,20 @@ fn report(survey: &Survey, observers: &[(String, SocketAddrV4)], questions: &Ask
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surveys_use_only_the_requested_observers() {
+        let defaults = options(std::iter::empty()).unwrap();
+        assert!(defaults.public && !defaults.full && defaults.observers.is_empty());
+        assert!(options(["--own-only"].into_iter()).is_err());
+        for bad in ["", ":1-5", "test.invalid:0-1", "test.invalid:3-1", "test.invalid:1-65536"] {
+            assert!(options(["--observer", bad].into_iter()).is_err());
+        }
+        let own = options(["--own-only", "--observer", "a.invalid:1-2", "--full",
+            "--observer", "b.invalid:3-4"].into_iter()).unwrap();
+        assert!(own.full && !own.public);
+        assert_eq!(own.observers, [("a.invalid", 1, 2), ("b.invalid", 3, 4)]);
+    }
 
     /// A STUN server on the loopback that answers `answers` requests with the address it saw.
     fn observer(host: Ipv4Addr, answers: usize) -> SocketAddrV4 {

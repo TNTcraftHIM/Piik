@@ -40,16 +40,9 @@ jobs:
             Add-Content -LiteralPath $env:GITHUB_ENV -Encoding utf8
       - name: Build and check the two test executables
         run: |
-          # Until both binaries ship these VERSIONINFO fields, only this
-          # runner builds with the reviewed resource change. Fail on drift.
           $root = (Get-Location).Path
           if ((git -C $root rev-parse --show-toplevel) -cne ($root -replace '\\','/') -or
               (git -C $root rev-parse HEAD) -cne $env:GITHUB_SHA) { throw "Unexpected source" }
-          git -C $root apply --include=crates/server/build.rs .github/workflows/signpath-resources.patch
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          if ((git -C $root hash-object crates/server/build.rs) -cne '4dc5842066c5fd2736bc23c66c63617361acc2ec') {
-            throw "Check the version resource against this revision"
-          }
           $out = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/unsigned"
           foreach ($kind in 'app', 'server') {
             $name = "piik-$kind"

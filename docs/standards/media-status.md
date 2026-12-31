@@ -63,6 +63,8 @@ those meanings. The current status supplies tone and progress for a reused comic
   the captured input, not a failure or the mixed output's sound. The microphone
   control owns voice state separately; do not hide facts by source category or
   infer missing audio while capture details are unknown.
+  The sound mark in the sharer's own caption instead tells what viewers can
+  hear: the source or the share microphone, unless the sharer muted the share.
 - Sharer absence: without a proved current picture, a stopped/unknown sharer means
   waiting for sharing, and an offline sharer means waiting for return. A failed
   route does not override those facts. Retain route evidence so reconnection
@@ -75,7 +77,8 @@ those meanings. The current status supplies tone and progress for a reused comic
   distinguish initial connection from recovery, so this view does not invent a
   warning. Confirmed interruption remains owned by the status projection.
 - The tab title follows room navigation. It shows Piik, the current room name
-  when available, and any configured site name distinct from Piik.
+  when available, and any configured site name distinct from Piik. A leading dot
+  marks unread messages in a room this viewer reads.
 - Recovery: every projection is recomputed from current facts. A warning requires
   current evidence; an expired or mismatched sample becomes unknown, not healthy
   or disconnected. No warning latch or additional timer is needed.
@@ -89,7 +92,12 @@ retired connection is not an error in the replacement connection.
 warning must never become a warning about its own inbound picture. Low FPS,
 resolution or bitrate alone does not prove poor quality; a static screen or a
 small source can legitimately need little data. Do not introduce UI thresholds
-or a new quality score.
+or a new quality score. Passive reference-range captions (for example Teams’
+typical round-trip latency under 200 ms and receive packet loss under 2%) may
+appear only as neutral muted helper text beside a fresh, measured, single
+remote receive hop; never apply them to local display hops, outbound send hops,
+unknown/stale observations, mixed summaries, resolution or frame rate, and
+never color or alert from them.
 
 All `*Delta` metrics describe one observation window and never inherit an older
 non-null value. Non-window fields retain the existing details-display cache.
@@ -123,6 +131,17 @@ player, preserving conversation and independent App-page or embedded playback.
 A handoff preserves local pause and volume. An audio track change
 updates only sound. Rotation is local to each player and starts at its
 original orientation.
+
+In page fullscreen, a phone requests the orientation of the displayed
+picture so its controls and touch targets turn with it. Touch browsers use
+[`ScreenOrientation.lock()`](https://www.w3.org/TR/screen-orientation/#lock-method).
+The Android App gives the current top document a message port for the
+visible fullscreen session. It accepts only landscape and portrait and
+restores the App's previous orientation request on pause or exit. The
+system then applies its current rotation settings. A refusal leaves
+playback usable. A wide picture turned sideways before entry returns to
+its original angle only once the viewport turns landscape. A manual turn
+in fullscreen takes precedence over that correction.
 
 Autoplay rejection exposes the play action. A play attempt canceled by pause
 or rebinding preserves frame proof and local playback controls.

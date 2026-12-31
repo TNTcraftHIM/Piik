@@ -223,7 +223,7 @@ impl Message {
     }
 
     fn is_transient(&self) -> bool {
-        matches!(self, Self::CopiedUrl(_) | Self::CopiedDetails | Self::CopyRequested | Self::KeptRunning)
+        matches!(self, Self::CopiedUrl(_) | Self::CopiedDetails | Self::CopyRequested | Self::KeptRunning | Self::ChannelNotReady)
     }
 
     fn text(&self, language: Language) -> String {
@@ -236,7 +236,7 @@ impl Message {
             Self::OpeningLauncher => say("Opening the launcher in your browser…", "正在浏览器中打开启动页…"),
             Self::OpeningChannel => say("Opening the channel in your browser…", "正在浏览器中打开频道…"),
             Self::BrowserBusy => say("The browser is still opening…", "浏览器正在打开，请稍候…"),
-            Self::ChannelNotReady => say("The channel is not ready yet", "频道尚未就绪"),
+            Self::ChannelNotReady => say("Channel not ready. Try again shortly.", "频道尚未就绪，请稍后重试。"),
             Self::BrowserFailed(error) => failed("Could not open the browser", "无法打开浏览器", error),
             Self::CopiedUrl(place) => match language {
                 Language::En => format!("{} copied", place.label(language)),
@@ -256,25 +256,17 @@ impl Message {
     }
 }
 
-fn question(impact: QuitImpact, language: Language) -> &'static str {
-    match (impact.rooms, impact.sharing) {
-        (true, true) => language.say(
-            "Quit? Quitting will end your sharing and make rooms temporarily unavailable.",
-            "确认退出？退出后，分享将结束，房间将暂时无法访问。",
-        ),
-        (true, false) => language.say(
-            "Quit? Quitting will make rooms temporarily unavailable.",
-            "确认退出？退出后，房间将暂时无法访问。",
-        ),
-        _ => language.say("Quit? Quitting will end your current sharing.", "确认退出？退出后，当前分享将结束。"),
-    }
+fn question(impact: QuitImpact, language: Language) -> String {
+    let (labels, body) = super::quit_copy(language.code(), impact);
+    let title = labels["quitQuestion"].as_str().expect("quit question");
+    format!("{title}{}{body}", language.say(" ", ""))
 }
 
 /// Why the App shows this terminal instead of its window. The shell names the fact; the
 /// terminal words it in its own language.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
-    /// The system WebView could not create or keep the window, so the App uses the browser.
+    /// The system WebView could not create or keep the window.
     WebViewUnavailable(String),
     /// The user chose to continue in their system browser while keeping the App service running.
     BrowserMode,
@@ -296,14 +288,14 @@ impl Notice {
         match self {
             Self::WebViewUnavailable(detail) => match language {
                 Language::En => format!(
-                    "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. ({})",
+                    "Piik window unavailable. Update or repair Microsoft Edge WebView2 Runtime. ({})",
                     clean(detail)
                 ),
-                Language::Zh => format!("已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。（{}）", clean(detail)),
+                Language::Zh => format!("Piik 窗口不可用。请更新或修复 Microsoft Edge WebView2 运行时。（{}）", clean(detail)),
             },
             Self::BrowserMode => language.say(
-                "Switched to your browser. Keep this terminal open while using Piik.",
-                "已切换到浏览器模式。使用 Piik 期间请保持此终端开启。",
+                "Browser mode. Keep this terminal open while using Piik.",
+                "浏览器模式。使用 Piik 期间请保持此终端开启。",
             ).to_owned(),
         }
     }
@@ -315,13 +307,13 @@ impl std::fmt::Display for Notice {
         match self {
             Self::WebViewUnavailable(detail) => write!(
                 formatter,
-                "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / \
-                 已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 ({detail})"
+                "Piik window unavailable. Update or repair Microsoft Edge WebView2 Runtime. / \
+                 Piik 窗口不可用。请更新或修复 Microsoft Edge WebView2 运行时。 ({detail})"
             ),
             Self::BrowserMode => write!(
                 formatter,
-                "Switched to your browser. Keep this terminal open while using Piik. / \
-                 已切换到浏览器模式。使用 Piik 期间请保持此终端开启。"
+                "Browser mode. Keep this terminal open while using Piik. / \
+                 浏览器模式。使用 Piik 期间请保持此终端开启。"
             ),
         }
     }
@@ -443,6 +435,7 @@ impl Theme {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Status {
+    LocalOnly,
     Ready,
     Starting,
     Unavailable,
@@ -454,6 +447,7 @@ impl Status {
     fn tone(self) -> Tone {
         match self {
             Self::Ready => Tone::Ok,
+            Self::LocalOnly => Tone::Warn,
             Self::Starting => Tone::Busy,
             Self::Unavailable | Self::Unreadable => Tone::Bad,
             Self::Standby => Tone::Dim,
@@ -462,6 +456,7 @@ impl Status {
 
     fn word(self, language: Language) -> &'static str {
         match self {
+            Self::LocalOnly => language.say("Local channel ready", "本机频道已就绪"),
             Self::Ready => language.say("Channel ready", "频道已就绪"),
             Self::Starting => language.say("Channel starting", "频道正在启动"),
             Self::Unavailable => language.say("Channel unavailable", "频道暂不可用"),
@@ -474,7 +469,7 @@ impl Status {
         match self {
             Self::Ready => "●",
             Self::Starting => "◐",
-            Self::Unavailable | Self::Unreadable => "!",
+            Self::LocalOnly | Self::Unavailable | Self::Unreadable => "!",
             Self::Standby => "○",
         }
     }
@@ -495,10 +490,7 @@ impl Place {
         match self {
             Self::Launcher => language.say("Launcher", "启动页"),
             Self::Local => language.say("Local entry", "本机入口"),
-            Self::Configured => language.say("Configured public address", "已配置的公开地址"),
-            Self::Lan => language.say("LAN address", "局域网地址"),
-            Self::Public => language.say("Public address", "公网地址"),
-            Self::Channel => language.say("Channel address", "频道地址"),
+            Self::Configured | Self::Lan | Self::Public | Self::Channel => language.say("Channel address", "频道地址"),
         }
     }
 }
@@ -506,21 +498,21 @@ impl Place {
 /// The reasons a launch fails, in the launcher's words: `client.launch.failure.<reason>` in
 /// `src/client/locales`.
 const LAUNCH_FAILURES: [(&str, &str, &str); 5] = [
-    ("configuration", "Couldn’t apply App settings. Check the technical details.", "没能应用 App 设置，请查看技术详情。"),
+    ("configuration", "Couldn’t apply App settings. Check the technical details.", "App 设置应用失败，请查看技术详情。"),
     (
         "different-channel",
         "This address points to a different Piik channel. To join it, return to the launcher and choose “Open a channel or invitation”.",
-        "这个地址指向另一个 Piik 频道。要加入那个频道，请返回启动页，选择“打开频道或邀请”。",
+        "此地址指向另一个 Piik 频道。如需加入该频道，请返回启动页，选择“打开频道或邀请”。",
     ),
     (
         "local-network",
-        "The local network address is unavailable. Check your network and select the local address again.",
-        "局域网地址不可用。请检查网络并重新选择局域网地址。",
+        "The local network address is unavailable. Check your network and the address, then try again.",
+        "局域网地址不可用。请检查网络，核对地址后重试。",
     ),
     (
         "local-port",
         "The port is in use or can’t be opened. Close the app using it, or choose another port and try again.",
-        "端口被占用或打不开。请关掉占用它的应用，或换个端口再试。",
+        "端口被占用或无法打开。请关闭占用端口的应用，或更换端口后重试。",
     ),
     ("local-server", "The local room service is unavailable. Check the technical details.", "本机房间服务不可用，请查看技术详情。"),
 ];
@@ -531,6 +523,7 @@ fn launch_failure(reason: &str, language: Language) -> Option<&'static str> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum InvitationIssue {
+    Inactive,
     AcquiringFailed { stage: String, http_status: Option<u64> },
     PublishedUnreachable,
     Unavailable { stage: String, http_status: Option<u64> },
@@ -601,11 +594,11 @@ struct View {
     /// The failed launch's technical detail, which follows its reason as on the launcher.
     technical: Option<String>,
     reason_code: Option<String>,
-    site_port: Option<u16>,
+    failed_port: Option<u16>,
     webview_unavailable: bool,
     invitation_issue: Option<InvitationIssue>,
     public_acquiring: bool,
-    channel_ready: bool,
+    launch_id: Option<uuid::Uuid>,
     retry: bool,
 }
 
@@ -616,39 +609,52 @@ impl View {
         if revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()) {
             revision.truncate(7);
         }
-        let channel_ready = state["target"].is_string();
+        // The launcher samples the registry, launch and tunnel separately. During a
+        // restart the new target can already refer to a different local listener.
+        let channel_ready = state["target"].as_str().is_some_and(|target| {
+            !fixed_address(state) || url::Url::parse(target).is_ok_and(|url| {
+                let origin = url.origin().ascii_serialization();
+                state["localSite"] == origin.as_str() && state["ownedSites"][0] == origin.as_str()
+            })
+        });
+        let addresses = addresses(state, channel_ready);
+        let published = if fixed_address(state) { fixed_ready(state) } else { state["invitation"]["state"] == "published" };
+        let stale = published
+            && !addresses.iter().any(|(place, _)| *place == Place::Public);
         let retry = state["reason"].is_string();
         let status = match () {
             _ if error.is_some() => Status::Unreadable,
             _ if state["starting"].as_bool() == Some(true) => Status::Starting,
             _ if retry => Status::Unavailable,
+            _ if channel_ready && (stale || fixed_address(state) && !fixed_ready(state)) => Status::LocalOnly,
             _ if channel_ready => Status::Ready,
             _ => Status::Standby,
         };
-        let (invitation_detail, invitation_issue, public_acquiring) = invitation_status(state, language);
+        let (invitation_detail, invitation_issue, public_acquiring) = if channel_ready && !stale {
+            invitation_status(state, language)
+        } else {
+            (None, None, false)
+        };
         let mut details: Vec<_> = invitation_detail.into_iter().collect();
         details.extend(notice.map(|notice| (notice.tone(), notice.text(language))));
         let reason_code = state["reason"].as_str().map(clean);
         let reason = state["reason"].as_str().map(|reason| launch_failure(reason, language).map_or_else(|| clean(reason), str::to_owned));
         details.extend(error.map(clean).or(reason).map(|reason| (Tone::Bad, reason)));
         let technical = state["detail"].as_str().filter(|detail| retry && !detail.trim().is_empty()).map(clean);
-        let site_port = state["sitePort"]
-            .as_u64()
-            .and_then(|port| u16::try_from(port).ok())
-            .or_else(|| technical.as_deref().and_then(parse_bind_port));
+        let failed_port = state["failedPort"].as_u64().and_then(|port| u16::try_from(port).ok());
         Self {
             build: if revision == version { version } else { format!("{version} · {revision}") },
             status,
             activity,
-            addresses: addresses(state, channel_ready),
+            addresses,
             details,
             technical,
             reason_code,
-            site_port,
+            failed_port,
             webview_unavailable: notice.is_some_and(Notice::is_troubled),
             invitation_issue,
             public_acquiring,
-            channel_ready,
+            launch_id: state["launchId"].as_str().filter(|_| channel_ready).and_then(|id| id.parse().ok()),
             retry,
         }
     }
@@ -679,28 +685,37 @@ impl View {
     }
 }
 
-fn parse_bind_port(detail: &str) -> Option<u16> {
-    let head = detail.split_whitespace().next()?.trim_end_matches(':');
-    let (_, port) = head.rsplit_once(':')?;
-    port.parse().ok()
+fn fixed_address(state: &Value) -> bool {
+    state["publication"]["mode"] == "tunnel"
+}
+
+fn fixed_ready(state: &Value) -> bool {
+    state["tunnel"]["state"] == "active" && state["tunnel"]["check"] != "different_channel"
 }
 
 fn addresses(state: &Value, channel_ready: bool) -> Vec<(Place, String)> {
     let mut addresses = Vec::new();
-    if let Some(port) = state["controlPort"].as_u64() {
-        addresses.push((Place::Launcher, format!("http://127.0.0.1:{port}/app")));
+    if let Some(port) = state["controlPort"].as_u64().and_then(|port| u16::try_from(port).ok()) {
+        addresses.push((Place::Launcher, super::launcher_address(port)));
     }
     if !channel_ready {
         return addresses;
     }
     let local = state["localSite"].as_str().and_then(safe_display_url);
     addresses.extend(local.clone().map(|local| (Place::Local, local)));
+    if fixed_address(state) {
+        let invitation = state["ownedSites"].get(1).and_then(Value::as_str);
+        addresses.extend(super::console::tunnel_origin(&state["tunnel"], invitation)
+            .and_then(safe_display_url).filter(|url| local.as_ref() != Some(url)).map(|url| (Place::Public, url)));
+        return addresses;
+    }
     let published = state["invitation"]["state"].as_str() == Some("published");
-    // The launcher projects ownedSites as [local origin, invitation origin].
+    // The registry withdraws or replaces the invitation before the
+    // provider status catches up. The old status cannot republish a link.
     let invitation = state["ownedSites"]
         .get(1)
         .and_then(Value::as_str)
-        .or_else(|| published.then(|| state["invitation"]["origin"].as_str()).flatten())
+        .filter(|url| !published || state["invitation"]["origin"] == *url)
         .or_else(|| state["localCertificate"]["origin"].as_str())
         .and_then(safe_display_url);
     if let Some(invitation) = invitation.filter(|url| local.as_ref() != Some(url)) {
@@ -721,6 +736,30 @@ fn addresses(state: &Value, channel_ready: bool) -> Vec<(Place, String)> {
 fn invitation_status(state: &Value, language: Language) -> (Option<(Tone, String)>, Option<InvitationIssue>, bool) {
     if !state["target"].is_string() {
         return (None, None, false);
+    }
+    if fixed_address(state) {
+        let tunnel = &state["tunnel"];
+        let message = super::console::tunnel_text(Some(language.code()), tunnel);
+        if fixed_ready(state) {
+            let tone = if tunnel["check"] == "unverified" { Tone::Warn } else { Tone::Ok };
+            return (Some((tone, message)), None, false);
+        }
+        if matches!(tunnel["state"].as_str(), Some("connecting" | "retiring")) {
+            return (Some((Tone::Busy, message)), None, true);
+        }
+        if tunnel["state"] == "unavailable" && tunnel["reason"] == "superseded"
+            && tunnel["retiring"] != true && !tunnel["retryAfterMs"].is_u64()
+        {
+            return (Some((Tone::Plain, message)), Some(InvitationIssue::Inactive), false);
+        }
+        if tunnel["retryAfterMs"].is_u64() {
+            return (Some((Tone::Warn, message)), Some(InvitationIssue::AcquiringFailed {
+                stage: "tunnel".into(), http_status: None,
+            }), true);
+        }
+        return (Some((Tone::Bad, message)), Some(InvitationIssue::Unavailable {
+            stage: "tunnel".into(), http_status: None,
+        }), false);
     }
     let Some(invitation) = state.get("invitation").and_then(Value::as_object) else {
         return (None, None, false);
@@ -759,7 +798,7 @@ fn invitation_status(state: &Value, language: Language) -> (Option<(Tone, String
         }
         "published" => match invitation.get("reachable").and_then(Value::as_bool) {
             Some(true) => (
-                Some((Tone::Ok, say("Public address ready (verified from this device)", "公网地址已就绪（本机检查可访问）"))),
+                Some((Tone::Ok, say("Public address published (last check from this device succeeded)", "公网地址已发布（上次本机检查可访问）"))),
                 None,
                 false,
             ),
@@ -776,6 +815,11 @@ fn invitation_status(state: &Value, language: Language) -> (Option<(Tone, String
             ),
             None => (None, None, false),
         },
+        "unavailable" if invitation.get("reason").and_then(Value::as_str) == Some("tunnel-stopped") => (
+            Some((Tone::Plain, super::console::address_stopped(Some(language.code())))),
+            Some(InvitationIssue::Inactive),
+            false,
+        ),
         "unavailable" => {
             let provider = invitation.get("provider");
             let stage = provider
@@ -844,8 +888,8 @@ fn troubleshooting_steps(
             ).into());
         }
         Some("local-network") => steps.push(language.say(
-            "Check your network adapter. Press Esc, then o to choose a LAN address.",
-            "检查网络连接后，按 Esc 返回，再按 o 重新选择局域网地址。",
+            "Press Esc, then o to check the address in the App launcher and try again.",
+            "按 Esc 返回，再按 o 打开启动页，核对地址后重试。",
         ).into()),
         Some("different-channel") => steps.push(language.say(
             "Press Esc, then o and choose “Open a channel or invitation”.",
@@ -871,6 +915,7 @@ fn troubleshooting_steps(
     }
     if let Some(issue) = &view.invitation_issue {
         match issue {
+            InvitationIssue::Inactive => {}
             InvitationIssue::AcquiringFailed { stage, http_status }
             | InvitationIssue::Unavailable { stage, http_status } => {
                 if *http_status == Some(429) && matches!(issue, InvitationIssue::AcquiringFailed { .. }) {
@@ -980,8 +1025,7 @@ impl Key {
 const LAUNCHER: Key = Key::new('o', "open launcher", "打开启动页", Action::Run(Command::Launcher));
 const RETRY: Key = Key::new('o', "open launcher to retry", "打开启动页重试", Action::Run(Command::Launcher));
 const CHANNEL: Key = Key::new('s', "open channel", "打开频道", Action::Run(Command::Site));
-const COPY_PUBLIC: Key = Key::new('c', "copy public url", "复制公网地址", Action::Copy);
-const COPY_LAN: Key = Key::new('c', "copy LAN url", "复制局域网地址", Action::Copy);
+const COPY_CHANNEL: Key = Key::new('c', "copy channel url", "复制频道地址", Action::Copy);
 const COPY_LOCAL: Key = Key::new('c', "copy local url", "复制本机入口", Action::Copy);
 const COPY_LAUNCHER: Key = Key::new('c', "copy launcher", "复制启动页", Action::Copy);
 const COPY_DETAILS: Key = Key::new('c', "copy details", "复制详情", Action::Copy);
@@ -1088,8 +1132,7 @@ impl Model {
             return Some(COPY_DETAILS);
         }
         view.primary_url().map(|(place, _)| match place {
-            Place::Public | Place::Configured | Place::Channel => COPY_PUBLIC,
-            Place::Lan => COPY_LAN,
+            Place::Public | Place::Configured | Place::Channel | Place::Lan => COPY_CHANNEL,
             Place::Local => COPY_LOCAL,
             Place::Launcher => COPY_LAUNCHER,
         })
@@ -1117,10 +1160,10 @@ impl Model {
         }
         let view = self.view.as_ref();
         let mut keys = vec![if view.is_some_and(|view| view.retry) { RETRY } else { LAUNCHER }];
-        keys.extend(view.filter(|view| view.channel_ready).map(|_| CHANNEL));
+        keys.extend(view.filter(|view| view.launch_id.is_some()).map(|_| CHANNEL));
         keys.extend(self.copy_key());
         keys.push(if self.troubled() { FULL_DETAILS } else { DETAILS });
-        if self.troubled() {
+        if self.troubled() || view.is_some_and(|v| v.invitation_issue == Some(InvitationIssue::Inactive)) {
             keys.push(REPORT);
         }
         keys.push(QUIT);
@@ -1259,7 +1302,17 @@ impl Reader {
     }
 }
 
+type PendingCopy = Option<futures_util::future::BoxFuture<'static, Message>>;
+
+async fn finish_copy(copy: &mut PendingCopy) -> Option<Message> {
+    let result = copy.as_mut()?.await;
+    *copy = None;
+    Some(result)
+}
+
 pub(super) struct Terminal {
+    // next() can be dropped on every launcher refresh while pbcopy still owns the request.
+    copy: PendingCopy,
     screen: ratatui::Terminal<CrosstermBackend<BufWriter<io::Stderr>>>,
     reader: Reader,
     inputs: mpsc::UnboundedReceiver<Input>,
@@ -1314,6 +1367,7 @@ impl Terminal {
             activity,
             model,
             due: None,
+            copy: None,
             feedback_expires: None,
             report: None,
             input_closed: false,
@@ -1328,6 +1382,10 @@ impl Terminal {
     /// The language the line console speaks once this screen is gone.
     pub fn language(&self) -> &'static str {
         self.model.language.code()
+    }
+
+    pub(super) fn launch_id(&self) -> Option<uuid::Uuid> {
+        self.model.view.as_ref()?.launch_id
     }
 
     fn refresh_logs(&mut self) {
@@ -1422,6 +1480,10 @@ impl Terminal {
     /// The next key with an App action. Piika's motion, scrolling, copying and resizes stay here.
     pub async fn next(&mut self) -> Command {
         loop {
+            if let Some(message) = finish_copy(&mut self.copy).await {
+                self.set_feedback(message);
+                self.draw();
+            }
             let next_tick = match (self.due, self.feedback_expires) {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
@@ -1464,12 +1526,12 @@ impl Terminal {
                             Some(Action::Copy) => {
                                 self.refresh_logs();
                                 if let Some(payload) = self.model.copy_payload() {
-                                    let message = match payload {
-                                        CopyPayload::Url(place, url) => copy_to_clipboard(&url, Message::CopiedUrl(place)).await,
-                                        CopyPayload::Details(text) => copy_to_clipboard(&text, Message::CopiedDetails).await,
-                                    };
-                                    self.set_feedback(message);
-                                    self.draw();
+                                    self.copy = Some(Box::pin(async move {
+                                        match payload {
+                                            CopyPayload::Url(place, url) => copy_to_clipboard(&url, Message::CopiedUrl(place)).await,
+                                            CopyPayload::Details(text) => copy_to_clipboard(&text, Message::CopiedDetails).await,
+                                        }
+                                    }));
                                 }
                             }
                             None => {}
@@ -1569,6 +1631,11 @@ impl Terminal {
         self.draw();
     }
 
+    #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
+    pub(super) fn confirming_quit(&self) -> bool {
+        self.model.question.is_some()
+    }
+
     /// Asks before quitting ends rooms or sharing; until it is answered only y, a, n and Esc act.
     pub fn ask_quit(&mut self, impact: QuitImpact) {
         self.feedback_expires = None;
@@ -1611,7 +1678,7 @@ impl Drop for Terminal {
         let lines = if self.input_closed {
             vec![
                 language.say("Terminal input closed. Press Ctrl+C to quit.", "终端输入已关闭，按 Ctrl+C 退出。").into(),
-                format!("{}  http://127.0.0.1:{}/app", Place::Launcher.label(language), self.port),
+                format!("{}  {}", Place::Launcher.label(language), super::launcher_address(self.port)),
             ]
         } else {
             farewell(&self.model, self.report.as_ref())
@@ -2070,11 +2137,6 @@ fn tail(model: &Model, fit: Fit, area: Rect, canvas: &mut Canvas, keys: Option<&
     height
 }
 
-fn details_has_issue(model: &Model, view: &View) -> bool {
-    let bad_feedback = model.feedback.as_ref().is_some_and(|message| message.tone() == Tone::Bad);
-    view.troubled() || !view.details.is_empty() || view.technical.is_some() || bad_feedback
-}
-
 fn push_details_addresses(lines: &mut Vec<Line<'static>>, addresses: &[(Place, String)], width: u16, language: Language, theme: Theme) {
     let column = address_column(addresses, language);
     let stacked = addresses.iter().any(|(_, url)| column + cells(url) > width);
@@ -2156,7 +2218,6 @@ fn details_lines(model: &Model, view: &View, width: u16, theme: Theme) -> Vec<Li
         .as_ref()
         .filter(|message| message.tone() == Tone::Bad)
         .map(|message| message.text(language));
-    let has_issue = details_has_issue(model, view);
 
     let push_section = |lines: &mut Vec<Line<'static>>, title: &str, right: Option<&str>| {
         let left = format!("── {title} ");
@@ -2170,79 +2231,61 @@ fn details_lines(model: &Model, view: &View, width: u16, theme: Theme) -> Vec<Li
         ]));
     };
 
-    if has_issue {
-        if let Some(reason_code) = &view.reason_code {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}  ", language.say("Code", "错误码")), theme.dim()),
-                Span::styled(reason_code.clone(), theme.tone(Tone::Bad)),
-            ]));
+    let pills = activity_labels(view.activity, language);
+    if !pills.is_empty() {
+        let mut line = Line::default();
+        push_activity_pills(&mut line, &pills, theme);
+        lines.push(line);
+    }
+    if let Some(reason_code) = &view.reason_code {
+        lines.push(Line::from(vec![
+            Span::styled(format!("{}  ", language.say("Code", "错误码")), theme.dim()),
+            Span::styled(reason_code.clone(), theme.tone(Tone::Bad)),
+        ]));
+    }
+    for (tone, text) in &view.details {
+        let mark = tone.mark().unwrap_or(" ");
+        push_hanging_lines(
+            &mut lines,
+            format!("{mark} "),
+            theme.tone(*tone),
+            "  ",
+            text,
+            theme.tone(*tone),
+            width,
+        );
+    }
+    if let Some(technical) = &view.technical {
+        push_hanging_lines(
+            &mut lines,
+            format!("{}  ", language.say("Detail", "详情")),
+            theme.dim(),
+            "  ",
+            technical,
+            theme.plain(),
+            width,
+        );
+    }
+    if let Some(error) = &bad_feedback {
+        push_hanging_lines(
+            &mut lines,
+            "! ".into(),
+            theme.tone(Tone::Bad),
+            "  ",
+            error,
+            theme.tone(Tone::Bad),
+            width,
+        );
+    }
+    let steps = troubleshooting_steps(view, bad_feedback.is_some(), language, cfg!(windows), view.failed_port);
+    if !steps.is_empty() {
+        lines.push(Line::styled(language.say("Next steps", "建议操作"), theme.link()));
+        for step in steps {
+            push_hanging_lines(&mut lines, "  ".into(), theme.plain(), "  ", &step, theme.plain(), width);
         }
-        for (tone, text) in &view.details {
-            let mark = tone.mark().unwrap_or(" ");
-            push_hanging_lines(
-                &mut lines,
-                format!("{mark} "),
-                theme.tone(*tone),
-                "  ",
-                text,
-                theme.tone(*tone),
-                width,
-            );
-        }
-        if let Some(technical) = &view.technical {
-            push_hanging_lines(
-                &mut lines,
-                format!("{}  ", language.say("Detail", "详情")),
-                theme.dim(),
-                "  ",
-                technical,
-                theme.plain(),
-                width,
-            );
-        }
-        if let Some(error) = &bad_feedback {
-            push_hanging_lines(
-                &mut lines,
-                "! ".into(),
-                theme.tone(Tone::Bad),
-                "  ",
-                error,
-                theme.tone(Tone::Bad),
-                width,
-            );
-        }
-        let steps = troubleshooting_steps(view, bad_feedback.is_some(), language, cfg!(windows), view.site_port);
-        if !steps.is_empty() {
-            lines.push(Line::styled(language.say("Next steps", "建议操作"), theme.link()));
-            for step in steps {
-                push_hanging_lines(&mut lines, "  ".into(), theme.plain(), "  ", &step, theme.plain(), width);
-            }
-        }
-        if !view.addresses.is_empty() {
-            push_details_addresses(&mut lines, &view.addresses, width, language, theme);
-        }
-    } else {
-        let pills = activity_labels(view.activity, language);
-        if !pills.is_empty() {
-            let mut line = Line::default();
-            push_activity_pills(&mut line, &pills, theme);
-            lines.push(line);
-        }
-        if !view.addresses.is_empty() {
-            push_details_addresses(&mut lines, &view.addresses, width, language, theme);
-        }
-        for (tone, text) in &view.details {
-            let mark = tone.mark().unwrap_or(" ");
-            push_hanging_lines(
-                &mut lines,
-                format!("{mark} "),
-                theme.tone(*tone),
-                "  ",
-                text,
-                theme.tone(*tone),
-                width,
-            );
-        }
+    }
+    if !view.addresses.is_empty() {
+        push_details_addresses(&mut lines, &view.addresses, width, language, theme);
     }
 
     let filtered = model.filtered_logs();
@@ -2400,7 +2443,7 @@ fn render(frame: &mut Frame, model: &Model) {
         let body_y = if rule_y < tail_top {
             let section_title = if content.width < 46 {
                 model.language.say("Details", "详情")
-            } else if details_has_issue(model, view) {
+            } else if model.troubled() {
                 model.language.say("Troubleshooting & Details", "故障排查与详情")
             } else {
                 model.language.say("Runtime & Entry Points", "运行状态与入口")
@@ -2539,6 +2582,7 @@ mod tests {
 
     fn ready(public: &str) -> Value {
         let mut state = build();
+        state["launchId"] = json!(uuid::Uuid::nil());
         state["target"] = json!("http://127.0.0.1:8787/?piik-app-port=39721#owner=secret&piik-app=1");
         state["localSite"] = json!("http://127.0.0.1:8787");
         state["sitePort"] = json!(8787);
@@ -2561,7 +2605,7 @@ mod tests {
         starting["starting"] = json!(true);
         let mut unavailable = build();
         unavailable["reason"] = json!("local-port");
-        unavailable["sitePort"] = json!(8787);
+        unavailable["failedPort"] = json!(8787);
         unavailable["detail"] = json!(IN_USE);
         vec![
             Scene::new("starting", starting, QuitImpact::default()),
@@ -2684,7 +2728,7 @@ mod tests {
         let bar = |name, language| {
             rows(&draw(&scene(name).model(language), 80, 24)).into_iter().find(|row| row.starts_with('╰')).unwrap()
         };
-        assert!(bar("ready", Language::Zh).starts_with("╰ o 打开启动页 · s 打开频道 · c 复制公网地址 · l 详情与日志 · q 退出 ─"));
+        assert!(bar("ready", Language::Zh).starts_with("╰ o 打开启动页 · s 打开频道 · c 复制频道地址 · l 详情与日志 · q 退出 ─"));
         assert!(!bar("ready", Language::Zh).contains("导出报告"));
         assert!(bar("unavailable", Language::Zh).contains("d 导出报告"));
         assert!(bar("webview", Language::Zh).contains("d 导出报告"));
@@ -2750,6 +2794,142 @@ mod tests {
     }
 
     #[test]
+    fn lan_failure_keeps_the_launcher_retry_available() {
+        let state = json!({"reason": "local-network"});
+        for (language, action) in [(Language::En, "check the address"), (Language::Zh, "核对地址")] {
+            let view = View::new(&state, QuitImpact::default(), None, None, language);
+            assert_eq!(view.details, [(Tone::Bad, launch_failure("local-network", language).unwrap().into())]);
+            let steps = troubleshooting_steps(&view, false, language, cfg!(windows), None).join(" ");
+            assert!(steps.contains("Esc") && steps.contains(" o ") && steps.contains(action), "{steps}");
+        }
+    }
+
+    #[test]
+    fn failed_port_guidance_uses_the_requested_bind_only() {
+        let mut state = json!({"reason":"local-port","sitePort":8787,"failedPort":9000});
+        for windows in [true, false] {
+            let view = View::new(&state, QuitImpact::default(), None, None, Language::En);
+            let steps = troubleshooting_steps(&view, false, Language::En, windows, view.failed_port).join(" ");
+            assert!(steps.contains(":9000") && !steps.contains(":8787"));
+            assert!(!troubleshooting_steps(&view, false, Language::En, windows, None).join(" ").contains(":9000"));
+        }
+        state["failedPort"] = Value::Null;
+        assert_eq!(View::new(&state, QuitImpact::default(), None, None, Language::En).failed_port, None);
+    }
+
+    #[test]
+    fn stopped_or_taken_over_addresses_keep_report_shortcuts_without_failure_advice() {
+        let mut stopped = ready(PUBLIC);
+        stopped["invitation"] = json!({"state":"unavailable","reason":"tunnel-stopped"});
+        stopped["ownedSites"] = json!(["http://127.0.0.1:8787"]);
+        let mut elsewhere = stopped.clone();
+        elsewhere["publication"] = json!({"mode":"tunnel"});
+        elsewhere["tunnel"] = json!({"state":"unavailable","reason":"superseded","url":PUBLIC});
+        for state in [stopped, elsewhere] {
+            let mut model = scene("ready").model(Language::En);
+            model.view = Some(View::new(&state, QuitImpact::default(), None, None, Language::En));
+            let view = model.view.as_ref().unwrap();
+            assert_eq!(view.details[0].0, Tone::Plain);
+            assert!(!model.troubled());
+            assert_eq!(view.primary_url().unwrap().0, Place::Local);
+            assert!(model.keys().iter().any(|key| key.letter == 'd'));
+        }
+    }
+
+    #[test]
+    fn a_retired_quick_address_cannot_outlive_the_invitation() {
+        let mut state = ready(PUBLIC);
+        let view = |s: &Value| View::new(s, QuitImpact::default(), None, None, Language::En);
+        assert_eq!(view(&state).primary_url().unwrap().0, Place::Public);
+        for current in [json!([state["localSite"]]), json!([state["localSite"], "https://new.invalid"])] {
+            state["ownedSites"] = current;
+            let pending = view(&state);
+            assert_eq!(pending.primary_url().unwrap().0, Place::Local);
+            assert!(pending.details.is_empty());
+        }
+        state["invitation"]["origin"] = json!("https://new.invalid");
+        assert_eq!(view(&state).primary_url().unwrap().0, Place::Public);
+    }
+
+    #[test]
+    fn only_the_current_fixed_address_can_be_shared() {
+        let tunnel = |value: Value| crate::app::console::tunnel_text(Some("zh"), &value);
+        assert_eq!(tunnel(json!({"state":"connecting"})), "正在连接 Piik 隧道…");
+        assert_eq!(tunnel(json!({"state":"retiring"})), "正在作废公网地址…");
+        assert_eq!(tunnel(json!({"state":"offline","reason":"retired"})), "公网地址已作废");
+        for place in [Place::Configured, Place::Lan, Place::Public, Place::Channel] {
+            assert_eq!(place.label(Language::Zh), "频道地址");
+            assert_eq!(place.label(Language::En), "Channel address");
+        }
+        let mut state = ready(PUBLIC);
+        let view = |s: &Value| View::new(s, QuitImpact::default(), None, None, Language::En);
+        state["tunnel"] = json!({"state":"offline","reason":"different_channel"});
+        assert_eq!(view(&state).primary_url(), Some((Place::Public, PUBLIC)));
+        state["publication"] = json!({"mode":"tunnel"});
+        state["invitation"] = Value::Null;
+        assert!(view(&state).troubled());
+        state["tunnel"] = json!({"state":"connecting"});
+        assert!(view(&state).public_acquiring);
+        state["tunnel"] = json!({"state":"unavailable","reason":"join_key"});
+        let failed = view(&state);
+        assert!(failed.troubled() && failed.details[0].1.contains("join key"));
+        assert_eq!(failed.status, Status::LocalOnly);
+        assert_eq!(failed.primary_url().unwrap().0, Place::Local);
+        state["tunnel"] = json!({"state":"unavailable","url":PUBLIC,"reason":"capacity",
+            "retryAfterMs":3001,"manualRetryAfterMs":1001});
+        let retry = view(&state);
+        assert!(retry.public_acquiring && retry.details[0].1.contains("Retrying in 4s"));
+        assert!(retry.details[0].1.contains("Manual retry in 2s"));
+        assert!(retry.details[0].1.contains("temporarily unavailable"));
+        let zh = View::new(&state, QuitImpact::default(), None, None, Language::Zh);
+        assert!(zh.details[0].1.contains("隧道服务暂时不可用"));
+        assert_eq!(retry.primary_url(), Some((Place::Public, PUBLIC)));
+        state["tunnel"]["url"] = json!("https://other.invalid");
+        assert_eq!(view(&state).primary_url().unwrap().0, Place::Local);
+        for (reason, explanation) in [("rejected", "rejected"), ("storage", "save")] {
+            state["tunnel"] = json!({"state":"unavailable","url":PUBLIC,"reason":reason});
+            let failed = view(&state);
+            assert!(failed.details[0].1.contains(explanation));
+            assert_eq!(failed.primary_url().unwrap().0, Place::Local);
+        }
+        state["tunnel"] = json!({"state":"active","url":PUBLIC,"check":"different_channel"});
+        assert_eq!(view(&state).primary_url().unwrap().0, Place::Local);
+        state["tunnel"]["check"] = json!("verified");
+        assert_eq!(view(&state).primary_url(), Some((Place::Public, PUBLIC)));
+        assert_eq!(view(&state).status, Status::Ready);
+        state["tunnel"]["check"] = json!("unverified");
+        assert_eq!(view(&state).primary_url(), Some((Place::Public, PUBLIC)));
+        assert_eq!(view(&state).details[0].0, Tone::Warn);
+
+        state["tunnel"]["check"] = json!("verified");
+        let local = state["localSite"].clone();
+        for sites in [json!([local]), json!([local, "https://other.invalid"])] {
+            state["ownedSites"] = sites;
+            let stale = view(&state);
+            assert_eq!(stale.status, Status::LocalOnly);
+            assert_eq!(stale.primary_url(), Some((Place::Local, "http://127.0.0.1:8787")));
+            assert!(stale.details.is_empty());
+        }
+
+        state["ownedSites"] = json!([local, PUBLIC]);
+        state["target"] = json!("http://127.0.0.1:8788/?piik-app-port=39721#launch=fixture");
+        let switching = view(&state);
+        assert_eq!(switching.primary_url(), Some((Place::Launcher, "http://127.0.0.1:39721/app")));
+        assert!(switching.launch_id.is_none() && switching.details.is_empty());
+        assert_ne!(switching.status, Status::Ready);
+    }
+
+    #[tokio::test]
+    async fn refreshing_the_screen_keeps_the_pending_copy() {
+        let (tx, rx) = oneshot::channel();
+        let mut copy: PendingCopy = Some(Box::pin(async move { rx.await.unwrap() }));
+        assert!(futures_util::poll!(std::pin::pin!(finish_copy(&mut copy))).is_pending());
+        tx.send(Message::CopiedDetails).unwrap();
+        assert_eq!(finish_copy(&mut copy).await, Some(Message::CopiedDetails));
+        assert_eq!(finish_copy(&mut copy).await, None);
+    }
+
+    #[test]
     fn statuses_keep_their_marks_and_colours() {
         for (name, mark, word, color) in [
             ("starting", "…", "频道正在启动", BLUE),
@@ -2761,7 +2941,8 @@ mod tests {
             assert!(buffer.content.iter().any(|cell| cell.symbol() == mark && cell.fg == color), "{name} colour");
         }
         let unavailable = text(&scene("unavailable").model(Language::Zh), 80, 24);
-        assert!(unavailable.contains("! 端口被占用或打不开。") && unavailable.contains("o 打开启动页重试"), "{unavailable}");
+        let port = launch_failure("local-port", Language::Zh).unwrap().split_inclusive('。').next().unwrap();
+        assert!(unavailable.contains(&format!("! {port}")) && unavailable.contains("o 打开启动页重试"), "{unavailable}");
         let standby = View::new(&json!({}), QuitImpact::default(), None, None, Language::Zh);
         assert_eq!(status_text(&standby, Language::Zh), "· 待命");
         let unread = View::new(&json!({"controlPort": 39721}), QuitImpact::default(), None, Some("Settings unavailable"), Language::En);
@@ -2809,13 +2990,15 @@ mod tests {
         model.feedback = Some(Message::ReportSaved(REPORT_PATH.into()));
         let rows = rows(&draw(&model, 120, 36));
         let bottom = rows.iter().position(|row| row.starts_with('╰')).unwrap();
-        assert!(rows[bottom - 1].contains("! 确认退出？退出后，分享将结束，房间将暂时无法访问。"), "{}", rows.join("\n"));
-        assert!(rows[bottom - 3].contains(REPORT_PATH) && rows[bottom - 4].contains("✓ App 报告已保存"));
+        let prompt = rows[..bottom].iter().position(|row| row.contains("! 退出 Piik？")).unwrap();
+        assert!(rows[prompt].contains("你当前的分享将结束。"), "{}", rows.join("\n"));
+        assert!(rows[bottom - 1].contains("会中断。"), "{}", rows.join("\n"));
+        assert!(rows[prompt - 2].contains(REPORT_PATH) && rows[prompt - 3].contains("✓ App 报告已保存"));
         let mut model = scene("ready").model(Language::En);
         model.feedback = Some(Message::BrowserFailed("no\nbrowser".into()));
         assert!(text(&model, 80, 24).contains("! Could not open the browser: no browser"));
-        assert!(question(QuitImpact { rooms: true, sharing: false }, Language::En).contains("rooms temporarily unavailable"));
-        assert!(question(QuitImpact { rooms: false, sharing: true }, Language::Zh).contains("当前分享将结束"));
+        assert!(question(QuitImpact { rooms: true, sharing: false }, Language::En).contains("Calls and shares there will end."));
+        assert!(question(QuitImpact { rooms: false, sharing: true }, Language::Zh).contains("当前的分享将结束"));
     }
 
     #[test]
@@ -2841,10 +3024,10 @@ mod tests {
     #[test]
     fn a_failed_launch_wraps_without_ellipsis_and_details_show_actionable_help_and_logs() {
         let failed = |reason: &str, detail: &str| {
-            View::new(&json!({"reason": reason, "sitePort": 8787, "detail": detail}), QuitImpact::default(), None, None, Language::Zh)
+            View::new(&json!({"reason": reason, "sitePort": 9000, "failedPort": 8787, "detail": detail}), QuitImpact::default(), None, None, Language::Zh)
         };
         let port = failed("local-port", IN_USE);
-        assert_eq!(port.details, [(Tone::Bad, "端口被占用或打不开。请关掉占用它的应用，或换个端口再试。".into())]);
+        assert_eq!(port.details, [(Tone::Bad, launch_failure("local-port", Language::Zh).unwrap().into())]);
         assert_eq!(port.technical.as_deref(), Some(IN_USE));
         let unknown = failed("reason-from-a-newer-build", "");
         assert_eq!((unknown.details, unknown.technical), (vec![(Tone::Bad, "reason-from-a-newer-build".into())], None));
@@ -2862,7 +3045,10 @@ mod tests {
         assert!(!rendered.contains("socket…"), "{rendered}");
 
         let ready_details = text(&scene("details-ready").model(Language::Zh), 80, 24);
-        assert!(ready_details.contains("公网地址已就绪") && ready_details.contains("共 ") && ready_details.contains(" 行 "), "{ready_details}");
+        assert!(ready_details.contains("上次本机检查可访问") && ready_details.contains("共 ") && ready_details.contains(" 行 "), "{ready_details}");
+
+        assert!(ready_details.contains("运行状态与入口") && ready_details.contains("房间运行中"), "{ready_details}");
+        assert!(!ready_details.contains("故障排查"), "{ready_details}");
 
         details.log_errors_only = true;
         let filtered = text(&details, 80, 24);
@@ -2888,9 +3074,9 @@ mod tests {
         assert!(scrolled.contains("rows ") && scrolled.contains(" / "), "{scrolled}");
 
         // Platform-specific port inspection command guidance.
-        let win_steps = troubleshooting_steps(&port, false, Language::Zh, true, port.site_port);
+        let win_steps = troubleshooting_steps(&port, false, Language::Zh, true, port.failed_port);
         assert!(win_steps.iter().any(|s| s.contains("netstat -ano | findstr :8787")));
-        let unix_steps = troubleshooting_steps(&port, false, Language::En, false, port.site_port);
+        let unix_steps = troubleshooting_steps(&port, false, Language::En, false, port.failed_port);
         assert!(unix_steps.iter().any(|s| s.contains("lsof -i :8787")));
     }
 
@@ -2990,6 +3176,20 @@ mod tests {
     }
 
     #[test]
+    fn channel_copy_key_follows_the_visible_address_in_both_languages() {
+        for (language, caption) in [(Language::En, "copy channel url"), (Language::Zh, "复制频道地址")] {
+            let mut model = scene("ready").model(language);
+            for place in [Place::Public, Place::Configured, Place::Channel, Place::Lan] {
+                model.view.as_mut().unwrap().addresses = vec![(place, PUBLIC.into())];
+                let key = model.copy_key().unwrap();
+                assert_eq!(key.letter, 'c');
+                assert_eq!(key.label(language), caption);
+                assert_eq!(model.copy_payload(), Some(CopyPayload::Url(place, PUBLIC.into())));
+            }
+        }
+    }
+
+    #[test]
     fn address_labels_and_public_address_states_follow_the_launcher() {
         let view = |state: Value| View::new(&state, QuitImpact::default(), None, None, Language::En);
         let target = "http://127.0.0.1:8787/#piik-app=1";
@@ -3015,6 +3215,9 @@ mod tests {
         let invitation = |invitation: Value| json!({"target": target, "invitation": invitation});
         assert_eq!(said(&invitation(json!({"state": "acquiring"})), Language::Zh), (Tone::Busy, "正在获取公网地址…".into()));
         assert_eq!(said(&invitation(json!({"state": "acquiring", "attempt": 3})), Language::En).1, "Retrying for a public address (attempt 3)…");
+        let checked = invitation(json!({"state": "published", "reachable": true}));
+        assert_eq!(said(&checked, Language::En), (Tone::Ok, "Public address published (last check from this device succeeded)".into()));
+        assert_eq!(said(&checked, Language::Zh), (Tone::Ok, "公网地址已发布（上次本机检查可访问）".into()));
         assert_eq!(said(&invitation(json!({"state": "published", "reachable": false})), Language::En).0, Tone::Warn);
         assert_eq!(said(&invitation(json!({"state": "unavailable"})), Language::Zh), (Tone::Bad, "公网地址暂不可用（请在启动页重试）".into()));
         assert_eq!(
@@ -3027,14 +3230,14 @@ mod tests {
     #[test]
     fn the_startup_notice_is_one_language_here_and_both_in_the_line_console() {
         let notice = Notice::WebViewUnavailable("Class not registered".into());
-        assert_eq!(notice.text(Language::Zh), "已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。（Class not registered）");
+        assert_eq!(notice.text(Language::Zh), "Piik 窗口不可用。请更新或修复 Microsoft Edge WebView2 运行时。（Class not registered）");
         assert_eq!(
             notice.to_string(),
-            "Using your browser. Update or repair Microsoft Edge WebView2 Runtime. / \
-             已改用浏览器。请更新或修复 Microsoft Edge WebView2 运行时。 (Class not registered)"
+            "Piik window unavailable. Update or repair Microsoft Edge WebView2 Runtime. / \
+             Piik 窗口不可用。请更新或修复 Microsoft Edge WebView2 运行时。 (Class not registered)"
         );
         let text = text(&scene("webview").model(Language::En), 80, 24);
-        assert!(text.contains("! Using your browser.") && text.contains("Opening the launcher in your browser…"), "{text}");
+        assert!(text.contains("! Piik window unavailable.") && text.contains("Opening the launcher in your browser…"), "{text}");
     }
 
     #[test]
@@ -3091,8 +3294,8 @@ mod tests {
         assert!(!calm_view.troubled());
         assert_eq!(calm_view.details, vec![(Tone::Plain, Notice::BrowserMode.text(Language::En))]);
         assert!(troubleshooting_steps(&calm_view, false, Language::En, true, None).is_empty());
-        assert!(Notice::BrowserMode.to_string().contains("Switched to your browser"));
-        assert!(Notice::BrowserMode.to_string().contains("已切换到浏览器模式"));
+        assert!(Notice::BrowserMode.to_string().contains("Browser mode"));
+        assert!(Notice::BrowserMode.to_string().contains("浏览器模式"));
 
         let webview_view = View::new(
             &state,
@@ -3160,8 +3363,8 @@ mod tests {
         assert_eq!(model.mood(), Mood::Confirm);
         let screen = text(&model, 90, 28);
         assert!(
-            screen.contains("Quit? Quitting will end your sharing and make rooms temporarily")
-                && screen.contains("unavailable."),
+            screen.contains("Quit Piik? Your current shares will end.")
+                && screen.contains("Calls and shares there will end."),
             "{screen}"
         );
         assert!(screen.contains("http://127.0.0.1:19883/app"), "{screen}");

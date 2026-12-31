@@ -1,11 +1,9 @@
 .lr-person-menu-target { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
-.lr-quick-reactions { position: fixed; inset: auto; width: 264px; max-width: calc(100vw - 16px); margin: 0; padding: 8px; overflow: auto; overscroll-behavior: contain; }
-.lr-quick-reactions.is-expanded { width: 288px; }
+.lr-quick-reactions { position: fixed; inset: auto; width: 288px; max-width: calc(100vw - 16px); margin: 0; padding: 8px; overflow: auto; overscroll-behavior: contain; }
 .lr-quick-reactions-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
 .lr-person-listening { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.lr-person-listening > .lr-range { flex: 1; min-width: 0; }
 .lr-quick-reactions-heading > .lr-person-menu-target { display: block; flex: 1; min-width: 0; margin: 0; }
-.lr-quick-reactions:not(.is-expanded) .lr-person-menu-target { order: -1; }
+.lr-quick-reactions:has(> .lr-reaction-grid.is-compact) .lr-person-menu-target { order: -1; }
 .lr-quick-reactions-heading > .lr-comic-tip-wrap { flex: none; }
 /* Keep the actions on the name line when a role is shown underneath. */
 .lr-quick-reactions-heading:has(.c3-person-copy > small) {
@@ -19,8 +17,7 @@
 .lr-reaction-grid.is-compact button { flex: 1; width: var(--control-compact-size); height: var(--control-compact-size); margin: 0; padding: 0; }
 .lr-reaction-option { padding: 4px; font-size: 26px; line-height: 1; }
 .lr-reaction-option > svg { width: 32px; height: 32px; }
-.lr-reaction-option.is-prop { background: var(--wall); }
-.lr-reaction-grid button[aria-disabled="true"] { opacity: .4; cursor: default; }
+.lr-btn.is-quiet.lr-reaction-option.is-prop:not(:hover, :focus-visible) { background: var(--wall); }
 .lr-pawn[aria-expanded="true"] { background: color-mix(in srgb, var(--paper) 72%, transparent); border-radius: 18px; }
 .lr-reaction-flight { position: absolute; inset: 0; pointer-events: none; z-index: 5; overflow: visible; }
 .lr-reaction-flight[popover] { position: fixed; inset: 0; width: auto; height: auto; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: transparent; color: inherit; overflow: visible; }
@@ -52,7 +49,7 @@
 .is-expression .is-sleep .lr-reaction-spark { animation-name: lr-reaction-drift; }
 .lr-reaction-impact { fill: none; stroke: #e96c55; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; animation: lr-reaction-impact var(--reaction-duration) ease-out both; }
 /* Attribution follows the glyph without shifting its center off the head. */
-.lr-reaction-from { position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 4px; width: max-content; padding: 4px 6px; border: 1px solid var(--control-edge); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: var(--control-shadow); font-size: 11px; font-weight: 600; }
+.lr-reaction-from { position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; display: flex; align-items: center; gap: 4px; width: max-content; padding: 4px 6px; border: 1px solid var(--control-edge); border-radius: 10px; background: var(--paper); color: var(--ink); box-shadow: var(--control-shadow); font-size: var(--type-badge-size); line-height: var(--type-badge-line); font-weight: var(--type-weight-strong); }
 .lr-reaction-from > span { max-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lr-reaction-from > svg { flex: none; color: var(--muted); }
 .lr-reaction-body { transform-box: fill-box; transform-origin: center bottom; }
@@ -73,7 +70,7 @@
 @keyframes lr-reaction-gift {
   0% { opacity: 0; transform: translate(var(--from-x), calc(var(--from-y) - 28px)) scale(.7); }
   12% { opacity: 1; transform: translate(var(--from-x), calc(var(--from-y) - 40px)) scale(.9); }
-  35% { transform: translate(calc((var(--from-x) + var(--to-x)) / 2), calc(min(var(--from-y), var(--to-y)) - var(--gift-arc, 100px))) scale(1); }
+  35% { transform: translate(calc((var(--from-x) + var(--to-x)) / 2), calc(min(var(--from-y), var(--to-y)) - 100px)) scale(1); }
   52%, 80% { opacity: 1; transform: translate(var(--to-x), calc(var(--to-y) - var(--gift-lift, 76px))) scale(1); }
   100% { opacity: 0; transform: translate(var(--to-x), calc(var(--to-y) - var(--gift-lift, 76px) - 8px)) scale(.94); }
 }
@@ -136,11 +133,11 @@
   38% { opacity: .85; }
   72%, 100% { opacity: 0; transform: translate(var(--spark-x), var(--spark-y)) rotate(var(--spark-turn)) scale(.6); }
 }
-[data-comic-reduced-motion] .lr-reaction-projectile { animation: none; transform: translate(var(--to-x), calc(var(--to-y) - 33px)); }
-[data-comic-reduced-motion] .is-gift .lr-reaction-projectile { transform: translate(var(--to-x), calc(var(--to-y) - var(--gift-lift, 76px))); }
-[data-comic-reduced-motion] .lr-reaction-body { transform: none !important; }
-[data-comic-reduced-motion] .lr-reaction-glyph { animation: none; }
-[data-comic-reduced-motion] .lr-reaction-accents { display: none; }
+html[data-reduced-motion] .lr-reaction-projectile { animation: none; transform: translate(var(--to-x), calc(var(--to-y) - 33px)); }
+html[data-reduced-motion] .is-gift .lr-reaction-projectile { transform: translate(var(--to-x), calc(var(--to-y) - var(--gift-lift, 76px))); }
+html[data-reduced-motion] .lr-reaction-body { transform: none !important; }
+html[data-reduced-motion] .lr-reaction-glyph { animation: none; }
+html[data-reduced-motion] .lr-reaction-accents { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .lr-reaction-projectile { animation: none; transform: translate(var(--to-x), calc(var(--to-y) - 33px)); }
   .is-gift .lr-reaction-projectile { transform: translate(var(--to-x), calc(var(--to-y) - var(--gift-lift, 76px))); }

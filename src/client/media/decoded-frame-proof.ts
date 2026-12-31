@@ -5,7 +5,7 @@ export interface DecodedFrameProofOptions {
   owns: () => boolean;
   baseline?: ReadonlyMap<string, number | null> | null;
   requireProgress?: boolean;
-  onProof: () => boolean;
+  onProof: (id: string) => boolean | "wait-for-progress";
 }
 
 export function observeDecodedFrameProof(
@@ -55,8 +55,10 @@ export function observeDecodedFrameProof(
           baselines.set(id, framesDecoded);
           continue;
         }
-        const proved = framesDecoded > baseline;
-        if (proved && options.onProof()) {
+        if (framesDecoded <= baseline) continue;
+        const result = options.onProof(id);
+        if (result === "wait-for-progress") baselines.set(id, framesDecoded);
+        else if (result) {
           stop();
           return;
         }

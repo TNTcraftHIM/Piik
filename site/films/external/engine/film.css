@@ -3,6 +3,9 @@
   font-family: "Noto Sans SC", system-ui, sans-serif; -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision; }
 #stage * { box-sizing: content-box; }
 .scene { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
+/* A scene that is not on: skipped, and kept as it was laid out where the browser can, so that a cut does not pause on it. */
+.scene[data-off] { display: none; }
+@supports (content-visibility: hidden) { .scene[data-off] { display: block; content-visibility: hidden; } }
 .layer { pointer-events: none; }
 .abs { position: absolute; left: 0; top: 0; }
 .fill { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }

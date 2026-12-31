@@ -1,0 +1,19 @@
+/* The results stand over the message log, which stays laid out behind them and so keeps its place. */
+.c3-message-log[data-covered] { visibility: hidden; overflow-anchor: none; }
+/* Their words stand on the messages' line, and a row's own padding reaches into the margin. */
+.c3-chat-results { position: absolute; z-index: 1; inset: 0 -8px; overflow-y: auto; overscroll-behavior: contain; padding-inline: var(--room-inset); }
+/* The rows start below the field and pass under it. A row or message the keyboard goes to stops below it. */
+.c3-message-frame { --chat-search-clear: calc(var(--control-dense-size) + 22px); }
+.c3-message-frame > :is(.c3-chat-results, .c3-message-log) { scroll-padding-block-start: var(--chat-search-clear); }
+.c3-chat-results { padding-block-start: var(--chat-search-clear); }
+.c3-chat-results > ul { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; margin: 0; padding: 0; list-style: none; }
+.c3-chat-results li > button { display: grid; gap: 2px; width: 100%; padding: 8px; border: 0; border-radius: var(--c3-inset-radius); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.c3-chat-results li > button:hover { background: var(--control-hover); }
+.c3-chat-results li > button:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.c3-chat-result-meta { display: flex; align-items: baseline; gap: 0 8px; min-width: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-chat-result-meta > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-chat-result-meta > time { flex: none; color: var(--muted); font-size: var(--type-caption-size); font-variant-numeric: tabular-nums; }
+.c3-chat-result-line { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-chat-result-line > mark { border-radius: 2px; background: color-mix(in srgb, var(--action) 22%, transparent); color: inherit; font-weight: var(--type-weight-strong); }
+.c3-chat-results-end { display: grid; justify-items: center; gap: 4px; padding-block: 12px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }
+.c3-chat-results-end > p { margin: 0; }

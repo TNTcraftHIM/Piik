@@ -10,8 +10,8 @@ declare global {
   }
 }
 
-export function hasAndroidPickerHandoff(): boolean {
-  return typeof window !== "undefined" && window.top === window && !!window.piikAndroidPickerHandoff;
+export function hasAndroidPickerHandoff(view: Window | null | undefined = typeof window === "undefined" ? undefined : window): boolean {
+  return !!view && view.top === view && !!view.piikAndroidPickerHandoff;
 }
 
 /** The host chooses its own launcher. An ordinary browser has no App window to leave. */

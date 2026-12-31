@@ -2,33 +2,32 @@
 
 [English](./code-signing-policy.md) · 简体中文 · [文档中心](./README.zh-CN.md)
 
-**正式发布版尚未启用代码签名。** Piik 已使用独立测试证书完成 Windows App 和 Server 的[签名验证](https://github.com/TNTcraftHIM/Piik/actions/runs/51891961948/attempts/2)。首次启用正式签名时，我们会在该版本的更新说明中标明。
-
-免费代码签名服务由 [SignPath.io](https://signpath.io/) 提供，证书由 [SignPath Foundation](https://signpath.org/) 提供。
-
-## 签名范围
-
-本政策适用于官方 `windows-amd64` 下载包中的 `piik-app.exe` 和 `piik-server.exe`。`cloudflared` 等第三方工具和其他平台的安装包不在签名范围内。
-
-两个程序均由 GitHub Actions 从采用 [MIT 许可证](https://github.com/TNTcraftHIM/Piik/blob/main/LICENSE) 的 [Piik 公开仓库](https://github.com/TNTcraftHIM/Piik) 构建。每次发布都记录对应的源代码提交。启用正式签名后，发布流程会先验证签名，再生成最终压缩包和校验值。
-
-## 审阅与审批
-
-- **提交与审阅**由 TNTcraft（[@TNTcraftHIM](https://github.com/TNTcraftHIM)）负责，包括维护仓库和审阅外部贡献者提交的改动。
-- **签名审批**由 TNTcraft（[@TNTcraftHIM](https://github.com/TNTcraftHIM)）负责。每次正式发布的签名请求都须在 SignPath 中逐次人工审阅和批准。
-
-团队成员访问 GitHub 和 SignPath 均须使用多因素验证。Piik 遵循 [SignPath Foundation 对开源项目的要求](https://signpath.org/terms)。
+**当前 Windows 版未签名。** 首个签名版本会在[更新说明](https://github.com/TNTcraftHIM/Piik/releases)中标明。
 
 ## 如何验证签名
 
-在 Windows 上右键点击程序，打开**属性 → 数字签名**。也可以在解压后的 App 目录中打开 PowerShell，运行以下命令。
+如果更新说明标明该版本已签名，请在 Windows 上按以下步骤验证。
 
-```powershell
-Get-AuthenticodeSignature .\piik-app.exe | Format-List Status, SignerCertificate, TimeStamperCertificate
-```
+1. 解压下载包，右键点击 `piik-app.exe` 或 `piik-server.exe`。
+2. 打开“属性”中的“数字签名”，选择 **SignPath Foundation**。
+3. 点击“详细信息”，确认 Windows 显示签名有效。
 
-检查 Server 时，将文件名改为 `piik-server.exe`。如果更新说明中标明该版本已签名，请确认状态为 `Valid`，签名者为 **SignPath Foundation**。若签名缺失或异常，请先暂停运行，并[私下报告问题](https://github.com/TNTcraftHIM/Piik/security/advisories/new)。
+如果签名缺失或无效，请勿运行该程序。你可以[私下报告问题](https://github.com/TNTcraftHIM/Piik/security/advisories/new)。
+
+## 签名范围
+
+本政策适用于官方 Windows x64 下载包中的 `piik-app.exe` 和 `piik-server.exe`。GitHub Actions 使用 [Piik 仓库](https://github.com/TNTcraftHIM/Piik)中对应版本的源码构建这两个程序。
+
+App 压缩包中的 `cloudflared.exe` 是第三方隧道工具，不在 Piik 的签名范围内。
+
+[SignPath.io](https://signpath.io/) 提供免费代码签名服务，[SignPath Foundation](https://signpath.org/) 提供证书。
+
+## 审阅与审批
+
+TNTcraft（[@TNTcraftHIM](https://github.com/TNTcraftHIM)）负责提交代码、审阅外部贡献，并在 SignPath 中逐次审批正式版签名请求。
+
+团队成员访问 GitHub 和 SignPath 均须使用多因素验证。
 
 ## 隐私与卸载
 
-[隐私说明](./privacy.zh-CN.md)介绍了房间数据、网络连接和更新检查的处理方式。如需移除程序并保留数据，请参阅[在 Windows 上卸载 Piik App](./getting-started.zh-CN.md#在-windows-上卸载-piik-app)。
+[隐私说明](./privacy.zh-CN.md) · [在 Windows 上卸载 Piik App](./getting-started.zh-CN.md#在-windows-上卸载-piik-app)

@@ -10,13 +10,17 @@ Open a friend's room in your browser, or share from a room of your own with Piik
 2. If Piik asks for a room password, enter the password your friend gave you.
 3. When someone shares a picture, select **Watch** beside it. If the browser pauses playback, select **Play on this device**.
 
-Once you open a channel, choose a room from the list on the left. You can also select **Join a room** on the home page and paste an invitation link. If the field accepts room codes, you can enter a six-digit code for this channel. Then select **Enter room**.
+Choose a room from the list on the left. If the list is closed and there are rooms to choose from, open **Join a room** on the home page and select **Choose from list**.
+
+You can also paste an invitation link into **Join a room**. If the field accepts room codes, you can enter a six-digit code for this channel. Then select **Enter room**.
 
 To open another channel, enter its address in the same field and select **Open channel**. You can omit `https://` from links and addresses. Piik asks before switching channels.
 
-If you haven’t chosen a layout, Piik opens in **Minimal**. The TV offers **Open room** or **Start sharing**. In **Full**, you can create your first room on the home page. **Last visited** keeps your last room even while it’s offline, as long as you still have access.
+Piik opens in **Minimal** by default. Select the **Last visited** line above the buttons on the TV to return to that room. To share there right away, select **Start sharing**. If the room is offline or you’re already sharing there, the button reads **Open room**.
 
-Select the TV at the top left and choose **Rooms** to return to the overview. In Piik App, choose **Return to launcher** to see the channel you just visited. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
+In **Full**, select the room card under **Last visited** to return to that room. The card stays visible while the room is offline if you still have access. You can also create your first room on the home page.
+
+Select the TV at the top left and choose **Rooms** to return to the overview. In Piik App, choose **Return to launcher** to see your **Visited channels** under the address field, or in the channel list on a phone. Select the star beside a stable address (such as a fixed address from **Piik Tunnel** or your own domain) to save it to **Channels** in the sidebar. A new App profile also starts with an ordinary `Piik Demo` bookmark you can keep, rename or remove.
 
 If you use a temporary address from **Cloudflare Tunnel**, each new address is treated as a separate site by browsers. [Which records carry over?](../../cmd/piik-app/README.md#public-access)
 
@@ -29,12 +33,12 @@ You can type in the message box before anyone shares. To talk, select **Join voi
    - **macOS.** Extract the download, then open `Piik App.app` (native capture requires macOS 13+). If macOS blocks the first launch, follow the [Mac opening steps](./troubleshooting.md#if-macos-blocks-piik-app).
    - **Linux.** Extract the entire download, then run `./piik-app` (native capture requires [additional system components](../../crates/native/README.md)).
    - **Android.** Install the APK, then open Piik App.
-2. In Piik App, select **Start**.
+2. In Piik App, select **Start Piik**.
 3. In **Minimal**, select **Start sharing** on the TV. On your first visit, Piik creates a room and opens the source picker.
 4. Choose a window or screen. If the picker offers a sound option, you can include its sound.
 5. Select **Invite** beside the room title, then **Copy** beside the link and send it to your friends.
 
-To invite friends before sharing, switch to **Full** and select **Create your first room**. Piik opens the invitation right away.
+To invite friends before sharing, switch to **Full** and select **Create room**. Piik opens the invitation right away.
 
 Friends can select **Watch** when they see your share in the room.
 
@@ -48,11 +52,11 @@ When a public room is online, **Invite** on the **Rooms** overview shares the ch
 
 Open the invitation beside the room title. When the channel does not have a reachable address yet, the invitation card shows the address status instead of a room code or QR code.
 
-- **Send a room link.** Select **Create invitation** if prompted, then select **Copy** beside the link.
+- **Send a room link.** Select **Copy** beside the link and send it to your friends. In a private room, the first copy creates the invitation. Once the link is ready, phones with system sharing also offer **Send invitation**. Select it to choose an app.
 - **Invite someone next to you.** Expand **More ways to invite** and ask them to scan the QR code shown above **Room code**.
 - **Share the room code.** Expand **More ways to invite**. At the bottom, select **Show** beside **Room code**, then select **Copy** and send the six-digit code to friends on the same channel. In a room with a password, they also enter the password. Use the link with older versions.
 - **Forward a received link.** On the page you joined from, open the invitation and select **Copy** beside the link while the invitation is valid.
-- **Choose who needs a password.** In a room with a password, **No password** is selected by default. To ask new visitors for the room password, open **Invite options** and select **Password needed** before sharing the link. The room code always asks for the password. Send the password separately.
+- **Choose who needs a password.** If you manage a private room with a password, the link defaults to **No password**. To ask new visitors for the password, select **Password needed** directly below the link before copying it. Send the password separately. The room code always requires the password.
 - **Reset the invitation.** In a private room without a password, select **Reset link and code**, then **Confirm reset**. For a password-protected room or a room without a code, select **Reset** beside the invitation link.
 
 ## Other setups
@@ -67,21 +71,23 @@ Open the invitation beside the room title. When the channel does not have a reac
 
 Browser capture requires HTTPS or localhost. For App sources, connect the channel to your App.
 
-The public online channel ([demo.piik.tv](https://demo.piik.tv)) uses direct P2P connections without server forwarding, so strict networks may block video or voice. A self-hosted Piik Server channel can enable [server forwarding](./network.md#campus-networks-and-strict-nat) under **Room settings → Network** as a fallback.
+On [demo.piik.tv](https://demo.piik.tv), participants share video and voice over WebRTC without Piik Server forwarding. Strict networks can block these connections. On a self-hosted channel, ask the operator whether [server forwarding](./network.md#campus-networks-and-strict-nat) is available for the affected activity. If it is, the room manager can allow it in **Room settings → Connection settings**.
 
 ### Use App with an existing channel
 
 1. Open Piik App on this device.
-2. On the channel page, select **Connect App** at the top right. If the browser requests local-network access, allow it to find the App.
-3. If **Open App page** appears, select it.
-4. Check the web address on the approval page. Select **Allow access** if you trust that address to use your App.
+2. On the channel page, select **Connect App** at the top right (**App** on a phone). If the browser requests local network access, allow it to find the App.
+3. Select **Open approval page** if prompted. If the browser blocks the new window, allow popups for this channel and try again.
+4. Check the full web address on the approval page. An approved channel can use Piik App on this device to host rooms, share windows and sound, allow remote control and play web videos in sync, including videos from sites you’re signed in to. Select **Allow access** only if you trust this address.
 5. Return to the room. **Start sharing** now includes the App sources available on this device.
 
-Access applies to each exact web address. Once approved, that channel can host rooms in App and control its webpage player, including media you sign in to view. To review or revoke access, find the channel under **Channels** in the launcher sidebar and open the controls on its row. Connecting App leaves existing rooms with their current host.
+Access applies to each exact web address. You still choose who can control each share. To review or revoke access, find the channel under **Channels** in the launcher sidebar and open the controls on its row. Connecting App leaves existing rooms with their current host.
 
 ### Choose an App mode
 
-On the launcher, select **Change settings**. Under **Public access → Automatic**, choose **Piik Tunnel** for a fixed address across restarts or **Cloudflare Tunnel** for a temporary address. To use your own tunnel server, select **Piik Tunnel**, expand **Piik Tunnel server address** and replace the default `https://piik.cc`. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Open Piik** to start.
+On the launcher, select **Change settings**. Under **Public access → Automatic**, choose **Piik Tunnel** for a fixed address across restarts or **Cloudflare Tunnel** for a temporary address. To use your own tunnel server, select **Piik Tunnel**, expand **Piik Tunnel server address** and replace the default `https://piik.cc`. **Local network** is for friends on the same LAN or virtual LAN. If several addresses appear, select one your friends can reach. Select **Start Piik**.
+
+The launcher shows the address under **Channel address** for every connection mode. If you see more than one, use the link for the running channel.
 
 If the channel is running, **Change settings** opens with the current settings selected. Viewing or cancelling leaves the channel running. To apply changes, select **Restart channel** and confirm. The App stops the channel, interrupting calls and shares, then automatically starts it with the new settings. If startup fails, you can edit the draft and retry. If the address changes, send friends a new invitation.
 

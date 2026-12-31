@@ -51,6 +51,35 @@ pub(crate) fn error(
     (status, Json(json!({"error":error.to_string()})))
 }
 
+// Keep the Core classification and numeric codes, never archive content or OS text.
+pub(crate) fn storage_failure(operation: &'static str, cause: &(dyn std::error::Error + 'static)) -> &'static str {
+    let mut details = piik_core::storage::storage_error_details(cause);
+    if let Some(causes) = details["causes"].as_array_mut() {
+        for item in causes {
+            if let Some(fields) = item.as_object_mut() { fields.remove("message"); }
+        }
+    }
+    log::warn!(target: "piik.app", "{}", json!({
+        "component":"storage", "operation":operation, "outcome":"failed", "error":details,
+    }));
+    // Only the storage decoder owns these public codes. An OS message
+    // that happens to have the same spelling is still a storage failure.
+    if let Some(stored) = cause.downcast_ref::<piik_core::storage::StorageDataError>() {
+        return match stored.to_string().as_str() {
+            "unsupported_domain_checkpoint" => "unsupported_domain_checkpoint",
+            "unsupported_storage_version" => "unsupported_storage_version",
+            "invalid_storage_schema" => "invalid_storage_schema",
+            "invalid_state" => "invalid_state",
+            _ => "storage_failed",
+        };
+    }
+    "storage_failed"
+}
+
+pub(crate) fn storage_error(operation: &'static str, cause: &(dyn std::error::Error + 'static)) -> ApiError {
+    error(StatusCode::INTERNAL_SERVER_ERROR, storage_failure(operation, cause))
+}
+
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {
     headers
         .get(header::AUTHORIZATION)?
@@ -66,7 +95,7 @@ pub(crate) async fn export(
     credential: OwnCredential,
     tasks: Option<&TaskTracker>,
 ) -> ApiResult {
-    let snapshot = session::request(commands.reserve().await, |result| {
+    let export = session::request(commands.reserve().await, |result| {
         HostCommand::Snapshot(SnapshotRoom {
             room_id,
             creator,
@@ -79,8 +108,8 @@ pub(crate) async fn export(
     .map_err(|code| error(StatusCode::CONFLICT, code))?;
     Ok(archive("piik-room-backup.zip", tasks, move |writer| {
         // Receiver cancellation closes the bounded pipe, ending this writer.
-        let result = backup::write_room(&snapshot.room, writer);
-        drop(snapshot);
+        let result = backup::write_room(&export.snapshot.room, writer);
+        drop(export);
         result
     }))
 }
@@ -102,7 +131,7 @@ pub(crate) fn archive(
             task.await??;
             Ok(None)
         },
-    );
+    ).map_err(|cause| io::Error::other(storage_failure("write-archive", cause.as_ref())));
     (
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),
@@ -144,7 +173,7 @@ pub(crate) async fn restore(
     accept_installation: Option<session::AcceptInstallation>,
     scratch: Option<OwnedSemaphorePermit>,
     tasks: Option<&TaskTracker>,
-    scratch_root: Option<PathBuf>,
+    scratch_root: PathBuf,
     headers: &HeaderMap,
     body: Body,
 ) -> ApiResult {
@@ -171,7 +200,7 @@ pub(crate) async fn stage(
     body: Body,
     scratch: Option<OwnedSemaphorePermit>,
     tasks: Option<&TaskTracker>,
-    scratch_root: Option<PathBuf>,
+    scratch_root: PathBuf,
 ) -> std::result::Result<Upload, ApiError> {
     require_zip(headers)?;
     let (mut reader, _request) = upload_reader(body);
@@ -179,12 +208,12 @@ pub(crate) async fn stage(
         // Keep the permit until copying, staging and any temp cleanup finish.
         let scratch = scratch;
         let (archive, directory) =
-            receive_zip(&mut reader, scratch.is_some(), scratch_root.as_deref())?;
+            receive_zip(&mut reader, scratch.is_some(), &scratch_root)?;
         let staged = backup::stage(archive, directory.path())?;
         Ok((staged, directory, scratch))
     })
     .await
-    .map_err(|error| self::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
+    .map_err(|error| storage_error("stage-backup", &error))?
     .map_err(upload_error)
 }
 
@@ -193,18 +222,18 @@ pub(crate) async fn receive_copy_upload(
     body: Body,
     scratch: OwnedSemaphorePermit,
     tasks: Option<&TaskTracker>,
-    scratch_root: Option<PathBuf>,
+    scratch_root: PathBuf,
 ) -> Result<(File, tempfile::TempDir, OwnedSemaphorePermit), ApiError> {
     require_zip(headers)?;
     let (mut reader, _request) = upload_reader(body);
     spawn_blocking_tracked(tasks, move || {
         // Keep the permit until copying and any temporary file cleanup finish.
         let scratch = scratch;
-        let (archive, directory) = receive_zip(&mut reader, true, scratch_root.as_deref())?;
+        let (archive, directory) = receive_zip(&mut reader, true, &scratch_root)?;
         Ok((archive, directory, scratch))
     })
     .await
-    .map_err(|cause| error(StatusCode::INTERNAL_SERVER_ERROR, cause))?
+    .map_err(|cause| storage_error("receive-copy", &cause))?
     .map_err(upload_error)
 }
 
@@ -220,7 +249,8 @@ fn classify_upload_error(err: &(dyn std::error::Error + 'static)) -> Option<ApiE
             io::ErrorKind::TimedOut => {
                 Some(error(StatusCode::REQUEST_TIMEOUT, "upload_timed_out"))
             }
-            _ => None,
+            io::ErrorKind::InvalidData | io::ErrorKind::UnexpectedEof => None,
+            _ => Some(storage_error("stage-backup", err)),
         };
     }
     if err
@@ -231,6 +261,9 @@ fn classify_upload_error(err: &(dyn std::error::Error + 'static)) -> Option<ApiE
             StatusCode::INSUFFICIENT_STORAGE,
             "restore_scratch_limit",
         ));
+    }
+    if err.is::<rusqlite::Error>() {
+        return Some(storage_error("stage-backup", err));
     }
     None
 }
@@ -249,7 +282,21 @@ pub(crate) fn upload_error(cause: anyhow::Error) -> ApiError {
     cause
         .chain()
         .find_map(classify_upload_error)
-        .unwrap_or_else(|| error(StatusCode::BAD_REQUEST, cause))
+        .unwrap_or_else(|| {
+            // Both the archive reader and boxed history import return validation codes.
+            let message = cause.to_string();
+            let code = match message.as_str() {
+                "invalid_backup_entries" | "unsupported_backup_entry" | "backup_record_too_large"
+                | "invalid_backup_identity" | "invalid_backup_content" | "invalid_backup_history"
+                | "invalid_backup_history_order" | "backup_content_not_in_history" | "backup_content_limit"
+                | "unsupported_backup_version" | "expected_room_copy" | "expected_room_backup"
+                | "invalid_room_copy" | "invalid_owner_key" | "invalid_state" | "invalid_room_policy"
+                | "invalid_identity_image" | "invalid_room_icon" | "invalid_inline_images"
+                | "invalid_message" | "invalid_reply" | "invalid_attachments" | "invalid_mentions" => message.as_str(),
+                _ => "invalid_backup",
+            };
+            error(StatusCode::BAD_REQUEST, code)
+        })
 }
 
 type Upload = (
@@ -301,17 +348,12 @@ fn upload_reader_with_timeout(
 fn receive_zip(
     input: &mut impl Read,
     bounded: bool,
-    scratch_root: Option<&std::path::Path>,
+    scratch_root: &std::path::Path,
 ) -> io::Result<(File, tempfile::TempDir)> {
-    let directory = match scratch_root {
-        Some(root) => {
-            std::fs::create_dir_all(root)?;
-            tempfile::Builder::new()
-                .prefix("piik-restore-")
-                .tempdir_in(root)?
-        }
-        None => tempfile::Builder::new().prefix("piik-restore-").tempdir()?,
-    };
+    std::fs::create_dir_all(scratch_root)?;
+    let directory = tempfile::Builder::new()
+        .prefix("piik-restore-")
+        .tempdir_in(scratch_root)?;
     let mut archive = tempfile::tempfile_in(directory.path())?;
     if bounded {
         const SCRATCH_HEADROOM_FACTOR: u64 = 8;
@@ -356,8 +398,10 @@ mod upload_tests {
             creator: uuid::Uuid::new_v4(),
         };
         let scratch = slot.clone().try_acquire_owned().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let scratch_root = root.path().to_owned();
         let request = tokio::spawn(async move {
-            restore(commands, Some(target), None, Some(scratch), None, None, &headers, body).await
+            restore(commands, Some(target), None, Some(scratch), None, scratch_root, &headers, body).await
         });
         reading.await.unwrap();
         request.abort();
@@ -382,6 +426,18 @@ mod upload_tests {
 
     #[tokio::test]
     async fn room_backup_export_uses_unified_download_filename() {
+        check_room_export(false).await;
+    }
+
+    #[tokio::test]
+    async fn cancelled_room_download_releases_the_export_slot() {
+        check_room_export(true).await;
+    }
+
+    async fn check_room_export(cancel: bool) {
+        use piik_core::history::{HistoryRequest, MessageDraft};
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let permit = slots.clone().acquire_owned().await.unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("room.sqlite");
         let domain_id = uuid::Uuid::new_v4();
@@ -398,7 +454,18 @@ mod upload_tests {
             relay_capacity: None,
         };
         let policy = room.new_policy(None, None, Some(true)).unwrap();
-        let _host = piik_core::StoredRoomHost::create(&path, policy).unwrap();
+        drop(piik_core::StoredRoomHost::create(&path, policy).unwrap());
+        // The stored ZIP must exceed the 64 KiB pipe so the writer cannot finish before a read.
+        let mut store = piik_core::storage::Storage::open_existing(&path).unwrap();
+        for i in 0..96 {
+            store.history(&HistoryRequest::Send {
+                room_id: room.id.clone(),
+                draft: MessageDraft::new(creator_id, format!("export-{i}"), "x".repeat(1024),
+                    vec![], Default::default(), vec![], None, i).unwrap(),
+            }).unwrap();
+        }
+        drop(store);
+        let snapshot_path = dir.path().to_owned();
         let snapshot = piik_core::RoomBackup::snapshot_readonly(
             &path,
             &dir.path().join("snapshot.sqlite"),
@@ -414,9 +481,9 @@ mod upload_tests {
             let Some(HostCommand::Snapshot(request)) = rx.recv().await else {
                 panic!("expected snapshot command");
             };
-            let _ = request.result.send(Ok(RoomSnapshot {
-                room: snapshot,
-                directory: dir,
+            let _ = request.result.send(Ok(session::RoomExport {
+                snapshot: RoomSnapshot { room: snapshot, directory: dir },
+                permit,
             }));
         });
         let credential = OwnCredential {
@@ -428,10 +495,73 @@ mod upload_tests {
             response.headers().get(header::CONTENT_DISPOSITION).unwrap(),
             "attachment; filename=\"piik-room-backup.zip\""
         );
-        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
-            .await
-            .unwrap();
-        assert!(bytes.starts_with(b"PK"));
+        let mut body = response.into_body().into_data_stream();
+        let first = body.next().await.unwrap().unwrap();
+        assert!(first.starts_with(b"PK"));
+        assert_eq!(slots.available_permits(), 0);
+        if !cancel {
+            while let Some(chunk) = body.next().await { chunk.unwrap(); }
+        }
+        drop(body);
+        let _free = tokio::time::timeout(Duration::from_secs(5), slots.acquire()).await.unwrap().unwrap();
+        assert!(!snapshot_path.exists());
+    }
+
+    #[test]
+    fn upload_errors_keep_service_codes_without_exposing_storage_or_parse_details() {
+        let sqlite: Box<dyn std::error::Error + Send + Sync> = Box::new(
+            rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_IOERR),
+                Some("private database detail".into()),
+            ),
+        );
+        for cause in [
+            anyhow::Error::from_boxed(sqlite),
+            anyhow::Error::from(io::Error::new(io::ErrorKind::PermissionDenied, "private path"))
+                .context("private scratch directory"),
+        ] {
+            let (status, body) = upload_error(cause);
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(body.0, json!({"error":"storage_failed"}));
+        }
+        let bad = serde_json::from_str::<u32>(r#""private field""#).unwrap_err();
+        let (_, body) = upload_error(bad.into());
+        assert_eq!(body.0, json!({"error":"invalid_backup"}));
+        for code in ["expected_room_copy", "unsupported_backup_version", "invalid_backup_history_order"] {
+            let (_, body) = upload_error(anyhow::Error::msg(code));
+            assert_eq!(body.0, json!({"error":code}));
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_archive_keeps_the_error_boundary_without_the_writer_message() {
+        let response = archive("fixture.zip", None, |_| anyhow::bail!("private writer detail"));
+        let mut body = response.into_body().into_data_stream();
+        let failure = body.next().await.expect("stream failure").unwrap_err();
+        assert_eq!(failure.to_string(), "storage_failed");
+    }
+
+    #[test]
+    fn domain_storage_preserves_known_codes_but_never_an_os_message() {
+        use piik_core::storage::StorageDataError;
+        for (operation, code) in [
+            ("load-domain", "unsupported_domain_checkpoint"),
+            ("load-domain", "unsupported_storage_version"),
+            ("load-domain", "invalid_storage_schema"),
+            ("read-member", "invalid_state"),
+        ] {
+            let cause = StorageDataError(code.into());
+            let (status, body) = storage_error(operation, &cause);
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(body.0, json!({"error":code}));
+        }
+        let denied = io::Error::new(io::ErrorKind::PermissionDenied, "invalid_storage_schema");
+        let unknown = StorageDataError("private detail".into());
+        for cause in [&denied as &(dyn std::error::Error + 'static), &unknown] {
+            let (status, body) = storage_error("load-domain", cause);
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(body.0, json!({"error":"storage_failed"}));
+        }
     }
 
     #[test]

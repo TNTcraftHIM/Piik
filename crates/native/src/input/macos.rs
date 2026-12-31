@@ -377,7 +377,9 @@ fn focused(pid: u32, rect: CGRect) -> bool {
 /// The App's existing tick observes only the local stop chord, without a key log.
 pub(super) struct Shortcut {
     pub key: u8,
-    held: bool,
+    pub(super) held: bool,
+    code: u16,
+    pub(super) next_check: tokio::time::Instant,
 }
 impl Shortcut {
     pub fn key(&self) -> Option<u8> { Some(self.key) }
@@ -387,12 +389,13 @@ impl Shortcut {
             CGPreflightPostEventAccess() || CGRequestPostEventAccess(),
             "input_permission_required"
         );
-        Ok(Self { key, held: false })
+        let code = keyboard::scan(&format!("F{key}")).ok_or_else(|| anyhow!("invalid_input_shortcut"))?;
+        Ok(Self { key, held: false, code, next_check: tokio::time::Instant::now() })
     }
     pub fn pressed(&mut self) -> bool {
+        self.next_check = tokio::time::Instant::now() + std::time::Duration::from_millis(20);
         let down = |key| CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, key);
-        let key = keyboard::scan(&format!("F{}", self.key)).unwrap();
-        let pressed = (down(59) || down(62)) && (down(58) || down(61)) && down(key);
+        let pressed = (down(59) || down(62)) && (down(58) || down(61)) && down(self.code);
         let rising = pressed && !self.held;
         self.held = pressed;
         rising

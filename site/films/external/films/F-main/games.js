@@ -10,7 +10,7 @@
 import { s } from '../../engine/core.js';
 import { clamp, lerp, E, spring, ring, rng } from '../S-kit/kit.js';
 import { PAWN } from '../S-kit/ui.js';
-import { printer, sprite, drawPic, pierPic } from './pics.js';
+import { printer, sprite, solo, drawPic, pierPic } from './pics.js';
 import { T, BEAT, EIGHTH, SIXTEENTH, KILLS, KILL_STREAKS, READY } from './story.js';
 import { PAPER, BLUE, PINK, YEL, MIS, F } from './look.js';
 import { f2, show, bump, lastOf, starD, poly, gameWord } from './gamekit.js';
@@ -362,13 +362,12 @@ function robot(P, L) {
 }
 /** The rifle under parent (its own units, see RIFLE); returns its moving parts. The hands have a layer of their own, so that no line of the gun shows through them. */
 function rifle(P, parent) {
-  const L = P.layer(parent);
   const [ax, ay] = RIFLE.A, [mx, my] = RIFLE.M, len = Math.hypot(mx - ax, my - ay);
   const dx = (mx - ax) / len, dy = (my - ay) / len, nx = -dy, ny = dx;
   const at = (q, o) => [ax + dx * q * len + nx * o, ay + dy * q * len + ny * o];
   const nar = q => lerp(1, RIFLE.taper, q);
   const part = (q0, q1, o, h0, h1 = h0) => poly([at(q0, (o + h0) * nar(q0)), at(q1, (o + h1) * nar(q1)), at(q1, (o - h1) * nar(q1)), at(q0, (o - h0) * nar(q0))]);
-  const g = sprite(L), hands = sprite(P.layer(parent, true));
+  const g = solo(P, parent), hands = solo(P, parent);
   // the arms, from below the picture: his sleeves
   P.shape(g.L, 'path', { d: 'M-46 14L-31 14L-34 -20Q-38 -25-44 -22Z' }, RIFLE.sleeve);
   P.shape(g.L, 'path', { d: 'M-4 14L-24 14L-25 -4Q-20 -11-12 -6Z' }, RIFLE.sleeve);
@@ -391,7 +390,7 @@ function rifle(P, parent) {
   for (const d of ['M-34 -20Q-38 -25-44 -22', 'M-25 -4Q-20 -11-12 -6']) s('path', { d, fill: 'none', stroke: RIFLE.cuff, 'stroke-width': 1.6, 'stroke-linecap': 'round' }, g.L.f);
   for (const [hx, hy, rx, ry] of [[-41, -24.4, 4.8, 3.9], [-19.5, -9, 5.4, 4.6]]) P.shape(hands.L, 'ellipse', { cx: hx, cy: hy, rx, ry, transform: `rotate(-28 ${hx} ${hy})` }, PAWN.tuan);
   // the bolt: its handle out of the receiver and down, the knob (it slides back and forth after a shot)
-  const bolt = sprite(P.layer(parent, true));
+  const bolt = solo(P, parent);
   const b0 = at(0.12, -3.2 * nar(0.12));
   P.shape(bolt.L, 'path', { d: `M${f2(b0[0] - 0.8)} ${f2(b0[1] - 0.6)}L${f2(b0[0] + 3.4)} ${f2(b0[1] + 4.4)}L${f2(b0[0] + 2.2)} ${f2(b0[1] + 5.2)}L${f2(b0[0] - 1.8)} ${f2(b0[1] + 0.6)}Z` }, RIFLE.metal);
   P.shape(bolt.L, 'circle', { cx: f2(b0[0] + 3.4), cy: f2(b0[1] + 5.4), r: 2.2 }, RIFLE.metalL);
@@ -402,7 +401,7 @@ function rifle(P, parent) {
 export function shooterPic(svg, w, hh, L, { lift = [], inset = 0, close = false } = {}) {
   const u = hh / 100, W = w / u, small = w < 420 && !close;
   const G = hallGeom(W), cx = G.cx;
-  const P = printer(svg, small ? 0.8 : 0.5);
+  const P = printer(svg, small ? 0.8 : 0.5, small);
   const root = s('g', { transform: `scale(${u.toFixed(5)})` }, svg);
   const clip = P.clip(c => s('rect', { x: -0.5, y: -0.5, width: f2(W + 1), height: 101 }, c));
   const view = s('g', { 'clip-path': clip }, root);
@@ -418,7 +417,7 @@ export function shooterPic(svg, w, hh, L, { lift = [], inset = 0, close = false 
   const sc = Math.min(1, W / 160);
   const backCr = P.layer(front);
   crate(P, backCr, G, 0, cx + 38 * sc, 58, 15 * sc, 13 * sc, 0.9);
-  const robL = P.layer(front, true);
+  const robL = P.layer(front);
   const depthK = y => (y - HALL.vy) / (SHOT.near - HALL.vy), tk = depthK(SHOT.feet);
   const downed = DOWNED.map(([dx, fy]) => ({ r: robot(P, robL), x: cx + dx * sc, y: fy, k: depthK(fy) }));
   const spike = charge(P, robL);

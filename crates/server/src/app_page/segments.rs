@@ -1,6 +1,6 @@
 //! One page lease's anonymous, static HLS segment ranges. The playlist, keys,
 //! initialization data, ordinary files and live timeline never use this path.
-use super::{OriginReader, ReadResult, Resource};
+use super::{OriginReader, ReadResult, Resource, Role};
 use anyhow::{anyhow, Result};
 use futures_util::{
     future::{BoxFuture, WeakShared},
@@ -17,7 +17,7 @@ use uuid::Uuid;
 type Range = (Uuid, u64, usize);
 type Flight = BoxFuture<'static, Result<(ReadResult, Reuse), String>>;
 type Pending = (WeakShared<Flight>, CancellationToken);
-const MAX_BYTES: usize = 32 * 1024 * 1024;
+pub(super) const MAX_BYTES: usize = 32 * 1024 * 1024;
 
 #[derive(Clone, Copy)]
 pub(super) enum Reuse {
@@ -118,7 +118,29 @@ impl Reads {
         Some(result)
     }
 
-    fn keep(&mut self, key: Range, until: Instant, result: &ReadResult) {
+    // Publish only after the final response, validator and role checks.
+    fn split_segment(&mut self, key: Range, until: Instant, result: &mut ReadResult) -> Result<(), String> {
+        use piik_core::byte_delivery::RANGE_BYTES;
+        let size = result.bytes.len();
+        if key.1 != 0 || key.2 != RANGE_BYTES || size > MAX_BYTES || until <= Instant::now() {
+            return Err("watch_media_range_unsupported".into());
+        }
+        self.recent.retain(|(range, ..)| range.0 != key.0);
+        for (index, bytes) in result.bytes.chunks(RANGE_BYTES).enumerate().skip(1) {
+            let offset = index * RANGE_BYTES;
+            let part = ReadResult {
+                bytes: bytes.to_vec(),
+                media_type: result.media_type.clone(),
+                total_size: Some(size as u64),
+                eof: offset + bytes.len() == size,
+            };
+            self.keep((key.0, offset as u64, bytes.len()), until, part);
+        }
+        result.bytes = result.bytes[..RANGE_BYTES].to_vec();
+        Ok(())
+    }
+
+    fn keep(&mut self, key: Range, until: Instant, result: ReadResult) {
         if until <= Instant::now()
             || result.total_size.is_none_or(|size| size > MAX_BYTES as u64)
             || result.bytes.is_empty()
@@ -126,18 +148,10 @@ impl Reads {
         {
             return;
         }
-        // At most two recently used segments. Charge even tiny reads a full
-        // range slot, so a sequence of one-byte requests cannot grow metadata.
-        let other = self
-            .recent
-            .iter()
-            .find(|(k, ..)| k.0 != key.0)
-            .map(|(k, ..)| k.0);
-        self.recent
-            .retain(|(k, ..)| k.0 == key.0 || Some(k.0) == other);
+        // Charge even tiny reads a full range slot to bound both bytes and metadata.
         self.recent
             .truncate(MAX_BYTES / piik_core::byte_delivery::RANGE_BYTES - 1);
-        self.recent.push_front((key, until, result.clone()));
+        self.recent.push_front((key, until, result));
     }
 }
 
@@ -146,8 +160,8 @@ impl OriginReader {
     // An earlier response still in transit must not repopulate its old ranges.
     pub(super) async fn retire_segment(&self, id: Uuid) {
         let mut reads = self.segments.lock().await;
-        if let Some(Resource::File { vod_segment, .. }) = self.resources.lock().await.get_mut(&id) {
-            *vod_segment = false;
+        if let Some(Resource::File { reuse_retired, .. }) = self.resources.lock().await.get_mut(&id) {
+            *reuse_retired = true;
         }
         reads.recent.retain(|(key, ..)| key.0 != id);
         for (key, (_, split)) in &reads.active {
@@ -173,7 +187,8 @@ impl OriginReader {
                 if !matches!(
                     self.resources.lock().await.get(&id),
                     Some(Resource::File {
-                        vod_segment: true,
+                        role: Role::Segment,
+                        reuse_retired: false,
                         ..
                     })
                 ) {
@@ -199,7 +214,7 @@ impl OriginReader {
                     let signal = split.clone();
                     let work: Flight = async move {
                         let mut reuse = Reuse::Never;
-                        let result = reader
+                        let mut result = reader
                             .fetch(id, file, offset, Some(length), Some(None), Some(&mut reuse))
                             .await;
                         let mut reads = reader.segments.lock().await;
@@ -208,15 +223,24 @@ impl OriginReader {
                             || !matches!(
                                 reader.resources.lock().await.get(&id),
                                 Some(Resource::File {
-                                    vod_segment: true,
+                                    role: Role::Segment,
+                                    reuse_retired: false,
                                     ..
                                 })
                             )
                         {
                             reuse = Reuse::Never;
                         }
+                        if let Ok(reply) = &mut result {
+                            if reply.bytes.len() > length {
+                                let Reuse::Fresh(until) = reuse else {
+                                    return Err("watch_media_range_unsupported".into());
+                                };
+                                reads.split_segment(key, until, reply)?;
+                            }
+                        }
                         if let (Ok(reply), Reuse::Fresh(until)) = (&result, reuse) {
-                            reads.keep(key, until, reply);
+                            reads.keep(key, until, reply.clone());
                         } else if result.is_err() || matches!(reuse, Reuse::Never) {
                             reads.recent.retain(|(k, ..)| k.0 != id);
                         }
@@ -238,9 +262,10 @@ impl OriginReader {
             tokio::select! {
                 biased;
                 _ = split.cancelled() => {}
-                result = flight => match result {
-                    Ok((reply, Reuse::Concurrent)) => return Ok(reply),
-                    Ok((reply, Reuse::Fresh(until))) if until > Instant::now() => return Ok(reply),
+                // All waiters share the final outcome of the origin's bounded GET series.
+                result = flight => match result.map_err(|error| anyhow!(error))? {
+                    (reply, Reuse::Concurrent) => return Ok(reply),
+                    (reply, Reuse::Fresh(until)) if until > Instant::now() => return Ok(reply),
                     _ => {}
                 }
             }
@@ -292,7 +317,7 @@ mod tests {
     }
 
     #[test]
-    fn range_retention_is_bounded_by_segment_count_size_and_freshness() {
+    fn range_retention_is_bounded_by_range_slots_size_and_freshness() {
         let mut reads = Reads::default();
         let until = Instant::now() + Duration::from_secs(60);
         let mut result = ReadResult {
@@ -301,14 +326,14 @@ mod tests {
             ..Default::default()
         };
         let key = |n| (Uuid::from_u128(n), 0, RANGE_BYTES);
-        reads.keep(key(1), until, &result);
+        reads.keep(key(1), until, result.clone());
         assert!(reads.recent.is_empty());
         result.total_size = Some(MAX_BYTES as u64);
-        reads.keep(key(1), until, &result);
-        reads.keep(key(2), until, &result);
+        reads.keep(key(1), until, result.clone());
+        reads.keep(key(2), until, result.clone());
         assert!(reads.lookup(key(1)).is_some());
-        reads.keep(key(3), until, &result);
-        assert!(reads.lookup(key(2)).is_none());
+        reads.keep(key(3), until, result.clone());
+        assert!(reads.lookup(key(2)).is_some());
         assert!(reads.lookup(key(1)).is_some());
         reads.recent.front_mut().unwrap().1 = Instant::now();
         assert!(reads.lookup(key(1)).is_none());
@@ -316,7 +341,7 @@ mod tests {
             reads.keep(
                 (key(1).0, (i * RANGE_BYTES) as u64, RANGE_BYTES),
                 until,
-                &result,
+                result.clone(),
             );
         }
         assert_eq!(
@@ -328,5 +353,13 @@ mod tests {
             MAX_BYTES
         );
         assert!(reads.lookup(key(3)).is_none());
+
+        // A hit refreshes the oldest range before the next insertion.
+        assert!(reads.lookup(key(1)).is_some());
+        result.bytes.truncate(1);
+        reads.keep((key(4).0, 0, 1), until, result);
+        assert_eq!(reads.recent.len(), MAX_BYTES / RANGE_BYTES);
+        assert!(reads.lookup((key(1).0, RANGE_BYTES as u64, RANGE_BYTES)).is_none());
+        assert!(reads.lookup(key(1)).is_some());
     }
 }

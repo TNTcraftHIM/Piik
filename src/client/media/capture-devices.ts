@@ -15,13 +15,14 @@ export function cameraCaptureConstraints(size: { width: number; height: number }
 
 // Enumeration never requests permission or opens a device. Device IDs remain
 // local; the capture owner applies an explicit choice when permission is given.
-export async function browserCaptureDevices(kind: "audioinput" | "videoinput"): Promise<CaptureDevice[]> {
+export async function browserCaptureDevices(kind: MediaDeviceKind): Promise<CaptureDevice[]> {
   const devices = await navigator.mediaDevices.enumerateDevices();
   return devices.filter(device => device.kind === kind && device.deviceId && device.deviceId !== "default" && device.deviceId !== "communications")
     .map(device => ({ id: device.deviceId, label: device.label }));
 }
 
 export const browserCameras = () => browserCaptureDevices("videoinput");
+export const browserPlaybackDevices = () => browserCaptureDevices("audiooutput");
 
 /** Some browsers expose audio device details only after microphone access. */
 export async function refreshBrowserAudioDevices(

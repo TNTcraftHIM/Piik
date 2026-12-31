@@ -127,7 +127,7 @@ async fn public_inspect_cancel_retires_actual_parser_worker_twice_before_reusing
         probe.checks.store(0, Ordering::SeqCst);
         *probe.released.0.lock().unwrap() = false;
         let id = Uuid::new_v4();
-        let waiting = tokio::spawn(connection.inspect_mpd(page, None, Uuid::new_v4(), id)?);
+        let waiting = tokio::spawn(connection.inspect_mpd(page, None, Uuid::new_v4(), id, false)?);
         // Existing fixture deadline bounds an observation, not product cancellation.
         assert!(matches!(
             tokio::time::timeout(Duration::from_secs(1), receive.recv()).await?,
@@ -155,7 +155,7 @@ async fn public_inspect_cancel_retires_actual_parser_worker_twice_before_reusing
     }
     drop(installed);
     let next = connection
-        .inspect_mpd(page, None, Uuid::new_v4(), Uuid::new_v4())?
+        .inspect_mpd(page, None, Uuid::new_v4(), Uuid::new_v4(), false)?
         .await?;
     assert!(!next["tracks"].as_array().unwrap().is_empty());
     assert_eq!(probe.active.load(Ordering::SeqCst), 0);

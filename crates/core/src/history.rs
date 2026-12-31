@@ -422,7 +422,7 @@ pub enum HistoryRequest {
     Read {
         room_id: String,
         before: Option<u64>,
-        inline_images: bool,
+        inline_images: InlineImages,
     },
     Seek {
         room_id: String,
@@ -518,7 +518,7 @@ pub enum HistoryResult {
         seq: Option<u64>,
     },
     Page {
-        inline_images: bool,
+        inline_images: InlineImages,
         messages: Vec<StoredMessage>,
         has_more: bool,
         oldest_seq: Option<u64>,
@@ -527,16 +527,47 @@ pub enum HistoryResult {
     Sent(MessageConfirmation),
 }
 
+/// What a page of history carries of each row's inline images.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum InlineImages {
+    Omit,
+    Info,
+    Full,
+}
+
+impl InlineImages {
+    /// A reader that can fetch the bytes later names both parts. A writer that knows only the full one answers with it.
+    pub fn requested(parts: &[String]) -> Self {
+        let named = |name| parts.iter().any(|part| part == name);
+        if named(crate::conversation::HISTORY_INLINE_IMAGE_INFO) {
+            Self::Info
+        } else if named(crate::conversation::HISTORY_INLINE_IMAGES) {
+            Self::Full
+        } else {
+            Self::Omit
+        }
+    }
+
+    pub fn parts(self) -> Vec<String> {
+        match self {
+            Self::Omit => Vec::new(),
+            Self::Info => vec![crate::conversation::HISTORY_INLINE_IMAGE_INFO.into()],
+            Self::Full => vec![crate::conversation::HISTORY_INLINE_IMAGES.into()],
+        }
+    }
+}
+
 /// The storage cursor visits newest first and stops when `push` returns false.
 /// The first message always fits a page; pagination never strands a large row.
 pub struct HistoryPage {
-    inline_images: bool,
+    inline_images: InlineImages,
     messages: Vec<StoredMessage>,
     bytes: usize,
 }
 
 impl HistoryPage {
-    pub fn new(inline_images: bool) -> Self {
+    pub fn new(inline_images: InlineImages) -> Self {
         Self {
             inline_images,
             messages: Vec::new(),
@@ -544,7 +575,12 @@ impl HistoryPage {
         }
     }
 
-    pub fn push(&mut self, message: StoredMessage) -> bool {
+    pub fn push(&mut self, mut message: StoredMessage) -> bool {
+        if self.inline_images == InlineImages::Info {
+            for image in message.message.inline_images.values_mut() {
+                image.data = String::new();
+            }
+        }
         let bytes = serde_json::to_vec(&message)
             .expect("a stored message has only string map keys")
             .len();
@@ -624,6 +660,11 @@ mod inline_tests {
             )])
         )
         .is_err());
+        // A page of history may leave the bytes out. A message to send may not.
+        let named: ImageRendition =
+            serde_json::from_value(serde_json::json!({"mediaType": "image/gif", "width": 32, "height": 32})).unwrap();
+        assert!(serde_json::to_value(&named).unwrap().get("data").is_none());
+        assert!(check(vec![file.clone()], BTreeMap::from([(file.id, named)])).is_err());
         let mut large = vec![0; ATTACHMENT_LIMITS.max_inline_image_bytes / 2 + 1];
         large[..6].copy_from_slice(b"GIF89a");
         let files: Vec<_> = (0..2)

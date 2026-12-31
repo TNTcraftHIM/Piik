@@ -3,7 +3,7 @@ import {
   type ConnectionMetrics,
 } from "../types";
 import { packetLossPercentFromDeltas } from "../../shared/packet-loss";
-import { debugRtcFailure, debugRtcStats } from "../lib/debug-webrtc";
+import { debugRtcFailure, debugRtcStats, readRtcSample } from "../lib/debug-webrtc";
 import { senderCaptureTrack } from "../media/sender-video-track";
 
 export const RTC_STATS_SAMPLE_MS = 1_000;
@@ -19,49 +19,25 @@ type QualityLimitationDurations = Record<
   number
 >;
 
-export interface StatsAccumulator {
-  mediaId: string | null;
-  codecId: string | null;
-  ssrc: number | null;
+/** One stream as a report described it. */
+interface StreamReading {
+  row: StatsRecord;
+  /** A sent stream's track is named by its source's row. */
   trackIdentifier: string | null;
-  lossSourceId: string | null;
-  bytes: number | null;
-  frames: number | null;
-  timestamp: number | null;
-  previousTotalEncodeTime: number | null;
-  previousTotalDecodeTime: number | null;
-  previousPacketsReceived: number | null;
-  previousPacketsLost: number | null;
-  previousFramesDropped: number | null;
-  previousFreezeCount: number | null;
-  previousTotalFreezesDuration: number | null;
-  previousPauseCount: number | null;
-  previousTotalPausesDuration: number | null;
-  previousVideoJitterBufferDelay: number | null;
-  previousVideoJitterBufferEmittedCount: number | null;
-  previousQualityLimitationDurations: QualityLimitationDurations | null;
-  audioMediaId: string | null;
-  audioCodecId: string | null;
-  audioSsrc: number | null;
-  audioTrackIdentifier: string | null;
-  audioLossSourceId: string | null;
-  audioBytes: number | null;
-  audioTimestamp: number | null;
-  previousAudioPacketsReceived: number | null;
-  previousAudioPacketsLost: number | null;
-  previousAudioJitterBufferDelay: number | null;
-  previousAudioJitterBufferEmittedCount: number | null;
-  previousAudioTotalSamplesReceived: number | null;
-  previousAudioConcealedSamples: number | null;
-  previousAudioConcealmentEvents: number | null;
+  /** The row that counts its loss: the receiver's report for a sent stream, its own for a received one. */
+  lossRow: StatsRecord | null;
+}
+
+/** The last readings, where the next intervals start. An audio row can be read as sound without being read as media, so each keeps its own. */
+export interface StatsAccumulator {
+  media: StreamReading | null;
+  sound: StreamReading | null;
 }
 
 export interface StatsMediaSelector {
-  kind?: "audio" | "video";
   trackIdentifier: string | null;
   rtpStatsId?: string;
   rid?: string | null;
-  audioTrackIdentifier?: string | null;
 }
 
 export function captureMetrics(
@@ -81,42 +57,13 @@ export function captureMetrics(
 }
 
 export function createStatsAccumulator(): StatsAccumulator {
-  return {
-    mediaId: null,
-    codecId: null,
-    ssrc: null,
-    trackIdentifier: null,
-    lossSourceId: null,
-    bytes: null,
-    frames: null,
-    timestamp: null,
-    previousTotalEncodeTime: null,
-    previousTotalDecodeTime: null,
-    previousPacketsReceived: null,
-    previousPacketsLost: null,
-    previousFramesDropped: null,
-    previousFreezeCount: null,
-    previousTotalFreezesDuration: null,
-    previousPauseCount: null,
-    previousTotalPausesDuration: null,
-    previousVideoJitterBufferDelay: null,
-    previousVideoJitterBufferEmittedCount: null,
-    previousQualityLimitationDurations: null,
-    audioMediaId: null,
-    audioCodecId: null,
-    audioSsrc: null,
-    audioTrackIdentifier: null,
-    audioLossSourceId: null,
-    audioBytes: null,
-    audioTimestamp: null,
-    previousAudioPacketsReceived: null,
-    previousAudioPacketsLost: null,
-    previousAudioJitterBufferDelay: null,
-    previousAudioJitterBufferEmittedCount: null,
-    previousAudioTotalSamplesReceived: null,
-    previousAudioConcealedSamples: null,
-    previousAudioConcealmentEvents: null,
-  };
+  return { media: null, sound: null };
+}
+
+/** When a received picture was last read, and the frames it had decoded by then. */
+export function lastPicture({ media }: StatsAccumulator) {
+  const row = media?.row ?? null;
+  return { timestamp: numberValue(row, "timestamp"), framesDecoded: numberValue(row, "framesDecoded") };
 }
 
 // RTCP defines fractionLost over the receiver's own report interval, which is
@@ -131,42 +78,14 @@ function remotePacketLossPercent(
     ? fraction * 100 : null;
 }
 
-function intervalDelta(
-  current: number | null,
-  previous: number | null,
-  hasInterval: boolean,
-): number | null {
-  if (
-    !hasInterval ||
-    current === null ||
-    previous === null ||
-    current < previous
-  ) {
-    return null;
-  }
-  return current - previous;
+/** How far a counter advanced between two rows. One that is missing or went backwards tells nothing. */
+function advanced(row: StatsRecord | null, since: StatsRecord | null, key: string): number | null {
+  const value = numberValue(row, key), before = numberValue(since, key);
+  return value === null || before === null || value < before ? null : value - before;
 }
 
-function intervalAverageMs(
-  totalTime: number | null,
-  previousTotalTime: number | null,
-  frames: number | null,
-  previousFrames: number | null,
-): number | null {
-  if (
-    totalTime === null ||
-    previousTotalTime === null ||
-    frames === null ||
-    previousFrames === null
-  ) {
-    return null;
-  }
-
-  const frameDelta = frames - previousFrames;
-  const timeDelta = totalTime - previousTotalTime;
-  return frameDelta > 0 && timeDelta >= 0
-    ? (timeDelta / frameDelta) * 1_000
-    : null;
+function milliseconds(seconds: number | null): number | null {
+  return seconds === null ? null : seconds * 1_000;
 }
 
 function percentOfInterval(
@@ -248,17 +167,28 @@ function outboundWindow(report: RTCStatsReport, previous: OutboundDurations | un
   let told = true;
   let target = 0;
   let timestamp = 0;
+  let repeated = true;
   report.forEach((row: StatsRecord) => {
     if (row.type !== "outbound-rtp" || row.kind !== "video" || row.active === false) {
       return;
     }
     senders += 1;
-    timestamp = Math.max(timestamp, row.timestamp);
     const durations = qualityLimitationDurationsValue(row);
-    if (durations) {
-      rows.set(row.id, { durations, timestamp: row.timestamp });
+    if (!durations || !Number.isFinite(row.timestamp)) return;
+    timestamp = Math.max(timestamp, row.timestamp);
+    // A sender can keep its stats id across a codec or source change. Follow
+    // the linked format even if the browser gives it a new codec stats id.
+    const codec = linkedMediaCodec(report, row, "video");
+    const key = JSON.stringify([row.id, row.ssrc, row.rid, row.mediaSourceId,
+      stringValue(codec, "mimeType")?.toLowerCase() ?? row.codecId, codec?.sdpFmtpLine]);
+    const before = previous?.rows.get(key);
+    // A late layer invalidates the whole reading, including its use as the next baseline.
+    if (before && row.timestamp < before.timestamp) return;
+    rows.set(key, { durations, timestamp: row.timestamp });
+    if (!before || before.timestamp !== row.timestamp ||
+      (Object.keys(durations) as (keyof QualityLimitationDurations)[]).some(k => durations[k] !== before.durations[k])) {
+      repeated = false;
     }
-    const before = previous?.rows.get(row.id);
     const reason = stringValue(row, "qualityLimitationReason");
     const state = nativeEdgeQualityState(
       reason,
@@ -273,7 +203,7 @@ function outboundWindow(report: RTCStatsReport, previous: OutboundDurations | un
     }
     target += typeof row.targetBitrate === "number" ? row.targetBitrate : Number.NaN;
   });
-  return { senders, told, reduced, target, reading: { timestamp, rows } };
+  return { senders, told, repeated, reduced, target, reading: { timestamp, rows } };
 }
 
 /**
@@ -289,17 +219,18 @@ export function bandwidthLimited(
   previous: OutboundLimitation | undefined,
   under: (target: number) => boolean | null,
 ): { window: LimitedWindow | null; sample: OutboundLimitation | undefined } {
-  const { senders, told, reduced, target, reading } = outboundWindow(report, previous);
-  if (!senders) {
+  const { senders, told, repeated, reduced, target, reading } = outboundWindow(report, previous);
+  if (!senders || reading.rows.size !== senders) {
     return { window: null, sample: undefined };
   }
   // The same report read again closes no other window.
-  if (reading.timestamp === previous?.timestamp) {
+  const sameLayers = previous?.rows.size === senders;
+  if (previous && sameLayers && repeated) {
     return { window: previous.window, sample: previous };
   }
   const held = under(target);
   const limited =
-    !previous || !told ? null : !reduced.has("bandwidth") ? false : held === null || held !== previous.held ? null : held;
+    !previous || !sameLayers || !told ? null : !reduced.has("bandwidth") ? false : held === null || held !== previous.held ? null : held;
   const window: LimitedWindow | null =
     previous && limited !== null ? [Math.round(previous.timestamp), Math.round(reading.timestamp), limited] : null;
   return { window, sample: { ...reading, held, window } };
@@ -432,6 +363,12 @@ function mediaRecord(
   return candidates.length === 1 ? candidates[0]! : null;
 }
 
+/** Resolve only the codec linked to the inbound row that made decoding progress. */
+export function decodedVideoMimeType(report: RTCStatsReport, id: string): string | null {
+  const codec = linkedMediaCodec(report, getRecord(report, id), "video");
+  return stringValue(codec, "mimeType")?.toLowerCase() ?? null;
+}
+
 export function decodedVideoFrameSamples(
   report: RTCStatsReport,
   selector: StatsMediaSelector | null = null,
@@ -514,7 +451,7 @@ export async function collectConnectionMetrics(
   selector: StatsMediaSelector | null = null,
 ): Promise<ConnectionMetrics> {
   try {
-    const report = await connection.getStats();
+    const report = await readRtcSample(connection);
     debugRtcStats(connection, report);
     return collectConnectionMetricsFromReport(report, direction, previous, selector);
   } catch (error) {
@@ -528,18 +465,21 @@ export function collectTrackConnectionMetrics(
   report: RTCStatsReport,
   direction: "send" | "receive",
   previous: Map<string, StatsAccumulator>,
-  selector: StatsMediaSelector,
+  selector: StatsMediaSelector & { kind: "audio" | "video"; audioTrackIdentifier: string | null },
 ): ConnectionMetrics[] {
-  const kind = selector.kind ?? "video";
+  const { kind, audioTrackIdentifier } = selector;
   const records = mediaRecords(report, direction, selector, kind);
-  const audio = companionAudioRecord(report, direction, selector.audioTrackIdentifier ?? null);
+  const audio = audioTrackIdentifier === null ? null
+    : mediaRecord(report, direction, { trackIdentifier: audioTrackIdentifier }, "audio");
   const current = new Set(records.map(record => record.id));
   if (audio) current.add(audio.id);
   for (const id of previous.keys()) if (!current.has(id)) previous.delete(id);
 
-  // Sample the source sound once even when no video RTP row can display it.
+  // Sample source sound once. Report order cannot identify the playing video
+  // when several RTP rows match the same track.
+  const picture = kind === "video" && records.length === 1 ? records[0]! : null;
   const audioMetrics = audio ? collectAudioMetrics(report, direction,
-    rtpAccumulator(previous, audio), audio, kind === "video" ? records[0] ?? null : null) : undefined;
+    rtpAccumulator(previous, audio), audio, picture) : undefined;
   if (kind === "video" && !records.length && audio && audioMetrics) {
     // Source sound can arrive before the first picture. Keep that measured
     // stream visible without presenting its bytes or loss as video evidence.
@@ -558,17 +498,64 @@ function rtpAccumulator(previous: Map<string, StatsAccumulator>, record: StatsRe
   return accumulator;
 }
 
+/** The one picture the selector names. Its sound is measured by collectTrackConnectionMetrics. */
 export function collectConnectionMetricsFromReport(
   report: RTCStatsReport,
   direction: "send" | "receive",
   previous: StatsAccumulator,
   selector: StatsMediaSelector | null = null,
 ): ConnectionMetrics {
-  const kind = selector?.kind ?? "video";
-  const media = mediaRecord(report, direction, selector, kind);
-  const audio = companionAudioRecord(report, direction, selector?.audioTrackIdentifier);
-  const audioMetrics = collectAudioMetrics(report, direction, previous, audio, kind === "video" ? media : null);
-  return collectMediaMetrics(report, direction, previous, kind, media, audioMetrics);
+  const media = mediaRecord(report, direction, selector);
+  if (!media) {
+    previous.media = null;
+    return { ...EMPTY_METRICS };
+  }
+  return collectMediaMetrics(report, direction, previous, "video", media);
+}
+
+/** Measure one stream from its previous reading, and leave this one for the next. */
+function measureStream(
+  report: RTCStatsReport,
+  direction: "send" | "receive",
+  kind: "audio" | "video",
+  row: StatsRecord,
+  accumulator: StatsAccumulator,
+  part: keyof StatsAccumulator,
+) {
+  const previous = accumulator[part];
+  const trackIdentifier = mediaTrackIdentifier(report, row, direction);
+  const lossRow = direction === "send" ? linkedRemoteInbound(report, row, kind) : row;
+  // A copy, because a browser may write its next reading into the same rows.
+  accumulator[part] = structuredClone({ row, trackIdentifier, lossRow });
+
+  const sameStream = previous !== null &&
+    previous.row.id === row.id &&
+    stringValue(previous.row, "codecId") === stringValue(row, "codecId") &&
+    numberValue(previous.row, "ssrc") === numberValue(row, "ssrc") &&
+    previous.trackIdentifier === trackIdentifier;
+  const before = sameStream ? previous.row : null;
+  const lossBefore = sameStream && lossRow !== null && previous.lossRow?.id === lossRow.id
+    ? previous.lossRow : null;
+  // The same report read again closes no window.
+  const windowMs = advanced(row, before, "timestamp") || null;
+  const delta = (key: string) => windowMs === null ? null : advanced(row, before, key);
+  const lossDelta = (key: string) => windowMs === null ? null : advanced(lossRow, lossBefore, key);
+  return {
+    trackIdentifier,
+    lossRow,
+    before,
+    windowMs,
+    delta,
+    lossDelta,
+    /** Mean time per counted item within the window. */
+    averageMs(totalTime: string, count: string): number | null {
+      const time = delta(totalTime), items = delta(count);
+      return time === null || items === null || items === 0 ? null : (time / items) * 1_000;
+    },
+    lossPercent: direction === "send"
+      ? remotePacketLossPercent(lossRow, lossBefore !== null)
+      : packetLossPercentFromDeltas(lossDelta("packetsReceived"), lossDelta("packetsLost")),
+  };
 }
 
 function collectMediaMetrics(
@@ -576,9 +563,10 @@ function collectMediaMetrics(
   direction: "send" | "receive",
   previous: StatsAccumulator,
   kind: "audio" | "video",
-  media: StatsRecord | null,
+  media: StatsRecord,
   audioMetrics?: ReturnType<typeof collectAudioMetrics>,
 ): ConnectionMetrics {
+  const sending = direction === "send";
   const linkedCodec = linkedMediaCodec(report, media, kind);
   let pair = selectedCandidatePair(report, media, linkedCodec);
   const localCandidate = getRecord(
@@ -595,401 +583,87 @@ function collectMediaMetrics(
   ) {
     pair = null;
   }
-  const mediaId = media?.id ?? null;
-  const codecId = stringValue(media, "codecId");
-  const ssrc = numberValue(media, "ssrc");
-  const trackIdentifier = media
-    ? mediaTrackIdentifier(report, media, direction)
-    : null;
-  const remoteInbound =
-    direction === "send" ? linkedRemoteInbound(report, media, kind) : null;
-  const lossSource = direction === "send" ? remoteInbound : media;
-  const lossSourceId = lossSource?.id ?? null;
-  const sameMedia =
-    mediaId !== null &&
-    mediaId === previous.mediaId &&
-    codecId === previous.codecId &&
-    ssrc === previous.ssrc &&
-    trackIdentifier === previous.trackIdentifier;
-  const sameLossSource =
-    sameMedia &&
-    lossSourceId !== null &&
-    lossSourceId === previous.lossSourceId;
-  const bytesKey = direction === "send" ? "bytesSent" : "bytesReceived";
-  const bytes = numberValue(media, bytesKey);
-  const framesKey = direction === "send" ? "framesEncoded" : "framesDecoded";
-  const frames = numberValue(media, framesKey);
-  const timestamp = numberValue(media, "timestamp");
-  const framesEncoded = numberValue(media, "framesEncoded");
-  const framesDecoded = numberValue(media, "framesDecoded");
-  const packetsReceived = numberValue(lossSource, "packetsReceived");
-  const packetsLost = numberValue(lossSource, "packetsLost");
-  const totalEncodeTime = numberValue(media, "totalEncodeTime");
-  const totalDecodeTime = numberValue(media, "totalDecodeTime");
-  const framesDropped = numberValue(media, "framesDropped");
-  const freezeCount = numberValue(media, "freezeCount");
-  const totalFreezesDuration = numberValue(media, "totalFreezesDuration");
-  const pauseCount = numberValue(media, "pauseCount");
-  const totalPausesDuration = numberValue(media, "totalPausesDuration");
-  const videoJitterBufferDelay = numberValue(media, "jitterBufferDelay");
-  const videoJitterBufferEmittedCount = numberValue(
-    media,
-    "jitterBufferEmittedCount",
-  );
-  const qualityLimitationReason = stringValue(
-    media,
-    "qualityLimitationReason",
-  );
-  const qualityLimitationDurations = qualityLimitationDurationsValue(media);
-  let bitrateKbps: number | null = null;
-  let derivedFps: number | null = null;
-  const sampleWindowMs =
-    sameMedia &&
-    timestamp !== null &&
-    previous.timestamp !== null &&
-    timestamp > previous.timestamp
-      ? timestamp - previous.timestamp
-      : null;
-
-  if (sampleWindowMs !== null) {
-    const elapsedSeconds = sampleWindowMs / 1_000;
-    if (bytes !== null && previous.bytes !== null && bytes >= previous.bytes) {
-      bitrateKbps = ((bytes - previous.bytes) * 8) / elapsedSeconds / 1_000;
-    }
-    if (
-      frames !== null &&
-      previous.frames !== null &&
-      frames >= previous.frames
-    ) {
-      derivedFps = (frames - previous.frames) / elapsedSeconds;
-    }
-  }
-  const intervalEncodeMs =
-    direction === "send"
-      ? intervalAverageMs(
-          totalEncodeTime,
-          sampleWindowMs !== null ? previous.previousTotalEncodeTime : null,
-          framesEncoded,
-          sampleWindowMs !== null ? previous.frames : null,
-        )
-      : null;
-  const intervalFramesEncoded =
-    direction === "send"
-      ? intervalDelta(framesEncoded, previous.frames, sampleWindowMs !== null)
-      : null;
-  const intervalDecodeMs =
-    direction === "receive"
-      ? intervalAverageMs(
-          totalDecodeTime,
-          sampleWindowMs !== null ? previous.previousTotalDecodeTime : null,
-          framesDecoded,
-          sampleWindowMs !== null ? previous.frames : null,
-        )
-      : null;
-  const lossPacketsReceivedDelta = intervalDelta(
-    packetsReceived,
-    previous.previousPacketsReceived,
-    sampleWindowMs !== null && sameLossSource,
-  );
-  const intervalPacketsReceived =
-    direction === "receive" ? lossPacketsReceivedDelta : null;
-  const intervalPacketsLost = intervalDelta(
-    packetsLost,
-    previous.previousPacketsLost,
-    sampleWindowMs !== null && sameLossSource,
-  );
-  const senderPacketLossPercent = direction === "send"
-    ? remotePacketLossPercent(remoteInbound, sameLossSource)
-    : null;
-  const intervalFramesDecoded =
-    direction === "receive"
-      ? intervalDelta(
-          framesDecoded,
-          previous.frames,
-          sampleWindowMs !== null,
-        )
-      : null;
-  const intervalFramesDropped = intervalDelta(
-    framesDropped,
-    previous.previousFramesDropped,
-    sampleWindowMs !== null,
-  );
-  const intervalFreezeCount = intervalDelta(
-    freezeCount,
-    previous.previousFreezeCount,
-    sampleWindowMs !== null,
-  );
-  const freezeDurationDelta = intervalDelta(
-    totalFreezesDuration,
-    previous.previousTotalFreezesDuration,
-    sampleWindowMs !== null,
-  );
-  const intervalPauseCount =
-    direction === "receive"
-      ? intervalDelta(
-          pauseCount,
-          previous.previousPauseCount,
-          sampleWindowMs !== null,
-        )
-      : null;
-  const pauseDurationDelta =
-    direction === "receive"
-      ? intervalDelta(
-          totalPausesDuration,
-          previous.previousTotalPausesDuration,
-          sampleWindowMs !== null,
-        )
-      : null;
-  const videoJitterBufferDelayMs =
-    kind === "video" && direction === "receive" && sampleWindowMs !== null
-      ? intervalAverageMs(
-          videoJitterBufferDelay,
-          previous.previousVideoJitterBufferDelay,
-          videoJitterBufferEmittedCount,
-          previous.previousVideoJitterBufferEmittedCount,
-        )
-      : null;
-  const currentNativeEdgeQualityState = nativeEdgeQualityState(
-    qualityLimitationReason,
-    qualityLimitationDurations,
-    previous.previousQualityLimitationDurations,
-    sampleWindowMs !== null,
-  );
-  previous.mediaId = mediaId;
-  previous.codecId = codecId;
-  previous.ssrc = ssrc;
-  previous.trackIdentifier = trackIdentifier;
-  previous.lossSourceId = lossSourceId;
-  previous.bytes = bytes;
-  previous.frames = frames;
-  previous.timestamp = timestamp;
-  previous.previousTotalEncodeTime = totalEncodeTime;
-  previous.previousTotalDecodeTime = totalDecodeTime;
-  previous.previousPacketsReceived = packetsReceived;
-  previous.previousPacketsLost = packetsLost;
-  previous.previousFramesDropped = framesDropped;
-  previous.previousFreezeCount = freezeCount;
-  previous.previousTotalFreezesDuration = totalFreezesDuration;
-  previous.previousPauseCount = pauseCount;
-  previous.previousTotalPausesDuration = totalPausesDuration;
-  previous.previousVideoJitterBufferDelay = videoJitterBufferDelay;
-  previous.previousVideoJitterBufferEmittedCount =
-    videoJitterBufferEmittedCount;
-  previous.previousQualityLimitationDurations = qualityLimitationDurations;
-
-  const mediaSource =
-    direction === "send" ? mediaSourceRecord(report, media) : null;
+  const { trackIdentifier, lossRow, before, windowMs, delta, lossDelta, averageMs, lossPercent } =
+    measureStream(report, direction, kind, media, previous, "media");
+  const seconds = windowMs === null ? null : windowMs / 1_000;
+  const bytes = delta(sending ? "bytesSent" : "bytesReceived");
+  const frames = delta(sending ? "framesEncoded" : "framesDecoded");
+  const availableOutgoingBitrate = numberValue(pair, "availableOutgoingBitrate");
   const width = numberValue(media, "frameWidth");
   const height = numberValue(media, "frameHeight");
+  const qualityLimitationReason = stringValue(media, "qualityLimitationReason");
   return {
     ...EMPTY_METRICS,
-    sampleTimestampMs: timestamp,
-    sampleWindowMs,
-    rtpStatsId: mediaId,
-    rtpSsrc: ssrc,
+    sampleTimestampMs: numberValue(media, "timestamp"),
+    sampleWindowMs: windowMs,
+    rtpStatsId: media.id,
+    rtpSsrc: numberValue(media, "ssrc"),
     trackIdentifier,
-    rttMs:
-      numberValue(pair, "currentRoundTripTime") !== null
-        ? numberValue(pair, "currentRoundTripTime")! * 1_000
-        : numberValue(remoteInbound, "roundTripTime") !== null
-          ? numberValue(remoteInbound, "roundTripTime")! * 1_000
-          : null,
-    bitrateKbps,
-    availableOutgoingKbps:
-      numberValue(pair, "availableOutgoingBitrate") !== null
-        ? numberValue(pair, "availableOutgoingBitrate")! / 1_000
-        : null,
-    mediaSourceFramesPerSecond: numberValue(mediaSource, "framesPerSecond"),
-    framesPerSecond: numberValue(media, "framesPerSecond") ?? derivedFps,
+    rttMs: milliseconds(numberValue(pair, "currentRoundTripTime") ??
+      (sending ? numberValue(lossRow, "roundTripTime") : null)),
+    bitrateKbps: bytes === null || seconds === null ? null : (bytes * 8) / seconds / 1_000,
+    availableOutgoingKbps: availableOutgoingBitrate === null ? null : availableOutgoingBitrate / 1_000,
+    relayed: pair && [localCandidate, remoteCandidate].some(candidate => stringValue(candidate, "candidateType") === "relay"),
+    mediaSourceFramesPerSecond: sending
+      ? numberValue(mediaSourceRecord(report, media), "framesPerSecond") : null,
+    framesPerSecond: numberValue(media, "framesPerSecond") ??
+      (frames === null || seconds === null ? null : frames / seconds),
     frameWidth: width,
     frameHeight: height,
     resolution: width !== null && height !== null ? `${width}x${height}` : null,
-    intervalPacketsReceived,
-    intervalPacketsLost,
-    packetLossPercent:
-      direction === "send"
-        ? senderPacketLossPercent
-        : packetLossPercentFromDeltas(
-            lossPacketsReceivedDelta,
-            intervalPacketsLost,
-          ),
-    jitterMs:
-      numberValue(direction === "send" ? remoteInbound : media, "jitter") !== null
-        ? numberValue(direction === "send" ? remoteInbound : media, "jitter")! *
-          1_000
-        : null,
-    intervalFramesDecoded,
-    intervalFramesDropped,
-    intervalFreezeCount,
-    intervalFreezeDurationMs:
-      freezeDurationDelta === null ? null : freezeDurationDelta * 1_000,
-    intervalPauseCount,
-    intervalPauseDurationMs:
-      pauseDurationDelta === null ? null : pauseDurationDelta * 1_000,
+    intervalPacketsReceived: sending ? null : lossDelta("packetsReceived"),
+    intervalPacketsLost: lossDelta("packetsLost"),
+    packetLossPercent: lossPercent,
+    jitterMs: milliseconds(numberValue(lossRow, "jitter")),
+    intervalFramesDecoded: sending ? null : frames,
+    intervalFramesDropped: delta("framesDropped"),
+    intervalFreezeCount: delta("freezeCount"),
+    intervalFreezeDurationMs: milliseconds(delta("totalFreezesDuration")),
+    intervalPauseCount: sending ? null : delta("pauseCount"),
+    intervalPauseDurationMs: sending ? null : milliseconds(delta("totalPausesDuration")),
     codec: kind === "video" ? stringValue(linkedCodec, "mimeType") : null,
-    videoJitterBufferDelayMs,
+    videoJitterBufferDelayMs: kind === "video" && !sending
+      ? averageMs("jitterBufferDelay", "jitterBufferEmittedCount") : null,
     ...audioMetrics,
-    scalabilityMode:
-      direction === "send" ? scalabilityModeValue(media) : null,
+    scalabilityMode: sending ? scalabilityModeValue(media) : null,
     encoderImplementation: stringValue(media, "encoderImplementation"),
     powerEfficientEncoder: booleanValue(media, "powerEfficientEncoder"),
-    intervalFramesEncoded,
-    intervalEncodeMs,
-    intervalDecodeMs,
+    intervalFramesEncoded: sending ? frames : null,
+    intervalEncodeMs: sending ? averageMs("totalEncodeTime", "framesEncoded") : null,
+    intervalDecodeMs: sending ? null : averageMs("totalDecodeTime", "framesDecoded"),
     qualityLimitationReason,
-    nativeEdgeQualityState: currentNativeEdgeQualityState,
+    nativeEdgeQualityState: nativeEdgeQualityState(
+      qualityLimitationReason,
+      qualityLimitationDurationsValue(media),
+      qualityLimitationDurationsValue(before),
+      windowMs !== null,
+    ),
   };
-}
-
-function companionAudioRecord(
-  report: RTCStatsReport,
-  direction: "send" | "receive",
-  trackIdentifier: string | null | undefined,
-): StatsRecord | null {
-  return trackIdentifier === null ? null : mediaRecord(report, direction,
-    trackIdentifier === undefined ? null : { trackIdentifier }, "audio");
 }
 
 function collectAudioMetrics(
   report: RTCStatsReport,
   direction: "send" | "receive",
   previous: StatsAccumulator,
-  audio: StatsRecord | null,
+  audio: StatsRecord,
   video: StatsRecord | null,
 ) {
-  const audioRemoteInbound =
-    direction === "send"
-      ? linkedRemoteInbound(report, audio, "audio")
-      : null;
-  const audioLossSource = direction === "send" ? audioRemoteInbound : audio;
-  const audioMediaId = audio?.id ?? null;
-  const audioCodecId = stringValue(audio, "codecId");
-  const audioSsrc = numberValue(audio, "ssrc");
-  const audioTrackIdentifier = audio
-    ? mediaTrackIdentifier(report, audio, direction)
-    : null;
-  const audioLossSourceId = audioLossSource?.id ?? null;
-  const sameAudio =
-    audioMediaId !== null &&
-    audioMediaId === previous.audioMediaId &&
-    audioCodecId === previous.audioCodecId &&
-    audioSsrc === previous.audioSsrc &&
-    audioTrackIdentifier === previous.audioTrackIdentifier;
-  const sameAudioLossSource =
-    sameAudio &&
-    audioLossSourceId !== null &&
-    audioLossSourceId === previous.audioLossSourceId;
-  const audioBytes = numberValue(
-    audio,
-    direction === "send" ? "bytesSent" : "bytesReceived",
-  );
-  const audioTimestamp = numberValue(audio, "timestamp");
-  const audioSampleWindowMs =
-    sameAudio &&
-    audioTimestamp !== null &&
-    previous.audioTimestamp !== null &&
-    audioTimestamp > previous.audioTimestamp
-      ? audioTimestamp - previous.audioTimestamp
-      : null;
-  const audioSenderPacketLossPercent = direction === "send"
-    ? remotePacketLossPercent(audioRemoteInbound, sameAudioLossSource)
-    : null;
-  const audioPacketsReceived = numberValue(audioLossSource, "packetsReceived");
-  const audioPacketsLost = numberValue(audioLossSource, "packetsLost");
-  const audioJitterBufferDelay = numberValue(audio, "jitterBufferDelay");
-  const audioJitterBufferEmittedCount = numberValue(
-    audio,
-    "jitterBufferEmittedCount",
-  );
-  const audioTotalSamplesReceived = numberValue(audio, "totalSamplesReceived");
-  const audioConcealedSamples = numberValue(audio, "concealedSamples");
-  const audioConcealmentEvents = numberValue(audio, "concealmentEvents");
-  const audioPacketsReceivedDelta = intervalDelta(
-    audioPacketsReceived,
-    previous.previousAudioPacketsReceived,
-    audioSampleWindowMs !== null && sameAudioLossSource,
-  );
-  const audioPacketsLostDelta = intervalDelta(
-    audioPacketsLost,
-    previous.previousAudioPacketsLost,
-    audioSampleWindowMs !== null && sameAudioLossSource,
-  );
-  const audioBitrateKbps =
-    audioSampleWindowMs !== null &&
-    audioBytes !== null &&
-    previous.audioBytes !== null &&
-    audioBytes >= previous.audioBytes
-      ? ((audioBytes - previous.audioBytes) * 8) / audioSampleWindowMs
-      : null;
-  const audioJitterBufferDelayMs =
-    direction === "receive" && audioSampleWindowMs !== null
-      ? intervalAverageMs(
-          audioJitterBufferDelay,
-          previous.previousAudioJitterBufferDelay,
-          audioJitterBufferEmittedCount,
-          previous.previousAudioJitterBufferEmittedCount,
-        )
-      : null;
-  const intervalAudioTotalSamplesReceived = intervalDelta(
-    audioTotalSamplesReceived,
-    previous.previousAudioTotalSamplesReceived,
-    direction === "receive" && audioSampleWindowMs !== null,
-  );
-  const intervalAudioConcealedSamples = intervalDelta(
-    audioConcealedSamples,
-    previous.previousAudioConcealedSamples,
-    direction === "receive" && audioSampleWindowMs !== null,
-  );
-  const intervalAudioConcealmentEvents = intervalDelta(
-    audioConcealmentEvents,
-    previous.previousAudioConcealmentEvents,
-    direction === "receive" && audioSampleWindowMs !== null,
-  );
-  const videoEstimatedPlayoutTimestamp = numberValue(
-    video,
-    "estimatedPlayoutTimestamp",
-  );
-  const audioEstimatedPlayoutTimestamp = numberValue(
-    audio,
-    "estimatedPlayoutTimestamp",
-  );
-  const audioVideoPlayoutDeltaMs =
-    direction === "receive" &&
-    videoEstimatedPlayoutTimestamp !== null &&
-    audioEstimatedPlayoutTimestamp !== null
-      ? audioEstimatedPlayoutTimestamp - videoEstimatedPlayoutTimestamp
-      : null;
-  previous.audioMediaId = audioMediaId;
-  previous.audioCodecId = audioCodecId;
-  previous.audioSsrc = audioSsrc;
-  previous.audioTrackIdentifier = audioTrackIdentifier;
-  previous.audioLossSourceId = audioLossSourceId;
-  previous.audioBytes = audioBytes;
-  previous.audioTimestamp = audioTimestamp;
-  previous.previousAudioPacketsReceived = audioPacketsReceived;
-  previous.previousAudioPacketsLost = audioPacketsLost;
-  previous.previousAudioJitterBufferDelay = audioJitterBufferDelay;
-  previous.previousAudioJitterBufferEmittedCount =
-    audioJitterBufferEmittedCount;
-  previous.previousAudioTotalSamplesReceived = audioTotalSamplesReceived;
-  previous.previousAudioConcealedSamples = audioConcealedSamples;
-  previous.previousAudioConcealmentEvents = audioConcealmentEvents;
-  const linkedAudioCodec = linkedMediaCodec(report, audio, "audio");
+  const sending = direction === "send";
+  const { lossRow, windowMs, delta, averageMs, lossPercent } =
+    measureStream(report, direction, "audio", audio, previous, "sound");
+  const bytes = delta(sending ? "bytesSent" : "bytesReceived");
+  const videoPlayout = numberValue(video, "estimatedPlayoutTimestamp");
+  const audioPlayout = numberValue(audio, "estimatedPlayoutTimestamp");
   return {
-    audioBitrateKbps,
-    audioPacketLossPercent: direction === "send" ? audioSenderPacketLossPercent
-      : packetLossPercentFromDeltas(audioPacketsReceivedDelta, audioPacketsLostDelta),
-    audioJitterMs:
-      numberValue(audioLossSource, "jitter") !== null
-        ? numberValue(audioLossSource, "jitter")! * 1_000
-        : null,
-    audioVideoPlayoutDeltaMs,
-    audioJitterBufferDelayMs,
-    audioConcealedSamplesPercent: percentOfInterval(
-      intervalAudioConcealedSamples,
-      intervalAudioTotalSamplesReceived,
-    ),
-    intervalAudioConcealmentEvents,
-    audioCodec: stringValue(linkedAudioCodec, "mimeType"),
+    audioBitrateKbps: bytes === null || windowMs === null ? null : (bytes * 8) / windowMs,
+    audioPacketLossPercent: lossPercent,
+    audioJitterMs: milliseconds(numberValue(lossRow, "jitter")),
+    audioVideoPlayoutDeltaMs: sending || videoPlayout === null || audioPlayout === null
+      ? null : audioPlayout - videoPlayout,
+    audioJitterBufferDelayMs: sending ? null : averageMs("jitterBufferDelay", "jitterBufferEmittedCount"),
+    audioConcealedSamplesPercent: sending ? null
+      : percentOfInterval(delta("concealedSamples"), delta("totalSamplesReceived")),
+    intervalAudioConcealmentEvents: sending ? null : delta("concealmentEvents"),
+    audioCodec: stringValue(linkedMediaCodec(report, audio, "audio"), "mimeType"),
   };
 }

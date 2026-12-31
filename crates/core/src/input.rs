@@ -8,6 +8,8 @@ use uuid::Uuid;
 pub const INPUT_FRAME_BYTES: usize = 8192;
 pub const INPUT_COMMAND_BYTES: usize = 4096;
 pub const INPUT_TEXT_BYTES: usize = 2048;
+/// Maximum wait from the first switch. Each endpoint expires its own state.
+pub const INPUT_ROUTE_RESUME_MS: u64 = 30_000;
 
 #[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -16,6 +18,16 @@ pub struct InputRegistration {
     pub controller_session_id: Uuid,
     pub flow_id: Uuid,
     pub secret: [u8; 32],
+}
+
+/// Source-only proof that a previously controlled leaf was replaced while
+/// the same subscription continued. No key or device authorization survives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InputReroute {
+    pub publication_id: Uuid,
+    pub controller_session_id: Uuid,
+    pub flow_id: Uuid,
 }
 
 /// Public participation reported by the source that owns the input grant.

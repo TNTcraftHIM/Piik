@@ -17,6 +17,22 @@ impl Cadence {
             self.next = None;
         }
     }
+    // The capture or encoder worker owns the picture. Give a newer frame one
+    // interval to replace them, then spend the next turn on this frame once.
+    #[cfg(any(test, all(feature = "capture", any(windows, target_os = "android"))))]
+    pub fn admit_latest(&mut self, qpc: i64, now: std::time::Instant, wake: &mut Option<std::time::Instant>) -> bool {
+        if self.accept(qpc) {
+            *wake = None;
+            return true;
+        }
+        let due = wake.get_or_insert_with(|| now + std::time::Duration::from_nanos(self.interval as u64 * 100));
+        if now < *due {
+            return false;
+        }
+        *wake = None;
+        self.accept(self.next.unwrap())
+    }
+
     pub fn accept(&mut self, timestamp: i64) -> bool {
         // Accumulate deadlines rather than measuring from the last selected frame.
         // The half-period phase and idle reset follow libwebrtc's cadence policy:
@@ -72,13 +88,10 @@ impl AdmissionRate {
         }
         self.samples += 1;
 
-        // Keep the interval crossing the window's start, including for
-        // sources whose frames arrive more than a second apart.
+        // Keep a crossing interval only when the window has no complete
+        // interval of its own (for example, a sparse slide show).
         let cutoff = qpc - TICKS_PER_SECOND;
-        while self
-            .buckets
-            .get(1)
-            .is_some_and(|bucket| bucket.first <= cutoff)
+        while self.buckets.len() > 2 && self.buckets.front().unwrap().first < cutoff
         {
             self.samples -= self.buckets.pop_front().unwrap().samples;
         }
@@ -112,6 +125,23 @@ mod tests {
                 if frame == 29 || frame >= 150 {
                     assert!((measured - 60.0).abs() < 0.001);
                 }
+            }
+        }
+    }
+
+    #[cfg(feature = "capture")]
+    #[test]
+    fn resumed_motion_uses_the_first_complete_interval_in_the_window() {
+        for pause in [10_000_001, 20_000_000, 100_000_000, 700_000_000] {
+            let mut rate = AdmissionRate::default();
+            for frame in 0..=120 {
+                rate.observe(frame * 10_000_000 / 60);
+            }
+            let resume = 20_000_000 + pause;
+            assert!(rate.observe(resume).unwrap() <= 1.0);
+            for frame in 1..=120 {
+                let fps = rate.observe(resume + frame * 10_000_000 / 60).unwrap();
+                assert_eq!(fps.round(), 60.0);
             }
         }
     }
@@ -189,4 +219,44 @@ mod tests {
             );
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn a_quiet_capture_uses_one_turn_without_changing_its_timestamp() {
+    use std::time::{Duration, Instant};
+    let mut cadence = Cadence::new(30);
+    let mut wake = None;
+    let now = Instant::now();
+    assert!(cadence.admit_latest(0, now, &mut wake));
+    assert!(!cadence.admit_latest(80_000, now, &mut wake));
+    let due = wake.unwrap();
+    assert!(!cadence.admit_latest(80_000, now + Duration::from_millis(10), &mut wake));
+    assert_eq!(wake, Some(due));
+    assert!(cadence.admit_latest(80_000, due, &mut wake));
+    assert!(wake.is_none());
+    assert!(!cadence.accept(340_000));
+    assert!(cadence.accept(510_000));
+}
+
+#[cfg(test)]
+#[test]
+fn projection_wait_uses_one_deadline_and_keeps_the_latest_input() {
+    use std::time::{Duration, Instant};
+    let now = Instant::now();
+    let mut cadence = Cadence::new(125);
+    let mut wake = None;
+    for tick in 0..4 {
+        let pts = tick * 10_000_000 / 144;
+        assert!(cadence.admit_latest(pts, now + Duration::from_nanos(pts as u64 * 100), &mut wake));
+    }
+    let pts = 4 * 10_000_000 / 144;
+    let at = now + Duration::from_nanos(pts as u64 * 100);
+    assert!(!cadence.admit_latest(pts, at, &mut wake));
+    let due = at + Duration::from_millis(8);
+    assert_eq!(wake, Some(due));
+    assert!(!cadence.admit_latest(pts + 1, due - Duration::from_nanos(1), &mut wake));
+    assert_eq!(wake, Some(due));
+    assert!(cadence.admit_latest(pts + 1, due, &mut wake));
+    assert_eq!(wake, None);
 }

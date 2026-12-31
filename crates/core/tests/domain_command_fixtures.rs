@@ -88,6 +88,11 @@ fn domain_reads_each_known_command_kind() {
     let input_secret = [2_u8; 32];
     let byte_source = json!({"sessionId":sender,"resourceId":resource,"format":"file"});
 
+    let video = json!({
+        "ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":3000000},
+        "degradationPreference":"balanced",
+    });
+
     command_specimens! {
         Command::Join { .. } => json!({
             "type":"join","name":"Reader",
@@ -95,12 +100,17 @@ fn domain_reads_each_known_command_kind() {
 
         }),
         Command::SetProfile { .. } => json!({"type":"set_profile","name":"Reader"}),
+        Command::RemovableRooms { .. } => json!({"type":"removable_rooms","after":room}),
         Command::Profiles { .. } => json!({"type":"profiles","ids":[user]}),
         Command::HideOfflineMember { .. } => json!({"type":"hide_offline_member","userId":user}),
         Command::UpdateDomain { .. } => json!({"type":"update_domain","name":"Friends"}),
         Command::SetRoomCreationPolicy { .. } => json!({"type":"set_room_creation_policy","policy":"ordinary"}),
         Command::SetHostingMode { .. } => json!({"type":"set_hosting_mode","mode":"hosted"}),
         Command::Conversation { .. } => json!({"type":"conversation","packet":packet}),
+        Command::ConversationFanout { .. } => json!({"type":"conversation_fanout","packet":{
+            "roomId":room,"bindingId":binding,"sender":host_session,"recipient":sender,
+            "requestId":"notice","notice":{"type":"live_message","message":{}}
+        },"recipients":[user,resource]}),
         Command::Browse { .. } => json!({"type":"browse","roomId":room,"active":true}),
         Command::FileOffer { .. } => json!({
             "type":"file_offer","roomId":room,"messageSeq":1,"attachmentId":resource,
@@ -120,6 +130,7 @@ fn domain_reads_each_known_command_kind() {
         }),
         Command::AcceptRoomInstallation { .. } => json!({"type":"accept_room_installation","roomId":room,"installation":binding}),
         Command::HostRegister { .. } => json!({"type":"host_register","room":summary,"installation":binding}),
+        Command::RevokeRoomRestore { .. } => json!({"type":"revoke_room_restore","roomId":room}),
         Command::CancelRoomCreation { .. } => json!({"type":"cancel_room_creation","roomId":room}),
         Command::CreateRoom { .. } => json!({"type":"create_room","room":{"name":"Friends","icon":"couch","access":"public","hidden":false}}),
         Command::AdmitRoom { .. } => json!({"type":"admit_room","room":summary}),
@@ -153,6 +164,11 @@ fn domain_reads_each_known_command_kind() {
             "type":"publish","publication":{"id":resource,"roomId":room,"kind":"voice"},
         }),
         Command::Unpublish { .. } => json!({"type":"unpublish","publicationId":resource}),
+        Command::ReconcileScreen { .. } => json!({
+            "type":"reconcile_screen","requestId":"restore","publicationId":resource,"bindingId":binding,
+            "expected":{"source":{"kind":"screen","name":"New"},"videoSettings":video},
+            "restore":{"source":{"kind":"screen","name":"Old"},"videoSettings":video},
+        }),
         Command::SetScreenDirectLimit { .. } => json!({"type":"set_screen_direct_limit","publicationId":resource,"limit":2}),
         Command::SetTitle { .. } => json!({"type":"set_title","publicationId":resource,"title":"Screen"}),
         Command::SetPaused { .. } => json!({"type":"set_paused","publicationId":resource,"paused":true}),

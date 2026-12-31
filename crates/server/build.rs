@@ -1,23 +1,25 @@
 fn main() {
     println!("cargo:rerun-if-env-changed=PIIK_BUILD_VERSION");
     println!("cargo:rerun-if-env-changed=PIIK_BUILD_REVISION");
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
-        && std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("x86_64")
-        && std::env::var_os("CARGO_FEATURE_CAPTURE").is_some()
-    {
+    if std::env::var("TARGET").as_deref() != Ok("x86_64-pc-windows-msvc") {
+        return;
+    }
+    #[cfg(windows)]
+    version_resource("piik-server", "Piik Server", None);
+    if std::env::var_os("CARGO_FEATURE_CAPTURE").is_some() {
         let icon = std::path::PathBuf::from(
             std::env::var_os("CARGO_MANIFEST_DIR").expect("Cargo manifest directory"),
         )
         .join("../../cmd/piik-app/piik.ico");
         println!("cargo:rerun-if-changed={}", icon.display());
-        version_resource(&icon);
+        version_resource("piik-app", "Piik App", Some(&icon));
         println!("cargo:rustc-link-arg-bin=piik-app=/MANIFEST:EMBED");
         println!("cargo:rustc-link-arg-bin=piik-app=/MANIFESTDEPENDENCY:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'");
     }
 }
 
 #[cfg(windows)]
-fn version_resource(icon: &std::path::Path) {
+fn version_resource(binary: &str, description: &str, icon: Option<&std::path::Path>) {
     use std::{env, fs, path::PathBuf, process::Command};
 
     let version = env::var("PIIK_BUILD_VERSION").unwrap_or_else(|_| "development".into());
@@ -47,17 +49,22 @@ fn version_resource(icon: &std::path::Path) {
     };
     let [major, minor, patch, build] = numeric;
     let icon = icon
-        .to_str()
-        .expect("Icon path must be UTF-8")
-        .replace('\\', "/");
+        .map(|path| {
+            let path = path
+                .to_str()
+                .expect("Icon path must be UTF-8")
+                .replace('\\', "/");
+            format!(r#"1 ICON "{path}""#)
+        })
+        .unwrap_or_default();
     let directory = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let source = directory.join("piik-version.rc");
-    let resource = directory.join("piik-version.res");
+    let source = directory.join(format!("{binary}.rc"));
+    let resource = directory.join(format!("{binary}.res"));
     fs::write(
         &source,
         format!(
             r#"
-1 ICON "{icon}"
+{icon}
 1 VERSIONINFO
 FILEVERSION {major},{minor},{patch},{build}
 PRODUCTVERSION {major},{minor},{patch},{build}
@@ -70,12 +77,13 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileDescription", "Piik App\0"
+      VALUE "CompanyName", "TNTcraft and Piik contributors\0"
+      VALUE "FileDescription", "{description}\0"
       VALUE "FileVersion", "{version}\0"
       VALUE "ProductName", "Piik\0"
       VALUE "ProductVersion", "{version}\0"
-      VALUE "InternalName", "piik-app\0"
-      VALUE "OriginalFilename", "piik-app.exe\0"
+      VALUE "InternalName", "{binary}\0"
+      VALUE "OriginalFilename", "{binary}.exe\0"
       VALUE "Comments", "Source revision: {revision}\0"
     END
   END
@@ -103,13 +111,10 @@ END
         .status()
         .expect("Run Windows resource compiler");
     assert!(status.success(), "Compile Windows version resource");
-    println!(
-        "cargo:rustc-link-arg-bin=piik-app={}",
-        resource.display()
-    );
+    println!("cargo:rustc-link-arg-bin={binary}={}", resource.display());
 }
 
 #[cfg(not(windows))]
-fn version_resource(_: &std::path::Path) {
+fn version_resource(_: &str, _: &str, _: Option<&std::path::Path>) {
     panic!("The Windows App requires its native Windows build runner");
 }

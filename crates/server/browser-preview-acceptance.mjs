@@ -46,21 +46,28 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
   let errors = "";
   fixture.stderr.on("data", chunk => { errors += chunk; });
   try {
+    const ownedWindow = name => evaluate(1, `(async () => {
+      const { sources } = await ${hook}.session.nativeSources();
+      return sources.find(s => s.kind === "window" && s.pid === ${fixture.pid} && s.title === ${JSON.stringify(name)}) ?? null;
+    })()`);
     const target = await until("owned preview window is selectable", async () => {
       if (fixture.exitCode !== null) throw new Error(errors);
-      const sources = await action(1, "nativeSources()");
-      return sources.sources.find(source => source.title === title);
+      return ownedWindow(title);
     }, Boolean);
     const source = JSON.stringify(target);
     const codecSample = publication => evaluate(0, `(async () => {
-      const stream = ${hook}.snapshot().streams.get(${JSON.stringify(publication)});
+      const current = () => {
+        const snapshot = ${hook}.snapshot(), id = ${JSON.stringify(publication)};
+        return snapshot.screenInputs.get(id)?.find(input => input.selected)?.stream ?? snapshot.streams.get(id);
+      };
+      const stream = current();
       const video = stream?.getVideoTracks().find(track => track.readyState === 'live');
       const pc = window.__channelProbe.peers.find(pc => pc.connectionState === 'connected'
         && pc.getReceivers().some(receiver => receiver.track === video));
       const receiver = pc?.getReceivers().find(receiver => receiver.track === video);
       if (!receiver) return null;
       const stats = await receiver.getStats();
-      if (${hook}.snapshot().streams.get(${JSON.stringify(publication)}) !== stream) return null;
+      if (current() !== stream || receiver.track !== video || video.readyState !== "live") return null;
       return { trackId: video.id, reports: [...stats.values()].filter(report => report.type === 'inbound-rtp'
         && report.kind === 'video' && report.isRemote !== true).map(report => ({ id: report.id,
           mimeType: stats.get(report.codecId)?.mimeType, frames: report.framesDecoded, bytes: report.bytesReceived,
@@ -80,7 +87,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
       });
     };
     await evaluate(1, `(() => {
-      const app = ${hook}.session.app, prepare = app.prepareCapture;
+      const app = ${hook}.session.appLink.current, prepare = app.prepareCapture;
       window.__previewCodecs = { acknowledgements: [], restore: () => { app.prepareCapture = prepare; } };
       app.prepareCapture = async (...args) => {
         const prepared = await prepare.apply(app, args);
@@ -96,8 +103,9 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
       const image = new Image(); image.src = data; await image.decode();
       return {data,width:image.naturalWidth,height:image.naturalHeight,elapsed:performance.now()-started};
     })()`);
-    assert(first.width > 0 && first.width <= 320 && first.height > 0 && first.height <= 180);
+    assert(first.width > 0 && first.width <= 640 && first.height > 0 && first.height <= 360);
     assert(first.data.length <= 87407);
+    assert(Buffer.from(first.data.split(",")[1], "base64").length <= 64 * 1024);
     await writeFile(join(output, "native-preview.jpg"), Buffer.from(first.data.split(",")[1], "base64"));
 
     const share = (target, publicationId) => action(1, `startNativeScreen(${JSON.stringify(room)},
@@ -111,7 +119,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
     await playing(0, publication);
     const automatic = await evaluate(1, 'window.__previewCodecs.acknowledgements.at(-1)');
     assert.equal(automatic.mode, 'auto');
-    const autoRtp = await codecProgressing(publication, automatic.codec);
+    const autoRtp = await codecProgressing(publication, automatic.codec === "hevc" ? "h265" : automatic.codec);
 
     const during = await evaluate(1, `(async () => {
       const before = ${hook}.snapshot().state.publications.map(source => source.id);
@@ -129,16 +137,34 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
 
     // Keep this real picker acceptance confined to the fixture's own window.
     await evaluate(1, `(() => {
-      const session = ${hook}.session, sources = session.nativeSources, preview = session.nativePreview;
-      window.__previewPicker = {requests:[],restore:()=>{session.nativeSources=sources;session.nativePreview=preview;session.clearError();}};
-      session.nativeSources = async () => ({...await sources(),sources:[${source}]});
-      session.nativePreview = (target,signal) => {
-        const request = {signal}; window.__previewPicker.requests.push(request);
-        request.done = preview(target,signal); return request.done;
+      const session = ${hook}.session, owned = ${source};
+      // Gate the App methods used by already-rendered picker callbacks, including reconnected links.
+      const link = Object.getPrototypeOf(session.appLink.current);
+      const { sources, preview } = link;
+      const fixtureTarget = t => t.kind === "window" && t.sourceId === owned.sourceId
+        && t.pid === owned.pid && t.creationTime === owned.creationTime;
+      window.__previewPicker = { requests: [], restore() { Object.assign(link, { sources, preview });  } };
+      link.sources = async function(signal) {
+        const catalog = await sources.call(this, signal);
+        return { ...catalog, sources: catalog.sources.filter(fixtureTarget) };
       };
-      session.clearError(); return true;
+      link.preview = async function(target,signal) {
+        if (!fixtureTarget(target))
+          throw new Error("Unexpected picker target");
+        const request = {signal}; window.__previewPicker.requests.push(request);
+        request.done = preview.call(this,target,signal); return request.done;
+      };
+      return true;
     })()`);
-    await browser(1, "click", '.c3-room-link[aria-label="Preview room"]');
+    if (await evaluate(1, `!!document.querySelector('#c3-rooms-trigger[aria-expanded="false"]')`)) await browser(1, "click", "#c3-rooms-trigger");
+    await browser(1, "click", '#c3-room-list .c3-room-link[aria-label="Preview room"]');
+    const openShareList = async () => {
+      const trigger = '.c3-share-list-trigger button[aria-expanded="false"]';
+      if (await evaluate(1, `!!document.querySelector('${trigger}')`)) await browser(1, "click", trigger);
+      await until("a visible share control opens the picker", () => evaluate(1,
+        "!!document.querySelector('#c3-start-sharing:enabled')?.getClientRects().length"), Boolean);
+    };
+    await openShareList();
     const pickerCancelled = await evaluate(1, `(async () => {
       document.getElementById('c3-start-sharing').click();
       const deadline = performance.now()+5000;
@@ -151,11 +177,14 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
       return request.signal.aborted && image===null;
     })()`);
     assert(pickerCancelled, "closing the normal picker cancels its in-flight thumbnail");
+    await openShareList();
     await browser(1, "click", "#c3-start-sharing");
     await until("normal picker displays its Native thumbnail", () => evaluate(1,
-      "!!document.querySelector('.c3-share-picker [data-native-source] img')?.naturalWidth"), Boolean);
+      "!!document.querySelector('.c3-share-picker:popover-open [data-native-source] .lr-source-option-preview img')?.naturalWidth"), Boolean);
     await browser(1, "screenshot", join(output,"native-preview-picker.png"));
     await browser(1, "press", "Escape");
+    await until("picker releases its source cards", () => evaluate(1,
+      "!document.querySelector('.c3-share-picker [data-native-source]')"), Boolean);
     await evaluate(1, "(() => { window.__previewPicker.restore(); delete window.__previewPicker; return true; })()");
     await progressing(0, publication);
     await action(1, `stopScreen(${JSON.stringify(publication)})`);
@@ -188,7 +217,7 @@ finally { $timer.Dispose(); $font.Dispose(); $replacement.Dispose(); $form.Dispo
     assert.equal(preferenceRtp.trackId, qualityRtp.trackId, 'preference replacement retains the receiver track');
     await until("preference-only change retains the source ceiling", sourceSettings,
       settings => settings?.degradationPreference === 'maintain-resolution' && settings.ceiling.maxFramerate === 15);
-    const replacement = (await action(1, 'nativeSources()')).sources.find(source => source.title === `${title} replacement`);
+    const replacement = await ownedWindow(`${title} replacement`);
     assert(replacement, 'the replacement is another window owned by this fixture');
     await share(replacement, manualId);
     assert.equal(await action(1, `screenCodec(${JSON.stringify(manualId)}).mode`), 'vp8');

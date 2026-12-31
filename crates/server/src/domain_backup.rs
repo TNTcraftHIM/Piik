@@ -52,7 +52,7 @@ async fn authorized<T: Send + 'static>(
                 return Err(forbidden());
             }
             let user_id = hub.storage.user_for_credential(&credential)
-                .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
+                .map_err(|error| backup::storage_error("read-member", error.as_ref()))?
                 .ok_or_else(forbidden)?
                 .id;
             if !permits(&hub.authority, user_id) {
@@ -183,7 +183,7 @@ pub(super) async fn restore(
         .room_restore.clone().try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
     let tasks = domain.tasks.clone();
-    let scratch_root = Some(domain.tmp_dir.clone());
+    let scratch_root = domain.tmp_dir.clone();
     backup::restore(commands, None, Some(accept_installation(domain, credential)), Some(scratch), Some(&tasks), scratch_root, &headers, body).await
 }
 
@@ -202,7 +202,7 @@ pub(super) async fn restore_existing(
         creator: credential.user_id,
     };
     let tasks = domain.tasks.clone();
-    let scratch_root = Some(domain.tmp_dir.clone());
+    let scratch_root = domain.tmp_dir.clone();
     backup::restore(commands, Some(target), Some(accept_installation(domain, credential)), Some(scratch), Some(&tasks), scratch_root, &headers, body).await
 }
 
@@ -250,7 +250,7 @@ pub(super) async fn create_copy(
     let (archive, directory, scratch) = tokio::select! {
         biased;
         _ = closing.wait_for(|closed| *closed) => return Err(creation_error("disconnected")),
-        upload = backup::receive_copy_upload(&headers, body, scratch, Some(&domain.tasks), Some(domain.tmp_dir.clone())) => upload?,
+        upload = backup::receive_copy_upload(&headers, body, scratch, Some(&domain.tasks), domain.tmp_dir.clone()) => upload?,
     };
     let authority = domain.hub.clone();
     let (creation, snapshot, scratch) = domain.tasks.spawn_blocking(move || {
@@ -291,7 +291,7 @@ pub(super) async fn create_copy(
         Ok((creation, RoomSnapshot { room, directory }, scratch))
     })
     .await
-    .map_err(|cause| backup::error(StatusCode::INTERNAL_SERVER_ERROR, cause))??;
+    .map_err(|cause| backup::storage_error("copy-room", &cause))??;
 
     let commands = domain.turn(|hub| room_commands(hub)).await?;
     let writer = tokio::select! {
@@ -349,14 +349,14 @@ pub(super) async fn create_copy(
         }
     })
     .await
-    .map_err(|cause| backup::error(StatusCode::INTERNAL_SERVER_ERROR, cause))?
+    .map_err(|cause| backup::storage_error("copy-room", &cause))?
 }
 
 pub(super) async fn export_domain(State(domain): State<Domain>, headers: HeaderMap) -> ApiResult {
     let metadata: DomainMetadata = authorized(&domain, &headers, owner, |hub, _| {
         hub.storage
             .load()
-            .map_err(|error| backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))
+            .map_err(|error| backup::storage_error("load-domain", error.as_ref()))
             .map(|metadata| metadata.expect("opened domain has a checkpoint"))
     })
     .await?;
@@ -383,7 +383,7 @@ pub(super) async fn restore_domain(
         .clone()
         .try_acquire_owned()
         .map_err(|_| backup::error(StatusCode::CONFLICT, "room_busy"))?;
-    let (staged, directory, scratch) = backup::stage(&headers, body, Some(scratch), Some(&domain.tasks), Some(domain.tmp_dir.clone())).await?;
+    let (staged, directory, scratch) = backup::stage(&headers, body, Some(scratch), Some(&domain.tasks), domain.tmp_dir.clone()).await?;
     let metadata = match staged {
         StagedBackup::Domain(metadata) => metadata,
         other => {

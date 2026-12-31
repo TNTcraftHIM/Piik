@@ -8,14 +8,14 @@ import "./pawn-appearance-preview.css";
 
 const SAMPLES: { label: [string, string]; state: PawnState }[] = [
   { label: ["未参与控制", "Not controlling"], state: {} },
-  { label: ["协作中", "Collaborating"], state: { collaboration: true } },
+  { label: ["协作中", "Collaborating"], state: { activity: "mouse" } },
   { label: ["分享与观看", "Sharing and watching"], state: { activity: "cast", additionalActivity: "plus" } },
   { label: ["观看中，另一路画面不可用", "Watching, another picture unavailable"], state: { activity: "eye", additionalActivity: "alert" } },
   { label: ["仅语音", "Voice only"], state: { voice: { microphone: true } } },
-  { label: ["语音与协作", "Voice and control"], state: { voice: { microphone: true }, collaboration: true } },
-  { label: ["闭麦，协作中", "Muted, collaborating"], state: { voice: { microphone: false }, collaboration: true } },
-  { label: ["闭耳机，协作中", "Deafened, collaborating"], state: { voice: { microphone: true, deafened: true }, collaboration: true } },
-  { label: ["闭麦闭耳机，协作中", "Muted, deafened, collaborating"], state: { voice: { microphone: false, deafened: true }, collaboration: true } },
+  { label: ["语音与协作", "Voice and control"], state: { voice: { microphone: true }, activity: "mouse" } },
+  { label: ["闭麦，协作中", "Muted, collaborating"], state: { voice: { microphone: false }, activity: "mouse" } },
+  { label: ["闭耳机，协作中", "Deafened, collaborating"], state: { voice: { microphone: true, deafened: true }, activity: "mouse" } },
+  { label: ["闭麦闭耳机，协作中", "Muted, deafened, collaborating"], state: { voice: { microphone: false, deafened: true }, activity: "mouse" } },
   { label: ["房主，闭麦", "Room owner, muted"], state: { host: true, voice: { microphone: false } } },
 ];
 const SAMPLE_ID = "779594c8-a92c-48d9-918f-a7d0befa46d1";
@@ -28,7 +28,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
   const [voice, setVoice] = useState(true);
   const [microphone, setMicrophone] = useState(true);
   const [deafened, setDeafened] = useState(false);
-  const [collaboration, setCollaboration] = useState(true);
+  const [controlling, setControlling] = useState(true);
   const [host, setHost] = useState(false);
   const [avatar, setAvatar] = useState<string | undefined>("/favicon.svg");
   const [imageBusy, setImageBusy] = useState(false);
@@ -53,7 +53,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
         <h4>{en ? "Voice list · 24 × 32" : "语音列表 · 24 × 32"}</h4>
         <div><PawnSvg centered color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID} avatar={avatar} voice={{ microphone: true }} />
           <span>{en ? "Clover" : "小叶"}</span></div>
-        <div><PawnSvg centered color={participantColor("avatar-preview-friend")} identity="avatar-preview-friend" avatar={avatar} voice={{ microphone: false }} collaboration />
+        <div><PawnSvg centered color={participantColor("avatar-preview-friend")} identity="avatar-preview-friend" avatar={avatar} voice={{ microphone: false }} activity="mouse" />
           <span>{en ? "Amu" : "阿沐"}</span></div>
       </section>
       <section className="cp-pawn-avatar-chat">
@@ -73,13 +73,13 @@ export function PawnAppearancePreview({ guides, onGuides }: {
         <SwitchItem checked={voice} onChange={setVoice} label={en ? "Voice" : "语音"} />
         <SwitchItem checked={microphone} onChange={setMicrophone} label={en ? "Microphone" : "麦克风"} />
         <SwitchItem checked={deafened} onChange={setDeafened} label={en ? "Deafened" : "闭耳机"} />
-        <SwitchItem checked={collaboration} onChange={setCollaboration} label={en ? "Collaborating" : "协作中"} />
+        <SwitchItem checked={controlling} onChange={setControlling} label={en ? "Collaborating" : "协作中"} />
         <SwitchItem checked={host} onChange={setHost} label={en ? "Room owner" : "房主"} />
       </div>
       <div className="cp-pawn-motion-figures">
         {[false, true].map(large => <figure key={String(large)} className={large ? "is-large" : undefined}>
           <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
-            avatar={avatar} host={host} voice={voice ? { microphone, deafened } : undefined} collaboration={collaboration} /></span>
+            avatar={avatar} host={host} voice={voice ? { microphone, deafened } : undefined} activity={controlling ? "mouse" : undefined} /></span>
           <figcaption>{large ? "2×" : "48px"}</figcaption>
         </figure>)}
       </div>
@@ -96,7 +96,7 @@ export function PawnAppearancePreview({ guides, onGuides }: {
     <div className="cp-pawn-headphone-comparison">
       {[false, true].flatMap(deafened => [true, false].map(microphone => <figure key={`${deafened}-${microphone}`}>
         <span className="cp-pawn-figure"><PawnSvg color={participantColor(SAMPLE_ID)} identity={SAMPLE_ID}
-          avatar={avatar} voice={{ microphone, deafened }} collaboration /></span>
+          avatar={avatar} voice={{ microphone, deafened }} activity="mouse" /></span>
         <figcaption><span>{en ? deafened ? "Deafened" : "Listening" : deafened ? "闭耳机" : "收听中"}</span>
           <span>{en ? microphone ? "Mic on" : "Muted" : microphone ? "开麦" : "闭麦"}</span></figcaption>
       </figure>))}

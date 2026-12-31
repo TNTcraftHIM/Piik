@@ -42,6 +42,7 @@ export class ViewerAudio {
   private source: MediaStreamAudioSourceNode | null = null;
   private track: MediaStreamTrack | null = null;
   private disposed = false;
+  private resumeAttempt = 0;
   private detachElement: ReturnType<typeof playbackOutput.attach>;
   private detachContext?: ReturnType<typeof playbackOutput.attach>;
   private nativeVolume: number;
@@ -65,7 +66,7 @@ export class ViewerAudio {
     this.releaseDebug = registerDebugCollector("audio-playback", () => {
       if (this.track) debugTrackSample(this.track, { role: "audio-playback-input" });
       debugSample("audio", "playback-graph", () => ({ trackId: this.track?.id ?? null,
-        route: this.context?.state === "running" && this.source ? "web-audio" : "native-element",
+        ...this.outputState(),
         requestedLevel: this.level, muted: this.muted, elementMuted: this.video.muted,
         contextState: this.context?.state ?? null, sampleRate: this.context?.sampleRate ?? null,
         sourceNodeChannels: this.source?.channelCount ?? null, sourceNodeCountMode: this.source?.channelCountMode ?? null,
@@ -94,7 +95,7 @@ export class ViewerAudio {
 
   bind(stream: MediaStream | null): void {
     if (this.disposed) return;
-    const track = stream?.getAudioTracks()[0] ?? null;
+    const track = stream?.getAudioTracks().find(track => track.readyState !== "ended") ?? null;
     if (track !== this.track) {
       this.track = track;
       this.bindSource();
@@ -139,12 +140,13 @@ export class ViewerAudio {
   resume(): void {
     const context = this.context;
     if (this.disposed || !context || context.state === "running") return;
+    const attempt = ++this.resumeAttempt;
     void context.resume().then(
       () => {
         if (this.context === context) this.sync();
       },
       () => {
-        if (this.context === context) this.disableBoost();
+        if (attempt === this.resumeAttempt && this.context === context && context.state !== "running") this.disableBoost();
       },
     );
   }
@@ -188,25 +190,33 @@ export class ViewerAudio {
     }
   }
 
+  private outputState() {
+    const output = this.detachContext ?? this.voiceContext?.output;
+    const nativeOutput = playbackOutput.failedFor(this.video) ? "failed"
+      : this.detachElement.getWaiting() ? "waiting" : "ready";
+    const contextOutput = !this.context ? null : playbackOutput.failedFor(this.context) ? "failed"
+      : output?.getWaiting() ? "waiting" : "ready";
+    const route = contextOutput === "ready" && this.context?.state === "running" && this.source
+      ? "web-audio" : nativeOutput === "ready" ? "native-element" : "unavailable";
+    return { nativeOutput, contextOutput, route };
+  }
+
   private readonly sync = (): void => {
     if (this.disposed) return;
-    const output = this.detachContext ?? this.voiceContext?.output;
-    const nativeReady = !this.detachElement.getWaiting() && !playbackOutput.failedFor(this.video);
-    const boosted = !output?.getWaiting() && !playbackOutput.failedFor(this.context)
-      && this.context?.state === "running" && this.source !== null;
+    const { route } = this.outputState();
     if (this.gain) {
       this.gain.gain.value =
-        boosted && !this.muted && !this.video.paused && !this.video.ended
+        route === "web-audio" && !this.muted && !this.video.paused && !this.video.ended
           ? this.level
           : 0;
     }
     this.video.volume = Math.min(this.level, 1);
-    this.video.muted = !nativeReady || this.muted || this.level === 0 || boosted;
+    this.video.muted = route !== "native-element" || this.muted || this.level === 0;
     // iPhone may ignore volume writes; echoes must match actual native state,
     // while the requested listening level stays owned by the gain graph.
     this.nativeVolume = this.video.volume;
     this.nativeMuted = this.video.muted;
-    this.onOutputReady?.(boosted || nativeReady);
+    this.onOutputReady?.(route !== "unavailable");
   };
 
   private readonly onPlay = (): void => {
@@ -240,6 +250,7 @@ export class ViewerAudio {
     const context = this.context;
     this.context = null;
     this.detachContext?.();
+    this.detachContext = undefined;
     if (context) {
       context.removeEventListener("statechange", this.sync);
       if (this.voiceContext) this.voiceContext.release();

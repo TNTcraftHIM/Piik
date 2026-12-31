@@ -1,4 +1,5 @@
 import { expect, it, vi } from "vitest";
+import { RemoteDirectionKeys } from "../src/client/remote-control/keyboard";
 import { RemoteTouchpad } from "../src/client/remote-control/touchpad";
 import type { RemoteInputEvent } from "../src/client/remote-control/input-session";
 import { picturePoint, pictureRect, rotatePicturePoint, type VideoRotation } from "../src/client/media/video-geometry";
@@ -28,15 +29,11 @@ it("targets the touched picture directly, ignores letterboxing and retires gestu
       { type: "move", x: .4, y: .7 }, { type: "button", button: 0, down: false }]);
 
     events.length = 0;
-    pad.direction(0, -1);
     pad.down(3, 100, 150, pointAt); vi.advanceTimersByTime(500);
     pad.setMode("trackpad"); pad.up(3);
     expect(events.filter(event => event.type === "button")).toEqual([
       { type: "button", button: 0, down: true }, { type: "button", button: 0, down: false }]);
     expect(events.at(-1)).toEqual({ type: "move", x: .25, y: .5 });
-    expect(events.filter(event => event.type === "key").map(event => event.down)).toEqual([true]);
-    pad.direction(0, 0);
-    expect(events.filter(event => event.type === "key").map(event => event.down)).toEqual([true, false]);
     expect(vi.getTimerCount()).toBe(0);
     events.length = 0;
     pad.down(4, 100, 150, pointAt); pad.move(4, 140, 150); pad.up(4);
@@ -363,17 +360,34 @@ it.each([
   } finally { vi.useRealTimers(); }
 });
 
-it("holds diagonal WASD alongside a mouse tap and releases only changed directions", () => {
+it("looks around in whole mouse steps beside the on-screen gamepad, and still taps where it is touched", () => {
   const events: RemoteInputEvent[] = [];
-  const pad = new RemoteTouchpad(() => null, event => events.push(event), () => {}, () => {}, { scale: 1, transform: () => {} });
+  const pad = new RemoteTouchpad(() => ({ left: 0, top: 0, width: 640, height: 360, rotation: 0 }),
+    event => events.push(event), () => {}, () => {}, { scale: 1, transform: () => {} });
+  const pointAt = (x: number, y: number) => ({ x: x / 640, y: y / 360 });
+  pad.setMode("look");
+  pad.down(1, 320, 180, pointAt);
+  for (let x = 320.5; x <= 340; x += .5) pad.move(1, x, 180);
+  pad.up(1, 340, 180);
+  // The first pixels tell a tap from a movement; a Full HD mouse crosses this picture three times as far.
+  expect(events.every(event => event.type === "relative" && Number.isInteger(event.dx) && event.dy === 0)).toBe(true);
+  expect(events.reduce((sum, event) => sum + (event.type === "relative" ? event.dx : 0), 0)).toBe(60);
+  events.length = 0;
+  pad.down(2, 160, 90, pointAt); pad.up(2, 160, 90);
+  expect(events).toEqual([{ type: "move", x: .25, y: .25 },
+    { type: "button", button: 0, down: true }, { type: "button", button: 0, down: false }]);
+});
+
+it("holds diagonal WASD and releases only changed directions", () => {
+  const events: RemoteInputEvent[] = [];
+  const pad = new RemoteDirectionKeys(event => events.push(event), { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD" });
   pad.direction(0, -1);
   pad.direction(1, -1);
-  pad.button(0, true); pad.button(0, false);
   pad.direction(1, 0);
   pad.direction(0.05, 0.05);
   pad.direction(-1, 0);
-  pad.reset();
-  expect(events.filter(event => event.type === "key")).toEqual([
+  pad.direction(0, 0);
+  expect(events).toEqual([
     { type: "key", code: "KeyW", down: true, source: expect.any(Symbol) }, { type: "key", code: "KeyD", down: true, source: expect.any(Symbol) },
     { type: "key", code: "KeyW", down: false, source: expect.any(Symbol) }, { type: "key", code: "KeyD", down: false, source: expect.any(Symbol) },
     { type: "key", code: "KeyA", down: true, source: expect.any(Symbol) }, { type: "key", code: "KeyA", down: false, source: expect.any(Symbol) },

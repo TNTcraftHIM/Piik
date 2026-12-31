@@ -99,3 +99,78 @@ test("public Read does not retain pure site forwarding after the saved preferenc
     expect(JSON.parse(host.policy()).allowServiceRelay).toBe(false);
   } finally { host.free(); }
 });
+
+test.each([true, false])("revoking a screen relay preserves a healthy sibling through late feedback (spare ready: %s)", async warm => {
+  const rust = await import("../crates/browser/pkg/piik_browser.js");
+  await rust.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  const [source, relay, spare, moved, healthy, publicationId, bindingId] = Array.from({ length: 7 }, () => crypto.randomUUID());
+  const roomId = "private";
+  const policy = JSON.parse(rust.create_room_policy(JSON.stringify({
+    id: roomId, name: "Private", icon: "couch", access: "private", hidden: true, creatorId: source,
+  })));
+  policy.grants.push(relay, spare, moved, healthy);
+  policy.relayCapacity = 3;
+  const host = new rust.RoomHost(JSON.stringify(policy));
+  const endpoints = Object.fromEntries([source, ...policy.grants].map(session => [session,
+    { member: { userId: session }, connected: true, canUsePeerTransport: true }]));
+  const confirmedPairs = [[source, relay], [source, spare], [relay, moved], [spare, healthy]].map(edge => edge.sort());
+  let revision = 0;
+  type Flow = { id: string; sender: string; receiver: string; selected: boolean; inputFlowId?: string };
+  let flows: Flow[] = [];
+  const context = (sessionId: string) => ({ connection: sessionId, sessionId, requestId: crypto.randomUUID(), now: 100 + revision });
+  const turn = (action: object, stale = false) => {
+    host.dispatch(JSON.stringify({ now: 100 + revision, bindingId, hostingMode: "lightweight", channelOwnerId: source,
+      hostSessionId: source, revision: ++revision, endpoints, confirmedPairs, transitPolicy: fallbackTransit, action }));
+    const output = JSON.parse(host.finish());
+    if (stale) expect(output.reply.result).toMatchObject({ type: "error", code: "unassigned_flow" });
+    else if (output.reply) expect(output.reply.result.type).toBe("done");
+    flows = output.projection.flows;
+    return output.projection;
+  };
+  const selected = (viewer: string) => flows.find(flow => flow.receiver === viewer && flow.selected);
+  const report = (flow: Flow, state = "decoded", stale = false) => turn({ type: "flow_state", context: context(flow.receiver),
+    sender: flow.sender, receiver: flow.receiver, flowId: flow.id, state }, stale);
+  try {
+    turn({ type: "sync" });
+    turn({ type: "command", context: context(source), command: { type: "publish", publication: {
+      id: publicationId, roomId, kind: "screen", source: { kind: "screen", name: null },
+      videoSettings: { ceiling: { resolution: { width: 1280, height: 720 }, maxFramerate: 30, maxBitrate: 2500000 }, degradationPreference: "balanced" },
+    } } });
+    for (const viewer of [relay, spare, moved, healthy]) {
+      turn({ type: "command", context: context(viewer), command: { type: "subscribe", publicationId, enabled: true } });
+      report(selected(viewer)!);
+    }
+    const retired = selected(moved)!, parent = selected(spare)!, sibling = selected(healthy)!;
+    expect(retired.sender).toBe(relay);
+    expect(sibling.sender).toBe(spare);
+    const check = () => {
+      expect(selected(spare)).toEqual(parent);
+      expect(selected(healthy)).toEqual(sibling);
+      expect(flows.some(flow => flow.receiver === relay || flow.sender === relay)).toBe(false);
+    };
+    if (warm) {
+      confirmedPairs.push([spare, moved].sort());
+      turn({ type: "sync" });
+      expect(selected(moved)).toEqual(retired);
+    }
+    expect(turn({ type: "revoke", context: context(source), target: { userId: relay } }).views[relay]).toBeUndefined();
+    check();
+    if (!warm) {
+      expect(selected(moved)).toBeUndefined();
+      confirmedPairs.push([spare, moved].sort());
+      turn({ type: "sync" });
+      check();
+    }
+    const fresh = selected(moved)!;
+    expect(fresh.sender).toBe(spare);
+    expect(fresh.inputFlowId).toBe(parent.id);
+    expect(fresh.id).not.toBe(retired.id);
+    report(fresh);
+    check();
+    for (const stale of ["decoded", "failed"]) {
+      report(retired, stale, true);
+      check();
+      expect(selected(moved)?.id).toBe(fresh.id);
+    }
+  } finally { host.free(); }
+});

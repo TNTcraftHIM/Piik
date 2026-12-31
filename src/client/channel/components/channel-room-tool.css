@@ -1,19 +1,15 @@
-.c3-speaking-overlay { display: grid; grid-template-rows: auto minmax(0, 1fr); gap: 6px; padding: 8px; flex: 1 0 auto; }
-.c3-speaking-overlay-chat { position: relative; min-height: 0; }
-.lr-anchored-card.c3-speaking-overlay-settings { inset: 0; margin: auto; height: fit-content; max-height: calc(100dvh - 16px); }
-.c3-speaking-overlay-settings > .lr-anchored-dialog-body { padding: var(--floating-inset); }
-.c3-speaking-overlay-people { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: 6px; }
-.c3-speaking-overlay-people:has(.lr-audio-volume-menu) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
-.c3-speaking-overlay-people:has(.lr-audio-volume-menu) .c3-speaking-overlay-mic:last-child { margin-inline-end: calc(var(--control-compact-size) + 6px); }
-.c3-speaking-overlay-people > div { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: var(--type-weight-strong); }
-.c3-speaking-overlay-mic { display: inline-flex; flex: none; }
-.c3-speaking-overlay-mic[data-muted] { color: var(--muted); }
-.c3-speaking-overlay-people [data-speaking] .c3-speaking-overlay-mic { color: var(--live-ink); }
-.c3-speaking-overlay-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-speaking-overlay-people > p { grid-column: 1 / -1; margin: 1em auto; color: var(--muted); font-size: var(--type-label-size); }
-.c3-speaking-overlay .lr-person { flex: none; width: 28px; height: 34px; }
-.c3-speaking-overlay-people [data-speaking] .lr-person { filter: drop-shadow(0 0 3px var(--live)); }
-.c3-speaking-overlay-people [data-speaking] .lr-person-status[data-microphone] .lr-person-mic-position { color: var(--live); }
+.c3-speaking-people { display: grid; flex: 1 0 auto; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); align-content: start; gap: 6px; padding: 8px; }
+.c3-speaking-people:has(.lr-audio-volume-menu) { grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); }
+.c3-speaking-people:has(.lr-audio-volume-menu) .c3-speaking-mic:last-child { margin-inline-end: calc(var(--control-compact-size) + 6px); }
+.c3-speaking-people > div { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: var(--type-weight-strong); }
+.c3-speaking-mic { display: inline-flex; flex: none; }
+.c3-speaking-mic[data-muted] { color: var(--muted); }
+.c3-speaking-people [data-speaking] .c3-speaking-mic { color: var(--live-ink); }
+.c3-speaking-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-speaking-people > p { grid-column: 1 / -1; margin: 1em auto; color: var(--muted); font-size: var(--type-label-size); }
+.c3-speaking-people .lr-person { flex: none; width: 28px; height: 34px; }
+.c3-speaking-people [data-speaking] .lr-person { filter: drop-shadow(0 0 3px var(--live)); }
+.c3-speaking-people [data-speaking] .lr-person-status[data-microphone] .lr-person-mic-position { color: var(--live); }
 .c3-room-slot { display: contents; }
 .c3-room-tool-entry { display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; max-width: 100%; }
 .c3-room-tool-settings { display: inline-flex; margin-inline-start: auto; }
@@ -21,50 +17,62 @@
 .c3-room-tool-settings > .lr-anchored-card:popover-open { display: grid; gap: 12px; }
 .c3-room-tool-settings p { margin: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-room-tool-pin { justify-self: end; }
-/* The row gap keeps the slider's focus ring clear of its label. */
-.c3-room-tool-opacity { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 6px 8px; color: var(--muted); font-size: var(--type-caption-size); }
-.c3-room-tool-opacity > input { grid-column: 1 / -1; min-width: 0; min-height: 28px; margin: 0; }
+/* The tool pads its content itself, in the page and in a window of its own, so messages line up with the composer. */
+.c3-room-tool { --room-inset: 0px; }
 .c3-room-tool .c3-room-company { flex: none; width: 100%; max-width: none; padding-block: 4px; border-bottom: 1px solid var(--line); }
 .c3-room-tool .c3-conversation { padding: 4px 2px; gap: 4px; }
 .c3-room-tool .c3-composer { padding-block: 0; margin: 0; }
 .c3-room-tool .c3-composer textarea { max-height: calc(3lh + 14px); overflow-y: auto; }
-.c3-room-tool .c3-chat-heading { display: none; }
 .c3-room-tool .c3-message { gap: 8px; }
 .c3-room-tool .c3-voice-entry { min-width: 0; padding: 0; gap: 8px; }
-.c3-room-tool .c3-voice-entry > div:has(small) { display: none; }
+/* The window's title names the room to join, except beside the speakers, where it names the room they are in. */
+.c3-room-tool:has(.c3-speaking-people) { --voice-entry-name: block; }
+.c3-room-tool .c3-voice-entry-room { display: var(--voice-entry-name, none); }
 .c3-room-tool .c3-voice-room-layout[data-density="bar"] { justify-content: center; }
 @media (pointer: fine) {
-  .c3-room-tool .c3-voice-room-actions .lr-btn,
-  .c3-room-tool-settings > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-dense-size); }
+  .c3-room-tool :is(.c3-voice-room-actions, .c3-voice-room-disclosure > span) .lr-btn,
+  .c3-room-tool-settings > .lr-btn { --button-size: var(--control-dense-size); }
 }
-.c3-room-tool .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
+.c3-room-tool .c3-voice-audio-controls > * > .lr-btn > .lr-cap { display: none; }
+/* Other voice rooms are a count here, so the controls keep one line and the messages the height. */
+.c3-room-tool .c3-voice-room-row[data-direct] { grid-template-columns: 1fr auto; }
+.c3-room-tool .c3-voice-room-disclosure { margin-inline-start: 8px; }
+.c3-room-tool .c3-voice-room-disclosure > span .lr-btn {
+  width: var(--button-size); padding: 0;
+  & :is(svg, .lr-cap) { display: none; }
+  &::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
+}
 /* The voice controls are the window's foot bar. Like a floating panel's head bar it is a compact control's height with
    6 px above and below, its controls stand in its middle, and the panel adds no inset below it. */
 .c3-room-tool-footer {
   display: flex; flex: none; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px;
   min-height: calc(var(--control-compact-size) + 12px); padding-block: 6px; border-top: 1px solid var(--line);
 }
-.c3-room-tool:has(> .lr-floating-body > .c3-room-tool-footer:not([hidden])) { --sheet-padding-bottom: 0px; padding-block-end: env(safe-area-inset-bottom, 0px); }
+.c3-room-tool:has(> .lr-floating-body > .c3-room-tool-footer) { --sheet-padding-bottom: 0px; padding-block-end: env(safe-area-inset-bottom, 0px); }
 .c3-room-tool-footer .c3-voice-room-actions { flex-wrap: wrap; }
 
 .c3-room-tool-modes { display: flex; flex: none; align-items: center; justify-content: flex-end; gap: 4px; padding-block: 4px; }
 .c3-room-tool-modes > .lr-toggle { flex: 1; min-width: 0; --selection-item-size: 26px; }
 .c3-room-tool-modes > .lr-toggle > label > span { padding-inline: 3px; font-size: var(--type-caption-size); }
-.c3-room-tool.is-room-pinned :is(.c3-chat-compose-layout, .c3-history-more, .c3-content-actions, .c3-couch-browse, .c3-chat-empty, .c3-message-date, .c3-unread-divider) { display: none; }
+.c3-room-tool.is-room-pinned :is(.c3-chat-compose-layout, .c3-history-more, .c3-history-jump, .c3-chat-search, .c3-content-actions, .c3-couch-browse, .c3-chat-empty, .c3-message-date, .c3-unread-divider) { display: none; }
 .c3-room-tool.is-room-pinned .lr-floating-body, .c3-room-tool.is-room-pinned .c3-message-log { scrollbar-width: none; }
 .c3-room-tool.is-room-pinned .c3-room-company { border: 0; }
-/* A pinned window the App composes per pixel shows the desktop: the window and its surface paint nothing, and each
-   person and message keeps a backing at the chosen opacity. Text and glyphs keep a one-pixel outline and a soft glow in
-   the page colour, the outline subtitles use, so they stay readable on any desktop when that backing is fully clear. */
+/* A pinned window the App composes per pixel shows the desktop: the window and its surface paint nothing. Text and
+   glyphs keep a one-pixel outline and a soft glow in the page colour, the outline subtitles use, so they stay readable
+   on any desktop. */
 .lr-panel-window:has(.c3-room-tool.is-see-through) { background: transparent; }
 .c3-room-tool.is-see-through {
   border-color: transparent; background: transparent; box-shadow: none;
   text-shadow: -1px -1px 0 var(--paper), 1px -1px 0 var(--paper), -1px 1px 0 var(--paper), 1px 1px 0 var(--paper), 0 0 3px var(--paper);
 }
-.c3-room-tool.is-see-through :is(.c3-message, .c3-speaking-overlay-people > div, .c3-speaking-overlay-people > p) {
-  padding-inline: 6px; border-radius: var(--c3-inset-radius); background: rgb(from var(--paper) r g b / var(--room-backing));
-}
+.c3-room-tool.is-see-through .c3-message { background: transparent; }
 .c3-room-tool.is-see-through .lr-glyph { filter: drop-shadow(0 0 1px var(--paper)) drop-shadow(0 0 1px var(--paper)); }
+/* Before it is pinned, the window shows what will stay: the controls pinning takes away leave their places empty, except
+   the foot bar the settings stand on. */
+.c3-room-tool.is-see-through:not(.is-room-pinned) :is(.c3-room-tool-modes, .c3-chat-compose-layout, .c3-chat-search, .c3-history-more, .c3-history-jump) { visibility: hidden; }
+.c3-room-tool.is-see-through:not(.is-room-pinned) { background: linear-gradient(to top, var(--paper) calc(var(--control-compact-size) + 12px), transparent 0); }
+.c3-room-tool.is-see-through .c3-room-tool-footer { background: var(--paper); text-shadow: none; }
+.c3-room-tool.is-see-through .c3-room-tool-footer .lr-glyph { filter: none; }
 /* A failure takes its own line under the entry. */
 .c3-room-tool-entry:has(> .c3-settings-error) { flex-wrap: wrap; }
 .c3-room-tool-entry > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }

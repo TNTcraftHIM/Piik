@@ -39,6 +39,8 @@ export function candidateGeneration(description: { sdp: string } | null, candida
     if (!media) return undefined;
     const bundle = session.groups?.find(group => group.type === "BUNDLE" && String(group.mids).split(" ").includes(String(media.mid)));
     const tag = bundle && session.media.find(section => String(section.mid) === String(bundle.mids).split(" ")[0]);
-    return media.iceUfrag ?? session.iceUfrag ?? (tag ? tag.iceUfrag : undefined);
+    // sdp-transform coerces numeric fragments to numbers. ICE compares opaque strings.
+    const fragment = media.iceUfrag ?? session.iceUfrag ?? (tag ? tag.iceUfrag : undefined);
+    return fragment == null ? undefined : String(fragment);
   } catch { return undefined; }
 }

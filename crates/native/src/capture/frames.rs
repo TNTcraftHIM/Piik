@@ -11,9 +11,11 @@ use std::{
 };
 use tokio::sync::Notify;
 use windows::Win32::{
-    Foundation::{HANDLE, WAIT_FAILED},
+    Foundation::{HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT},
     Graphics::{Direct3D11::ID3D11Texture2D, Dxgi::Common::DXGI_COLOR_SPACE_TYPE},
     System::Threading::{CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE},
+    UI::WindowsAndMessaging::{DispatchMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, MSG,
+        MWMO_INPUTAVAILABLE, PM_REMOVE, QS_ALLINPUT, WM_QUIT},
 };
 
 #[derive(Clone)]
@@ -26,11 +28,15 @@ pub(super) struct RawFrame {
 pub(super) struct State {
     pub stop: bool,
     pub failure: Option<String>,
+    #[cfg(test)]
+    owned_trace: Option<Vec<(Instant, i64)>>,
     latest: Option<RawFrame>,
     encodings: Vec<Weak<process::Shared>>,
 }
 pub(super) struct Shared {
     pub state: Mutex<State>,
+    #[cfg(test)]
+    owned_waits: std::sync::atomic::AtomicU64,
     stop_event: OwnedHandle,
     stopped: Notify,
     pub(super) capture_metrics: Option<Arc<crate::diagnostics::CaptureFrames>>,
@@ -39,20 +45,49 @@ impl Shared {
     fn new(capture_metrics: Option<Arc<crate::diagnostics::CaptureFrames>>) -> Result<Self> {
         let event = unsafe { CreateEventW(None, true, false, None)? };
         Ok(Self {
+            #[cfg(test)]
+            owned_waits: Default::default(),
             state: Mutex::new(State::default()),
             stop_event: unsafe { OwnedHandle::from_raw_handle(event.0) },
             stopped: Notify::new(),
             capture_metrics,
         })
     }
-    pub fn wait_for_stop_or(&self, completion: &[HANDLE]) -> Result<()> {
-        let mut handles = Vec::with_capacity(completion.len() + 1);
-        handles.push(HANDLE(self.stop_event.as_raw_handle()));
-        handles.extend_from_slice(completion);
-        if unsafe { WaitForMultipleObjects(&handles, false, INFINITE) } == WAIT_FAILED {
-            return Err(windows::core::Error::from_thread().into());
+    /// None means stop. Other events are reported in caller priority order.
+    pub fn wait_for_stop_or(&self, events: &[HANDLE]) -> Result<Option<usize>> {
+        let mut handles = [HANDLE(self.stop_event.as_raw_handle()); 5];
+        ensure!(events.len() < handles.len(), "too many capture events");
+        let handles = &mut handles[..=events.len()];
+        handles[1..].copy_from_slice(events);
+        loop {
+            #[cfg(test)]
+            self.owned_waits.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let mut result = unsafe {
+                MsgWaitForMultipleObjectsEx(Some(handles), INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE)
+            };
+            if result.0 == WAIT_OBJECT_0.0 + handles.len() as u32 {
+                // INPUTAVAILABLE can prefer the queue even to a signaled stop.
+                // Dispatch at most one message before checking all handles directly.
+                if self.state.lock().unwrap().stop {
+                    return Ok(None);
+                }
+                let mut msg = MSG::default();
+                if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                    if msg.message == WM_QUIT { return Ok(None); }
+                    unsafe { DispatchMessageW(&msg) };
+                }
+                result = unsafe { WaitForMultipleObjects(handles, false, 0) };
+                if result == WAIT_TIMEOUT {
+                    continue;
+                }
+            }
+            if result == WAIT_FAILED {
+                return Err(windows::core::Error::from_thread().into());
+            }
+            let slot = (result.0 - WAIT_OBJECT_0.0) as usize;
+            ensure!(slot < handles.len(), "unexpected capture wait result {slot}");
+            return Ok(slot.checked_sub(1));
         }
-        Ok(())
     }
     pub fn device_lost(&self, reason: windows::core::HRESULT) {
         let mut state = self.state.lock().unwrap();
@@ -83,6 +118,12 @@ impl Shared {
         let mut state = self.state.lock().unwrap();
         if state.stop {
             return;
+        }
+        #[cfg(test)]
+        if let Some(trace) = &mut state.owned_trace {
+            if trace.len() < trace.capacity() {
+                trace.push((Instant::now(), frame.qpc));
+            }
         }
         state.latest = Some(frame.clone());
         if let Some(metrics) = &self.capture_metrics {
@@ -195,11 +236,43 @@ impl Frames {
 }
 
 #[cfg(test)]
+#[path = "windows/owned_wgc.rs"]
+mod owned_wgc;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use futures_util::FutureExt;
     use std::{sync::mpsc, thread};
     use windows_capture::capture::GraphicsCaptureApiError;
+
+    #[test]
+    fn queued_messages_cannot_starve_capture_or_stop() {
+        use windows::Win32::{
+            System::Threading::GetCurrentThreadId,
+            UI::WindowsAndMessaging::{PostThreadMessageW, PM_NOREMOVE, WM_APP},
+        };
+        thread::spawn(|| {
+            let shared = Shared::new(None).unwrap();
+            let event = unsafe { OwnedHandle::from_raw_handle(CreateEventW(None, false, true, None).unwrap().0) };
+            let frame = HANDLE(event.as_raw_handle());
+            let mut msg = MSG::default();
+            unsafe {
+                let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE);
+                for _ in 0..8 {
+                    PostThreadMessageW(GetCurrentThreadId(), WM_APP, Default::default(), Default::default()).unwrap();
+                }
+            }
+            assert_eq!(shared.wait_for_stop_or(&[frame]).unwrap(), Some(0));
+            shared.stop(None);
+            assert_eq!(shared.wait_for_stop_or(&[frame]).unwrap(), None);
+            let mut remaining = 0;
+            while unsafe { PeekMessageW(&mut msg, None, WM_APP, WM_APP, PM_REMOVE) }.as_bool() {
+                remaining += 1;
+            }
+            assert!(remaining >= 7);
+        }).join().unwrap();
+    }
 
     #[test]
     fn capture_completion_and_stop_both_wake_the_owner() {
@@ -209,9 +282,7 @@ mod tests {
                 "timestamp failed",
             ))
         });
-        shared
-            .wait_for_stop_or(&[HANDLE(thread.as_raw_handle())])
-            .unwrap();
+        assert_eq!(shared.wait_for_stop_or(&[HANDLE(thread.as_raw_handle())]).unwrap(), Some(0));
         assert!(!shared.state.lock().unwrap().stop);
         assert!(matches!(
             thread.join().unwrap(),
@@ -227,9 +298,7 @@ mod tests {
         tokio::pin!(stopped);
         assert!(stopped.as_mut().now_or_never().is_none());
         shared.stop(None);
-        shared
-            .wait_for_stop_or(&[HANDLE(thread.as_raw_handle())])
-            .unwrap();
+        assert_eq!(shared.wait_for_stop_or(&[HANDLE(thread.as_raw_handle())]).unwrap(), None);
         assert!(!thread.is_finished());
         release.send(()).unwrap();
         thread.join().unwrap();

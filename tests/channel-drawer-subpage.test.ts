@@ -10,6 +10,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+const isOpen = (dialog: Element) => dialog.matches(":modal, :popover-open");
+
 function setupDialogDom(surfaceDuration: () => string) {
   const { root, container, dispatch } = mountReactDOM();
   const page = container.ownerDocument!;
@@ -50,42 +52,96 @@ function setupDialogDom(surfaceDuration: () => string) {
       getBoundingClientRect: () => ({ width: 320, height: 700, left: 800, top: 60, right: 1120, bottom: 760 }),
     });
     if (tag === "dialog") {
-      const dialog = node as unknown as HTMLDialogElement;
-      Object.assign(node, { open: false, showModal() { dialog.open = true; }, close() { dialog.open = false; } });
+      let shown = "";
+      Object.assign(node, { isConnected: true,
+        showModal() { shown = ":modal"; }, close() { shown = ""; }, showPopover() { shown = ":popover-open"; }, hidePopover() { shown = ""; },
+        matches: (selector: string) => !!shown && selector.includes(shown),
+        contains: (other: Node | null) => { while (other && other !== node as unknown as Node) other = other.parentNode; return !!other; },
+      });
+      Object.defineProperty(node, "open", { get: () => shown === ":modal" });
     }
     return node;
   });
-  return { root, container, page, dispatch };
+  const resize = (width: number) => { view.innerWidth = width; view.dispatchEvent(new Event("resize")); };
+  /** A press or a focus the document hears, wherever it lands. */
+  const reach = (type: "pointerdown" | "pointerup" | "focusin", target: { closest(selector: string): unknown }) => {
+    for (const [name, listener, options] of vi.mocked(page.addEventListener).mock.calls) {
+      if (name === type && !(options as AddEventListenerOptions).signal?.aborted) (listener as (event: object) => void)({ type, target, button: 0 });
+    }
+  };
+  return { root, container, page, dispatch, reach, resize };
 }
 
 test("a nested dialog owns its pointer and cancel events without dismissing the parent sheet", async () => {
-  const { root, page, container, dispatch } = setupDialogDom(() => "0s");
-  Object.assign(window, { piikNativeWindow: "integrated" });
+  const { root, page, container, dispatch, reach } = setupDialogDom(() => "0s");
   try {
-    await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+    for (const reporting of [false, true]) await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
       createElement(ChannelSettingsDialog, { title: "Start", sheet: true, dismissOnBackdrop: true, onClose: vi.fn(),
-        children: createElement(ChannelSettingsDialog, { title: "Report", onClose: vi.fn(), children: "Report body" }) }))));
-    const dialogs = Array.from(container.getElementsByTagName("dialog")) as unknown as HTMLDialogElement[];
+        children: reporting && createElement(ChannelSettingsDialog, { title: "Report", onClose: vi.fn(), children: "Report body" }) }))));
+    const dialogs = Array.from(container.getElementsByTagName("dialog"));
     const report = dialogs.find(dialog => dialog.textContent?.includes("Report body"))!;
     const parent = dialogs.find(dialog => dialog !== report)!;
-    expect(parent.open && report.open).toBe(true);
-    const pressOutsideSheet = (target: HTMLDialogElement) => act(() => {
-      const pointer = { pointerId: 1, clientX: 520, clientY: 240 };
-      dispatch("pointerdown", target, undefined, pointer);
-      dispatch("pointerup", target, undefined, pointer);
-    });
-    await pressOutsideSheet(report);
-    expect(parent.open && report.open).toBe(true);
+    expect(isOpen(parent) && isOpen(report)).toBe(true);
+    const press = (target: { closest(selector: string): unknown }) => act(() => { reach("pointerdown", target); reach("pointerup", target); });
+    await press({ closest: () => report });
+    expect(isOpen(parent) && isOpen(report)).toBe(true);
     await act(() => dispatch("cancel", report));
-    expect(report.open).toBe(false);
-    expect(parent.open).toBe(true);
-    await pressOutsideSheet(parent);
-    expect(parent.open).toBe(false);
+    expect(isOpen(report)).toBe(false);
+    expect(isOpen(parent)).toBe(true);
+    await press({ closest: () => null });
+    expect(isOpen(parent)).toBe(false);
   } finally { await act(() => root.unmount()); }
 });
 
-function PagedDrawerHarness() {
-  const [section, setSection] = useState<string | null>(null);
+test("a press beside a sheet closes it on release and reaches the room, which only unsaved changes hold back", async () => {
+  const { root, page, container, dispatch, reach, resize } = setupDialogDom(() => "0s");
+  container.setAttribute("id", "root");
+  const room = container as unknown as HTMLElement, onClose = vi.fn();
+  const sheet = (saved: boolean) => act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+    createElement(ChannelSettingsDialog, { title: "Room", sheet: true, dismissOnBackdrop: saved, onClose, children: createElement("input") }))));
+  try {
+    await sheet(true);
+    const dialog = container.getElementsByTagName("dialog")[0]!;
+    const inside = { closest: () => dialog }, outside = Object.assign(page.createElement("button"), { closest: () => null });
+    expect(dialog.matches(":modal")).toBe(false);
+    // A slider's drag or a selection that starts in the sheet ends wherever the pointer is.
+    await act(() => { reach("pointerdown", inside); reach("pointerup", outside); });
+    expect(isOpen(dialog)).toBe(true);
+    await sheet(false);
+    expect(room.inert).toBe(true);
+    await act(() => { reach("pointerdown", outside); reach("pointerup", outside); });
+    expect(isOpen(dialog)).toBe(true);
+    await sheet(true);
+    expect(room.inert).toBe(false);
+    // On a phone's width the sheet covers the room.
+    await act(() => resize(390));
+    expect(room.inert).toBe(true);
+    await act(() => resize(1120));
+    expect(room.inert).toBe(false);
+    // The room makes way for the sheet, so what is pressed stays under the pointer until the release.
+    await act(() => { reach("pointerdown", outside); reach("focusin", outside); });
+    expect(isOpen(dialog)).toBe(true);
+    await act(() => reach("pointerup", outside));
+    expect(isOpen(dialog)).toBe(false);
+    expect(onClose).toHaveBeenCalledExactlyOnceWith(true);
+    // An empty part of the room takes no focus; its press leaves the sheet all the same. The close control does not.
+    for (const [close, left] of [[() => { reach("pointerdown", outside); reach("pointerup", outside); }, true],
+      [() => dispatch("cancel", container.getElementsByTagName("dialog")[0]!), false]] as const) {
+      await act(() => root.render(null));
+      onClose.mockClear();
+      const opener = Object.assign(page.createElement("button"), { focus: vi.fn() });
+      Object.assign(page, { activeElement: opener });
+      await sheet(true);
+      Object.assign(page, { activeElement: page.body });
+      await act(close);
+      expect(onClose).toHaveBeenCalledExactlyOnceWith(left);
+      expect(opener.focus).toHaveBeenCalledTimes(left ? 0 : 1);
+    }
+  } finally { await act(() => root.unmount()); }
+});
+
+function PagedDrawerHarness({ initial = null }: { initial?: string | null }) {
+  const [section, setSection] = useState<string | null>(initial);
   return createElement(ChannelSettingsDialog, {
     sheet: true,
     dismissOnBackdrop: true,
@@ -104,19 +160,35 @@ function PagedDrawerHarness() {
   });
 }
 
-test("a native cancel backs out of the active settings page before closing its sheet", async () => {
+test("returning from a shortcut removes autofocus from the hidden page heading", async () => {
+  const { root, container, page, dispatch } = setupDialogDom(() => "0s");
+  try {
+    await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
+      createElement(PagedDrawerHarness, { initial: "audio" }))));
+    const headings = () => Array.from(container.getElementsByTagName("h2"))
+      .filter(el => el.hasAttribute("autofocus")).map(el => el.textContent);
+    expect(headings()).toEqual(["Audio"]);
+    await act(() => dispatch("cancel", container.getElementsByTagName("dialog")[0]));
+    expect(headings()).toEqual(["Personal settings"]);
+    await act(() => dispatch("click", page.getElementById("row-interface")!));
+    expect(headings()).toEqual([]);
+  } finally { await act(() => root.unmount()); }
+});
+
+test("Escape backs out of the active settings page before closing its sheet", async () => {
   const { root, container, page, dispatch } = setupDialogDom(() => "0s");
   try {
     await act(() => root.render(createElement(SurfaceDocument.Provider, { value: page as unknown as Document },
       createElement(PagedDrawerHarness))));
-    const dialog = container.getElementsByTagName("dialog")[0] as unknown as HTMLDialogElement;
+    const dialog = container.getElementsByTagName("dialog")[0]!;
+    const ask = () => act(() => { window.dispatchEvent(Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" })); });
     await act(() => dispatch("click", page.getElementById("row-interface")!));
     expect(container.textContent).toContain("panel:interface");
-    await act(() => dispatch("cancel", dialog));
-    expect(dialog.open).toBe(true);
+    await ask();
+    expect(isOpen(dialog)).toBe(true);
     expect(container.textContent).not.toContain("panel:interface");
-    await act(() => dispatch("cancel", dialog));
-    expect(dialog.open).toBe(false);
+    await ask();
+    expect(isOpen(dialog)).toBe(false);
   } finally { await act(() => root.unmount()); }
 });
 

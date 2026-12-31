@@ -225,12 +225,38 @@ export function isCopyKey(value: string): value is CopyKey {
   return Object.prototype.hasOwnProperty.call(startupCopy.zh, value);
 }
 
-export function t(lang: Lang, key: CopyKey, vars?: Record<string, string>): string {
+function rawCopy(lang: Lang, key: CopyKey): string {
   const catalog = getLoadedLocale(lang)?.copy;
   const fallback = getLoadedLocale("en")?.copy;
   const startup = startupCopy[lang] as Partial<Record<CopyKey, string>>;
   const startupEn = startupCopy.en as Partial<Record<CopyKey, string>>;
-  let value = catalog?.[key] ?? startup[key] ?? fallback?.[key] ?? startupEn[key] ?? key;
+  return catalog?.[key] ?? startup[key] ?? fallback?.[key] ?? startupEn[key] ?? key;
+}
+
+export type CopyPart =
+  | { kind: "text"; text: string }
+  | { kind: "var"; name: string; value: string };
+
+/** Splits a copy template into literal text and named placeholder segments so callers can style or truncate values without truncating the sentence. */
+export function tParts(lang: Lang, key: CopyKey, vars: Record<string, string>): CopyPart[] {
+  const template = rawCopy(lang, key);
+  const parts: CopyPart[] = [];
+  const pattern = /\{([a-zA-Z0-9_]+)\}/g;
+  let lastIndex = 0;
+  for (const match of template.matchAll(pattern)) {
+    const index = match.index ?? 0;
+    const name = match[1];
+    if (!Object.prototype.hasOwnProperty.call(vars, name)) continue;
+    if (index > lastIndex) parts.push({ kind: "text", text: template.slice(lastIndex, index) });
+    parts.push({ kind: "var", name, value: vars[name] });
+    lastIndex = index + match[0].length;
+  }
+  if (lastIndex < template.length) parts.push({ kind: "text", text: template.slice(lastIndex) });
+  return parts;
+}
+
+export function t(lang: Lang, key: CopyKey, vars?: Record<string, string>): string {
+  let value = rawCopy(lang, key);
   if (vars) {
     for (const [name, replacement] of Object.entries(vars)) {
       value = value.replace(`{${name}}`, () => replacement);

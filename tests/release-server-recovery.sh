@@ -19,6 +19,9 @@ fi
 eval "$(extract_function wait_for_health)"
 eval "$(extract_function check_channel_writer)"
 eval "$(extract_function recover)"
+eval "$(extract_function restart_count)"
+eval "$(extract_function check_restarts)"
+eval "$(extract_function check_unit_journal)"
 eval "$(extract_function validate_version)"
 eval "$(extract_function validate_artifact_names)"
 eval "$(extract_function validate_manifest_paths)"
@@ -152,6 +155,51 @@ mkdir -p "$old_release"
   test "$old_asset" = assets/index-old.js
 )
 
+# An old automatic restart is harmless. After the explicit start, Piik must
+# have zero restarts and the proxy must still have its pre-switch count.
+(
+  proxy_service=nginx
+  piik_count=2 proxy_count=3 state=active
+  systemctl() {
+    case "$4" in
+      ActiveState) echo "$state" ;;
+      NRestarts) if [ "$2" = piik3.service ]; then echo "$piik_count"; else echo "$proxy_count"; fi ;;
+      *) return 1 ;;
+    esac
+  }
+  source <(sed -n '/^for service in piik3 /,/^done$/p; /^proxy_restarts=/p' "$release_script")
+  test "$proxy_restarts" = 3
+  set +e
+  (set -e; state=inactive; source <(sed -n '/^for service in piik3 /,/^done$/p' "$release_script"))
+  code=$?
+  set -e
+  test "$code" -ne 0
+  piik_count=0
+  postflight_counts() {
+    source <(sed -n '/^check_restarts /p' "$release_script")
+  }
+  postflight_counts
+  for failure in server proxy invalid; do
+    piik_count=0 proxy_count=3
+    case "$failure" in
+      server) piik_count=1 ;;
+      proxy) proxy_count=4 ;;
+      invalid) proxy_count=private-fixture ;;
+    esac
+    set +e
+    (set -e; postflight_counts) 2>"$test_root/restarts"
+    code=$?
+    set -e
+    test "$code" -ne 0
+    case "$failure" in
+      server) grep -q 'changed unit=piik3.service' "$test_root/restarts" ;;
+      proxy) grep -q 'changed unit=nginx.service' "$test_root/restarts" ;;
+      invalid) grep -q 'unavailable unit=nginx.service' "$test_root/restarts" ;;
+    esac
+    if grep -q private-fixture "$test_root/restarts"; then exit 1; fi
+  done
+)
+
 for mode in clean timeout alive tracked failed stop_error warning journal_error; do
   if [ "$mode" = alive ] && [ ! -d "/proc/$$" ]; then continue; fi
   set +e
@@ -177,11 +225,13 @@ for mode in clean timeout alive tracked failed stop_error warning journal_error;
       esac
     }
     journalctl() {
-      if [ "$mode" = warning ]; then echo 'new unit warning'; fi
+      case " $* " in *" --quiet "*) ;; *) echo "-- No entries --" ;; esac
+      if [ "$mode" = warning ]; then echo 'new unit warning private-fixture'; fi
+      if [ "$mode" = journal_error ]; then echo private-fixture >&2; fi
       test "$mode" != journal_error
     }
     source <(sed -n '/^systemctl stop piik3.service$/,/^test .*stop_state.*inactive$/p' "$release_script")
-    source <(sed -n '/^warnings=/,/^test -z .*warnings/p' "$release_script")
+    source <(sed -n '/^check_unit_journal$/p' "$release_script")
   ) 2>"$test_root/stop-log"
   code=$?
   set -e
@@ -192,6 +242,14 @@ for mode in clean timeout alive tracked failed stop_error warning journal_error;
     timeout)
       test "$code" -eq 0
       grep -q 'prior_stop=timeout' "$test_root/stop-log" ;;
+    warning|journal_error)
+      test "$code" -ne 0
+      if grep -q private-fixture "$test_root/stop-log"; then exit 1; fi
+      if [ "$mode" = warning ]; then
+        grep -q 'unit_journal=warning unit=piik3.service since=' "$test_root/stop-log"
+      else
+        grep -q 'unit_journal=unavailable unit=piik3.service' "$test_root/stop-log"
+      fi ;;
     *) test "$code" -ne 0 ;;
   esac
 done

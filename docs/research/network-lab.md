@@ -82,10 +82,12 @@ browser version. Recheck
 a failed probe with passive frame counters and changing pixels before adding
 playback resets or transport workarounds.
 
-For a deafened relay, check received audio bytes and packets locally and
-decoded samples at downstream listeners: an unplayed local track can stop
-advancing its decoded-sample counter.
-[Browser acceptance](../../crates/server/browser-acceptance.mjs)
+The [Browser fixture](../../crates/server/browser-fixture.mjs) checks each
+publication on its own receiving track. A deafened relay can stop decoding,
+so check incoming bytes and packets there. At a listener, also require audio
+energy and samples beyond [loss concealment](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-concealedsamples)
+to increase on the same inbound stream. Concealment can increase both total
+samples and energy during an outage. Check audible output separately.
 
 ## Rust Process Controls
 
@@ -289,6 +291,64 @@ path; rebuilding the whole path served one more viewer in 194 cases, each by
 changing a healthy viewer's path. These fixtures use confirmed edges and fixed
 limits. [Delivery tree model](./channel-forwarding-plan.md#selecting-delivery-trees)
 
+At `94b279635`, trying a second interior order that discounts the edge back
+to the source matched the optimum on 1,020 of those 1,024 graphs. In
+`confirmed_chain_uses_an_interior_viewer_before_the_only_leaf`, the new
+ordering serves all four viewers on a cold start. If three already have
+decoded paths, the planner keeps those paths. This measures reachable
+viewers under a one-output limit. It does not predict frame rate or delay.
+
+Breaking ties in a repeated cold order by trying direct neighbors first
+serves all four viewers on the remaining four graphs. For example, with
+edges $(0,1),(0,3),(1,2),(1,3),(1,4),(2,3)$, starting through 3 preserves
+the only bridge to 4. The resulting path is 0→3→2→1→4.
+The same exhaustive comparison against `f1e09fce3` on six endpoints improved
+153 of 32,768 graphs and reduced coverage on none. The new order matched
+the largest count on 31,424 graphs, so the five-endpoint result does not
+generalize. Both runs used fixed request order, a cold start and one output
+per endpoint. The five-endpoint test checks equality with the exact count.
+
+The candidate matched the maximum count on all 1,024 five-endpoint graphs. With six
+endpoints it reached the exact viewer count on 32,584 of 32,768 graphs,
+up from 31,424. All 1,160 gains retained the previous viewers. Each of the
+remaining 184 graphs fell short by one viewer. On 111 of those graphs a
+longer path could still keep every viewer served by the baseline. In a
+separate 6,912-case comparison, 34 plans changed, all improving coverage.
+
+### Planning on confirmed links
+
+The candidate reused path prefixes and output counts while extending each
+tree. The baseline used the routing logic in `f019e70f8`. These local
+optimized Core tests measure planning and assignments. They exclude media
+delivery and time to first frame.
+
+For one voice publication on a ring, each endpoint had 12 confirmed
+neighbors (six on either side) and one output slot. Both planners assigned
+every listener. Each cell shows the median of five runs in milliseconds,
+baseline → candidate. The next pass kept the same flow IDs.
+
+| Endpoints | Assigned | First pass | Next pass |
+| ---: | ---: | ---: | ---: |
+| 20 | 19 | 2.5661 → 0.1001 | 0.0716 → 0.0764 |
+| 80 | 79 | 385.7092 → 0.3518 | 0.7821 → 0.7677 |
+| 128 | 127 | 2343.5719 → 0.5379 | 2.2009 → 2.1491 |
+
+The 20-endpoint next pass took 4.8 µs longer. In separate single runs at
+400 endpoints for one screen, the baseline exceeded the 14-second process limit on both
+a complete graph from cold and a ring with 199 viewers already playing,
+at both one and four outputs. The candidate assigned all 399 viewers in
+15.78 and 12.60 ms from cold and 0.50 and 1.08 ms with incumbents,
+respectively. Two disconnected rings still cost 149.68 ms at four outputs
+to assign the 199 reachable viewers.
+
+At 80 endpoints with one in four limited to a single output and the rest
+on automatic limits, three-run medians fell from 131.24 to
+8.72 ms for shared destinations, 119.92 to 10.02 ms for an App helper and
+277.41 to 21.54 ms for service fallback. Both versions assigned all 79
+non-root nodes, including one non-viewer in each of the last two cases.
+Parent assignments matched at 16 and 80 endpoints. At 16 endpoints the
+helper case rose from 181.0 to 199.9 µs.
+
 ### Screen Capacity With An Unreachable First Viewer
 
 At `0fb4f74a`, with media signaling blocked between A and both other peers and
@@ -313,6 +373,25 @@ A's source by 4.570 s, existing voice kept its pair, and at most three attempts
 ran at once. On Windows, a shared netwatch monitor replaced a 1.1–1.2 s
 interface scan before each new pair; one Browse fell from 2,423 to 133 ms in a
 single instrumented comparison.
+
+**Reconnect bursts and processor affinity.** In a Windows test on 2026-12-29,
+Node 24.22.3 resumed 80 loopback WebSocket sessions in batches of eight
+against Server `b1c3b4055` in lightweight mode. A separate worker measured Browse
+round trips through another room's WebAssembly host. With Server restricted
+to one logical processor, the median of six per-run maxima was 133.25 ms
+at default settings and 1.55 ms with `TOKIO_WORKER_THREADS=1`. Four default
+runs exceeded 100 ms. The observation window ended at the last Welcome,
+yielding just 3–13 requests per run at these settings.
+
+With two or four logical processors, a fixed 750 ms window starting at the
+burst captured 25 requests per run. The median first request took 0.65 and
+0.64 ms respectively across six runs per setting. Requesting as many
+workers as allowed processors gave 0.67 and 0.68 ms. All 80 sessions
+resumed each time. A separate probe on this 16-thread host reported 16
+default [Tokio 1.54.1 workers](https://docs.rs/tokio/1.54.1/tokio/runtime/struct.Builder.html#method.worker_threads)
+under all three masks, consistent with [Rust's Windows estimate](https://github.com/rust-lang/rust/blob/1.91.0/library/std/src/sys/thread/windows.rs#L75-L85).
+The probe did not measure the running Server. These timings include host
+and observer scheduling and give no general worker-count recommendation.
 
 ### Recovery after a screen relay leaves
 

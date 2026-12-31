@@ -23,10 +23,7 @@ use axum::{
 };
 use base64ct::{Base64, Base64UrlUnpadded, Encoding};
 use bytes::{Bytes, BytesMut};
-use futures_util::{
-    stream::{SplitSink, SplitStream},
-    Sink, SinkExt, Stream, StreamExt,
-};
+use futures_util::{Sink, SinkExt, Stream};
 use hyper_util::{
     rt::{TokioExecutor, TokioIo, TokioTimer},
     service::TowerToHyperService,
@@ -38,10 +35,7 @@ use std::{
     fmt,
     io,
     pin::Pin,
-    sync::{
-        atomic::{AtomicBool, AtomicU16, Ordering},
-        Arc, Mutex as StdMutex,
-    },
+    sync::{Arc, Mutex as StdMutex},
     task::{Context as TaskContext, Poll, Waker},
     time::{Duration, SystemTime},
 };
@@ -146,7 +140,7 @@ impl fmt::Display for TunnelError {
             Self::ProtocolRejected(status) => write!(f, "tunnel server rejected request with HTTP {status}"),
             Self::Superseded => f.write_str("tunnel superseded by another device"),
             Self::RateLimited(_) => f.write_str("tunnel rate limit exceeded"),
-            Self::CapacityFull(_) => f.write_str("tunnel capacity full"),
+            Self::CapacityFull(_) => f.write_str("tunnel server temporarily unavailable"),
             Self::InvalidOrigin(detail) => write!(f, "invalid tunnel origin: {detail}"),
             Self::Transport(error) => write!(f, "tunnel transport error: {error}"),
         }
@@ -342,6 +336,18 @@ fn bearer_header(channel_key: &str) -> Result<HeaderValue, TunnelError> {
 }
 
 async fn read_bounded_body(mut response: reqwest::Response) -> Result<Bytes, TunnelError> {
+    // A proxy's error page can exceed the control-body budget or stall. A valid
+    // backoff is already complete in the headers; never lose it to a body error.
+    let status = response.status();
+    if matches!(status, StatusCode::TOO_MANY_REQUESTS | StatusCode::SERVICE_UNAVAILABLE) {
+        if let Some(delay) = parse_retry_after(response.headers(), SystemTime::now()) {
+            return Err(if status == StatusCode::TOO_MANY_REQUESTS {
+                TunnelError::RateLimited(Some(delay))
+            } else {
+                TunnelError::CapacityFull(Some(delay))
+            });
+        }
+    }
     let mut out = BytesMut::new();
     while let Some(chunk) = response
         .chunk()
@@ -395,12 +401,11 @@ fn map_error_response(
     body: &[u8],
     op: ControlOp,
 ) -> TunnelError {
-    let retry_after = parse_retry_after(headers, SystemTime::now());
     if status == StatusCode::TOO_MANY_REQUESTS {
-        return TunnelError::RateLimited(retry_after);
+        return TunnelError::RateLimited(None);
     }
     if status == StatusCode::SERVICE_UNAVAILABLE {
-        return TunnelError::CapacityFull(retry_after);
+        return TunnelError::CapacityFull(None);
     }
     if is_problem_json(headers) {
         if let Ok(problem) = serde_json::from_slice::<ProblemDetails>(body) {
@@ -900,7 +905,7 @@ pub(crate) async fn run_tunnel_session_with_timings(
         Some(ws_config),
     )
     .await;
-    let (ws_io, ws_state) = WsIo::from_tungstenite(ws);
+    let (ws_io, ws_state) = WsIo::new(ws);
 
     let mut h2_builder = hyper::server::conn::http2::Builder::new(TokioExecutor::new());
     h2_builder
@@ -917,7 +922,7 @@ pub(crate) async fn run_tunnel_session_with_timings(
         TokioIo::new(ws_io),
         TowerToHyperService::new(guarded_router),
     );
-    tokio::pin!(conn);
+    let mut conn = Box::pin(conn);
 
     let mut confirmed = false;
     let mut h2_closed_cleanly = false;
@@ -947,8 +952,7 @@ pub(crate) async fn run_tunnel_session_with_timings(
         }
     };
 
-    // Drop the h2 connection first so `ws_state` exclusively owns both the WebSocket stream
-    // and sink. When the server sends HTTP/2 GOAWAY right before WebSocket close 4409, hyper can
+    // When the server sends HTTP/2 GOAWAY right before WebSocket close 4409, hyper can
     // resolve cleanly (`Ok(())`) before polling the trailing close frame; read it briefly so
     // 4409 is never missed, without ever stalling on dead/keepalive-timed-out sockets.
     drop(conn);
@@ -981,7 +985,8 @@ pub(crate) async fn run_tunnel_session_with_timings(
     outcome
 }
 
-/// Shared WebSocket frame representation across `axum` (tunnel) and `tokio-tungstenite` (App).
+/// Axum and tungstenite already implement Stream + Sink and convert Bytes to binary frames.
+/// Only the message variants, close codes and oversized-frame errors need translating.
 pub(crate) enum WsFrame {
     Binary(Bytes),
     Text,
@@ -989,186 +994,132 @@ pub(crate) enum WsFrame {
     Close(Option<u16>),
 }
 
-pub(crate) trait WsSinkAdapter: Unpin + Send {
-    fn poll_ready_bin(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>>;
-    fn start_send_bin(self: Pin<&mut Self>, data: Bytes) -> io::Result<()>;
-    fn poll_flush_bin(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>>;
-    fn send_close_code<'a>(
-        &'a mut self,
-        code: u16,
-    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
+pub(crate) trait TunnelMessage: From<Bytes> + Send {
+    type Failure: std::error::Error + Send + Sync + 'static;
+    fn frame(self) -> WsFrame;
+    fn close(code: u16) -> Self;
+    fn oversized(error: &Self::Failure) -> bool;
 }
 
-pub(crate) trait WsStreamAdapter: Unpin + Send {
-    fn poll_next_frame(
-        self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<Option<Result<WsFrame, (bool, io::Error)>>>;
-}
+impl TunnelMessage for TungsteniteMessage {
+    type Failure = tokio_tungstenite::tungstenite::Error;
 
-pub(crate) struct TungsteniteSink<S>(SplitSink<tokio_tungstenite::WebSocketStream<S>, TungsteniteMessage>);
-pub(crate) struct TungsteniteStream<S>(SplitStream<tokio_tungstenite::WebSocketStream<S>>);
-
-impl<S: AsyncRead + AsyncWrite + Unpin + Send> WsSinkAdapter for TungsteniteSink<S> {
-    fn poll_ready_bin(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0)
-            .poll_ready(cx)
-            .map_err(io::Error::other)
+    fn frame(self) -> WsFrame {
+        match self {
+            Self::Binary(data) => WsFrame::Binary(data),
+            Self::Text(_) => WsFrame::Text,
+            Self::Ping(_) | Self::Pong(_) | Self::Frame(_) => WsFrame::Control,
+            Self::Close(frame) => WsFrame::Close(frame.map(|f| u16::from(f.code))),
+        }
     }
 
-    fn start_send_bin(mut self: Pin<&mut Self>, data: Bytes) -> io::Result<()> {
-        Pin::new(&mut self.0)
-            .start_send(TungsteniteMessage::Binary(data))
-            .map_err(io::Error::other)
+    fn close(code: u16) -> Self {
+        Self::Close(Some(CloseFrame {
+            code: CloseCode::from(code),
+            reason: Default::default(),
+        }))
     }
 
-    fn poll_flush_bin(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0)
-            .poll_flush(cx)
-            .map_err(io::Error::other)
-    }
-
-    fn send_close_code<'a>(
-        &'a mut self,
-        code: u16,
-    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            let frame = CloseFrame {
-                code: CloseCode::from(code),
-                reason: Default::default(),
-            };
-            let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, async {
-                let _ = self.0.send(TungsteniteMessage::Close(Some(frame))).await;
-                let _ = self.0.flush().await;
-            })
-            .await;
-        })
+    fn oversized(error: &Self::Failure) -> bool {
+        matches!(
+            error,
+            Self::Failure::Capacity(
+                tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong { .. }
+            )
+        )
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send> WsStreamAdapter for TungsteniteStream<S> {
-    fn poll_next_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<Option<Result<WsFrame, (bool, io::Error)>>> {
-        match Pin::new(&mut self.0).poll_next(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Ready(Some(Ok(TungsteniteMessage::Binary(data)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Binary(data))))
-            }
-            Poll::Ready(Some(Ok(TungsteniteMessage::Text(_)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Text)))
-            }
-            Poll::Ready(Some(Ok(
-                TungsteniteMessage::Ping(_)
-                | TungsteniteMessage::Pong(_)
-                | TungsteniteMessage::Frame(_),
-            ))) => Poll::Ready(Some(Ok(WsFrame::Control))),
-            Poll::Ready(Some(Ok(TungsteniteMessage::Close(frame)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Close(frame.map(|f| u16::from(f.code))))))
-            }
-            Poll::Ready(Some(Err(error))) => {
-                let too_big = matches!(
-                    error,
-                    tokio_tungstenite::tungstenite::Error::Capacity(
-                        tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong { .. }
-                    )
-                );
-                Poll::Ready(Some(Err((too_big, io::Error::other(error)))))
+impl TunnelMessage for axum::extract::ws::Message {
+    type Failure = axum::Error;
+
+    fn frame(self) -> WsFrame {
+        match self {
+            Self::Binary(data) => WsFrame::Binary(data),
+            Self::Text(_) => WsFrame::Text,
+            Self::Ping(_) | Self::Pong(_) => WsFrame::Control,
+            Self::Close(frame) => WsFrame::Close(frame.map(|f| f.code)),
+        }
+    }
+
+    fn close(code: u16) -> Self {
+        Self::Close(Some(axum::extract::ws::CloseFrame {
+            code,
+            reason: Default::default(),
+        }))
+    }
+
+    fn oversized(error: &Self::Failure) -> bool {
+        let message = error.to_string();
+        message.contains("Message too long") || message.contains("too big")
+    }
+}
+
+// Hyper polls the same AsyncRead + AsyncWrite object. The driver can take
+// its socket at teardown, waking either direction even if the peer is silent.
+struct Socket<S> {
+    ws: Option<S>,
+    reader: Option<Waker>,
+    writer: Option<Waker>,
+    inbound_close: Option<u16>,
+    saw_text: bool,
+    saw_too_big: bool,
+}
+
+impl<S, M, E> Socket<S>
+where
+    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
+    M: TunnelMessage<Failure = E>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    fn poll_data(&mut self, cx: &mut TaskContext<'_>) -> Poll<io::Result<Option<Bytes>>> {
+        let Some(ws) = self.ws.as_mut() else {
+            return Poll::Ready(Ok(None));
+        };
+        loop {
+            let next = Pin::new(&mut *ws).poll_next(cx);
+            self.reader = next.is_pending().then(|| cx.waker().clone());
+            match std::task::ready!(next) {
+                None => return Poll::Ready(Ok(None)),
+                Some(Err(error)) => {
+                    self.saw_too_big |= M::oversized(&error);
+                    return Poll::Ready(Err(io::Error::other(error)));
+                }
+                Some(Ok(message)) => match message.frame() {
+                    WsFrame::Binary(data) if !data.is_empty() => {
+                        return Poll::Ready(Ok(Some(data)))
+                    }
+                    WsFrame::Control | WsFrame::Binary(_) => continue,
+                    WsFrame::Close(code) => {
+                        self.inbound_close = code;
+                        return Poll::Ready(Ok(None));
+                    }
+                    WsFrame::Text => {
+                        self.saw_text = true;
+                        return Poll::Ready(Err(io::Error::new(
+                            io::ErrorKind::InvalidData,
+                            "unexpected text frame on binary tunnel",
+                        )));
+                    }
+                },
             }
         }
     }
 }
 
-pub(crate) struct AxumWsSink(SplitSink<axum::extract::ws::WebSocket, axum::extract::ws::Message>);
-pub(crate) struct AxumWsStream(SplitStream<axum::extract::ws::WebSocket>);
-
-impl WsSinkAdapter for AxumWsSink {
-    fn poll_ready_bin(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0)
-            .poll_ready(cx)
-            .map_err(io::Error::other)
-    }
-
-    fn start_send_bin(mut self: Pin<&mut Self>, data: Bytes) -> io::Result<()> {
-        Pin::new(&mut self.0)
-            .start_send(axum::extract::ws::Message::Binary(data))
-            .map_err(io::Error::other)
-    }
-
-    fn poll_flush_bin(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.0)
-            .poll_flush(cx)
-            .map_err(io::Error::other)
-    }
-
-    fn send_close_code<'a>(
-        &'a mut self,
-        code: u16,
-    ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            let frame = axum::extract::ws::CloseFrame {
-                code,
-                reason: Default::default(),
-            };
-            let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, async {
-                let _ = self
-                    .0
-                    .send(axum::extract::ws::Message::Close(Some(frame)))
-                    .await;
-                let _ = self.0.flush().await;
-            })
-            .await;
-        })
-    }
-}
-
-impl WsStreamAdapter for AxumWsStream {
-    fn poll_next_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut TaskContext<'_>,
-    ) -> Poll<Option<Result<WsFrame, (bool, io::Error)>>> {
-        use axum::extract::ws::Message;
-        match Pin::new(&mut self.0).poll_next(cx) {
-            Poll::Pending => Poll::Pending,
-            Poll::Ready(None) => Poll::Ready(None),
-            Poll::Ready(Some(Ok(Message::Binary(data)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Binary(data))))
-            }
-            Poll::Ready(Some(Ok(Message::Text(_)))) => Poll::Ready(Some(Ok(WsFrame::Text))),
-            Poll::Ready(Some(Ok(Message::Ping(_) | Message::Pong(_)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Control)))
-            }
-            Poll::Ready(Some(Ok(Message::Close(frame)))) => {
-                Poll::Ready(Some(Ok(WsFrame::Close(frame.map(|f| f.code)))))
-            }
-            Poll::Ready(Some(Err(error))) => {
-                let msg = error.to_string();
-                let too_big = msg.contains("Message too long") || msg.contains("too big");
-                Poll::Ready(Some(Err((too_big, io::Error::other(error)))))
-            }
-        }
-    }
-}
-
-type WsHalfSlot<T> = Arc<StdMutex<(Option<T>, Option<Waker>)>>;
-
-/// Shared close-code handle retained by the session driver so an explicit WebSocket close code
-/// (`1000`, `1001`, `1003`, `1009`, `4409`) can always be flushed or read right after `hyper` drops.
-pub(crate) struct WsCloseState<S: WsStreamAdapter, K: WsSinkAdapter> {
-    stream: WsHalfSlot<S>,
-    sink: WsHalfSlot<K>,
+pub(crate) struct WsCloseState<S> {
+    socket: Arc<StdMutex<Socket<S>>>,
     io_dropped: watch::Receiver<bool>,
-    inbound_close: Arc<AtomicU16>,
-    saw_text: Arc<AtomicBool>,
-    saw_too_big: Arc<AtomicBool>,
 }
 
-impl<S: WsStreamAdapter, K: WsSinkAdapter> WsCloseState<S, K> {
+impl<S, M, E> WsCloseState<S>
+where
+    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
+    M: TunnelMessage<Failure = E>,
+    E: std::error::Error + Send + Sync + 'static,
+{
     pub(crate) fn inbound_close_code(&self) -> Option<u16> {
-        let code = self.inbound_close.load(Ordering::Acquire);
-        (code != 0).then_some(code)
+        self.socket.lock().unwrap().inbound_close
     }
 
     pub(crate) async fn wait_io_released(&self) {
@@ -1176,140 +1127,98 @@ impl<S: WsStreamAdapter, K: WsSinkAdapter> WsCloseState<S, K> {
         crate::web::wait_flag(&mut released).await;
     }
 
-    fn take_half<T>(slot: &WsHalfSlot<T>) -> Option<T> {
-        let (half, waker) = {
-            let mut guard = slot.lock().unwrap();
-            (guard.0.take(), guard.1.take())
-        };
-        if let Some(waker) = waker {
-            waker.wake();
-        }
-        half
-    }
-
     pub(crate) async fn await_inbound_close_code(&self, limit: Duration) -> Option<u16> {
-        if let Some(code) = self.inbound_close_code() {
-            return Some(code);
-        }
-        let mut stream = Self::take_half(&self.stream)?;
-        let _ = time::timeout(limit, async {
-            loop {
-                match std::future::poll_fn(|cx| Pin::new(&mut stream).poll_next_frame(cx)).await {
-                    Some(Ok(WsFrame::Close(code))) => {
-                        if let Some(code) = code {
-                            self.inbound_close.store(code, Ordering::Release);
-                        }
+        let _ = time::timeout(
+            limit,
+            std::future::poll_fn(|cx| {
+                let mut socket = self.socket.lock().unwrap();
+                while socket.inbound_close.is_none() {
+                    if !matches!(std::task::ready!(socket.poll_data(cx)), Ok(Some(_))) {
                         break;
                     }
-                    Some(Ok(WsFrame::Control | WsFrame::Binary(_))) => continue,
-                    Some(Ok(WsFrame::Text)) => {
-                        self.saw_text.store(true, Ordering::Release);
-                        break;
-                    }
-                    Some(Err((too_big, _))) => {
-                        if too_big {
-                            self.saw_too_big.store(true, Ordering::Release);
-                        }
-                        break;
-                    }
-                    None => break,
                 }
-            }
-        })
+                Poll::Ready(())
+            }),
+        )
         .await;
         self.inbound_close_code()
     }
 
     pub(crate) fn saw_text_frame(&self) -> bool {
-        self.saw_text.load(Ordering::Acquire)
+        self.socket.lock().unwrap().saw_text
     }
 
     pub(crate) fn saw_oversized_message(&self) -> bool {
-        self.saw_too_big.load(Ordering::Acquire)
+        self.socket.lock().unwrap().saw_too_big
+    }
+
+    fn take(&self) -> Option<S> {
+        let (ws, reader, writer) = {
+            let mut socket = self.socket.lock().unwrap();
+            (socket.ws.take(), socket.reader.take(), socket.writer.take())
+        };
+        for waker in [reader, writer].into_iter().flatten() {
+            waker.wake();
+        }
+        ws
     }
 
     pub(crate) async fn close_with_code(&self, code: u16) {
-        // Detach both halves and wake any lingering H2 background task so the socket cannot
-        // outlive session teardown while keeping `_stream` alive until the close frame flushes.
-        let _stream = Self::take_half(&self.stream);
-        if let Some(mut sink) = Self::take_half(&self.sink) {
-            sink.send_close_code(code).await;
+        if let Some(mut ws) = self.take() {
+            // SinkExt::send already flushes the frame.
+            let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, ws.send(M::close(code))).await;
         }
     }
 
     pub(crate) fn detach(&self) {
-        let _stream = Self::take_half(&self.stream);
-        let _sink = Self::take_half(&self.sink);
+        drop(self.take());
     }
 }
 
-/// Adapts a split WebSocket binary message stream into `AsyncRead + AsyncWrite` for `hyper` H2.
-pub(crate) struct WsIo<S, K> {
-    stream: WsHalfSlot<S>,
-    sink: WsHalfSlot<K>,
+/// Adapts binary WebSocket messages to a byte stream for hyper H2.
+pub(crate) struct WsIo<S> {
+    socket: Arc<StdMutex<Socket<S>>>,
     io_dropped: watch::Sender<bool>,
-    inbound_close: Arc<AtomicU16>,
-    saw_text: Arc<AtomicBool>,
-    saw_too_big: Arc<AtomicBool>,
     read_buf: Bytes,
 }
 
-impl<S, K> Drop for WsIo<S, K> {
+impl<S> Drop for WsIo<S> {
     fn drop(&mut self) {
         let _ = self.io_dropped.send(true);
     }
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send>
-    WsIo<TungsteniteStream<S>, TungsteniteSink<S>>
+impl<S> WsIo<S> {
+    pub(crate) fn new(ws: S) -> (Self, WsCloseState<S>) {
+        let socket = Arc::new(StdMutex::new(Socket {
+            ws: Some(ws),
+            reader: None,
+            writer: None,
+            inbound_close: None,
+            saw_text: false,
+            saw_too_big: false,
+        }));
+        let (tx, rx) = watch::channel(false);
+        (
+            Self {
+                socket: socket.clone(),
+                io_dropped: tx,
+                read_buf: Bytes::new(),
+            },
+            WsCloseState {
+                socket,
+                io_dropped: rx,
+            },
+        )
+    }
+}
+
+impl<S, M, E> AsyncRead for WsIo<S>
+where
+    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
+    M: TunnelMessage<Failure = E>,
+    E: std::error::Error + Send + Sync + 'static,
 {
-    pub(crate) fn from_tungstenite(
-        socket: tokio_tungstenite::WebSocketStream<S>,
-    ) -> (Self, WsCloseState<TungsteniteStream<S>, TungsteniteSink<S>>) {
-        let (sink, stream) = socket.split();
-        Self::from_parts(TungsteniteStream(stream), TungsteniteSink(sink))
-    }
-}
-
-impl WsIo<AxumWsStream, AxumWsSink> {
-    pub(crate) fn from_axum(
-        socket: axum::extract::ws::WebSocket,
-    ) -> (Self, WsCloseState<AxumWsStream, AxumWsSink>) {
-        let (sink, stream) = socket.split();
-        Self::from_parts(AxumWsStream(stream), AxumWsSink(sink))
-    }
-}
-
-impl<S: WsStreamAdapter, K: WsSinkAdapter> WsIo<S, K> {
-    fn from_parts(stream: S, sink: K) -> (Self, WsCloseState<S, K>) {
-        let stream = Arc::new(StdMutex::new((Some(stream), None)));
-        let sink = Arc::new(StdMutex::new((Some(sink), None)));
-        let (io_dropped_tx, io_dropped_rx) = watch::channel(false);
-        let inbound_close = Arc::new(AtomicU16::new(0));
-        let saw_text = Arc::new(AtomicBool::new(false));
-        let saw_too_big = Arc::new(AtomicBool::new(false));
-        let state = WsCloseState {
-            stream: stream.clone(),
-            sink: sink.clone(),
-            io_dropped: io_dropped_rx,
-            inbound_close: inbound_close.clone(),
-            saw_text: saw_text.clone(),
-            saw_too_big: saw_too_big.clone(),
-        };
-        let io = Self {
-            stream,
-            sink,
-            io_dropped: io_dropped_tx,
-            inbound_close,
-            saw_text,
-            saw_too_big,
-            read_buf: Bytes::new(),
-        };
-        (io, state)
-    }
-}
-
-impl<S: WsStreamAdapter, K: WsSinkAdapter> AsyncRead for WsIo<S, K> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut TaskContext<'_>,
@@ -1318,59 +1227,25 @@ impl<S: WsStreamAdapter, K: WsSinkAdapter> AsyncRead for WsIo<S, K> {
         if buf.remaining() == 0 {
             return Poll::Ready(Ok(()));
         }
-        while self.read_buf.is_empty() {
-            let next = {
-                let mut guard = self.stream.lock().unwrap();
-                let Some(stream) = guard.0.as_mut() else {
-                    return Poll::Ready(Ok(()));
-                };
-                let poll = Pin::new(stream).poll_next_frame(cx);
-                if poll.is_pending() {
-                    guard.1 = Some(cx.waker().clone());
-                } else {
-                    guard.1 = None;
-                }
-                poll
+        if self.read_buf.is_empty() {
+            let next = self.socket.lock().unwrap().poll_data(cx);
+            let Some(data) = std::task::ready!(next)? else {
+                return Poll::Ready(Ok(()));
             };
-            match next {
-                Poll::Pending => return Poll::Pending,
-                Poll::Ready(None) => return Poll::Ready(Ok(())),
-                Poll::Ready(Some(Ok(WsFrame::Control))) => continue,
-                Poll::Ready(Some(Ok(WsFrame::Binary(data)))) => {
-                    if data.is_empty() {
-                        continue;
-                    }
-                    self.read_buf = data;
-                }
-                Poll::Ready(Some(Ok(WsFrame::Close(code)))) => {
-                    if let Some(code) = code {
-                        self.inbound_close.store(code, Ordering::Release);
-                    }
-                    return Poll::Ready(Ok(()));
-                }
-                Poll::Ready(Some(Ok(WsFrame::Text))) => {
-                    self.saw_text.store(true, Ordering::Release);
-                    return Poll::Ready(Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "unexpected text frame on binary tunnel",
-                    )));
-                }
-                Poll::Ready(Some(Err((too_big, error)))) => {
-                    if too_big {
-                        self.saw_too_big.store(true, Ordering::Release);
-                    }
-                    return Poll::Ready(Err(error));
-                }
-            }
+            self.read_buf = data;
         }
         let n = self.read_buf.len().min(buf.remaining());
-        buf.put_slice(&self.read_buf[..n]);
-        let _ = self.read_buf.split_to(n);
+        buf.put_slice(&self.read_buf.split_to(n));
         Poll::Ready(Ok(()))
     }
 }
 
-impl<S: WsStreamAdapter, K: WsSinkAdapter> AsyncWrite for WsIo<S, K> {
+impl<S, M, E> AsyncWrite for WsIo<S>
+where
+    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
+    M: TunnelMessage<Failure = E>,
+    E: std::error::Error + Send + Sync + 'static,
+{
     fn poll_write(
         self: Pin<&mut Self>,
         cx: &mut TaskContext<'_>,
@@ -1379,50 +1254,37 @@ impl<S: WsStreamAdapter, K: WsSinkAdapter> AsyncWrite for WsIo<S, K> {
         if buf.is_empty() {
             return Poll::Ready(Ok(0));
         }
-        let mut guard = self.sink.lock().unwrap();
-        let (sink_slot, waker_slot) = &mut *guard;
-        let Some(sink) = sink_slot.as_mut() else {
+        let mut guard = self.socket.lock().unwrap();
+        let Socket { ws, writer, .. } = &mut *guard;
+        let Some(ws) = ws.as_mut() else {
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "tunnel websocket closed",
             )));
         };
-        match Pin::new(&mut *sink).poll_ready_bin(cx) {
-            Poll::Pending => {
-                *waker_slot = Some(cx.waker().clone());
-                return Poll::Pending;
-            }
-            Poll::Ready(Err(error)) => {
-                *waker_slot = None;
-                return Poll::Ready(Err(error));
-            }
-            Poll::Ready(Ok(())) => {
-                *waker_slot = None;
-            }
-        }
+        let ready = Pin::new(&mut *ws).poll_ready(cx);
+        *writer = ready.is_pending().then(|| cx.waker().clone());
+        std::task::ready!(ready).map_err(io::Error::other)?;
         let n = buf.len().min(WS_MAX_FRAME_BYTES);
-        Pin::new(&mut *sink).start_send_bin(Bytes::copy_from_slice(&buf[..n]))?;
+        Pin::new(ws)
+            .start_send(M::from(Bytes::copy_from_slice(&buf[..n])))
+            .map_err(io::Error::other)?;
         Poll::Ready(Ok(n))
     }
 
     fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        let mut guard = self.sink.lock().unwrap();
-        let (sink_slot, waker_slot) = &mut *guard;
-        let Some(sink) = sink_slot.as_mut() else {
+        let mut guard = self.socket.lock().unwrap();
+        let Socket { ws, writer, .. } = &mut *guard;
+        let Some(ws) = ws.as_mut() else {
             return Poll::Ready(Ok(()));
         };
-        let poll = Pin::new(&mut *sink).poll_flush_bin(cx);
-        if poll.is_pending() {
-            *waker_slot = Some(cx.waker().clone());
-        } else {
-            *waker_slot = None;
-        }
-        poll
+        let poll = Pin::new(ws).poll_flush(cx);
+        *writer = poll.is_pending().then(|| cx.waker().clone());
+        poll.map_err(io::Error::other)
     }
 
     fn poll_shutdown(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<io::Result<()>> {
-        // Flush pending binary frames here; the session owner sends the exact WebSocket close
-        // code via `WsCloseState::close_with_code` immediately after `hyper` drops.
+        // The driver sends the session's exact close code after hyper releases its IO.
         self.poll_flush(cx)
     }
 }
@@ -1431,6 +1293,33 @@ impl<S: WsStreamAdapter, K: WsSinkAdapter> AsyncWrite for WsIo<S, K> {
 mod tests {
     use super::*;
     use axum::body::Body;
+
+    #[test]
+    fn generic_service_unavailable_does_not_imply_capacity_exhaustion() {
+        let error = map_error_response(
+            StatusCode::SERVICE_UNAVAILABLE, &HeaderMap::new(), b"shutting down", ControlOp::Tunnel,
+        );
+        assert!(matches!(error, TunnelError::CapacityFull(None)));
+        assert_eq!(error.to_string(), "tunnel server temporarily unavailable");
+    }
+
+    #[tokio::test]
+    async fn retry_after_survives_an_oversized_control_error_page() {
+        for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::SERVICE_UNAVAILABLE] {
+            let response = axum::http::Response::builder()
+                .status(status)
+                .header(header::RETRY_AFTER, "120")
+                .body(vec![0u8; MAX_CONTROL_BODY_BYTES + 1])
+                .unwrap();
+            let error = read_bounded_body(reqwest::Response::from(response)).await.unwrap_err();
+            let delay = match (status, error) {
+                (StatusCode::TOO_MANY_REQUESTS, TunnelError::RateLimited(delay))
+                | (StatusCode::SERVICE_UNAVAILABLE, TunnelError::CapacityFull(delay)) => delay,
+                (_, error) => panic!("lost retry policy: {error}"),
+            };
+            assert_eq!(delay, Some(Duration::from_secs(120)));
+        }
+    }
 
     fn https_guard() -> VisitorGuard {
         VisitorGuard {
@@ -1521,12 +1410,14 @@ mod tests {
     async fn ws_io_detach_wakes_pending_read_and_write_and_signals_io_released() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-        struct PendingStream(Option<tokio::sync::oneshot::Sender<()>>);
-        impl WsStreamAdapter for PendingStream {
-            fn poll_next_frame(
+        struct Pending(Option<tokio::sync::oneshot::Sender<()>>);
+
+        impl Stream for Pending {
+            type Item = Result<TungsteniteMessage, tokio_tungstenite::tungstenite::Error>;
+            fn poll_next(
                 mut self: Pin<&mut Self>,
-                _cx: &mut TaskContext<'_>,
-            ) -> Poll<Option<Result<WsFrame, (bool, io::Error)>>> {
+                _: &mut TaskContext<'_>,
+            ) -> Poll<Option<Self::Item>> {
                 if let Some(tx) = self.0.take() {
                     let _ = tx.send(());
                 }
@@ -1534,43 +1425,41 @@ mod tests {
             }
         }
 
-        struct PendingSink(Option<tokio::sync::oneshot::Sender<()>>);
-        impl WsSinkAdapter for PendingSink {
-            fn poll_ready_bin(
+        impl Sink<TungsteniteMessage> for Pending {
+            type Error = tokio_tungstenite::tungstenite::Error;
+            fn poll_ready(
                 mut self: Pin<&mut Self>,
-                _cx: &mut TaskContext<'_>,
-            ) -> Poll<io::Result<()>> {
+                _: &mut TaskContext<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
                 if let Some(tx) = self.0.take() {
                     let _ = tx.send(());
                 }
                 Poll::Pending
             }
 
-            fn start_send_bin(self: Pin<&mut Self>, _data: Bytes) -> io::Result<()> {
-                Ok(())
+            fn start_send(self: Pin<&mut Self>, _: TungsteniteMessage) -> Result<(), Self::Error> {
+                unreachable!()
             }
 
-            fn poll_flush_bin(
+            fn poll_flush(
                 self: Pin<&mut Self>,
-                _cx: &mut TaskContext<'_>,
-            ) -> Poll<io::Result<()>> {
-                Poll::Pending
+                _: &mut TaskContext<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                unreachable!()
             }
 
-            fn send_close_code<'a>(
-                &'a mut self,
-                _code: u16,
-            ) -> Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-                Box::pin(async {})
+            fn poll_close(
+                self: Pin<&mut Self>,
+                _: &mut TaskContext<'_>,
+            ) -> Poll<Result<(), Self::Error>> {
+                unreachable!()
             }
         }
 
         let (read_polled_tx, read_polled_rx) = tokio::sync::oneshot::channel();
         let (write_polled_tx, write_polled_rx) = tokio::sync::oneshot::channel();
-        let (mut read_io, read_state) =
-            WsIo::from_parts(PendingStream(Some(read_polled_tx)), PendingSink(None));
-        let (mut write_io, write_state) =
-            WsIo::from_parts(PendingStream(None), PendingSink(Some(write_polled_tx)));
+        let (mut read_io, read_state) = WsIo::new(Pending(Some(read_polled_tx)));
+        let (mut write_io, write_state) = WsIo::new(Pending(Some(write_polled_tx)));
 
         let read_task = tokio::spawn(async move {
             let mut buf = [0u8; 16];
@@ -1587,11 +1476,11 @@ mod tests {
         // Wait until both tasks actually entered poll_read / poll_write and parked their wakers.
         time::timeout(Duration::from_secs(1), read_polled_rx)
             .await
-            .expect("read task must enter poll_next_frame")
+            .expect("read task must enter poll_next")
             .unwrap();
         time::timeout(Duration::from_secs(1), write_polled_rx)
             .await
-            .expect("write task must enter poll_ready_bin")
+            .expect("write task must enter poll_ready")
             .unwrap();
         assert!(!read_task.is_finished(), "read task must stay parked before detach");
         assert!(!write_task.is_finished(), "write task must stay parked before detach");

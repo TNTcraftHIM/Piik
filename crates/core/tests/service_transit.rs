@@ -338,7 +338,54 @@ fn prove_service_screen(
 }
 
 #[test]
+fn required_watch_started_during_either_service_hop_interruption_recovers() {
+    for source_side in [true, false] {
+        let mut net = RoomNetwork::new();
+        let policy = TransitPolicy { files: TransitMode::Required, ..ALL_KINDS };
+        net.authority.set_transit_policy(policy);
+        let [host, viewer, service] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, host, false);
+        let receiver = join(&mut net, viewer, false);
+        let relay = join(&mut net, service, true);
+        let room = private_room(&mut net, host, viewer);
+        let direct = pair(&net, viewer, source).id;
+        confirm_hop(&mut net, [host, viewer], direct);
+        request_attachment(&mut net, host, viewer, &room);
+        let effects = register_service_kinds(&mut net, Some(relay), policy).unwrap();
+        accepted(net.deliver(effects));
+        confirm_service_path(&mut net, service, host, viewer);
+        assert_eq!(net.state(viewer).files[0].upstream, Some(relay));
+
+        let socket = if source_side { host } else { viewer };
+        let link = pair(&net, socket, relay).id;
+        let report = |state: &str| json!({"type":"link_state","pairId":link,"state":state});
+        command(&mut net, socket, report("disconnected"));
+        let watch = start_peer_watch(&mut net, host, viewer, &room, source);
+        let upstream = |net: &RoomNetwork| net.state(viewer).watch_bytes.iter()
+            .find(|p| p.activity_id == watch && p.receiving).unwrap().upstream;
+        assert_eq!(upstream(&net), None);
+        assert!(pair(&net, viewer, source).rooms.is_empty());
+        assert_eq!(pair(&net, socket, relay).id, link);
+
+        command(&mut net, socket, report("connected"));
+        assert_eq!(upstream(&net), Some(relay), "source_side={source_side}");
+        assert!(net.state(service).watch_bytes.iter().any(|p| p.activity_id == watch
+            && p.upstream == Some(source) && p.downstream == [receiver]));
+        assert!(pair(&net, viewer, source).rooms.is_empty());
+    }
+}
+
+#[test]
 fn required_bytes_use_the_service_while_the_same_viewers_screen_stays_direct() {
+    check_required_bytes(false);
+}
+
+#[test]
+fn required_bytes_do_not_fall_back_when_the_registered_service_link_fails() {
+    check_required_bytes(true);
+}
+
+fn check_required_bytes(fail_link: bool) {
     let mut net = RoomNetwork::new();
     let policy = TransitPolicy { screen: TransitMode::Off, voice: TransitMode::Auto, files: TransitMode::Required };
     net.authority.set_transit_policy(policy);
@@ -368,7 +415,16 @@ fn required_bytes_use_the_service_while_the_same_viewers_screen_stays_direct() {
     assert_eq!(upstreams(&net), (Some(relay), Some(relay)));
     assert!(pair(&net, viewer, source).incoming.iter().any(|f| f.publication_id == picture));
     assert!(pair(&net, viewer, source).rooms.is_empty(), "the direct screen pair carries no file or watch grants");
-    set_preference(&mut net, host, &room, false);
+    if fail_link {
+        let downstream = pair(&net, viewer, relay).id;
+        command(&mut net, viewer, json!({"type":"link_state","pairId":downstream,"state":"failed"}));
+        let status = net.state(viewer).channel.rooms.iter().find(|r| r.id == room).unwrap().service_relay.as_ref().unwrap();
+        assert!(status.enabled && status.available);
+        assert_eq!(status.required, ["files"]);
+    } else {
+        set_preference(&mut net, host, &room, false);
+    }
+    assert!(pair(&net, viewer, source).rooms.is_empty());
     assert_eq!(upstreams(&net), (None, None));
     assert!(pair(&net, viewer, source).incoming.iter().any(|f| f.publication_id == picture));
 }
@@ -526,6 +582,37 @@ fn exact_service_lease_carries_assigned_media_and_bytes_without_room_read() {
     assert!(!bytes.receiving);
     assert!(net.state(service).watch_activities.is_empty());
     assert!(net.state(service).watch_subscriptions.is_empty());
+
+    // Inspect the first broadcast, before the writer can answer its Sync.
+    for policy in [
+        TransitPolicy { screen: TransitMode::Off, ..ALL_KINDS },
+        TransitPolicy { voice: TransitMode::Off, ..ALL_KINDS },
+        TransitPolicy { files: TransitMode::Off, ..ALL_KINDS },
+    ] {
+        let mut authority = net.authority.clone();
+        authority.set_transit_policy(policy);
+        let changed = authority.set_service_endpoint(Some(ServiceEndpoint {
+            connection_id: service, session_id: relay,
+        }), 101);
+        let state = changed.events.iter().find_map(|(to, event)| match event {
+            Event::State { state } if *to == service => Some(state),
+            _ => None,
+        }).unwrap();
+        assert!(state.channel.rooms.iter().all(|row| row.id != room));
+        assert!(state.watch_activities.is_empty() && state.voice.is_empty());
+        for (id, mode) in [(picture, policy.screen), (voice, policy.voice)] {
+            assert_eq!(state.publications.iter().any(|p| p.id == id), mode != TransitMode::Off);
+            for pair_id in [up, down] {
+                let pair = state.pairs.iter().find(|pair| pair.id == pair_id).unwrap();
+                assert_eq!(pair.incoming.iter().chain(&pair.outgoing).any(|flow| flow.publication_id == id),
+                    mode != TransitMode::Off);
+            }
+        }
+        let bytes = policy.files != TransitMode::Off;
+        assert_eq!(!state.files.is_empty(), bytes);
+        assert_eq!(!state.watch_bytes.is_empty(), bytes);
+        assert_eq!(state.pairs.iter().filter(|p| p.rooms.contains(&room)).count(), if bytes { 2 } else { 0 });
+    }
 
     let supplied = net
         .state(service)
@@ -990,6 +1077,204 @@ fn a_service_that_offers_no_kind_reads_as_unavailable() {
     assert_eq!(offer(&mut net, voice), Some(true));
 }
 
+fn seed_writer_room(policy: TransitPolicy) -> (RoomNetwork, Uuid, Uuid, String) {
+    use piik_core::{wire::HostingMode, RoomState};
+    let mut net = RoomNetwork::new();
+    net.authority.set_hosting_mode(HostingMode::Lightweight);
+    net.authority.set_transit_policy(policy);
+    let writer = Uuid::new_v4();
+    let relay = join(&mut net, writer, true);
+    let endpoint = ServiceEndpoint { session_id: relay, connection_id: writer };
+    net.authority.set_room_writer(endpoint).unwrap();
+    net.authority.reserve_bootstrap_rooms(endpoint, &[("living", "Living room")]).unwrap();
+    let effects = net.authority.set_service_endpoint(Some(endpoint), 100);
+    accepted(net.deliver(effects));
+    let room = net.open_room(writer, RoomState::new(
+        "living".into(), "Living room".into(), Default::default(),
+        net.authority.identity().1, RoomAccess::Public, false, None,
+    ).unwrap());
+    (net, writer, relay, room)
+}
+
+#[test]
+fn seed_writer_watch_bytes_follow_files_policy_after_a_confirmed_direct_link_fails() {
+    for policy in [
+        TransitPolicy::default(),
+        TransitPolicy { files: TransitMode::Off, ..ALL_KINDS },
+        TransitPolicy { screen: TransitMode::Off, ..ALL_KINDS },
+    ] {
+        let (mut net, writer, relay, room) = seed_writer_room(policy);
+        let [publisher, viewer] = std::array::from_fn(|_| Uuid::new_v4());
+        let source = join(&mut net, publisher, false);
+        let upstream = (policy != TransitPolicy::default()).then(|| {
+            let upstream = pair(&net, writer, source).id;
+            confirm_hop(&mut net, [writer, publisher], upstream);
+            upstream
+        });
+        let destination = join(&mut net, viewer, false);
+        let direct_first = net.state(viewer).pairs.iter().any(|p| p.peer_id == source);
+        if !direct_first {
+            let downstream = pair(&net, writer, destination).id;
+            confirm_hop(&mut net, [writer, viewer], downstream);
+        }
+        let direct = pair(&net, viewer, source).id;
+        confirm_hop(&mut net, [publisher, viewer], direct);
+        let watch = start_peer_watch(&mut net, publisher, viewer, &room, source);
+        let assert_upstream = |net: &RoomNetwork, expected| {
+            let plan = net.state(viewer).watch_bytes.iter().find(|p| p.activity_id == watch).unwrap();
+            assert!(plan.receiving);
+            assert_eq!(plan.source.session_id, source);
+            assert_eq!(plan.upstream, expected);
+        };
+        acknowledge_hop(&mut net, [publisher, viewer], direct, &room);
+        assert_upstream(&net, Some(source));
+        assert!(net.state(writer).watch_bytes.is_empty());
+
+        command(&mut net, viewer, json!({"type":"link_state","pairId":direct,"state":"failed"}));
+        if direct_first && upstream.is_some() {
+            let downstream = pair(&net, writer, destination).id;
+            confirm_hop(&mut net, [writer, viewer], downstream);
+        }
+        assert!(net.state(viewer).pairs.iter().all(|p| p.peer_id != source));
+        if policy.files == TransitMode::Auto {
+            let downstream = pair(&net, writer, destination).id;
+            acknowledge_hop(&mut net, [publisher, writer], upstream.unwrap(), &room);
+            acknowledge_hop(&mut net, [writer, viewer], downstream, &room);
+            assert_upstream(&net, Some(relay));
+            let copy = net.state(writer).watch_bytes.iter().find(|p| p.activity_id == watch).unwrap();
+            assert_eq!(copy.upstream, Some(source));
+            assert_eq!(copy.downstream, [destination]);
+            assert!(!copy.receiving);
+            set_preference(&mut net, writer, &room, false);
+        }
+        assert_upstream(&net, None);
+        if policy == TransitPolicy::default() {
+            assert!(net.state(writer).pairs.is_empty());
+            for socket in [publisher, viewer] {
+                assert!(net.state(socket).pairs.iter().all(|pair| pair.peer_id != relay));
+            }
+        }
+        assert!(net.state(writer).watch_bytes.is_empty());
+        assert!(net.state(writer).pairs.iter().all(|p| !p.rooms.contains(&room)));
+        assert!(net.state(viewer).channel.rooms.iter().any(|r| r.id == room && r.available));
+    }
+}
+
+fn check_seed_writer_screen(policy: TransitPolicy) {
+    use piik_core::wire::HostingMode;
+    let (mut net, writer, relay, room) = seed_writer_room(policy);
+    let endpoint = ServiceEndpoint { session_id: relay, connection_id: writer };
+    let [publisher, viewer] = std::array::from_fn(|_| Uuid::new_v4());
+
+    // Channel standby can offer either edge to the last arrival first.
+    let source = join(&mut net, publisher, false);
+    if policy == TransitPolicy::default() {
+        let destination = join(&mut net, viewer, false);
+        let picture = screen(&mut net, publisher, viewer, &room);
+        let direct = pair(&net, viewer, source).id;
+        confirm_hop(&mut net, [publisher, viewer], direct);
+        assert!(pair(&net, publisher, destination).outgoing.iter().any(|f| f.publication_id == picture));
+        command(&mut net, viewer, json!({"type":"link_state","pairId":direct,"state":"failed"}));
+        assert!(net.state(writer).pairs.is_empty());
+        for socket in [publisher, viewer] {
+            let state = net.state(socket);
+            assert_eq!(state.channel.hosting_mode, HostingMode::Lightweight);
+            assert!(state.channel.rooms.iter().any(|r| r.id == room && r.available));
+            assert!(state.pairs.iter().all(|p| p.peer_id != relay));
+        }
+        return;
+    }
+    let upstream = pair(&net, writer, source).id;
+    confirm_hop(&mut net, [writer, publisher], upstream);
+    let destination = join(&mut net, viewer, false);
+    let direct_first = net.state(viewer).pairs.iter().any(|p| p.peer_id == source);
+    if !direct_first {
+        let downstream = pair(&net, writer, destination).id;
+        confirm_hop(&mut net, [writer, viewer], downstream);
+    }
+    let direct = pair(&net, viewer, source).id;
+    command(&mut net, viewer, json!({"type":"link_state","pairId":direct,"state":"failed"}));
+    if direct_first {
+        let downstream = pair(&net, writer, destination).id;
+        confirm_hop(&mut net, [writer, viewer], downstream);
+    }
+
+    let picture = screen(&mut net, publisher, viewer, &room);
+    assert!(net.state(viewer).pairs.iter().all(|p| p.peer_id != source));
+    let input = pair(&net, writer, source);
+    assert_eq!(input.id, upstream);
+    let output = pair(&net, writer, destination);
+    if policy.screen == TransitMode::Auto {
+        prove_service_screen(&mut net, viewer, writer, source, relay, picture);
+        command(&mut net, writer, json!({"type":"browse","roomId":room,"active":true}));
+        assert!(pair(&net, writer, destination).outgoing.iter()
+            .any(|f| f.publication_id == picture && f.selected));
+
+        if policy.voice == TransitMode::Off {
+            // One confirmed pair carries both directions of personal voice and a screen
+            // the writer watches while forwarding the same publication to another viewer.
+            command(&mut net, writer, json!({"type":"subscribe","publicationId":picture,"enabled":true}));
+            for socket in [writer, publisher] {
+                command(&mut net, socket, json!({"type":"voice","roomId":room,"joined":true,"muted":false,"deafened":false}));
+            }
+            let [mine, theirs] = std::array::from_fn(|_| Uuid::new_v4());
+            for (socket, id) in [(writer, mine), (publisher, theirs)] {
+                command(&mut net, socket, json!({"type":"publish","publication":{"id":id,"roomId":room,"kind":"voice"}}));
+            }
+            let personal = |net: &RoomNetwork| {
+                let pair = pair(net, writer, source);
+                assert_eq!(pair.id, upstream);
+                assert!(net.state(writer).subscriptions.contains(&picture));
+                assert!(pair.incoming.iter().any(|f| f.publication_id == picture && f.selected));
+                assert!(pair.incoming.iter().any(|f| f.publication_id == theirs && f.selected));
+                assert!(pair.outgoing.iter().any(|f| f.publication_id == mine && f.input_flow_id.is_none() && f.selected));
+            };
+            personal(&net);
+            assert!(pair(&net, writer, destination).outgoing.iter()
+                .any(|f| f.publication_id == picture && f.input_flow_id.is_some() && f.selected));
+            set_preference(&mut net, writer, &room, false);
+            personal(&net);
+            assert!(net.state(writer).pairs.iter().all(|p| p.outgoing.iter().all(|f| f.publication_id != picture)));
+            return;
+        }
+
+        // Withdraw the service before the writer answers Sync. Its public Read survives.
+        net.authority.set_transit_policy(TransitPolicy::default());
+        let retired = net.authority.set_service_endpoint(Some(endpoint), 101);
+        for connection in [writer, publisher, viewer] {
+            let state = retired.events.iter().find_map(|(to, event)| match event {
+                Event::State { state } if *to == connection => Some(state),
+                _ => None,
+            }).unwrap();
+            assert_eq!(state.channel.hosting_mode, HostingMode::Lightweight);
+            let row = state.channel.rooms.iter().find(|row| row.id == room).unwrap();
+            assert_eq!(row.reads(), net.state(connection).channel.rooms.iter().find(|r| r.id == room).unwrap().reads());
+            assert!(state.pairs.iter().all(|pair| pair.incoming.iter().chain(&pair.outgoing)
+                .all(|flow| flow.publication_id != picture)), "withdrawn seed relay survived until Sync");
+        }
+    } else {
+        assert!(input.incoming.iter().all(|f| f.publication_id != picture));
+        assert!(output.outgoing.iter().all(|f| f.publication_id != picture));
+        assert!(pair(&net, viewer, relay).incoming.iter().all(|f| f.publication_id != picture));
+    }
+}
+
+#[test]
+fn seed_writer_screen_off_never_grants_third_party_media() {
+    check_seed_writer_screen(TransitPolicy::default());
+    check_seed_writer_screen(TransitPolicy { screen: TransitMode::Off, ..ALL_KINDS });
+}
+
+#[test]
+fn seed_writer_keeps_its_screen_subscription_and_direct_voice_when_transit_stops() {
+    check_seed_writer_screen(TransitPolicy { voice: TransitMode::Off, ..ALL_KINDS });
+}
+
+#[test]
+fn seed_writer_screen_auto_delivers_after_direct_failure() {
+    check_seed_writer_screen(ALL_KINDS);
+}
+
 #[test]
 fn public_read_grants_the_registered_server_no_participant_role() {
     let mut net = RoomNetwork::new();
@@ -1023,6 +1308,24 @@ fn public_read_alone_does_not_keep_withdrawn_service_work() {
     let effects = register_service(&mut net, Some(relay)).unwrap();
     accepted(net.deliver(effects));
     let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+    // Turning off only screen transit leaves the public directory and its
+    // ordinary readers intact even if the writer hasn't acknowledged Sync.
+    let mut changed = net.authority.clone();
+    changed.set_transit_policy(TransitPolicy { screen: TransitMode::Off, ..ALL_KINDS });
+    let first = changed.set_service_endpoint(Some(ServiceEndpoint {
+        connection_id: service, session_id: relay,
+    }), 101);
+    for connection in [service, viewer, host, operator_page] {
+        let state = first.events.iter().find_map(|(to, event)| match event {
+            Event::State { state } if *to == connection => Some(state),
+            _ => None,
+        }).unwrap();
+        let row = state.channel.rooms.iter().find(|row| row.id == room).unwrap();
+        assert!(!row.participant_session_ids.contains(&relay));
+        assert_eq!(row.reads(), net.state(connection).channel.rooms.iter().find(|r| r.id == room).unwrap().reads());
+        assert!(state.pairs.iter().all(|pair| pair.incoming.iter().chain(&pair.outgoing)
+            .all(|flow| flow.publication_id != picture)));
+    }
     let retired_pairs: Vec<_> = net
         .state(service)
         .pairs
@@ -1471,6 +1774,31 @@ fn confirm_hop_at(net: &mut RoomNetwork, endpoints: [Uuid; 2], pair_id: Uuid, no
             now,
         );
     }
+}
+
+#[test]
+fn a_departure_does_not_restart_a_direct_retry_over_the_service() {
+    let mut net = RoomNetwork::new();
+    let [host, viewer, service, observer] = [(); 4].map(|_| Uuid::new_v4());
+    let source = join(&mut net, host, false);
+    join(&mut net, viewer, false);
+    // A passive reader must not occupy either endpoint with a pending standby link.
+    command(&mut net, observer, json!({"type":"join","name":"Reader","canUsePeerTransport":false}));
+    let relay = join(&mut net, service, true);
+    let room = net.create(host, RoomAccess::Public, false);
+    command(&mut net, observer, json!({"type":"browse","roomId":room,"active":true}));
+    let effects = register_service(&mut net, Some(relay)).unwrap();
+    accepted(net.deliver(effects));
+    let picture = bridge(&mut net, host, viewer, service, source, relay, &room, true);
+    let playing = pair(&net, viewer, relay).incoming.iter()
+        .find(|f| f.publication_id == picture && f.selected).unwrap().id;
+    expire(&mut net, 5_100);
+    let retry = pair(&net, viewer, source).id;
+    command_at(&mut net, observer, json!({"type":"leave"}), 5_101);
+    assert_eq!(pair(&net, viewer, source).id, retry);
+    assert!(pair(&net, viewer, relay).incoming.iter().any(|f| f.id == playing && f.selected));
+    confirm_hop_at(&mut net, [host, viewer], retry, 5_102);
+    assert!(pair(&net, viewer, source).incoming.iter().any(|f| f.publication_id == picture && !f.selected));
 }
 
 #[test]
@@ -2009,6 +2337,44 @@ fn expired_direct_comparison_reenters_on_same_pair_promotes_on_proof_and_retires
         assert_no_payload(&net, service);
         assert_eq!(topology(&mut net, host, &room).transit_session, None);
         assert_eq!(expire(&mut net, u64::MAX), 0);
+    }
+
+    // The recovered pair already carries voice. A screen limit change during a
+    // decoded trial must withdraw only that trial, not voice or the service picture.
+    {
+        let (mut net, host, viewer, _, source, relay, room, picture, direct, incumbent, _, expired) =
+            setup_expired_trial();
+        for socket in [host, viewer] {
+            command_at(&mut net, socket, json!({"type":"voice","roomId":room,
+                "joined":true,"muted":false,"deafened":false}), expired + 1);
+        }
+        let voice = Uuid::new_v4();
+        command_at(&mut net, host, json!({"type":"publish",
+            "publication":{"id":voice,"roomId":room,"kind":"voice"}}), expired + 2);
+        let audio = pair(&net, viewer, source).incoming.iter()
+            .find(|flow| flow.publication_id == voice && flow.selected).unwrap().id;
+        command_at(&mut net, viewer, json!({"type":"flow_state","pairId":direct,
+            "flowId":audio,"state":"forwardable"}), expired + 3);
+        let now = expired + SCREEN_PREPARE_MS;
+        assert!(expire(&mut net, now) > 0);
+        let check = |net: &RoomNetwork| {
+            let live = pair(net, viewer, source);
+            assert_eq!(live.id, direct);
+            assert!(live.incoming.iter().any(|flow| flow.id == audio && flow.selected));
+            assert!(pair(net, viewer, relay).incoming.iter().any(|flow| flow.id == incumbent && flow.selected));
+            live.incoming.iter().find(|flow| flow.publication_id == picture).map(|flow| (flow.id, flow.selected))
+        };
+        let (trial, selected) = check(&net).unwrap();
+        assert!(!selected);
+        command_at(&mut net, viewer, json!({"type":"flow_state","pairId":direct,
+            "flowId":trial,"state":"decoded"}), now + 1);
+        assert_eq!(check(&net), Some((trial, false)));
+        let limit = |value: Option<u32>| json!({"type":"set_screen_direct_limit","publicationId":picture,"limit":value});
+        command_at(&mut net, host, limit(Some(1)), now + 2);
+        assert_eq!(check(&net), None);
+        command_at(&mut net, host, limit(None), now + 3);
+        let (fresh, selected) = check(&net).unwrap();
+        assert!(!selected && fresh != trial);
     }
 
     // 2. Non-spinning while another operation owns preparation past viewer1's elapsed quiet interval.

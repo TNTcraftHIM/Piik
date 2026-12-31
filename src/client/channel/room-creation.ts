@@ -1,10 +1,10 @@
 import type { ChannelRoom, ChannelSnapshot, RoomCreationPolicy, RoomSettings } from "./protocol";
 import { DEFAULT_RELAY_CAPACITY } from "../../shared/core-limits";
-import { can } from "./protocol";
+import { readableRoom } from "./protocol";
 
 export class RoomCreationInterrupted extends Error {
-  constructor(readonly roomId: string | undefined, readonly committed: boolean) {
-    super(committed ? "room_created_connection_failed" : "room_creation_unconfirmed");
+  constructor(readonly roomId: string | undefined, readonly committed: boolean, options?: ErrorOptions) {
+    super(committed ? "room_created_connection_failed" : "room_creation_unconfirmed", options);
   }
 }
 
@@ -14,7 +14,7 @@ export function roomCreationPolicyFor(channel: Pick<ChannelSnapshot["channel"], 
 
 /** Both layouts use the same last visit. Only the room's current grants authorize returning. */
 export function recentRoom<T extends Pick<ChannelRoom, "id" | "can">>(rooms: readonly T[], lastId?: string): T | undefined {
-  return rooms.find(room => room.id === lastId && can(room, "read"));
+  return readableRoom(rooms, lastId);
 }
 
 export type RoomDraft = Pick<RoomSettings, "name" | "icon" | "picture" | "access" | "hidden" | "voiceBitrate" | "allowServiceRelay"> & { password: string; removePassword: boolean; relayCapacity: number | null };
@@ -22,6 +22,11 @@ export type RoomDraft = Pick<RoomSettings, "name" | "icon" | "picture" | "access
 export function roomDraft(room?: ChannelRoom): RoomDraft {
   return { name: room?.name ?? "", icon: room?.icon ?? "couch", access: room?.access ?? "public", hidden: room?.hidden ?? false,
     password: "", removePassword: false, relayCapacity: room?.relayCapacity ?? DEFAULT_RELAY_CAPACITY };
+}
+
+/** A room can revoke existing permission even while the forwarding service is offline. */
+export function canSetServiceRelay(relay: ChannelRoom["serviceRelay"]): boolean {
+  return !!relay && (relay.available || relay.enabled);
 }
 
 export function roomSettingsPatch(dirty: Partial<RoomDraft>, room: Pick<ChannelRoom,
@@ -35,7 +40,9 @@ export function roomSettingsPatch(dirty: Partial<RoomDraft>, room: Pick<ChannelR
   if (picture !== undefined && picture !== (room.reading ? room.picture ?? null : undefined)) changes.picture = picture;
   if (relayCapacity !== undefined && relayCapacity !== room.relayCapacity) changes.relayCapacity = relayCapacity;
   if (voiceBitrate !== undefined && voiceBitrate !== room.voiceBitrate) changes.voiceBitrate = voiceBitrate;
-  if (allowServiceRelay !== undefined && allowServiceRelay !== room.serviceRelay?.enabled) changes.allowServiceRelay = allowServiceRelay;
+  if (allowServiceRelay !== undefined && canSetServiceRelay(room.serviceRelay) && allowServiceRelay !== room.serviceRelay?.enabled) {
+    changes.allowServiceRelay = allowServiceRelay;
+  }
   if (inviteOnly) {
     if (Object.keys(changes).length === 0) return changes;
     if (room.access !== "private") changes.access = "private";

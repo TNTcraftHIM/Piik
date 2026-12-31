@@ -1,5 +1,4 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from "react";
-import { launcherReturn } from "../../native/activation";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
@@ -11,12 +10,13 @@ import type { RoomLayout } from "../../lib/room-preferences";
 import type { ChannelController } from "../types";
 import { can, hostingModeSchema, roomCreationPolicySchema, type DomainSettings, type HostingMode, type RoomCreationPolicy } from "../protocol";
 import { ChannelAction } from "./ChannelAction";
-import { ChannelConfirmDialog, ChannelSettingsActions, ChannelSettingsDialog, type SettingsDialogControl } from "./ChannelSettingsDialog";
-import { useSettingsAction, useSubmittedForm, type ClosedFormOutcome } from "../../ui/use-settings-action";
+import { ChannelSettingsActions, ChannelSettingsDialog, type SettingsDialogControl } from "./ChannelSettingsDialog";
+import { useSettingsAction, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { ChannelIdentityFields, ChannelIdentityMark } from "./ChannelIdentity";
 import { interfaceOptions } from "./ChannelInterfaceControl";
 import { BackupControls } from "./BackupControls";
+import { useLauncherReturn } from "./use-launcher-return";
 import "./channel-room-controls.css";
 import "./channel-site-settings.css";
 
@@ -29,7 +29,7 @@ const hostingHold = (change: string) =>
  * The channel's place menu at the top left: the way to its rooms, this page's layout, its maintenance
  * and the way back to the launcher. Whoever the site lets manage it maintains its identity and hosted metadata here.
  */
-export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = false, brief = false, onOverview, confirmLeave, layout, onLayoutChange }: {
+export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = false, brief = false, onOverview, onOpenConnections, confirmLeave = false, layout, onLayoutChange }: {
   /** The page returns focus here when what it was on disappears. */
   ref?: RefObject<HTMLButtonElement | null>;
   channel: ChannelController; onClosedOutcome?: ClosedFormOutcome;
@@ -37,7 +37,11 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   compact?: boolean;
   /** Where the trigger is too narrow for the name, it keeps the mascot and chevron and the open menu names the channel. */
   brief?: boolean;
-  onOverview(): void; confirmLeave?: boolean;
+  onOverview(): void;
+  /** Opens the room-wide connections view when a readable room is active. */
+  onOpenConnections?: () => void;
+  /** Whether leaving this page would end something on it. */
+  confirmLeave?: boolean;
   layout: RoomLayout; onLayoutChange(value: RoomLayout): void;
 }) {
   const { t } = useCopy();
@@ -48,8 +52,7 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const name = draft.name ?? current?.name ?? "";
   const icon = draft.icon ?? current?.icon ?? "couch";
   const [open, setOpen] = useState(false), [imageBusy, setImageBusy] = useState(false);
-  const [restoring, setRestoring] = useState(false);
-  const { error, run } = useSettingsAction(open);
+  const { error, run } = useSettingsAction(open, undefined, onClosedOutcome);
   const busy = channel.pending.has("domain"), backupBusy = channel.pending.has("domain-backup");
   const unavailable = !manages || channel.connection !== "connected";
   const disabled = unavailable || busy || backupBusy;
@@ -68,13 +71,11 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   const policyChanged = policy !== current?.roomCreationPolicy;
   const hostingChanged = hosting !== current?.hostingMode;
   const changed = identityChanged || policyChanged || hostingChanged;
-  const canSave = !!current && changed && !disabled && !imageBusy && !!name.trim();
-  const close = () => { setOpen(false); setRestoring(false); };
-  useLayoutEffect(() => { if (!manages && !restoring) setOpen(false); }, [manages, restoring]);
-  const formResult = useSubmittedForm(open, close, onClosedOutcome);
+  const canSave = !!current && changed && !disabled && !imageBusy;
+  const close = () => setOpen(false);
+  useLayoutEffect(() => { if (!manages) setOpen(false); }, [manages]);
   const openSettings = () => { resetDraft(); setOpen(true); };
-  const returnHome = launcherReturn();
-  const [confirming, setConfirming] = useState(false);
+  const launcher = useLauncherReturn(confirmLeave);
   const [expanded, setExpanded] = useState(false);
   const ownTrigger = useRef<HTMLButtonElement>(null);
   const trigger = ref ?? ownTrigger;
@@ -87,13 +88,15 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
   };
   const overview = () => { dismiss(); onOverview(); };
   const channelName = current?.name ?? "Piik";
+  const menuLabel = t("channel.siteSettings.menu", { name: channelName });
   const channelIdentity = <><ChannelIdentityMark icon={current?.icon ?? "couch"} size={22} /><strong>{channelName}</strong></>;
   return <>
-    <Tooltip disabled={expanded} {...brief ? { text: channelName, place: "below", align: "start" } as const : { overflow: { text: channelName, selector: "strong" } }}>
+    <Tooltip disabled={expanded} {...brief ? { text: menuLabel, place: "below", align: "start" } as const : { overflow: { text: channelName, selector: "strong" } }}>
       <button ref={trigger} className={`lr-btn is-quiet c3-site-name-action ${compact ? "is-compact" : "is-dense"}${expanded ? " is-on" : ""}`}
-        type="button" aria-label={channelName} aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
+        type="button" aria-label={menuLabel} aria-haspopup="menu" aria-expanded={expanded} aria-controls={`${id}-menu`} popoverTarget={`${id}-menu`}
         onClick={event => {
-          if (!menu.current?.matches(":popover-open") || !event.currentTarget.querySelector(".lr-brand-mark")?.contains(event.target as Node)) return;
+          // Pressing the channel again with its menu open goes to its overview.
+          if (!menu.current?.matches(":popover-open")) return;
           event.preventDefault();
           overview();
         }}
@@ -117,9 +120,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
         if (event.key === "Tab") dismiss();
         else navigateMenu(event);
       }}>
-      {/* The menu's accessible name already says this; the line restores what a brief trigger leaves out. */}
-      {brief && <><div className="c3-channel-menu-heading" aria-hidden="true">{channelIdentity}</div>
-        <div role="separator" className="lr-menu-separator" /></>}
+      <div className="c3-channel-menu-heading" aria-hidden="true">{channelIdentity}</div>
+      <div role="separator" className="lr-menu-separator" />
       <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
         aria-label={t("channel.previewPage.roomsOverview")} aria-describedby={`${id}-overview`}
         onClick={overview}><Glyph name="couch" size={18} />
@@ -131,38 +133,34 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
         <ChoiceMenuItems id={`${id}-layout`} value={layout} options={interfaceOptions(t)}
           onChoose={value => { dismiss(); onLayoutChange(value); }} />
       </div>
-      {manages && <><div role="separator" className="lr-menu-separator" />
-        <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
-          onClick={() => { dismiss(); openSettings(); }}><Glyph name="sliders" size={18} /><span className="lr-choice-menu-label">{title}</span></button></>}
-      {returnHome && <div role="separator" className="lr-menu-separator" />}
-      {returnHome &&
-        <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item"
+      {(onOpenConnections || manages) && <div role="separator" className="lr-menu-separator" />}
+      {onOpenConnections && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
+        onClick={() => { dismiss(); onOpenConnections(); }}><Glyph name="bars" size={18} /><span className="lr-choice-menu-label">{t("host.details")}</span></button>}
+      {manages && <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup="dialog"
+        onClick={() => { dismiss(); openSettings(); }}><Glyph name="settings" size={18} /><span className="lr-choice-menu-label">{title}</span></button>}
+      {launcher && <div role="separator" className="lr-menu-separator" />}
+      {launcher &&
+        <button type="button" tabIndex={-1} role="menuitem" className="lr-choice-menu-item" aria-haspopup={launcher.hasPopup}
           aria-label={t("client.bookmarks.returnLauncher")} aria-describedby={`${id}-launcher`}
-          onClick={() => {
-            if (!confirmLeave) return returnHome();
-            dismiss();
-            setConfirming(true);
-          }}><Glyph name="arrowLeft" size={18} />
+          onClick={() => { dismiss(); launcher.go(); }}><Glyph name="arrowLeft" size={18} />
           <span><span className="lr-choice-menu-label">{t("client.bookmarks.returnLauncher")}</span>
             <small className="lr-menu-description" id={`${id}-launcher`}>{t("client.bookmarks.returnLauncherHint")}</small></span></button>}
     </div>
-    {confirming && returnHome && <ChannelConfirmDialog navigates icon="arrowLeft" title={t("client.bookmarks.returnLauncher")}
-      label={t("client.bookmarks.returnLauncher")} question={t("client.bookmarks.switchHint")}
-      onClose={() => setConfirming(false)} onConfirm={returnHome} />}
+    {launcher?.dialog}
     {/* The parts are titled sections of one page, so Save and Cancel stay the only way to finish. */}
-    {open && (manages || restoring) && <ChannelSettingsDialog control={sheet} sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined}
-      dismissOnBackdrop={!changed && !busy && !backupBusy && !imageBusy && !restoring} error={error} onClose={formResult.close}>
+    {open && manages && <ChannelSettingsDialog control={sheet} sheet connection={channel.connection} title={current?.name ?? title} caption={current ? title : undefined}
+      dismissOnBackdrop={!changed && !busy && !backupBusy && !imageBusy} error={error} onClose={close}>
       <div className="c3-settings-body">
         <form id={id} className="c3-settings-panels" onKeyDownCapture={protectFormComposition} onSubmit={event => {
           event.preventDefault();
           if (!canSave) return;
-          void run(() => formResult.submit(current.name, async () => {
+          void run(async () => {
             if (identityChanged) await channel.updateDomain(identity);
             if (policyChanged) await channel.setRoomCreationPolicy(policy);
             if (hosting && hostingChanged) await channel.setHostingMode(hosting);
-          }, () => "common.saved"), close);
+          }, close, { target: current.name, success: () => "common.saved" });
         }}>
-          {manages && <section className="c3-settings-section" aria-labelledby={`${id}-site`}>
+          <section className="c3-settings-section" aria-labelledby={`${id}-site`}>
             <h3 id={`${id}-site`}>{t("channel.siteSettings.site")}</h3>
             <ChannelIdentityFields name={name} icon={icon} label={t("channel.siteSettings.siteName")} disabled={disabled}
               onName={value => setDraft(draft => ({ ...draft, name: value }))} onIcon={value => setDraft(draft => ({ ...draft, icon: value }))} imageBusy={imageBusy} onImageBusyChange={setImageBusy} />
@@ -173,8 +171,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
               }} disabled={disabled} />
               {t("channel.siteSettings.askUnnamedMemberName")}
             </label></div>
-          </section>}
-          {manages && <section className="c3-settings-section">
+          </section>
+          <section className="c3-settings-section">
             <fieldset className="c3-settings-choices" aria-describedby={`${id}-policy-note`} disabled={disabled}>
               <legend>{t("channel.siteSettings.guestCreation")}</legend>
               <div className="lr-toggle is-stacked" style={{ "--lr-segments": roomCreationPolicySchema.options.length } as CSSProperties}>
@@ -189,8 +187,8 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
                 </p>)}
               </div>
             </fieldset>
-          </section>}
-          {manages && hostingChange && <section className="c3-settings-section">
+          </section>
+          {hostingChange && <section className="c3-settings-section">
             <fieldset className="c3-settings-choices" disabled={disabled}
               aria-describedby={`${id}-hosting-note${hostingChange === "available" ? "" : ` ${id}-hosting-hold`}`}>
               <legend>{t("channel.siteSettings.hosting")}</legend>
@@ -206,21 +204,25 @@ export function ChannelSiteSettings({ ref, channel, onClosedOutcome, compact = f
                   {t(`channel.siteSettings.hostingNote.${option}`)}
                 </p>)}
               </div>
-              {hostingChange !== "available" && <p id={`${id}-hosting-hold`}>{t(hostingHold(hostingChange))}</p>}
+              {hostingChange !== "available" && <p id={`${id}-hosting-hold`}>
+                {t(hostingHold(hostingChange))}
+                {hostingChange === "room_storage" && hosting === "lightweight" && <> {t("channel.siteSettings.restoreHold")}</>}
+              </p>}
             </fieldset>
           </section>}
           <section className="c3-settings-section" aria-labelledby={`${id}-backup`}>
             <h3 id={`${id}-backup`}>{t("channel.siteSettings.siteBackup")}</h3>
-            <BackupControls kind="domain" busy={backupBusy} disabled={unavailable || busy}
-              onExport={channel.exportDomainBackup} onRestore={async file => { setRestoring(true); await formResult.submit(current?.name ?? file.name, () => channel.restoreDomainBackup(file), () => "channel.backupControls.siteRestored"); }}
+            <p>{t("channel.siteSettings.siteCredentialNote")}</p>
+            <BackupControls kind="domain" target={current?.name} report={onClosedOutcome} busy={backupBusy} disabled={unavailable || busy}
+              onExport={channel.exportDomainBackup} onRestore={async file => { await channel.restoreDomainBackup(file); }}
               onRestoreCommitted={resetDraft} />
           </section>
         </form>
       </div>
-      {manages && <ChannelSettingsActions>
+      <ChannelSettingsActions>
         <ChannelAction icon="x" quiet label={t(busy ? "common.close" : "common.cancel")} onClick={() => sheet.current?.close()} />
         <ChannelAction icon="check" primary type="submit" form={id} label={t("channel.siteSettings.save")} busy={busy} disabled={!canSave} />
-      </ChannelSettingsActions>}
+      </ChannelSettingsActions>
     </ChannelSettingsDialog>}
   </>;
 }

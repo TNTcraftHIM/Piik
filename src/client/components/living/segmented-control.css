@@ -18,12 +18,12 @@
   background: var(--paper);
   box-shadow: var(--control-shadow);
 }
-.lr-lang, [data-layout="living"] :is(.c3-monitor-layout > .lr-toggle, .lr-toggle.c3-companion-tabs) {
+.lr-lang, .lr-toggle.c3-companion-tabs {
   --selection-item-size: calc(var(--control-compact-size) - 12px);
 }
 /* On a touch screen a short track's padding and edge belong to its items, so each reaches the compact target. */
 @media (pointer: coarse) {
-  :is(.lr-lang, [data-layout="living"] :is(.c3-monitor-layout > .lr-toggle, .lr-toggle.c3-companion-tabs)) button::after {
+  :is(.lr-lang, .lr-toggle.c3-companion-tabs) button::after {
     content: ""; position: absolute; inset: calc((var(--selection-item-size) - var(--control-compact-size)) / 2) 0;
   }
 }
@@ -43,13 +43,13 @@
   transition: transform var(--motion-control) var(--ease-standard);
   pointer-events: none;
 }
-/* The room's view controls and its panel's tabs use tonal selection. Keyboard focus keeps its separate indicator. */
-[data-layout="living"] :is(.c3-monitor-layout .lr-toggle, .lr-toggle.c3-companion-tabs) {
+/* The room panel's tabs use tonal selection. Keyboard focus keeps its separate indicator. */
+.lr-toggle.c3-companion-tabs {
   border-color: transparent;
   background: transparent;
   box-shadow: none;
 }
-[data-layout="living"] :is(.c3-monitor-layout .lr-toggle, .lr-toggle.c3-companion-tabs)::before { box-shadow: none; }
+.lr-toggle.c3-companion-tabs::before { box-shadow: none; }
 .lr-lang::before { width: var(--selection-item-size); }
 .lr-toggle.is-stacked {
   grid-auto-flow: row;
@@ -67,9 +67,6 @@
   min-width: 0;
   padding-block: 4px;
   text-align: start;
-}
-@media (forced-colors: active) {
-  .lr-toggle.is-stacked input:checked + span { border: 1px solid ButtonText; }
 }
 .lr-toggle.is-wrapping {
   display: grid;
@@ -97,10 +94,10 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: var(--segment-gap, 5px);
   min-width: var(--selection-item-size);
   min-height: var(--selection-item-size);
-  padding: 0 10px;
+  padding: var(--segment-padding, 0 10px);
   border: 0;
   border-radius: var(--segment-radius);
   background: transparent;
@@ -113,17 +110,18 @@
 .lr-lang button { min-width: 0; padding: 0; }
 .lr-lang-extra { display: grid; grid-template-columns: var(--selection-item-size) 24px; gap: 0; }
 .lr-lang-more.is-combined { grid-column: 1 / -1; gap: 3px; }
+.lr-lang-more.is-combined.is-selected { display: grid; grid-template-columns: subgrid; justify-items: center; gap: 0; }
 .lr-toggle button, .lr-lang button { cursor: pointer; }
 .lr-toggle button:disabled, .lr-lang button:disabled { cursor: default; }
 .lr-toggle > label { position: relative; min-width: 0; }
 .lr-toggle > label > input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .lr-toggle > label > input:disabled { cursor: default; }
-.lr-toggle > label > span { display: flex; pointer-events: none; }
+.lr-toggle > label > span { display: flex; flex-direction: var(--segment-direction, row); pointer-events: none; }
 .lr-toggle input:focus-visible + span { outline: 3px solid var(--action); outline-offset: 3px; }
 :is(.lr-toggle, .lr-lang) button.is-selected,
-.lr-toggle input:checked + span { color: var(--control-selected-ink); }
+.lr-toggle input:checked + span { color: var(--control-selected-ink); forced-color-adjust: none; }
 /* A part of the track that opened a menu reads as on until the menu closes; the selection stays where it is. */
-:is(.lr-toggle, .lr-lang) button.is-on:not(.is-selected) { background: var(--control-selected); box-shadow: inset 0 0 0 var(--control-border-width) var(--action); color: var(--control-selected-ink); }
+:is(.lr-toggle, .lr-lang) button.is-on:not(.is-selected) { background: var(--control-selected); box-shadow: inset 0 0 0 var(--control-border-width) var(--action); color: var(--control-selected-ink); forced-color-adjust: none; }
 /* Labels stay centred on the track's selection surface, including sticky touch hover. */
 :is(.lr-toggle, .lr-lang) button:is(:hover, :focus-visible):not(:disabled),
 .lr-toggle input:enabled:is(:hover, :focus-visible) + span { transform: none; }

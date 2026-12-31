@@ -11,6 +11,12 @@ The repository allows squash merging only, with the PR title and body as the
 squash commit. Automatic branch deletion stays off: the normal cleanup step
 checks local worktrees and remaining references first.
 
+The `release-notes` job checks tracked project state (including documentation)
+and the proposed release notes on pull requests. Use the
+[local verification entrypoints](../../CONTRIBUTING.md#verification-entrypoints)
+for product coverage before merging. The `validate` job runs on pushes and
+qualifying manual dispatches.
+
 `main` is protected with PRs required, zero mandatory peer approvals for the solo
 maintainer, administrator enforcement, linear history, and no force pushes or
 deletions. Required check settings are the repository owner's. PR/issue
@@ -37,7 +43,8 @@ another. Manual `app_checks` dispatch remains available for candidates.
 For a complete package rehearsal, dispatch with `app_checks: true` and an
 explicit `candidate_version` such as `v1.0.0`. This builds genuine Server and
 native App artifacts under one revision and version without tagging or
-publishing. Prepare its [release-note section](../standards/versioning.md#release-notes)
+publishing. Native and network checks can run alongside this rehearsal.
+Selecting only the specialized checks skips packaging. Prepare its [release-note section](../standards/versioning.md#release-notes)
 in the candidate PR and review that rendered body; branch checkpoints need no
 release copy. The publishing run generates the final notes from accepted squash
 commits. To preview that aggregate locally after integration, run
@@ -49,8 +56,10 @@ identity and checksums without publishing or aggregating branch commit messages.
 An omitted candidate version keeps the usual development/exact-tag identity.
 
 For a staged release, dispatch CI on `main` with `missing_apps` to build
-only absent App packages. It resolves the latest published tag to its original
-commit and uses the release signing configuration for Android. The run produces
+only absent App packages. Leave `app_checks` off and `candidate_version` empty.
+The workflow resolves the latest published tag to its original commit and uses
+the release signing configuration for Android. A duplicate, empty or unfinished
+attachment stops package selection so you can check the release before retrying. The run produces
 artifacts, not a new version. Check the package descriptors and digests before
 attaching the new files. Never replace an existing download.
 
@@ -73,40 +82,46 @@ release or version-record commit is needed.
 
 ## Windows test signing
 
-[Windows test signing](../../.github/workflows/signpath-test.yml) is a manual
-rehearsal on `main`. GitHub-hosted runners build only `piik-app.exe` and
-`piik-server.exe` from the selected revision. They use the
-[test resource patch](../../.github/workflows/signpath-resources.patch)
-to supply both executables' Windows version fields. The workflow verifies
-the resulting build script and the two unsigned executables before upload.
-Remove this patch and its workflow step once both binaries ship those fields.
-The job discards signed copies after verification. It publishes nothing.
-The test version uses the development major and minor with a `-signpath.<run-id>`
-suffix. This identifies a rehearsal independently of the next release number.
+[Windows test signing](../../.github/workflows/signpath-test.yml) runs manually
+on `main` in `TNTcraftHIM/Piik`. A GitHub-hosted Windows runner builds
+`piik-app.exe` and `piik-server.exe` directly from the same commit with Cargo.
+It skips packaging, Go and third-party helpers. The
+[Windows build script](../../crates/server/build.rs) already embeds version
+resources for both executables. The workflow checks their identity, source
+revision and unsigned status before uploading just those two files. The test
+version uses the development major and minor with a `.0-signpath.<run-id>`
+suffix, independent of the next release number.
 
-1. Confirm the CI account email. Link the SignPath project to this repository
+1. Confirm the CI account email. Install the SignPath GitHub App and grant it
+   access to this repository. Link the SignPath project to the repository
    through the [GitHub.com trusted build system](https://docs.signpath.io/trusted-build-systems/github).
-   Restrict the origin to this repository and `refs/heads/main`. Grant the
-   SignPath GitHub App repository access if audit log evaluation is enabled.
+   Restrict the origin to this repository and `refs/heads/main`. If the Pipeline
+   Connector returns HTTP 400 with `Failed to retrieve GitHub App token`, check
+   the App installation and repository access first.
 2. Import [the ZIP configuration](./signpath-test.xml) into that project.
    Select the self-signed test certificate for the `test-signing` policy.
    Grant the CI user submission rights only on that policy. Keep approvals
    separate from the CI user.
-3. Limit the GitHub environment `signpath-test` to the `main` branch.
-   For a separate approval in GitHub, add a required reviewer. Set the environment secret
-   `SIGNPATH_API_TOKEN` to the test submitter's token. Set environment variables
-   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`, `SIGNPATH_TEST_POLICY_SLUG`
-   and `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` from the project. Copy the public
-   test certificate in PEM form from SignPath to `SIGNPATH_TEST_CERTIFICATE`.
-   Keep the certificate out of the machine trust store.
-4. Review the workflow, resource patch and target commit on `main`.
-   A maintainer starts **Actions → Windows test signing → Run workflow**.
-   Check the same revision, test policy and two filenames at each configured
-   approval step. The job waits up to 30 minutes for the signing result.
+3. Create the GitHub environment `signpath-test` with a required reviewer
+   and deployment limited to the `main` branch. Set the environment secret
+   `SIGNPATH_API_TOKEN` to the test submitter's token. Set
+   `SIGNPATH_TEST_POLICY_SLUG` to `test-signing` and copy
+   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG` and
+   `SIGNPATH_ARTIFACT_CONFIGURATION_SLUG` from the project into environment
+   variables. Copy the public test certificate in PEM form from SignPath to
+   `SIGNPATH_TEST_CERTIFICATE`. Keep it out of the machine trust store.
+4. Run **Actions → Windows test signing → Run workflow** on `main`.
+   Check the commit and workflow before approving the environment. Check the
+   same revision, test policy and two filenames in SignPath before approving
+   the request. The job waits up to 30 minutes for the signing result.
 
-Success requires the pinned test signer and the original Authenticode content
-for each executable. Give the workflow run and signing request ID to SignPath
-for review. For production, follow the [Foundation terms](https://signpath.org/terms).
+The signing job verifies each signature against the pinned test certificate
+and compares the Authenticode content with the unsigned executable from
+the same build. It records the request ID, commit and signed file hashes in
+the run summary, then discards the signed files without publishing them.
+Give the workflow run and signing request ID to SignPath for review.
+
+For production, follow the [Foundation terms](https://signpath.org/terms).
 Enable multifactor authentication, confirm the signing roles and require manual
 approval for each signing request. Link the **Code signing policy** from the
 home and download pages, including the attribution, team roles and privacy

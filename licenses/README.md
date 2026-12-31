@@ -9,6 +9,8 @@ The shared Web builder collects installed, lockfile-matched JavaScript notices
 and the Browser Rust/WASM adapter's notices into `third-party-licenses.txt`.
 Rust App, Server and Android notices use the existing
 [cargo-about configuration](./rust-about.toml) and each owning Cargo manifest/lock.
+The dlopen2 crate omits its workspace license. For targets that include it,
+the packager adds the versioned upstream text from [the local index](./upstream.json).
 Missing license text or changed pinned contents stops packaging.
 The [Native dependency owner](../crates/native/README.md#rtc-dependency)
 records retained Rust repairs and their removal criteria.
@@ -30,8 +32,8 @@ missing complete license files. Retained texts normalize line endings and
 incidental whitespace only. Cloudflared's text includes its root and dependency
 LICENSE, COPYING and NOTICE files, including platform variants; regenerate its
 inventory with `go mod vendor` at the pinned upstream revision. The
-[Cloudflared build notes](../mobile/cloudflared/README.md) describe the shared
-desktop and Android source build, its Go toolchain and platform overlays.
+[Cloudflared build notes](../mobile/cloudflared/README.md) cover the official
+desktop binaries and the Android source build with its Go overlays.
 
 Published 2.x attribution remains with its immutable sources
 ([Native helpers](https://github.com/TNTcraftHIM/Piik/tree/72ca6f2bc97df88e216a392721250309aa53bc39/native),

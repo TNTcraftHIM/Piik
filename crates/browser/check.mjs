@@ -42,6 +42,11 @@ try {
   await browser("wait", "--fn", "typeof window.runBrowserRoomCheck === 'function'");
   result = (await browser("eval", "window.runBrowserRoomCheck()" )).result;
   assert(result?.passed, JSON.stringify(result));
+  for (const height of [680, 812]) {
+    await browser("set", "viewport", "320", String(height));
+    const measured = await browser("eval", "window.checkLauncherLayout()");
+    assert.deepEqual(measured.result, { width: 320, height });
+  }
   assert.deepEqual((await browser("errors")).errors, []);
 } finally {
   try { await browser("close"); }

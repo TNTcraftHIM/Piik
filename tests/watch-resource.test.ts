@@ -1,10 +1,9 @@
-import "./fixtures/wasm-runtime";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { describe, expect, test, vi } from "vitest";
 import { HTMLVideoMedia, createResourceWatchMedia, waitForWatchMedia, type WatchMediaEvent } from "../src/client/channel/watch-media";
 import { openWatchResource } from "../src/client/channel/watch-resource";
-import { range_bytes, read_window } from "../crates/browser/pkg/piik_browser";
+import { RANGE_BYTES, READ_WINDOW } from "../src/shared/core-limits";
 
 const rootId = "11111111-1111-4111-8111-111111111111";
 const leaseId = "22222222-2222-4222-8222-222222222222";
@@ -21,6 +20,47 @@ function pendingRegistration() {
   vi.stubGlobal("isSecureContext", true);
   return { serviceWorker, resolve, reject, add, remove };
 }
+
+test("a range retry keeps the last failure until it delivers bytes or fails itself", async () => {
+  const { serviceWorker, resolve } = pendingRegistration(), lifetime = new AbortController();
+  serviceWorker.controller = { scriptURL: "https://owned.test/watch-media-worker.js" };
+  resolve({});
+  const success = { bytes: Uint8Array.of(1), mimeType: "video/webm", totalSize: 1, eof: true };
+  let reject!: (error: Error) => void;
+  const late = new Promise<never>((_, fail) => { reject = fail; });
+  const read = vi.fn().mockRejectedValueOnce(new Error("watch_media_timeout")).mockResolvedValueOnce(success)
+    .mockReturnValueOnce(late).mockResolvedValueOnce(success).mockRejectedValueOnce(new Error("watch_media_changed"));
+  try {
+    const lease = await openWatchResource(rootId, read, "player", lifetime.signal);
+    const open = (current = lease) => {
+      const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: undefined as unknown as (event: object) => Promise<void> };
+      serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: serviceWorker.controller, ports: [port],
+        data: { type: "watch_resource_open", leaseId: current.url.split("/")[2], resourceId: rootId } }));
+      let id = 0;
+      return (type: string) => port.onmessage({ data: { type, id: ++id, offset: 0, length: 1 } });
+    };
+    await open()("read");
+    expect(lease.failure).toBe("watch_media_timeout");
+    const retry = open();
+    await retry("stat");
+    const pending = retry("read");
+    await Promise.resolve();
+    expect(lease.failure).toBe("watch_media_timeout");
+    await retry("cancel");
+    await open()("read");
+    expect(lease.failure).toBeUndefined();
+    reject(new Error("watch_source_changed")); await pending;
+    expect(lease.failure).toBeUndefined();
+    await open()("read");
+    expect(lease.failure).toBe("watch_media_changed");
+    const sibling = await openWatchResource(rootId, async () => success, "player", lifetime.signal);
+    await open(sibling)("read");
+    expect(sibling.failure).toBeUndefined();
+    expect(lease.failure).toBe("watch_media_changed");
+    lease.close();
+    expect(lease.failure).toBeUndefined();
+  } finally { lifetime.abort(); vi.unstubAllGlobals(); }
+});
 
 test.each(["resolve", "reject"] as const)("cancellation settles before register %s and late completion cannot acquire a reader", async late => {
   vi.useFakeTimers();
@@ -60,11 +100,11 @@ test("registration failure rejects and successful registration waits for its mat
     registration.serviceWorker.dispatchEvent(new Event("controllerchange"));
     const lease = await opening; expect(lease.url).toContain(rootId);
     lease.close();
-    expect(registration.remove.mock.calls.some(([type]) => type === "message")).toBe(true);
+    expect(registration.remove).toHaveBeenCalledWith("controllerchange", expect.any(Function));
   } finally { cancel.abort(); vi.unstubAllGlobals(); }
 });
 
-function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void, window = read_window(), chunkSize = range_bytes()) {
+function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(), pageMessage?: (value: unknown, ports: MessagePort[]) => void, window = READ_WINDOW, chunkSize = RANGE_BYTES) {
   const listeners = new Map<string, (event: unknown) => void>();
   const reads: unknown[] = [];
   const opened = vi.fn();
@@ -102,6 +142,37 @@ function worker(holdReads = false, size = 100000, clientReady = Promise.resolve(
 }
 
 describe("page-owned virtual media HTTP", () => {
+  test.each([false, true])("a retired lease rejects a late worker open with another player=%s", async sibling => {
+    const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
+    const serviceWorker = Object.assign(new EventTarget(), { controller, register: async () => {} });
+    const add = vi.spyOn(serviceWorker, "addEventListener");
+    vi.stubGlobal("navigator", { serviceWorker });
+    vi.stubGlobal("location", { origin: "https://piik.test" });
+    vi.stubGlobal("isSecureContext", true);
+    const lifetime = new AbortController(), stale = vi.fn();
+    const live = vi.fn(async () => ({ mimeType: "video/mp4", totalSize: 1, bytes: new Uint8Array([42]), eof: true }));
+    let found!: () => void;
+    const bridge = worker(false, 1, new Promise<void>(resolve => { found = resolve; }), (data, ports) => {
+      serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: controller, data, ports }));
+    });
+    try {
+      const old = await openWatchResource(rootId, stale, "player", lifetime.signal);
+      const pending = bridge.fetch("bytes=0-0", "GET", "owner-page", old.url, "", lifetime.signal)!;
+      old.close();
+      const other = sibling && await openWatchResource(rootId, live, "player", lifetime.signal);
+      found();
+      let status: number | undefined;
+      void pending.then(response => { status = response.status; });
+      await vi.waitFor(() => expect(status).toBe(410));
+      expect(stale).not.toHaveBeenCalled();
+      expect(live).not.toHaveBeenCalled();
+      if (other) {
+        const response = await bridge.fetch("bytes=0-0", "GET", "owner-page", other.url)!;
+        expect([...new Uint8Array(await response.arrayBuffer())]).toEqual([42]);
+      }
+      expect(add.mock.calls.filter(([name]) => name === "message")).toHaveLength(1);
+    } finally { lifetime.abort(); vi.unstubAllGlobals(); }
+  });
   test.each(["complete", "close"] as const)("both bridges retain a route-waiting read beyond 25 seconds until its owner says %s", async ending => {
     vi.useFakeTimers();
     const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
@@ -143,6 +214,44 @@ describe("page-owned virtual media HTTP", () => {
         expect((await pending).status).toBe(410);
       }
     } finally { lease.close(); lifetime.abort(); vi.useRealTimers(); vi.unstubAllGlobals(); }
+  });
+  test("a closed page lease cannot deliver its unread prefix to a late consumer", async () => {
+    const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
+    const serviceWorker = Object.assign(new EventTarget(), { controller, register: async () => {} });
+    vi.stubGlobal("navigator", { serviceWorker });
+    vi.stubGlobal("location", { origin: "https://piik.test" });
+    vi.stubGlobal("isSecureContext", true);
+    const lifetime = new AbortController();
+    const read = vi.fn(async () => ({ mimeType: "video/mp4", totalSize: 1, bytes: new Uint8Array([42]), eof: true }));
+    // Wait for the worker to receive retirement, independent of sibling fetch scheduling.
+    const retired = vi.fn();
+    vi.stubGlobal("MessageChannel", class extends MessageChannel {
+      constructor() {
+        super();
+        this.port1.addEventListener("message", ({ data }) => { if (data.error) retired(); });
+      }
+    });
+    const w = worker(false, 1, Promise.resolve(), (data, ports) => {
+      serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: controller, data, ports }));
+    });
+    try {
+      const old = await openWatchResource(rootId, read, "player", lifetime.signal);
+      const other = await openWatchResource(rootId, read, "player", lifetime.signal);
+      const response = await w.fetch(undefined, "GET", "owner-page", old.url)!;
+      old.close();
+      await vi.waitFor(() => expect(retired).toHaveBeenCalledOnce());
+      const sibling = await w.fetch(undefined, "GET", "owner-page", other.url)!;
+      expect([...new Uint8Array(await sibling.arrayBuffer())]).toEqual([42]);
+      await expect(response.body!.getReader().read()).rejects.toThrow("watch_media_failed");
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally { lifetime.abort(); vi.unstubAllGlobals(); }
+  });
+  test("an aborted suffix cannot enqueue an empty chunk or begin a read", async () => {
+    const w = worker(), lifetime = new AbortController();
+    const response = await w.fetch("bytes=-4", "GET", "owner-page", undefined, "", lifetime.signal)!;
+    lifetime.abort();
+    await expect(response.body!.getReader().read()).rejects.toThrow("watch_media_failed");
+    expect(w.reads).toEqual([]);
   });
   test("a range body rejects a changed resource size before delivering its bytes", async () => {
     const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
@@ -218,7 +327,7 @@ describe("page-owned virtual media HTTP", () => {
   });
   test("initial GET adopts the page-reported chunkSize in one round trip and honors shorter explicit ranges", async () => {
     const customChunk = 16384;
-    const w = worker(false, 40000, Promise.resolve(), undefined, read_window(), customChunk);
+    const w = worker(false, 40000, Promise.resolve(), undefined, READ_WINDOW, customChunk);
     const full = await w.fetch()!;
     expect(full.status).toBe(200);
     expect((await full.arrayBuffer()).byteLength).toBe(40000);
@@ -238,11 +347,11 @@ describe("page-owned virtual media HTTP", () => {
     try {
       const lease = await openWatchResource(rootId, async (_id, offset, length) => {
         pageReads.push([offset, length]);
-        const size = range_bytes() + 50;
+        const size = RANGE_BYTES + 50;
         const count = Math.max(0, Math.min(length, size - offset));
         return { mimeType: "video/mp4", totalSize: size, bytes: new Uint8Array(count), eof: offset + count >= size };
       }, "player", lifetime.signal);
-      const bridge = worker(false, range_bytes() + 50, Promise.resolve(), (data, ports) => {
+      const bridge = worker(false, RANGE_BYTES + 50, Promise.resolve(), (data, ports) => {
         serviceWorker.dispatchEvent(Object.assign(new Event("message"), { source: controller, data, ports }));
       });
       const short = await bridge.fetch("bytes=10-25", "GET", "owner-page", lease.url)!;
@@ -250,10 +359,65 @@ describe("page-owned virtual media HTTP", () => {
       expect((await short.arrayBuffer()).byteLength).toBe(16);
       const openEnded = await bridge.fetch(undefined, "GET", "owner-page", lease.url)!;
       expect(openEnded.status).toBe(200);
-      expect((await openEnded.arrayBuffer()).byteLength).toBe(range_bytes() + 50);
-      expect(pageReads).toEqual([[10, 16], [0, range_bytes()], [range_bytes(), 50]]);
+      expect((await openEnded.arrayBuffer()).byteLength).toBe(RANGE_BYTES + 50);
+      expect(pageReads).toEqual([[10, 16], [0, RANGE_BYTES], [RANGE_BYTES, 50]]);
     } finally { lifetime.abort(); vi.unstubAllGlobals(); }
   });
+});
+
+test.each(["progress", "stalled", "cancel"] as const)("ordered media reads give each fetch's head its own deadline (%s)", async scenario => {
+  vi.useFakeTimers();
+  const controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
+  const worker = Object.assign(new EventTarget(), { controller, register: async () => {} });
+  vi.stubGlobal("navigator", { serviceWorker: worker });
+  vi.stubGlobal("location", { origin: "https://piik.test" });
+  vi.stubGlobal("isSecureContext", true);
+  const window = READ_WINDOW;
+  const reads = new Map<number, { signal: AbortSignal; finish(): void }>();
+  const lease = await openWatchResource(rootId, async (_id, offset, _length, signal) => {
+    await new Promise<void>((resolve, reject) => {
+      reads.set(offset, { signal, finish: resolve });
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    });
+    return { bytes: Uint8Array.of(offset), mimeType: "video/webm", totalSize: window + 1, eof: offset === window };
+  }, "reader", new AbortController().signal);
+  const open = () => {
+    const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: undefined as unknown as (event: object) => void };
+    worker.dispatchEvent(Object.assign(new Event("message"), {
+      source: controller, ports: [port], data: { type: "watch_resource_open", leaseId: lease.url.split("/")[2], resourceId: rootId },
+    }));
+    return port;
+  };
+  const first = open(), second = open();
+  try {
+    for (let offset = 0; offset < window; offset++) first.onmessage({ data: { id: offset + 1, type: "read", offset, length: 1 } });
+    second.onmessage({ data: { id: 1, type: "read", offset: window, length: 1 } });
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(reads.size).toBe(window);
+    // The other fetch only gets a slot now. A reply behind the head must not buy extra time.
+    reads.get(scenario === "stalled" ? 1 : 0)!.finish();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads.has(window)).toBe(true);
+    if (scenario === "cancel") first.onmessage({ data: { type: "cancel" } });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(first.close).toHaveBeenCalledTimes(scenario === "progress" ? 0 : 1);
+    expect(reads.get(window)!.signal.aborted).toBe(false);
+    if (scenario === "progress") {
+      await vi.advanceTimersByTimeAsync(3000);
+      reads.get(1)!.finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(first.postMessage).toHaveBeenCalledTimes(2);
+    }
+    await vi.advanceTimersByTimeAsync(scenario === "progress" ? 1000 : 4000);
+    expect(second.close).toHaveBeenCalledOnce();
+    expect(reads.get(window)!.signal.aborted).toBe(true);
+    if (scenario === "progress") expect(first.close).not.toHaveBeenCalled();
+  } finally {
+    lease.close();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+    vi.useRealTimers(); vi.unstubAllGlobals();
+  }
 });
 
 test("fetches share one read window: reads beyond it and a fifth fetch wait, and cancel releases them without retiring another fetch", async () => {
@@ -269,7 +433,7 @@ test("fetches share one read window: reads beyond it and a fifth fetch wait, and
     return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   }, "player", lifetime.signal);
   try {
-    const window = read_window(), first = Array.from({ length: window + 1 }, (_, index) => index);
+    const window = READ_WINDOW, first = Array.from({ length: window + 1 }, (_, index) => index);
     // The first fetch asks for one read beyond the window; four more fetches ask for one read each.
     for (let fetch = 0; fetch < 5; fetch++) {
       const { port1, port2 } = new MessageChannel(); ports.push(port2);
@@ -329,7 +493,7 @@ test("closing while service-worker registration is pending leaves no reader leas
   vi.stubGlobal("document", { createElement: () => video }); vi.stubGlobal("isSecureContext", true);
   vi.stubGlobal("navigator", { serviceWorker });
   try {
-    const media = createResourceWatchMedia({ resourceId: rootId, format: "file" }, read, { deadline: "reader" });
+    const media = createResourceWatchMedia({ resourceId: rootId, format: "file" }, read);
     media.close(); registered(); await Promise.resolve(); await Promise.resolve();
     expect(read).not.toHaveBeenCalled();
     expect(listener.mock.calls.some(([type]) => type === "message")).toBe(false);
@@ -349,7 +513,7 @@ test("a pending progressive file probe stays live through a long route wait unti
     readerSignal = signal;
     return new Promise<never>((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
   });
-  const media = createResourceWatchMedia({ resourceId: rootId, format: "file" }, reader, { deadline: "reader" });
+  const media = createResourceWatchMedia({ resourceId: rootId, format: "file" }, reader);
   const closeEvent = vi.fn(); video.addEventListener("closed", closeEvent);
   const cancel = new AbortController();
   try {

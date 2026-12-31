@@ -116,13 +116,11 @@ async fn cancelled_audio_retirement_keeps_the_worker_join_owned() -> Result<()> 
 async fn publication_audio_settings_belong_to_the_mixer_until_it_stops() -> Result<()> {
     let (sources, _ready) = mpsc::channel(2);
     let (events, _ended) = mpsc::channel(2);
-    let (_cancel, cancelled) = watch::channel(false);
     let mut producer = crate::media::local::AudioProducer::start(
         Uuid::new_v4(),
         sources,
         events,
         Relay::default(),
-        cancelled,
     );
     let owner = CaptureAudio::new("room".into(), producer.control.clone());
     let muted = SourceAudioSettings {
@@ -155,7 +153,6 @@ async fn browser_handoff_ready_waits_for_native_audio_installation_and_rejects_c
         driver.ready_sources.clone(),
         driver.events.clone(),
         driver.relay.clone(),
-        driver.cancel.clone(),
     );
     for cancel in [false, true] {
         let (system_audio, prepared, _) = audio.control.prepare_system(None).await?;
@@ -393,6 +390,12 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
         snapshot,
     };
     assert!(authority.is_current());
+    let current = projection.send_replace(None);
+    assert!(!authority.is_current(), "an outage must not admit a new offer");
+    assert!(authority.retired().now_or_never().is_none());
+    projection.send_replace(current);
+    assert!(authority.is_current());
+    assert!(authority.retired().now_or_never().is_none());
     let publish = json!({"type":"publish","publication":{"id":scope.publication_id,"roomId":"capture","kind":"screen","source":{"kind":"screen","name":null},
         "videoSettings":{"ceiling":{"resolution":{"width":640,"height":360},"maxFramerate":30,"maxBitrate":5_000_000},"degradationPreference":"balanced"}}});
     let published = send(&mut core, native_connection, publish.clone(), 3);
@@ -489,6 +492,11 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
         "a new live binding cannot retain an old lease"
     );
 
+    projection.send_replace(None);
+    assert!(authority.retired().now_or_never().is_none());
+    projection.send_replace(Some(replacement.clone()));
+    assert!(authority.retired().now_or_never().is_some(), "a different room binding ends the input");
+
     let revoke = send(
         &mut core,
         resumed_connection,
@@ -506,8 +514,9 @@ async fn capture_scope_survives_host_signaling_recovery_but_not_retired_authorit
     assert!(!authority.is_current());
     projection.send_replace(Some(state(&resumed, native_connection).clone()));
     assert!(authority.is_current());
+    projection.send_replace(None);
     drop(projection);
-    authority.retired().await;
+    assert!(authority.retired().now_or_never().is_some(), "session ended during the outage");
     assert!(
         !authority.is_current(),
         "a retained snapshot cannot outlive its Native owner"
@@ -527,6 +536,7 @@ pub(super) fn driver() -> (
     (
         Driver {
             screen_copy: None,
+            local_media: Default::default(),
             limited_copies: Default::default(),
             limited_readings: Default::default(),
             started: Instant::now(),
@@ -567,6 +577,135 @@ pub(super) fn driver() -> (
         output,
         stop,
     )
+}
+
+#[tokio::test]
+async fn resync_restates_limit_changes_for_current_screen_copies() -> Result<()> {
+    use piik_core::forwarding::Window;
+    let mut f = support::Fixture::new(support::vp8()).await?;
+    let pair = f.sink;
+    let flow = f.driver.pairs[&pair].plan.outgoing.iter().find(|flow| flow.selected).unwrap().id;
+    for (from, to, limited, expected) in [
+        (0, 6_000, true, FlowState::Limited),
+        (6_000, 7_000, false, FlowState::Clear),
+    ] {
+        let windows = [((pair, flow), Some(Window { from, to, limited }))].into();
+        // The signal socket was unavailable for this transition.
+        assert_eq!(f.driver.limited_copies.observe(&windows).len(), 1);
+        assert!(f.driver.limited_copies.observe(&windows).is_empty());
+        f.driver.resync().await;
+        let mut states = Vec::new();
+        while let Ok(event) = f.commands.try_recv() {
+            if let NativeEvent::Command(Command::FlowState { pair_id, flow_id, state }) = event {
+                if matches!(state, FlowState::Limited | FlowState::Clear) {
+                    states.push((pair_id, flow_id, state));
+                }
+            }
+        }
+        assert_eq!(states, [(pair, flow, expected)]);
+    }
+    f.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn setup_failure_waits_for_later_pairs_to_withdraw_their_ended_screen() -> Result<()> {
+    let mut f = support::Fixture::new(support::vp8()).await?;
+    let mut plan = f.driver.pairs[&f.sink].plan.clone();
+    assert!(!plan.outgoing.is_empty());
+    plan.outgoing.clear();
+    let mut extra = plan.clone();
+    let id = Uuid::new_v4();
+    extra.id = id;
+    extra.peer_id = Uuid::new_v4();
+    let mut empty = transport::Runtime::new(None);
+    empty.test_binds = Some(&[]);
+    let runtime = std::mem::replace(&mut f.driver.transport, empty);
+    f.driver.update(vec![extra, plan], vec![], vec![], vec![]).await;
+    std::mem::replace(&mut f.driver.transport, runtime).close().await;
+    let mut failures = 0;
+    while let Ok(event) = f.commands.try_recv() {
+        if matches!(event, NativeEvent::Command(Command::LinkState { pair_id, state: LinkState::Failed }) if pair_id == id) {
+            failures += 1;
+        }
+    }
+    assert_eq!(failures, 1);
+    assert!(!f.driver.pairs.contains_key(&id));
+    assert!(f.driver.pairs[&f.sink].plan.outgoing.is_empty());
+    f.close().await;
+    Ok(())
+}
+
+#[cfg(all(feature = "capture", target_os = "windows"))]
+#[tokio::test]
+async fn retired_capture_audio_does_not_panic_a_pending_commit() -> Result<()> {
+    let mut f = support::Fixture::new(support::vp8()).await?;
+    let mut publication = f.publication.clone();
+    publication.id = Uuid::new_v4();
+    publication.session_id = f.driver.session;
+    let scope = CaptureScope { room_id: publication.room_id.clone(), publication_id: publication.id, binding_id: Uuid::new_v4() };
+    f.driver.publications.insert(publication.id, publication);
+    let _owner = f.driver.selected_fixture(scope.clone(), CaptureLifetime::PageControl, crate::capture::VideoCodecMode::Vp8)?;
+    let (&id, capture) = f.driver.local_producers.iter_mut().find(|(_, c)| c.scope.publication_id == scope.publication_id).unwrap();
+    let pending = Uuid::new_v4();
+    capture.producer.capture_mut().unwrap().pending_audio = Some((pending, crate::media::local::AudioControl::fixture().1));
+    f.driver.remove_capture_audio(scope.publication_id).await;
+    for key in [pending, id] {
+        if key == id {
+            let c = f.driver.local_producers.get_mut(&id).unwrap();
+            c.producer.capture_mut().unwrap().pending_audio = None;
+            c.selected = false;
+        }
+        assert!(f.driver.capture_current(key, false));
+        let err = f.driver.commit_capture(key, CaptureLifetime::PageControl, false).await.err().unwrap();
+        assert_eq!(err.to_string(), "capture_unavailable");
+    }
+    f.close().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn stopped_byte_actor_withdraws_room_data_while_audio_and_video_continue() -> Result<()> {
+    let mut f = support::Fixture::new(support::vp8()).await?;
+    let pair = f.sink;
+    let result = tokio::time::timeout(Duration::from_secs(30), async {
+        f.until(|f| f.sink_media_ready() && f.driver.pairs[&pair].data.control_open()).await?;
+        let p = &f.driver.pairs[&pair];
+        let connection = p.pc.instance;
+        let flow = p.plan.outgoing.iter().find(|b| b.selected).unwrap().id;
+        let audio = f.output(flow, MediaKind::Audio);
+        let video = f.output(flow, MediaKind::Video);
+        let media = |f: &support::Fixture| {
+            Some((f.observed(&audio.1, MediaKind::Audio)?, f.observed(&video.1, MediaKind::Video)?))
+        };
+        f.until(|f| media(f).is_some()).await?;
+        f.driver.bytes.simulate_actor_failure().await;
+        let reports = |f: &mut support::Fixture| {
+            let mut ready = vec![];
+            while let Ok(event) = f.commands.try_recv() {
+                if let NativeEvent::Command(Command::RoomDataState { pair_id, ready: state, .. }) = event {
+                    if pair_id == pair { ready.push(state); }
+                }
+            }
+            ready
+        };
+        f.driver.resync().await;
+        ensure!(reports(&mut f).ends_with(&[false]));
+        f.driver.reconcile_pair_events().await;
+        f.driver.reconcile_pair_events().await;
+        ensure!(reports(&mut f) == [false]);
+        let p = &f.driver.pairs[&pair];
+        ensure!(p.room_data_failed && p.dc.is_none() && p.bulk.is_none());
+        let (a, v) = media(&f).unwrap();
+        f.until(|f| media(f).is_some_and(|(next_a, next_v)| {
+            next_a.0 == a.0 && next_a.2 != a.2 && next_v.0 == v.0 && next_v.2 != v.2
+        })).await?;
+        ensure!(f.driver.pairs[&pair].pc.instance == connection);
+        ensure!(f.output(flow, MediaKind::Audio) == audio && f.output(flow, MediaKind::Video) == video);
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    f.close().await;
+    result?
 }
 
 #[tokio::test]

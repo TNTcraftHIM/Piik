@@ -343,6 +343,101 @@ fn a_withdrawn_plan_ends_a_download_once_with_every_read_it_has_out() {
 }
 
 #[test]
+fn a_writer_handoff_keeps_one_outstanding_write_but_no_old_pulls() {
+    for acknowledge_while_suspended in [true, false] {
+        let mut pair = Pair::new(sized(5 * RANGE_BYTES + 17));
+        let first = pair.receiver.start_download(key());
+        let asked = pair.ask(&first);
+        for index in 0..4 {
+            let offset = index * EXTENT;
+            let sent = pair.answer(offset, asked[&offset]);
+            assert!(matches!(sent.as_slice(), [ByteEffect::Write { offset: at, .. }] if *at == offset));
+            if index != 3 {
+                assert!(pair.receiver.written(&key(), offset, RANGE_BYTES).is_empty());
+            }
+        }
+        // One buffered tail and one unanswered pull, with write #4 at the sink.
+        assert!(pair.answer(5 * EXTENT, asked[&(5 * EXTENT)]).is_empty());
+        // The file plan is gone but the room grant still admits cancellation.
+        let cancelled = pair.receiver.update_retiring(vec![], room_peers(), vec![(key(), true)]);
+        assert_eq!(cancels(&cancelled, id(1)), 1);
+        assert!(pair.receiver.update_retiring(vec![], vec![], vec![(key(), true)]).is_empty());
+        assert!(pair.receiver.start_download(key()).is_empty());
+        if acknowledge_while_suspended {
+            assert!(pair.receiver.written(&key(), 3 * EXTENT, RANGE_BYTES).is_empty());
+        }
+
+        let file = plan(1, Some(1), &[], true, &pair.bytes);
+        assert!(pair.receiver.update(plans(2, &[file]), room_peers()).is_empty());
+        let restart = pair.receiver.start_download(key());
+        let resumed = pulls(&restart);
+        assert_eq!(resumed.iter().map(|p| p.offset).collect::<Vec<_>>(), [4 * EXTENT, 5 * EXTENT]);
+        assert!(resumed.iter().all(|p| pulls(&first).iter().all(|old| p.request != old.request)));
+        assert!(pair.receiver.start_download(key()).is_empty());
+        // Late bytes cannot satisfy the fresh request even on the same upstream.
+        assert!(pair.answer(4 * EXTENT, asked[&(4 * EXTENT)]).is_empty());
+        let next = pair.ask(&restart);
+        let mut effects = pair.answer(4 * EXTENT, next[&(4 * EXTENT)]);
+        if !acknowledge_while_suspended {
+            assert!(effects.is_empty());
+            effects = pair.receiver.written(&key(), 3 * EXTENT, RANGE_BYTES);
+        }
+        assert!(matches!(effects.as_slice(), [ByteEffect::Write { offset: 262144, .. }]));
+        assert!(pair.receiver.written(&key(), 3 * EXTENT, RANGE_BYTES).is_empty());
+        assert!(pair.receiver.written(&key(), 4 * EXTENT, RANGE_BYTES).is_empty());
+        let last = pair.answer(5 * EXTENT, next[&(5 * EXTENT)]);
+        assert!(matches!(last.as_slice(), [ByteEffect::Write { offset: at, .. }] if *at == 5 * EXTENT));
+        assert!(matches!(pair.receiver.written(&key(), 5 * EXTENT, 17).as_slice(),
+            [ByteEffect::Complete { .. }]));
+    }
+}
+
+#[test]
+fn digest_letter_case_does_not_replace_a_file_or_its_suspended_prefix() {
+    for suspend in [true, false] {
+        let mut receiver = ByteDelivery::new();
+        let mut file = plan(1, Some(1), &[], true, b"file");
+        receiver.update(plans(2, &[file.clone()]), room_peers());
+        assert_eq!(pulls(&receiver.start_download(key())).len(), 1);
+        if suspend {
+            assert!(receiver.update_retiring(vec![], vec![], vec![(key(), true)]).is_empty());
+        }
+        file.attachment.sha256.make_ascii_uppercase();
+        assert!(receiver.update(plans(2, &[file]), room_peers()).is_empty());
+        let effects = receiver.start_download(key());
+        assert_eq!(effects.len(), usize::from(suspend));
+        assert_eq!(pulls(&effects).len(), effects.len());
+    }
+}
+
+#[test]
+fn a_cancelled_or_changed_file_cannot_resume_its_suspended_prefix() {
+    for cause in ["cancel", "size", "digest"] {
+        let mut pair = Pair::new(content());
+        let first = pair.receiver.start_download(key());
+        let asked = pair.ask(&first);
+        pair.answer(0, asked[&0]);
+        pair.receiver.written(&key(), 0, RANGE_BYTES);
+        // Losing the room grant too must not send a cancel on the old route.
+        assert!(pair.receiver.update_retiring(vec![], vec![], vec![(key(), true)]).is_empty());
+        let mut file = plan(1, Some(1), &[], true, &pair.bytes);
+        match cause {
+            "size" => file.attachment.size += 1,
+            "digest" => file.attachment.sha256 = sha256_hex(b"other"),
+            _ => assert!(pair.receiver.cancel_download(&key()).is_empty()),
+        }
+        assert!(pair.receiver.update(plans(2, &[file]), room_peers()).is_empty());
+        if cause != "cancel" {
+            let rejected = pair.receiver.start_download(key());
+            assert_eq!(failures(&rejected), ["interrupted"]);
+            assert!(pulls(&rejected).is_empty());
+        }
+        // Only an explicit new task starts at zero.
+        assert_eq!(pulls(&pair.receiver.start_download(key()))[0].offset, 0);
+    }
+}
+
+#[test]
 fn a_download_waits_through_a_lost_lane_and_resumes_from_its_position() {
     let mut pair = Pair::new(content());
     let started = pair.receiver.start_download(key());
@@ -662,6 +757,31 @@ fn downloads_waiting_for_a_route_do_not_hold_up_readable_files() {
         "{effects:?}"
     );
     assert_eq!(effects.len(), 1);
+}
+
+#[test]
+fn retiring_downloads_refill_only_under_the_next_plan() {
+    let file = plan(1, Some(1), &[], true, b"x");
+    let files: Vec<_> = (0..MAX_RANGES + 2).map(|n| FilePlan {
+        message_seq: n as u64 + 1, ..file.clone()
+    }).collect();
+    let at = |n: usize| FileKey { message_seq: files[n].message_seq, ..key() };
+    for suspend in [true, false] {
+        let mut receiver = ByteDelivery::new();
+        receiver.update(plans(2, &files), room_peers());
+        for index in 0..files.len() {
+            let effects = receiver.start_download(at(index));
+            assert_eq!(pulls(&effects).len(), usize::from(index < MAX_RANGES));
+        }
+        let kept: Vec<_> = files.iter().enumerate()
+            .filter(|(n, _)| *n != 0 && *n != MAX_RANGES)
+            .map(|(_, file)| file.clone()).collect();
+        let effects = receiver.update_retiring(plans(2, &kept), room_peers(),
+            vec![(at(0), suspend), (at(MAX_RANGES), true)]);
+        assert_eq!(cancels(&effects, id(1)), 1);
+        assert!(matches!(pulls(&effects).as_slice(), [pull] if pull.file == at(MAX_RANGES + 1)));
+        assert_eq!(effects.len(), 2);
+    }
 }
 
 #[test]

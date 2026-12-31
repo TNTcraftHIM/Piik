@@ -3,6 +3,7 @@ import { launcherPost } from "./launcher-request";
 import { absoluteURL } from "./absolute-url";
 import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
+const OPEN_TIMEOUT_MS = 20_000;
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
 export function siteEntryURL(value: string): URL | null {
@@ -34,6 +35,8 @@ export function isQuickTunnelAddress(url: URL | null): boolean {
 }
 
 export function siteEntryError(reason: unknown, target?: URL | null) {
+  if (reason === "https_response") return "client.bookmarks.httpsResponse" as const;
+  if (reason === "request_timeout") return "channel.error.requestTimeout" as const;
   if (reason === "temporary_bookmark") return "client.bookmarks.temporaryAddress" as const;
   if (reason === "site_unavailable" || reason === "site_timeout" || reason === "site_service_unavailable") {
     if (isQuickTunnelAddress(target ?? null)) return "client.bookmarks.temporaryUnavailable" as const;
@@ -45,26 +48,41 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   return undefined;
 }
 
-export async function openLauncherSite(url: string, signal?: AbortSignal): Promise<void> {
+/** Opens a site from the launcher. Resolves to whether this page is the one the site's document replaces. */
+export async function openLauncherSite(url: string, signal?: AbortSignal): Promise<boolean> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
+  const timeout = new AbortController();
+  const timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS);
+  const abort = () => timeout.abort();
+  signal?.addEventListener("abort", abort, { once: true });
   try {
-    const response = await launcherPost("open", { url }, signal);
+    const response = await launcherPost("open", { url }, timeout.signal);
     signal?.throwIfAborted();
     status = response.status;
     debugEvent("launcher", "open-headers-received", { status });
     const result = await response.json();
     signal?.throwIfAborted();
     if (!response.ok && result.detail === "site_unavailable") {
+      if (result.reason === "https_response") throw new Error("https_response");
       if (result.reason === "timeout") throw new Error("site_timeout");
       if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
     }
     if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
     if (!result.opened) location.assign(url);
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
+    return !result.opened || window.piikNativeWindow === "integrated";
   } catch (error) {
     if (signal?.aborted) complete("cancelled", { status });
+    else if (timeout.signal.aborted) {
+      const timeoutError = new Error("request_timeout");
+      complete("failed", { status }, timeoutError);
+      throw timeoutError;
+    }
     else complete("failed", { status }, error);
     throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }

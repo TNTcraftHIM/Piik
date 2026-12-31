@@ -1,11 +1,8 @@
 import { anySignal } from "../lib/abort-signal";
 import type shaka from "shaka-player";
-import {
-  mediaFragmentBytes,
-  mediaManifestBytes,
-} from "../../shared/media-resource";
+import { WATCH_MEDIA_FRAGMENT_BYTES, WATCH_MEDIA_MANIFEST_BYTES } from "../../shared/core-limits";
 import { windowWatchReads, type WatchByteReader } from "./watch-resource";
-import { readWatchWindows, watchReadSize } from "./watch-read-windows";
+import { readWatchRange } from "./watch-read-windows";
 
 /** One Shaka player binds one opaque Native resource graph; no origin URLs cross this adapter. */
 export function attachWatchDashReader(
@@ -82,43 +79,21 @@ export function attachWatchDashReader(
           (!Number.isSafeInteger(requestedEnd) || requestedEnd <= start)) throw unavailable();
         const budget =
           type === library.net.NetworkingEngine.RequestType.MANIFEST
-            ? mediaManifestBytes()
-            : mediaFragmentBytes();
-        if (requestedEnd !== undefined && requestedEnd - start > budget) throw new Error("watch_resource_limit");
-        const length = Math.min(watchReadSize(), (requestedEnd ?? Infinity) - start);
-        const first = await bounded(id, start, length, signal);
-        signal.throwIfAborted();
-        const size = first.totalSize;
-        if (size === null || !Number.isSafeInteger(size) || size < 0) throw unavailable();
-        const end = requestedEnd ?? size;
-        if (end > size || range && start >= end) throw unavailable();
-        if (end - start > budget) throw new Error("watch_resource_limit");
-        const bytes = new Uint8Array(end - start);
-        if (first.bytes.length !== Math.min(bytes.length, length)) throw new Error("watch_media_truncated");
-        bytes.set(first.bytes);
-        let done = first.bytes.length, progressedAt = performance.now();
-        progress(progressedAt - began, done, bytes.length - done);
-        for await (const part of readWatchWindows(
-          bounded,
-          id,
-          { start: start + done, end, size },
-          signal,
-          length => {
-            done += length;
-            const now = performance.now();
-            progress(now - progressedAt, length, bytes.length - done);
-            progressedAt = now;
-          },
-        )) {
-          bytes.set(part.bytes, part.offset - start);
-        }
-        signal.throwIfAborted();
+            ? WATCH_MEDIA_MANIFEST_BYTES
+            : WATCH_MEDIA_FRAGMENT_BYTES;
+        let done = 0, progressedAt = began;
+        const { bytes, mimeType } = await readWatchRange(bounded, id, { start, end: requestedEnd }, budget, signal, (length, total) => {
+          done += length;
+          const now = performance.now();
+          progress(now - progressedAt, length, total - done);
+          progressedAt = now;
+        });
         return {
           uri,
           originalUri: uri,
           originalRequest: request,
           data: bytes.buffer,
-          headers: { "content-type": first.mimeType },
+          headers: { "content-type": mimeType },
           status: range ? 206 : 200,
           timeMs: performance.now() - began,
           fromCache: false,

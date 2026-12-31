@@ -11,7 +11,7 @@ import { ChannelRoomItem } from "./ChannelRoomItem";
 import { ChannelUser } from "./ChannelUser";
 import { MemberCardHost, type MemberCardTarget } from "./MemberCard";
 import { listeningUserIds, roomHasUnread, roomPeople, roomSessionViewing } from "../presentation";
-import { can } from "../protocol";
+import { can, roomOffline } from "../protocol";
 
 const MAX_FACES = 3;
 
@@ -24,15 +24,16 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
   const { t } = useCopy();
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [member, setMember] = useState<MemberCardTarget | null>(null);
-  const openMember = useCallback((id: string, trigger: HTMLElement) => setMember({ id, trigger }), []);
+  const openMember = useCallback((id: string, trigger: HTMLButtonElement) => setMember({ id, trigger }), []);
   const id = useId();
   const state = channel.state;
   const voices = state?.voice.filter(voice => voice.roomId === room.id) ?? [];
-  const canListPeople = can(room, "read") && room.available;
+  const canListPeople = can(room, "read") && !roomOffline(room);
   const present = state && canListPeople
     ? roomPeople(state, room.id, channel.profiles, channel) : [];
   const duplicates = peopleOpen && !overview ? duplicateMemberNames(present) : undefined;
-  const shownFaces = Math.min(present.length, MAX_FACES);
+  // This viewer's face comes first, so its headset says which room holds their voice.
+  const faces = [...present.filter(person => person.userId === channel.self?.id), ...present.filter(person => person.userId !== channel.self?.id)].slice(0, MAX_FACES);
   // While the list is being ordered the handle takes the disclosure's place; the faces stay, so no row changes height.
   const showPeople = !ordering && !overview && !compact && (present.length > 0 || (peopleOpen && !!state && canListPeople));
   const listening = showPeople && peopleOpen && voices.length ? listeningUserIds(state, channel.sessionId, channel.streams, room.id) : undefined;
@@ -86,13 +87,13 @@ export function ChannelRoomListItem({ channel, room, selected, overview, setting
         compact={compact} participantCount={(compact || overview) && state && canListPeople ? present.length : undefined}
         participantDisclosure={showPeople ? { open: peopleOpen, count: present.length, controls: id, onToggle: () => setPeopleOpen(value => !value) } : undefined}
         peopleFaces={present.length > 0 || showPeople ? <span className="c3-room-faces" aria-hidden="true">
-          {present.slice(0, shownFaces).map(person => <PawnSvg key={person.userId} centered color={participantColor(person.userId)}
+          {faces.map(person => <PawnSvg key={person.userId} centered color={participantColor(person.userId)}
             identity={person.userId} avatar={person.avatar} voice={person.voice && { microphone: person.voice.microphone }} />)}
-          {!overview && present.length > shownFaces && <span>+{present.length - shownFaces}</span>}
+          {!overview && present.length > faces.length && <span>+{present.length - faces.length}</span>}
         </span> : undefined}
         voice={voices.some(voice => voice.sessionId === channel.sessionId)} sourceCount={screens.length + watches.length}
         sharing={screens.some(source => channel.ownedScreens.has(source.id)) || watches.some(source => source.sessionId === channel.sessionId)}
-        viewing={state && can(room, "read") && room.available ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
+        viewing={state && canListPeople ? roomSessionViewing(screens, watches, state.subscriptions, channel) : undefined}
         onSelect={() => onOpenRoom(room.id)} onManage={onManage} />
     {showPeople && <div id={id} className="c3-room-people" role="group" aria-label={room.name} hidden={!peopleOpen}>
       {duplicates && present.map(person => <ChannelUser key={person.userId} id={person.userId} name={memberName(person.userId, person.name, duplicates.has(person.name))} avatar={person.avatar}

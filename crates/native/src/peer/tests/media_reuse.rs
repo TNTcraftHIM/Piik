@@ -55,7 +55,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
         }).await?;
         f.until(|f| {
             let pair = &f.driver.pairs[&sink];
-            pair.rejected_outputs.get(&(flow.id, MediaKind::Audio)) == Some(&failed_audio)
+            pair.rejected_source(&(flow.id, MediaKind::Audio)) == Some(&failed_audio)
                 && !pair.outputs.contains_key(&(flow.id, MediaKind::Audio))
         }).await?;
         ensure!(f.output(flow.id, MediaKind::Video).0 == video.0);
@@ -67,7 +67,7 @@ async fn companion_rejection_waits_for_its_source_or_flow_to_change() -> Result<
         f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
         ensure!(!f.driver.pairs[&sink].outputs.contains_key(&(flow.id, MediaKind::Audio)),
             "retiring an unrelated pair retried rejected companion audio");
-        ensure!(f.driver.pairs[&sink].rejected_outputs.get(&(flow.id, MediaKind::Audio)) == Some(&failed_audio));
+        ensure!(f.driver.pairs[&sink].rejected_source(&(flow.id, MediaKind::Audio)) == Some(&failed_audio));
 
         // A new encoded source generation is a real input to the existing owner.
         let mut replacement = f.driver.sources[&failed_audio].clone();
@@ -163,7 +163,6 @@ async fn polite_collision_reoffers_a_reused_sender_without_losing_its_live_conne
         kind: MediaKind::Audio,
         feed: SourceFeed::Rtp {
             codec: crate::peer::codec(),
-            keyframes: watch::channel(0).0,
             report: Default::default(),
         },
         layers: None,
@@ -661,8 +660,184 @@ async fn a_reused_sender_preserves_the_remote_sending_half_of_its_media() -> Res
 }
 
 #[tokio::test]
+async fn rejected_strict_output_does_not_restart_the_pair_or_retire_its_audio() -> Result<()> {
+    use crate::peer::NativeEvent;
+    use piik_core::wire::{Command as WireCommand, FlowState, StrictCodec};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let sink = f.sink;
+        let flow = f.plans.last().unwrap().outgoing[0];
+        let key = (flow.id, MediaKind::Video);
+        let audio = (flow.id, MediaKind::Audio);
+        f.until(|f| f.driver.pairs[&sink].outputs.get(&key).is_some_and(|o| !o.codecs().is_empty())
+            && f.driver.pairs[&sink].outputs.contains_key(&audio)).await?;
+        let pair = &f.driver.pairs[&sink];
+        let audio_id = pair.outputs[&audio].id;
+        let generation = pair.pc.instance;
+        let output = pair.outputs[&key].id;
+        let source = pair.outputs[&key].source;
+        f.driver.publications.get_mut(&flow.publication_id).unwrap()
+            .video_settings.as_mut().unwrap().strict_codec = Some(StrictCodec::Vp8);
+        while f.commands.try_recv().is_ok() {}
+        f.driver.retire_output(sink, key, source, Uuid::new_v4(), true).await;
+        f.driver.retire_output(sink, key, Uuid::new_v4(), output, true).await;
+        ensure!(f.commands.try_recv().is_err());
+        f.driver.retire_output(sink, key, source, output, true).await;
+        ensure!(matches!(f.commands.try_recv(), Ok(NativeEvent::Command(WireCommand::FlowState {
+            flow_id, pair_id, state: FlowState::CodecUnsupportedVp8,
+        })) if flow_id == flow.id && pair_id == sink));
+        // A queued failure of the rejected writer cannot downgrade its reason to a route failure.
+        f.driver.event(Event::OutputFailed { pair: sink, key, source, output }).await?;
+        ensure!(f.commands.try_recv().is_err());
+        let pair = &f.driver.pairs[&sink];
+        ensure!(pair.pc.instance == generation && pair.outputs[&audio].id == audio_id);
+        ensure!(!pair.outputs.contains_key(&key) && pair.rejected_source(&key) == Some(&source));
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}
+
+#[tokio::test]
+async fn ordinary_output_failure_resumes_only_for_the_same_source_and_publication() -> Result<()> {
+    use crate::peer::{InitialMedia, NativeEvent, SourceReady};
+    use piik_core::wire::{Command as WireCommand, FlowState};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let sink = f.sink;
+        let flow = f.plans.last().unwrap().outgoing[0];
+        let sibling = f.plans.last().unwrap().outgoing[1];
+        let key = (flow.id, MediaKind::Video);
+        let audio = (flow.id, MediaKind::Audio);
+        let other = (sibling.id, MediaKind::Video);
+        f.until(|f| [key, audio, other].iter().all(|k| {
+            f.driver.pairs[&sink].outputs.get(k).is_some_and(|out| !out.codecs().is_empty())
+        })).await?;
+        let healthy = f.driver.pairs[&sink].outputs[&other].id;
+        let failures = |f: &mut Fixture| {
+            std::iter::from_fn(|| f.commands.try_recv().ok()).filter_map(|event| match event {
+                NativeEvent::Command(WireCommand::FlowState {
+                    pair_id, flow_id, state: FlowState::Failed,
+                }) if pair_id == sink => Some(flow_id),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+
+        // Losing the companion alone must never turn into failure of a healthy picture.
+        let companion = &f.driver.pairs[&sink].outputs[&audio];
+        let (source, output) = (companion.source, companion.id);
+        while f.commands.try_recv().is_ok() {}
+        f.driver.output_failed(sink, audio, source, output).await;
+        f.driver.resumed().await;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+        f.driver.resync().await;
+        ensure!(failures(&mut f).is_empty());
+
+        for replace in [true, false] {
+            let output = &f.driver.pairs[&sink].outputs[&key];
+            let (source, id) = (output.source, output.id);
+            f.driver.output_failed(sink, key, source, id).await;
+            let event = f.commands.try_recv()?;
+            ensure!(matches!(&event, NativeEvent::Command(WireCommand::FlowState {
+                pair_id, flow_id, state: FlowState::Failed,
+            }) if *pair_id == sink && *flow_id == flow.id));
+            crate::session::consume_offline_report(sink, event).await?;
+            if replace {
+                f.driver.resumed().await;
+                f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+                f.driver.resync().await;
+                ensure!(failures(&mut f) == [flow.id], "ordinary failure lost on resume");
+                ensure!(f.driver.pairs[&sink].outputs[&other].id == healthy);
+                let mut next = f.driver.sources[&source].clone();
+                next.id = Uuid::new_v4();
+                let next_id = next.id;
+                f.driver.source_ready(SourceReady { source: next, media: InitialMedia::Rtp(vec![]) }).await;
+                ensure!(f.driver.pairs[&sink].outputs[&key].source == next_id);
+                f.driver.output_failed(sink, key, source, id).await;
+            } else {
+                // The pair survives, but the publication and all of its leases have ended.
+                for plan in &mut f.plans {
+                    plan.incoming.clear();
+                    plan.outgoing.clear();
+                }
+            }
+            f.driver.resumed().await;
+            let publications = if replace { vec![f.publication.clone()] } else { vec![] };
+            f.driver.update(f.plans.clone(), publications, vec![], vec![]).await;
+            f.driver.resync().await;
+            ensure!(failures(&mut f).is_empty(), "retired output failed a new lease");
+            ensure!(!f.driver.pairs[&sink].rejected_outputs.contains_key(&key));
+        }
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}
+
+#[tokio::test]
+async fn strict_video_refusal_survives_only_its_own_resumed_lease() -> Result<()> {
+    use crate::peer::NativeEvent;
+    use piik_core::wire::{Command as WireCommand, FlowState, StrictCodec};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let sink = f.sink;
+        let flow = f.plans.last().unwrap().outgoing[0];
+        let key = (flow.id, MediaKind::Video);
+        let audio = (flow.id, MediaKind::Audio);
+        f.until(|f| {
+            let pair = &f.driver.pairs[&sink];
+            pair.outputs.get(&key).is_some_and(|o| !o.codecs().is_empty())
+                && pair.outputs.contains_key(&audio)
+        }).await?;
+        let pair = &f.driver.pairs[&sink];
+        let (source, output) = (pair.outputs[&key].source, pair.outputs[&key].id);
+        let audio_id = pair.outputs[&audio].id;
+        f.publication.video_settings.as_mut().unwrap().strict_codec = Some(StrictCodec::Vp8);
+        f.driver.publications.insert(flow.publication_id, f.publication.clone());
+        while f.commands.try_recv().is_ok() {}
+        f.driver.retire_output(sink, key, source, output, true).await;
+        let first = f.commands.try_recv()?;
+        ensure!(matches!(&first, NativeEvent::Command(WireCommand::FlowState {
+            pair_id, flow_id, state: FlowState::CodecUnsupportedVp8,
+        }) if *pair_id == sink && *flow_id == flow.id));
+        crate::session::consume_offline_report(sink, first).await?;
+
+        // Welcome installs the current plan before asking the driver to resync.
+        for same in [true, false] {
+            if !same {
+                f.plans.last_mut().unwrap().outgoing[0].id = Uuid::new_v4();
+            }
+            f.driver.resumed().await;
+            f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+            f.driver.resync().await;
+            let reports: Vec<_> = std::iter::from_fn(|| f.commands.try_recv().ok())
+                .filter_map(|event| match event {
+                    NativeEvent::Command(WireCommand::FlowState { pair_id, flow_id, state })
+                        if pair_id == sink && matches!(state, FlowState::CodecUnsupportedVp8 | FlowState::VideoUnavailable) =>
+                            Some((flow_id, state)),
+                    _ => None,
+                }).collect();
+            let pair = &f.driver.pairs[&sink];
+            if same {
+                ensure!(pair.outputs[&audio].id == audio_id && !pair.outputs.contains_key(&key));
+                ensure!(reports == [(flow.id, FlowState::CodecUnsupportedVp8)], "lost refusal: {reports:?}");
+            } else {
+                ensure!(reports.is_empty(), "replayed a retired refusal: {reports:?}");
+                ensure!(pair.outputs.contains_key(&(pair.plan.outgoing[0].id, MediaKind::Video)));
+            }
+        }
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}
+
+#[tokio::test]
 async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result<()> {
-    let runtime = Runtime::new(None);
+    let runtime = Runtime::ipv4_loopback();
     use crate::media::{Output, Source, SourceFeed, SourceOrigin};
     let pair = Uuid::new_v4();
     let (pc, _) = endpoint(&runtime, pair).await?;
@@ -671,11 +846,13 @@ async fn rejected_fixed_codec_reuses_inactive_media_after_the_answer() -> Result
         publication_id: Uuid::new_v4(),
         origin: SourceOrigin::Local,
         kind: MediaKind::Video,
-        feed: SourceFeed::Rtp {
-            codec: h264(),
-            keyframes: watch::channel(0).0,
-            report: Default::default(),
-        },
+        feed: SourceFeed::Video({
+            let now = Instant::now();
+            let time = crate::media::clock::SourceTime::local(now, rtc_shared::time::SystemInstant::now(now));
+            let video = crate::media::video::Video::new(time, Arc::new(Notify::new()));
+            video.set_codec(h264())?;
+            video
+        }),
         layers: None,
     };
     let (events, _events) = mpsc::channel(8);
@@ -1004,5 +1181,213 @@ async fn repeated_media_leases_keep_sibling_av_and_use_fresh_rtp() -> Result<()>
     }
     .await;
     fixture.close().await;
+    result
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SameStreamCase {
+    Live,
+    Ended,
+    Refused,
+    NewMid,
+    Stopped,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_stream_video_online_and_resumed_reports_ignore_replaced_track() -> Result<()> {
+    check_same_stream_video(SameStreamCase::Live).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_stream_video_replacement_retires_an_earlier_failure() -> Result<()> {
+    check_same_stream_video(SameStreamCase::Ended).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_stream_video_replacement_retires_an_earlier_format_refusal() -> Result<()> {
+    check_same_stream_video(SameStreamCase::Refused).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_stream_video_changes_mid_while_audio_keeps_playing() -> Result<()> {
+    check_same_stream_video(SameStreamCase::NewMid).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn same_stream_video_stopped_without_replacement_still_fails() -> Result<()> {
+    check_same_stream_video(SameStreamCase::Stopped).await
+}
+
+async fn check_same_stream_video(case: SameStreamCase) -> Result<()> {
+    use crate::peer::{Signal, WireTrack};
+    use piik_core::wire::{Command as WireCommand, FlowState, StrictCodec};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let pair = f.parents[0].pair;
+        let stream = f.parents[0].stream.clone();
+        let flow = f.plans[0].incoming[0].id;
+        let downstream = f.plans.last().unwrap().outgoing[0].id;
+        let video = (flow, MediaKind::Video);
+        let audio = (flow, MediaKind::Audio);
+        let states = |f: &Fixture, since: usize| {
+            f.reported[since..].iter().filter_map(|command| match command {
+                WireCommand::FlowState { pair_id, flow_id, state }
+                    if *pair_id == pair && *flow_id == flow => Some(*state),
+                _ => None,
+            }).collect::<Vec<_>>()
+        };
+        f.until(|f| {
+            let input = &f.driver.pairs[&pair];
+            input.latest.contains_key(&video) && input.latest.contains_key(&audio)
+                && f.driver.sources.values().any(|s| s.kind == MediaKind::Video
+                    && f.driver.incoming_source_flow(s) == Some((pair, flow)))
+                && [MediaKind::Audio, MediaKind::Video].into_iter().all(|kind| {
+                    f.driver.pairs[&f.sink].outputs.get(&(downstream, kind))
+                        .is_some_and(|out| f.observed(&out.stream, kind).is_some())
+                })
+        }).await?;
+        let original = &f.driver.pairs[&pair];
+        let pc = original.pc.clone();
+        let reader = original.latest[&video];
+        let audio_reader = original.latest[&audio];
+        let track = original.tasks[&reader].track.clone();
+        let mid = original.tasks[&reader].mid;
+        let remote = f.remote[&pair].clone();
+        let audio_output = f.output(downstream, MediaKind::Audio);
+        let old_video = f.output(downstream, MediaKind::Video);
+        f.parents[0].video_enabled = false;
+        let drained = f.frame + 10;
+        f.until(|f| f.frame >= drained && f.commands.is_empty()).await?;
+
+        let last = f.observed(&old_video.1, MediaKind::Video).context("missing old picture")?;
+        let late = pc.call(move |engine| Ok(engine.tracks[&mid].track.clone())).await?;
+        if matches!(case, SameStreamCase::Ended | SameStreamCase::Refused) {
+            // End the actual reader without altering the negotiated SDP. Its
+            // track identity remains in the engine until the next offer.
+            let prior = f.reported.len();
+            let mut old = pc.call(move |engine| {
+                let input = engine.tracks.get(&mid).context("live video track")?;
+                input.tx.try_send(TrackEvent::End).map_err(|_| anyhow!("reader queue unavailable"))?;
+                Ok(input.track.clone())
+            }).await?;
+            f.until(|f| !f.driver.pairs[&pair].tasks.contains_key(&reader) && f.commands.is_empty()).await?;
+            ensure!(states(&f, prior) == [FlowState::Failed], "old reader failure missing");
+            let expected = if case == SameStreamCase::Refused {
+                f.publication.video_settings.as_mut().unwrap().strict_codec = Some(StrictCodec::Vp8);
+                f.driver.publications.insert(f.publication.id, f.publication.clone());
+                old.first_codec.rtp_codec = RtpCodec {
+                    mime_type: "video/VP8".into(), clock_rate: 1, ..Default::default()
+                };
+                let offset = f.reported.len();
+                f.driver.event(Event::Track(pair, old)).await?;
+                f.until(|f| f.commands.is_empty()).await?;
+                ensure!(states(&f, offset) == [FlowState::CodecUnsupportedVp8],
+                    "invalid VP8 announcement never reached the refusal path");
+                FlowState::CodecUnsupportedVp8
+            } else {
+                FlowState::Failed
+            };
+            // A fix that discards all receiver failures must fail here.
+            let offset = f.reported.len();
+            f.driver.resumed().await;
+            f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+            f.driver.resync().await;
+            f.until(|f| f.commands.is_empty()).await?;
+            ensure!(states(&f, offset) == [expected], "the old outcome must be replayable before replacement");
+        }
+
+        let next_id = Uuid::new_v4().to_string();
+        match case {
+            SameStreamCase::Stopped => remote.retire_output(f.parents[0].video).await?,
+            SameStreamCase::NewMid => {
+                // Allocate the successor first so the new video cannot reuse the old MID.
+                let next = Uuid::new_v4();
+                let (feedback, writable, next_stream) = remote.add_output(
+                    next, vp8(), MediaKind::Video, stream.clone(), vec![String::new()],
+                ).await?;
+                ensure!(next_stream == stream);
+                remote.retire_output(f.parents[0].video).await?;
+                f.parents[0].video = next;
+                f.parents[0].feedback = Arc::new(tokio::sync::Mutex::new(feedback));
+                f.writable.insert(next, writable);
+            }
+            _ => {
+                remote.add_output(Uuid::new_v4(), vp8(), MediaKind::Video,
+                    Uuid::new_v4().to_string(), vec![String::new()]).await?;
+            }
+        }
+        let mut offer = remote.offer().await?.context("new offer")?;
+        if !matches!(case, SameStreamCase::Stopped | SameStreamCase::NewMid) {
+            let sdp = offer.sdp.take().context("offer SDP")?;
+            let old = format!("{stream} {track}");
+            ensure!(sdp.contains(&format!("a=msid:{old}")), "missing original video MSID");
+            offer.sdp = Some(sdp.replace(&old, &format!("{stream} {next_id}")));
+        }
+        let start = f.reported.len();
+        f.driver.signal(pair, Signal {
+            picture: None, description: Some(offer),
+            tracks: Some(vec![WireTrack { flow_id: flow, stream_id: stream.clone(), family: None }]),
+            exchange_id: Some(Uuid::new_v4()), candidate: None, udp: None, resync: None,
+        }).await?;
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while !remote.stable().await { f.step().await?; }
+            Ok::<_, anyhow::Error>(())
+        }).await??;
+        if case == SameStreamCase::NewMid {
+            ensure!(remote.confirm(f.parents[0].video).await?.flatten().is_some());
+        }
+        f.until(|f| !f.driver.pairs[&pair].tasks.contains_key(&reader) && f.commands.is_empty()).await?;
+        if case != SameStreamCase::Stopped {
+            // An earlier Track callback already queued before the SDP must not revive the old reader.
+            f.driver.event(Event::Track(pair, late)).await?;
+        }
+        let current = &f.driver.pairs[&pair];
+        ensure!(current.pc.instance == pc.instance && current.remote.get(&stream) == Some(&flow));
+        ensure!(!current.latest.contains_key(&video), "successor already delivered a packet");
+        ensure!(current.latest.get(&audio) == Some(&audio_reader), "audio reader replaced");
+        let online = states(&f, start);
+
+        let offset = f.reported.len();
+        f.driver.resumed().await;
+        f.driver.update(f.plans.clone(), vec![f.publication.clone()], vec![], vec![]).await;
+        f.driver.resync().await;
+        f.until(|f| f.commands.is_empty()).await?;
+        let resumed = states(&f, offset);
+        let before = f.observed(&audio_output.1, MediaKind::Audio).context("audio paused")?;
+        f.until(|f| f.observed(&audio_output.1, MediaKind::Audio)
+            .is_some_and(|after| after.1 == before.1 && after.2 != before.2)).await?;
+        let current = &f.driver.pairs[&pair];
+        ensure!(current.latest.get(&audio) == Some(&audio_reader) && current.tasks.contains_key(&audio_reader));
+        ensure!(f.output(downstream, MediaKind::Audio) == audio_output);
+        ensure!(!current.latest.contains_key(&video), "new RTP masked the recovery check");
+        if case == SameStreamCase::Stopped {
+            ensure!(online == [FlowState::Failed] && resumed == [FlowState::Failed],
+                "real stop was suppressed: online={online:?}, resumed={resumed:?}");
+        } else {
+            let restart = f.reported.len();
+            f.parents[0].video_enabled = true;
+            f.until(|f| {
+                let current = &f.driver.pairs[&pair];
+                current.latest.get(&video).is_some_and(|r| *r != reader
+                    && current.tasks.get(r).is_some_and(|t| t.stream == stream && match case {
+                        SameStreamCase::NewMid => t.mid != mid,
+                        _ => t.mid == mid && t.track == next_id,
+                    }))
+                    && f.driver.sources.values().any(|s| s.kind == MediaKind::Video
+                        && f.driver.incoming_source_flow(s) == Some((pair, flow)))
+                    && f.driver.pairs[&f.sink].outputs.get(&(downstream, MediaKind::Video))
+                        .is_some_and(|out| out.id != old_video.0 && f.observed(&out.stream, MediaKind::Video)
+                            .is_some_and(|now| now.2 != last.2))
+                    && f.commands.is_empty()
+            }).await?;
+            ensure!(states(&f, restart) == [FlowState::Forwardable]);
+            ensure!(f.output(downstream, MediaKind::Audio) == audio_output);
+            ensure!(online.is_empty() && resumed.is_empty(),
+                "retired track leaked a report in {case:?}: online={online:?}, resumed={resumed:?}");
+        }
+        Ok::<_, anyhow::Error>(())
+    }.await;
+    f.close().await;
     result
 }

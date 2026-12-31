@@ -28,9 +28,10 @@ let players: Player[] = [];
 async function setup(cold=false, startSeconds?: number, suspendWhenHidden = false) {
   vi.resetModules();players=[];
   const head=new Element();head.isConnected=true;
-  const window: {YT?:object;onYouTubeIframeAPIReady?:()=>void}={};
+  const location = new URL('https://piik.test/');
+  const window: {location: URL;YT?:object;onYouTubeIframeAPIReady?:()=>void}={location};
   if(!cold)window.YT={Player};
-  vi.stubGlobal('window',window);vi.stubGlobal('location',{origin:'https://piik.test'});
+  vi.stubGlobal('window',window);vi.stubGlobal('location',location);
   vi.stubGlobal('document',{head,documentElement:{moveBefore(){}},createElement:()=>new Element()});
   const {YouTubeMedia}=await import('../src/client/channel/watch-youtube-media');
   const media=new YouTubeMedia('M7lc1UVf-VE', startSeconds,suspendWhenHidden);
@@ -112,13 +113,6 @@ test('confirmed commands report real state, unsupported rates fail, hiding pause
   media.close();expect(player.destroyed).toBe(true);
 });
 
-test('closing a play waiting for visible eligibility rejects its caller',async()=>{
-  vi.useFakeTimers();const {media,mount}=await setup();await mount();const player=players[0];player.fire('onReady');player.playVideo();
-  await media.ready(new AbortController().signal);player.pauseVideo();media.presentation.setVisible(true,false);
-  const command=media.patch({paused:false});await Promise.resolve();await Promise.resolve();media.close();
-  await expect(command).rejects.toMatchObject({name:'AbortError'});expect(vi.getTimerCount()).toBe(0);
-});
-
 test('presentation handoff waits for the actual stage and aborts with its source selection',async()=>{
   const {media}=await setup();const controller=new AbortController();
   const pending=media.waitForPresentation(controller.signal);controller.abort();
@@ -148,13 +142,34 @@ test('hiding the sharer does not pause the SDK player', async () => {
   media.close();
 });
 
-test('scripted play waits for observed visible eligibility after focus changes', async () => {
-  vi.useFakeTimers();const {media,mount}=await setup();await mount();const player=players[0];
-  player.fire('onReady');player.playVideo();await media.ready(new AbortController().signal);player.pauseVideo();
-  media.presentation.setVisible(true,false);const play=vi.spyOn(player,'playVideo');const pending=media.patch({paused:false});
-  await vi.advanceTimersByTimeAsync(300);expect(play).not.toHaveBeenCalled();
-  media.presentation.setVisible(true,true);await vi.advanceTimersByTimeAsync(100);await pending;
-  expect(play).toHaveBeenCalledOnce();media.close();
+test.each([
+  ['owner', 'shown', 1], ['owner', 'closed', 0], ['viewer', 'shown', 1], ['viewer', 'room paused', 0],
+] as const)("the %s's press on Play after a refused autoplay waits for the stage without holding other commands (%s)", async (role, outcome, plays) => {
+  vi.useFakeTimers();
+  const { media, mount } = await setup();
+  await mount();
+  const player = players[0];
+  player.fire('onReady'); player.playVideo(); player.pauseVideo();
+  const watch = new WatchPlayer('room', role === 'owner', media, () => {});
+  try {
+    const room = { timeline: 'media', position: 0, rate: 1, anchorTime: 0 } as const;
+    const play = vi.spyOn(player, 'playVideo').mockImplementation(() => player.fire('onAutoplayBlocked'));
+    watch.calibrate(0, performance.now());
+    watch.update({ ...room, paused: false });
+    await watch.ready();
+    if (role === 'owner') await watch.play();
+    expect(watch.blockedReason).toBe('autoplay');
+    play.mockReset();
+    media.presentation.setVisible(true, false);
+    await watch.resume();
+    await watch.serialize(async () => {});
+    expect(play).not.toHaveBeenCalled();
+    if (outcome === 'closed') watch.close();
+    if (outcome === 'room paused') watch.update({ ...room, paused: true });
+    media.presentation.setVisible(true, true);
+    await vi.advanceTimersByTimeAsync(300);
+    expect(play).toHaveBeenCalledTimes(plays);
+  } finally { watch.close(); }
 });
 
 

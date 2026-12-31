@@ -7,6 +7,7 @@ import {
   isCopyKey,
   setCopy,
   t,
+  tParts,
   type CopyKey,
 } from "../src/client/ui/copy.ts";
 
@@ -68,19 +69,49 @@ describe("copy catalog", () => {
     expect(renderToStaticMarkup(createElement(Selection))).toBe(expected);
   });
 
+  it("distinguishes automatic video codecs from manual choices in every language", () => {
+    for (const { copy } of Object.values(locales)) {
+      expect(copy["host.advanced.codec.autoHint"].match(/H\.264|VP8|AV1|HEVC/g)).toEqual(["H.264", "VP8", "AV1", "HEVC"]);
+    }
+  });
+
   it("renders zh and en for every key", () => {
-    const zh = t("zh", "join.title");
+    const zh = t("zh", "room.entry.haveInvite");
     expect(zh).toBe("加入房间");
-    expect(t("en", "join.title")).toBe("Join a room");
-    expect(t("zh", "host.advanced.route.peerOnly")).toBe("隐私模式");
-    expect(t("en", "host.advanced.route.peerOnly")).toBe("Privacy mode");
-    expect(isCopyKey("viewer.reconnect")).toBe(true);
+    expect(t("en", "room.entry.haveInvite")).toBe("Join a room");
+    expect(t("zh", "host.paused")).toBe("已暂停");
+    expect(t("en", "host.paused")).toBe("Paused");
+    expect(isCopyKey("channel.siteEntry.reconnect")).toBe(true);
     expect(isCopyKey("Reconnect media")).toBe(false);
   });
 
   it("interpolates variables", () => {
-    expect(t("zh", "host.title", { name: "阿舟" })).toBe("阿舟 的屏幕");
-    expect(t("zh", "viewer.title", { name: "$&" })).toBe("$& 的屏幕");
+    expect(t("zh", "channel.user.avatar", { name: "阿舟" })).toBe("阿舟 的头像");
+    expect(t("zh", "screen.stage.connecting", { name: "$&" })).toBe("正在连接 $&");
+  });
+
+  it("splits templates into literal text and placeholder parts matching t()", () => {
+    const zhVars = { name: "Bo", room: "周五小聚", share: "游戏窗口" };
+    const zhParts = tParts("zh", "remote.requestTitleRoomShare", zhVars);
+    expect(zhParts).toEqual([
+      { kind: "var", name: "name", value: "Bo" },
+      { kind: "text", text: " 请求控制“" },
+      { kind: "var", name: "room", value: "周五小聚" },
+      { kind: "text", text: "”中的“" },
+      { kind: "var", name: "share", value: "游戏窗口" },
+      { kind: "text", text: "”" },
+    ]);
+    expect(zhParts.map(part => part.kind === "var" ? part.value : part.text).join(""))
+      .toBe(t("zh", "remote.requestTitleRoomShare", zhVars));
+
+    const enParts = tParts("en", "remote.requestTitleRoomShare", { name: "Bo", room: "Friday", share: "Game" });
+    expect(enParts.map(part => part.kind === "var" ? part.value : part.text).join(""))
+      .toBe(t("en", "remote.requestTitleRoomShare", { name: "Bo", room: "Friday", share: "Game" }));
+
+    // Unprovided placeholders stay as literal text so callers keep exact output.
+    const partial = tParts("zh", "remote.requestTitleRoomShare", { name: "Bo" });
+    expect(partial.map(part => part.kind === "var" ? part.value : part.text).join(""))
+      .toBe(t("zh", "remote.requestTitleRoomShare", { name: "Bo" }));
   });
 
   it.each(["zh-Hant", "ja", "ko"] as const)("uses English for a missing %s message", lang => {
@@ -296,7 +327,7 @@ describe("on-demand locale chunks", () => {
     vi.stubGlobal("window", { top: {}, location });
     vi.stubGlobal("location", location);
     for (const [lang, expectedFailed, expectedHelp, expectedLoading] of [
-      ["zh", "页面没能加载", "问题排查", "正在加载"],
+      ["zh", "页面加载失败", "问题排查", "正在加载"],
       ["en", "Page couldn’t load", "Troubleshooting", "Loading"],
       ["zh-Hant", "頁面無法載入", "疑難排解", "正在載入"],
       ["ja", "ページを読み込めませんでした", "トラブルシューティング", "読み込み中"],
@@ -352,28 +383,29 @@ describe("on-demand locale chunks", () => {
     await copy.ensureCurrentLocale();
     // Primary zh loads ONLY zh, never en/ja/ko/zh-Hant.
     expect(loadedChunks).toEqual(["zh"]);
-    expect(copy.say("join.title")).toBe("加入房间");
-    expect(copy.isCopyKey("viewer.reconnect")).toBe(true);
+    expect(copy.say("room.entry.haveInvite")).toBe("加入房间");
+    expect(copy.isCopyKey("channel.siteEntry.reconnect")).toBe(true);
 
     // Offline failure on ko keeps zh active and does not overwrite persisted language.
     copy.setCopy({ lang: "ko" });
     await vi.waitFor(() => expect(loadedChunks).toContain("ko"));
     await Promise.resolve();
-    expect(copy.say("join.title")).toBe("加入房间");
+    expect(copy.say("room.entry.haveInvite")).toBe("加入房间");
     expect(saved.get("piik:ui-lang")).toBeUndefined();
 
     // Retry ko once back online, while racing a slow ja switch: last switch (ko) wins.
     failKo = false;
-    copy.setCopy({ lang: "ja" });
-    copy.setCopy({ lang: "ko" });
-    await vi.waitFor(() => expect(saved.get("piik:ui-lang")).toBe("ko"));
-    expect(copy.say("join.title")).toBe(actualKo.ko["join.title"]);
+    const late = copy.setCopy({ lang: "ja" });
+    await vi.waitFor(() => expect(loadedChunks).toContain("ja"));
+    expect(await copy.setCopy({ lang: "ko" })).toBe("applied");
+    expect(saved.get("piik:ui-lang")).toBe("ko");
+    expect(copy.say("room.entry.haveInvite")).toBe(actualKo.ko["room.entry.haveInvite"]);
     expect(document.documentElement.lang).toBe("ko");
 
     // Late ja completion must NOT overwrite ko.
     resolveJa();
-    await new Promise(resolve => setTimeout(resolve, 10));
-    expect(copy.say("join.title")).toBe(actualKo.ko["join.title"]);
+    expect(await late).toBe("superseded");
+    expect(copy.say("room.entry.haveInvite")).toBe(actualKo.ko["room.entry.haveInvite"]);
     expect(saved.get("piik:ui-lang")).toBe("ko");
   });
 
@@ -418,11 +450,11 @@ describe("on-demand locale chunks", () => {
     expect(await copy.setCopy({ lang: "ja" })).toBe("failed");
     expect(copy.hasCopyPreference()).toBe(false);
     expect(saved.get("piik:ui-lang")).toBeUndefined();
-    expect(copy.say("join.title")).toBe(actualEn.en["join.title"]);
+    expect(copy.say("room.entry.haveInvite")).toBe(actualEn.en["room.entry.haveInvite"]);
 
     // Because failed setCopy did not lock windowCopy="chosen", following the App window still works.
     copy.applyWindowCopy("zh");
-    await vi.waitFor(() => expect(copy.say("join.title")).toBe(actualZh.zh["join.title"]));
+    await vi.waitFor(() => expect(copy.say("room.entry.haveInvite")).toBe(actualZh.zh["room.entry.haveInvite"]));
     expect(copy.hasCopyPreference()).toBe(false);
 
     // Now make a real explicit choice (ja back online): explicit & storage commit on success.
@@ -446,7 +478,7 @@ describe("on-demand locale chunks", () => {
     copy2.applyWindowCopy("ko");
     await new Promise(resolve => setTimeout(resolve, 10));
     expect(copy2.hasCopyPreference()).toBe(true);
-    expect(copy2.say("join.title")).toBe(actualEn.en["join.title"]);
+    expect(copy2.say("room.entry.haveInvite")).toBe(actualEn.en["room.entry.haveInvite"]);
   });
 
   it("keeps Japanese startup copy when the ja chunk fails after en has already loaded", async () => {

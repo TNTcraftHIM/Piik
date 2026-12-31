@@ -34,7 +34,8 @@ pub struct ConversationPacket {
     #[serde(flatten)]
     pub address: ConversationAddress,
     #[serde(flatten)]
-    body: Map<String, Value>,
+    // A live notice has a distinct envelope on each socket but a single immutable body.
+    body: std::sync::Arc<Map<String, Value>>,
 }
 
 impl ConversationPacket {
@@ -239,6 +240,8 @@ impl ConversationAddress {
     }
 }
 pub const HISTORY_INLINE_IMAGES: &str = "inlineImages";
+/// Each row's thumbnails by media type and size, without their bytes.
+pub const HISTORY_INLINE_IMAGE_INFO: &str = "inlineImageInfo";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(
@@ -404,6 +407,10 @@ pub enum ConversationRecord {
 }
 
 impl ConversationRecord {
+    fn is_live_notice(&self) -> bool {
+        matches!(self, Self::LiveMessage { .. } | Self::Reaction { event: Some(_), .. })
+    }
+
     /// Only new confirmed changes and live interactions fan out to other readers.
     pub fn broadcast(&self) -> Option<Self> {
         match self {
@@ -524,6 +531,85 @@ pub fn other_readers(requester: Uuid, readers: Vec<Uuid>) -> impl Iterator<Item 
         .filter(move |reader| *reader != requester)
 }
 
+/// Count the compact UTF-8 wire representation once. Expanding a single upload
+/// must fit one channel message's worth of ordinary per-reader frames.
+pub(crate) fn notice_batch_limit(packet: &ConversationPacket) -> Result<usize, &'static str> {
+    struct Size(usize);
+    impl std::io::Write for Size {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+    }
+    let mut size = Size(0);
+    serde_json::to_writer(&mut size, packet).map_err(|_| "invalid_conversation")?;
+    // Replace {} with the packet. Each canonical UUID costs two quotes and
+    // 36 ASCII bytes; the first needs no preceding comma.
+    let single = size.0 + br#"{"type":"conversation","packet":{}}"#.len() - 2;
+    let empty = size.0 + br#"{"type":"conversation_fanout","packet":{},"recipients":[]}"#.len() - 2;
+    let by_upload = (CONVERSATION_FRAME_BYTES + 1).saturating_sub(empty) / 39;
+    Ok(by_upload.min(crate::wire::CHANNEL_MESSAGE_BYTES / single))
+}
+
+/// The writer has already excluded the requester and any local delivery.
+pub fn notice_commands(
+    notice: &ConversationReply, recipients: Vec<Uuid>, fanout: bool,
+) -> Result<Vec<crate::wire::Command>, &'static str> {
+    use crate::wire::Command;
+    if recipients.is_empty() { return Ok(Vec::new()); }
+    let WriterBody::Notice(body) = &notice.body else { return Err("invalid_conversation") };
+    let packet = ConversationPacket::from_message(notice)?;
+    let limit = if fanout && recipients.len() > 1 && body.is_live_notice() {
+        notice_batch_limit(&packet)?.max(1)
+    } else { 1 };
+    if recipients.len() > 1 && recipients.len() <= limit {
+        return Ok(vec![Command::ConversationFanout { packet, recipients }]);
+    }
+    let command = |mut packet: ConversationPacket, readers: &[Uuid]| match readers {
+        [recipient] => {
+            packet.address.recipient = *recipient;
+            Command::Conversation { packet }
+        }
+        _ => Command::ConversationFanout { packet, recipients: readers.to_vec() },
+    };
+    let mut batches = recipients.chunks(limit);
+    let last = batches.next_back().unwrap();
+    let mut commands = Vec::with_capacity(batches.len() + 1);
+    commands.extend(batches.map(|batch| command(packet.clone(), batch)));
+    commands.push(command(packet, last));
+    Ok(commands)
+}
+
+/// The original recipient already received a direct reply. Validate the whole
+/// list before addressing any copies, including when two UUID spellings agree.
+pub(crate) fn validate_fanout(
+    packet: &ConversationPacket, recipients: &[Uuid], writer: Uuid,
+) -> Result<(), &'static str> {
+    let body = ConversationBody::read(packet, &packet.address, writer)?;
+    if body.role != ConversationRole::Notice {
+        return Err("invalid_conversation");
+    }
+    // As in single-recipient delivery, the final reader interprets the body.
+    // A newer reaction target still travels unchanged to readers that know it.
+    let live = match body.kind.as_str() {
+        "live_message" => body.raw["message"].is_object(),
+        "reaction" => body.raw["event"].is_object(),
+        _ => false,
+    };
+    if !live || recipients.len() < 2 {
+        return Err("invalid_conversation");
+    }
+    if recipients.len() > notice_batch_limit(packet)? {
+        return Err("control_frame_too_large");
+    }
+    let mut seen = std::collections::BTreeSet::from([packet.address.recipient]);
+    if !recipients.iter().all(|&id| seen.insert(id)) {
+        return Err("invalid_conversation_scope");
+    }
+    Ok(())
+}
+
 impl ConversationAddress {
     pub fn replies(
         &self,
@@ -563,11 +649,7 @@ impl ConversationAddress {
                 before,
             })) => {
                 vec![ConversationRecord::HistoryPage {
-                    parts: if inline_images {
-                        vec![HISTORY_INLINE_IMAGES.into()]
-                    } else {
-                        Vec::new()
-                    },
+                    parts: inline_images.parts(),
                     messages,
                     has_more,
                     oldest_seq,
@@ -652,6 +734,95 @@ mod tests {
             command: ConversationCommand::History { before: None, parts: vec!["inlineImages".into()] },
         }
     }
+    fn live_notice() -> ConversationReply {
+        let mut address = request().address;
+        address.room_id = "频道".into();
+        address.request_id = "a\"\\\n🙂".into();
+        ConversationReply {
+            address,
+            body: WriterBody::Notice(ConversationRecord::LiveMessage {
+                message: ChatMessage {
+                    seq: 1, id: Uuid::new_v4(), user_id: Uuid::new_v4(), time: 1, text: "聊天".into(),
+                    mentions: vec![], reply: None, edited_at: None, archived_author_name: None,
+                    attachments: vec![], inline_images: Default::default(),
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn notice_batches_respect_both_wire_limits_and_keep_the_requester() {
+        use crate::wire::{Command, CHANNEL_MESSAGE_BYTES};
+        // Synthetic padding exercises wire boundaries independently of message admission.
+        let readers: Vec<_> = (0..9).map(|_| Uuid::new_v4()).collect();
+        let packet = |notice: &ConversationReply| ConversationPacket::from_message(notice).unwrap();
+        let size = |command: Command| serde_json::to_vec(&command).unwrap().len();
+        let single = size(Command::Conversation { packet: packet(&live_notice()) });
+        let three = size(Command::ConversationFanout {
+            packet: packet(&live_notice()), recipients: readers[..3].to_vec(),
+        });
+        for (boundary, limit) in [
+            (CONVERSATION_FRAME_BYTES - three, 3),
+            (CONVERSATION_FRAME_BYTES - three + 1, 2),
+            (CONVERSATION_FRAME_BYTES - three + 40, 1),
+            (CONVERSATION_FRAME_BYTES - single, 0),
+            (CHANNEL_MESSAGE_BYTES / 8 - single, 8),
+            (CHANNEL_MESSAGE_BYTES / 8 - single + 1, 7),
+        ] {
+            let mut notice = live_notice();
+            let WriterBody::Notice(ConversationRecord::LiveMessage { message }) = &mut notice.body else { unreachable!() };
+            message.text.push_str(&"x".repeat(boundary));
+            assert_eq!(notice_batch_limit(&packet(&notice)).unwrap(), limit);
+            let commands = notice_commands(&notice, readers.clone(), true).unwrap();
+            assert_eq!(commands.len(), readers.len().div_ceil(limit.max(1)));
+            let mut delivered = Vec::new();
+            for command in commands {
+                assert!(serde_json::to_vec(&command).unwrap().len() <= CONVERSATION_FRAME_BYTES);
+                match command {
+                    Command::ConversationFanout { packet, recipients } => {
+                        assert_eq!(packet.address, notice.address);
+                        assert!(recipients.len() >= 2);
+                        assert!(size(Command::Conversation { packet }) * recipients.len() <= CHANNEL_MESSAGE_BYTES);
+                        delivered.extend(recipients);
+                    }
+                    Command::Conversation { packet } => delivered.push(packet.address.recipient),
+                    _ => unreachable!(),
+                }
+            }
+            assert_eq!(delivered, readers);
+        }
+    }
+
+    #[test]
+    fn only_new_chat_and_live_reactions_use_a_negotiated_batch() {
+        use crate::wire::Command;
+        let readers = vec![Uuid::new_v4(), Uuid::new_v4()];
+        let mut notice = live_notice();
+        assert!(notice_commands(&notice, vec![], true).unwrap().is_empty());
+        let ordinary = |notice: &ConversationReply, ids: &[Uuid], enabled| {
+            let commands = notice_commands(notice, ids.to_vec(), enabled).unwrap();
+            assert_eq!(commands.len(), ids.len());
+            for (command, id) in commands.iter().zip(ids) {
+                assert!(matches!(command, Command::Conversation { packet } if packet.address.recipient == *id));
+            }
+        };
+        ordinary(&notice, &readers, false);
+        ordinary(&notice, &readers[..1], true);
+        notice.body = WriterBody::Notice(ConversationRecord::MessageDeleted { message_seq: 1 });
+        ordinary(&notice, &readers, true);
+        notice.body = WriterBody::Notice(ConversationRecord::Reaction { nonce: 1, event: None, snapshot: None });
+        ordinary(&notice, &readers, true);
+        notice.body = WriterBody::Notice(ConversationRecord::Reaction {
+            nonce: 2, snapshot: None, event: Some(ReactionEvent {
+                id: Uuid::new_v4(), occurred_at: 1, sender_user_id: Uuid::new_v4(),
+                target: ReactionTarget::Person { user_id: Uuid::new_v4() }, reaction: "heart".into(),
+            }),
+        });
+        let commands = notice_commands(&notice, readers.clone(), true).unwrap();
+        assert!(matches!(commands.as_slice(), [Command::ConversationFanout { packet, recipients }]
+            if packet.address == notice.address && recipients == &readers));
+    }
+
     #[test]
     fn conversation_round_trips_and_control_frames_remain_bounded() {
 
@@ -841,7 +1012,7 @@ mod tests {
 
         // Read through the byte-bounded page owner, including an oversized
         // first row. It keeps the accepted large message reachable on its own page.
-        let mut page = crate::history::HistoryPage::new(true);
+        let mut page = crate::history::HistoryPage::new(crate::history::InlineImages::Full);
         assert!(!page.push(message.clone()));
         let replies = request.address.replies(Ok(ConversationResult::History(
             page.finish(Some(1), Some(101)),
@@ -907,6 +1078,7 @@ mod room_tests {
                     linked_forwarding_limit: None,
                     member: owner,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),
@@ -917,6 +1089,7 @@ mod room_tests {
                     linked_forwarding_limit: None,
                     member: actor,
                     can_use_peer_transport: true,
+                    can_forward_strict_video: false,
                     connected: true,
                 },
             ),

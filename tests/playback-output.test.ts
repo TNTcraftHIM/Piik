@@ -11,6 +11,8 @@ it("moves registered outputs together, preserves the previous selection on refus
   await expect(playbackOutput.choose("missing")).rejects.toThrow();
   expect(element.setSinkId).toHaveBeenLastCalledWith("headphones");
   expect(playbackOutput.selected).toBe("headphones");
+  // The refusal belongs to whoever asked: every output plays on the chosen device again.
+  expect(playbackOutput.failed).toBe(false);
   stopContext();
   await playbackOutput.choose("");
   expect(element.setSinkId).toHaveBeenLastCalledWith("");
@@ -296,4 +298,60 @@ it("keeps a failed same-device availability check actionable and recovers on exp
     expect(output.failed).toBe(false);
     expect(output.failedFor(element)).toBe(false);
   } finally { stop(); await output.choose(""); vi.unstubAllGlobals(); }
+});
+
+it("returns to the device saved on an earlier page once it is listed and stays on the default when an output refuses it", async () => {
+  const devices = new EventTarget();
+  let available = false, refused = true;
+  Object.assign(devices, { enumerateDevices: async () => available ? [{ deviceId: "headphones", kind: "audiooutput" }] : [] });
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  vi.stubGlobal("window", { localStorage: { getItem: () => JSON.stringify({ playbackDeviceId: "headphones" }) } });
+  vi.resetModules();
+  const { playbackOutput: output } = await import("../src/client/media/playback-output");
+  const element = { sinkId: "", async setSinkId(id: string) {
+    if (id && refused) throw new DOMException("Not allowed", "NotAllowedError");
+    this.sinkId = id;
+  } };
+  const first = output.attach(element as unknown as HTMLMediaElement);
+  let second: ReturnType<typeof output.attach> | undefined;
+  try {
+    await first.ready;
+    expect([output.selected, output.failed]).toEqual(["", false]);
+    first();
+    available = true;
+    output.restore();
+    await vi.waitFor(() => expect(output.selected).toBe("headphones"));
+    second = output.attach(element as unknown as HTMLMediaElement);
+    await second.ready;
+    expect([output.selected, output.failed, element.sinkId]).toEqual(["", false, ""]);
+    refused = false;
+    devices.dispatchEvent(new Event("devicechange"));
+    await vi.waitFor(() => expect(element.sinkId).toBe("headphones"));
+    expect([output.selected, output.failed]).toEqual(["headphones", false]);
+    // Playing there now, it is this page's device: losing it is reported like any other.
+    available = false;
+    devices.dispatchEvent(new Event("devicechange"));
+    await vi.waitFor(() => expect(output.failed).toBe(true));
+    expect(output.selected).toBe("headphones");
+  } finally { first(); second?.(); vi.unstubAllGlobals(); }
+});
+
+it("keeps a new voice sink waiting during initial saved-device enumeration", async () => {
+  let finish!: (devices: object[]) => void;
+  const devices = Object.assign(new EventTarget(), {
+    enumerateDevices: () => new Promise<object[]>(resolve => { finish = resolve; }),
+  });
+  vi.stubGlobal("navigator", { mediaDevices: devices });
+  vi.stubGlobal("window", { localStorage: { getItem: () => JSON.stringify({ playbackDeviceId: "headphones" }) } });
+  vi.resetModules();
+  const { playbackOutput: output } = await import("../src/client/media/playback-output");
+  const sink = { sinkId: "", async setSinkId(id: string) { this.sinkId = id; } };
+  const detach = output.attach(sink as unknown as HTMLMediaElement);
+  try {
+    const waiting = detach.getWaiting();
+    finish([{ kind: "audiooutput", deviceId: "headphones" }]);
+    await detach.ready;
+    expect(waiting).toBe(true);
+    expect(sink.sinkId).toBe("headphones");
+  } finally { detach(); vi.unstubAllGlobals(); }
 });

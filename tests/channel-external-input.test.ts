@@ -6,7 +6,7 @@ import { act, createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { mountReactDOM } from "./fixtures/react-dom";
 import { ObsConnection, ObsWaiting } from "../src/client/channel/components/ChannelExternalInput";
-import { ChannelShareControl } from "../src/client/channel/components/ChannelShareControl";
+import { ShareTools, StartShare } from "../src/client/channel/components/ChannelShareControl";
 import type { ChannelController } from "../src/client/channel/types";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { setCopy, t } from "../src/client/ui/copy";
@@ -23,12 +23,12 @@ class Socket {
   sent: Array<Record<string, unknown>> = [];
   onopen?: () => void;
   onmessage?: (event: { data: string }) => void;
-  onclose?: (() => void) | null;
+  onclose?: ((event: CloseEvent) => void) | null;
   constructor() { Socket.current = this; }
   send(value: string) { this.sent.push(JSON.parse(value)); }
   receive(value: unknown) { this.onmessage?.({ data: JSON.stringify(value) }); }
   reply(result: unknown) { this.receive({ id: this.sent.at(-1)!.id, result }); }
-  close() { this.readyState = 3; this.onclose?.(); }
+  close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
 }
 
 afterEach(() => { vi.unstubAllGlobals(); setCopy({ lang: "en" }); });
@@ -39,7 +39,7 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
   const create = vi.mocked(document.createElement).getMockImplementation()!;
   const close = vi.fn();
   vi.mocked(document.createElement).mockImplementation(tag => Object.assign(create(tag), { scrollTo() {}, hidePopover: close }));
-  const channel = { pending: new Set(), quality: DEFAULT_QUALITY_SETTINGS, captureOptions: {}, externalScreenInputAvailable: true,
+  const channel = { pending: new Set(), remoteControls: new Map(), quality: DEFAULT_QUALITY_SETTINGS, captureOptions: {}, externalScreenInputAvailable: true,
     browserCapturePreparation: vi.fn(), nativeCaptureRequest: vi.fn(), nativeCaptureSelection: vi.fn(),
     sourceSelectionCommitting: vi.fn(), externalInput: () => input,
     prepareExternalScreen: vi.fn(async () => { input = { publicationId: "p", state: "waiting", endpoint: "https://inert.example/whip", token: "test", replacing: false, started: false }; }),
@@ -47,13 +47,13 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
   } as unknown as ChannelController;
   let input: object | undefined;
   // As the page does, the start runs its operation at once.
-  const run = vi.fn((_target: unknown, operation: () => Promise<void>, _onSuccess?: () => void, _title?: string) => { void operation(); });
+  const run = vi.fn((_target: unknown, operation: () => Promise<void>, _source: string, _title?: string) => { void operation(); });
   const button = (name: string, within: Element = container) => Array.from(within.getElementsByTagName("button"))
     .find(node => node.getAttribute("aria-label") === name)!;
   const click = (node: Element) => act(async () => dispatch("click", node));
-  const render = (target?: { kind: "screen"; id: string }) => act(async () => root.render(createElement(ChannelShareControl, {
-    channel, target, roomId: "room", disabled: false, onWatch() {}, startAction: { run, clearError() {} },
-  })));
+  const props = { channel, roomId: "room", disabled: false, onWatch() {}, action: { run, clearError() {} } };
+  const render = (target?: { kind: "screen"; id: string }) => act(async () => root.render(target
+    ? createElement(ShareTools, { ...props, target, title: "OBS" }) : createElement(StartShare, props)));
   const toggle = (panel: Element, name: string, newState: string) => act(async () => {
     const listener = vi.mocked(panel.addEventListener).mock.calls.find(([event]) => event === name)![1];
     (listener as (event: object) => void)({ type: name, target: panel, newState });
@@ -81,7 +81,7 @@ test("OBS setup passes from the picker to the waiting tile and returns to settin
     const closed = close.mock.calls.length;
     await click(button(t("en", "host.start"), panel));
     expect(run).toHaveBeenCalledOnce();
-    expect(run.mock.calls[0]![3]).toBe("OBS");
+    expect(run.mock.calls[0]!.slice(2)).toEqual(["obs", "OBS"]);
     expect(channel.startExternalScreen).toHaveBeenCalledWith("room", target);
     // The share starts before the picker closes.
     expect(close.mock.calls.length).toBeGreaterThan(closed);
@@ -139,7 +139,8 @@ test("Your OBS share's tile renders one prioritized setup/values composition, an
   expect(html).toContain(t("en", "screen.obsStepService"));
   expect(html).toContain("Bearer Token");
   expect(html.match(/<input\b/g)).toHaveLength(2);
-  expect(html.match(/type="password"/g)).toHaveLength(1);
+  // Only this computer reaches the address, so both values are shown.
+  expect(html).not.toContain('type="password"');
   expect(html).toContain(t("en", "screen.obsWaitingToStart"));
   const failed = renderToStaticMarkup(createElement(ObsWaiting, { input: { ...input, state: "error" as const }, thumbnail: false }));
   expect(failed).toContain("data-has-error");
@@ -314,10 +315,7 @@ test.each(["zh", "en"] as const)("OBS actual format reaches one %s alert and cle
     expect(status()).toContain(t(lang, "screen.obsReceiving"));
     expect(app.startExternalInput(publicationId)).toMatchObject({ state: "prepared", publicationId });
     expect(status()).toContain('role="status" data-tone="busy"');
-    // As OBS masks its Bearer Token, the token stays masked until shown, while the Server reads in full.
-    expect(status()).toMatch(new RegExp(`<input[^>]*type="password"[^>]*value="${permit.token}"`));
-    expect(status()).toMatch(new RegExp(`<input[^>]*type="text"[^>]*value="${permit.endpoint}"`));
-    expect(status()).toMatch(/aria-pressed="false"/);
+    for (const value of [permit.token, permit.endpoint]) expect(status()).toContain(`value="${value}"`);
     socket.receive({ type: "external_input_state", publicationId, state: "waiting" });
     expect(app.externalInput(publicationId)?.unsupportedVideoFormat).toBeUndefined();
     expect(status()).toContain('role="status" data-tone="busy"');
@@ -362,12 +360,24 @@ test("capture controls distinguish replaced, current and disconnected requests",
     const live = () => socket.receive({ type: "external_input_state", publicationId, state: "live",
       captureId: crypto.randomUUID(), sessionId: crypto.randomUUID(), codec: "h264" });
     live();
+    const first = app.captureId(publicationId);
     const controls = [app.setCapturePaused(publicationId, true), app.setCaptureTitle(publicationId, "title"),
-      app.setCaptureQuality(publicationId, DEFAULT_QUALITY_SETTINGS)];
-    const requests = socket.sent.slice(-3);
+      app.setCaptureQuality(publicationId, DEFAULT_QUALITY_SETTINGS), app.inputPolicy(publicationId, { mode: "ask" }),
+      app.inputShortcut(publicationId, 9), app.setSourceMicrophone(publicationId, "room", { enabled: true, deviceId: "", volume: 1 })];
+    const requests = socket.sent.slice(-controls.length);
+    expect(requests).toContainEqual(expect.objectContaining({ type: "input_shortcut", captureId: first }));
     live();
+    const second = app.captureId(publicationId);
+    expect(second).not.toBe(first);
+    const next = [app.inputShortcut(publicationId, 9), app.inputPolicy(publicationId, { mode: "ask" })];
+    const pending = socket.sent.slice(-2);
+    expect(pending.map(request => request.captureId)).toEqual([second, second]);
+    socket.receive({ id: pending[1].id, error: "input_permission_required" });
     for (const { id } of requests) socket.receive({ id, error: "capture_failed" });
+    socket.receive({ id: pending[0].id, error: "input_shortcut_unavailable" });
     const results = await Promise.allSettled(controls);
+    await expect(next[0]).rejects.toThrow("input_shortcut_unavailable");
+    await expect(next[1]).rejects.toThrow("input_permission_required");
     expect(results).toEqual(controls.map(() => ({ status: "rejected", reason: expect.objectContaining({ name: "AbortError" }) })));
 
     const current = app.setCapturePaused(publicationId, true);

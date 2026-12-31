@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
-import { DisclosureSummary, Btn, RangeSlider, SwitchItem } from "../../components/living/primitives";
+import { DisclosureSummary, Btn, SwitchItem } from "../../components/living/primitives";
+import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import type { ChannelController } from "../types";
 import { FEEDBACK_CUES, type FeedbackCue } from "../feedback-audio";
@@ -11,6 +12,7 @@ const FEEDBACK_CUE_LABELS = {
   reaction: "interaction.feedbackReactionCue",
   throw: "interaction.feedbackThrowCue",
   voice: "interaction.feedbackVoiceCue",
+  remote: "interaction.feedbackRemoteCue",
 } as const satisfies Record<FeedbackCue, CopyKey>;
 
 /** Personal playback preferences; event selection and audio lifetime belong to Session. */
@@ -18,8 +20,6 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
   const { t } = useCopy();
   const id = useId(), { enabled, volume } = channel.feedbackSound;
   const label = t("interaction.feedbackSounds");
-  const volumeLabel = t("interaction.feedbackVolume");
-  const percent = Math.round(volume * 100);
   const stopPreview = useRef<() => void>(undefined);
   useLayoutEffect(() => () => stopPreview.current?.(), [active]);
   const chooser = useRef<HTMLInputElement>(null), selection = useRef<FeedbackCue>("message");
@@ -37,9 +37,7 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
     <SwitchItem checked={enabled} label={t("common.enable", { name: label })} onChange={enabled => channel.setFeedbackSound({ enabled })} />
     {enabled && <>
       <div className="c3-setting-row c3-setting-wide lr-audio-settings">
-        <label htmlFor={id}><span>{volumeLabel}</span><output htmlFor={id}>{percent}%</output></label>
-        <RangeSlider id={id} min={0} max={100} step={1} value={percent} aria-label={volumeLabel} aria-valuetext={`${percent}%`}
-          onChange={event => channel.setFeedbackSound({ volume: Number(event.target.value) / 100 })} />
+        <AudioVolumeControl volume={volume} max={1} onVolume={volume => channel.setFeedbackSound({ volume })} label="interaction.feedbackVolume" />
       </div>
       <details className="c3-settings-details c3-feedback-customize">
       <DisclosureSummary>{t("interaction.feedbackCustomize")}</DisclosureSummary>
@@ -54,7 +52,7 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
             muted: { [cue]: !on },
           })} />
           <div className="c3-feedback-clip-actions">
-            <Btn icon="arrowUp" quiet size="compact" cap={{ text: t("interaction.feedbackChooseClip") }}
+            <Btn icon="arrowUp" quiet size="compact" cap={{ text: t("common.chooseFile") }}
               title={{ text: t("interaction.feedbackChooseClipHint", { cue: title }) }} busy={busy === cue} disabled={busy !== null}
               onClick={() => { selection.current = cue; chooser.current?.click(); }} />
             <Btn icon="play" quiet size="compact" textTooltip title={{ text: t(volume === 0 ? "interaction.feedbackMutedHint" : "interaction.feedbackTryCue", { cue: title }) }}
@@ -70,7 +68,7 @@ export function ChannelFeedbackSounds({ channel, active = true }: { active?: boo
       }} />
       <p>{t("interaction.feedbackLocalClips")}</p>
       </details>
-      {error !== null && <p className="c3-feedback-error" role="status">
+      {error !== null && <p className="c3-settings-error" role="alert">
         {t(error === "feedback_clip_invalid" ? "interaction.feedbackClipInvalid" : "interaction.feedbackClipSaveFailed")}
       </p>}
     </>}

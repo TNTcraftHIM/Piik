@@ -150,7 +150,7 @@ async fn scenario() -> Result<serde_json::Value> {
     b.add_candidate(candidate).await?;
     let received = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = b_events.recv().await {
-            if let Event::Channel(_, channel) = event {
+            if let Event::Channel(_, channel, _) = event {
                 return Ok::<_, anyhow::Error>(channel);
             }
         }

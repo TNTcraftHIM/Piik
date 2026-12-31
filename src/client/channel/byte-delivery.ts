@@ -1,3 +1,4 @@
+import { RANGE_BYTES } from "../../shared/core-limits";
 import { debugEvent } from "../lib/debug";
 import { loadRoomHosting } from "./hosting";
 import type { ByteDelivery as Core, OutgoingFrames } from "../../../crates/browser/pkg/piik_browser";
@@ -26,12 +27,16 @@ interface Runtime { module: Hosting; core: Core; lifetime: AbortController }
 
 /** A pair's control and bulk lanes. A labelled frame waits in the bulk queue until sent or dropped by a label. */
 export type LaneData = string | Uint8Array | OutgoingFrames;
+/** The writer reports a full queue synchronously, before the send promise settles. */
+export interface ControlAdmission { readonly cancel: boolean; busy?: boolean }
 export interface ByteLanes {
-  send(peer: string, kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void>;
+  send(peer: string, kind: "control" | "chunk", data: LaneData, labels?: readonly string[], control?: ControlAdmission): Promise<void>;
   drop(peer: string, label: string): void;
 }
 /** The file reader's local side: held files and download sinks. */
 export interface FileOwner {
+  /** Only the current owner of this exact watch may expose its selected file. */
+  watchFile?(roomId: string, activityId: string, resourceId: string): File | undefined;
   /** Rejects when this session no longer holds the file. */
   read(key: ChannelFileKey, offset: number, length: number): Promise<Uint8Array>;
   /** Answered with `written`, or with `cancelDownload` when the sink fails. */
@@ -57,6 +62,8 @@ export class ByteDelivery {
   private lifetime = new AbortController();
   private runtime: Promise<Runtime> | null = null;
   private projecting = false;
+  private readonly retiring: [ChannelFileKey, boolean][] = [];
+  private readonly watchSlices = new Map<string, FileReader>();
   private files: ChannelFilePlan[] = [];
   private watch: WatchBytePlan[] = [];
   /** Last notification logged for each watch peer. The engine still receives every notification. */
@@ -109,7 +116,7 @@ export class ByteDelivery {
   control(peer: string, frame: string): void { this.demand(core => core.control(peer, frame)); }
   chunk(peer: string, frame: Uint8Array): void { this.demand(core => core.chunk(peer, frame)); }
   /** Both lanes of the pair are open, or one of them closed. */
-  lane(peer: string, ready: boolean): void {
+  lane(peer: string, ready: boolean, canCancel?: () => boolean): void {
     for (const plan of this.watch) {
       const input = plan.upstream === peer;
       if (!input && !plan.downstream.includes(peer)) continue;
@@ -122,7 +129,7 @@ export class ByteDelivery {
       logged.set(peer, ready);
       debugEvent("watch", "lane-notified", { activityId: plan.activityId, input, ready });
     }
-    this.current(core => ready ? core.peer_ready(peer) : core.peer_lost(peer));
+    this.current(core => ready ? core.peer_ready(peer) : canCancel?.() ? core.bulk_lost(peer) : core.peer_lost(peer));
   }
 
   /** Resolves with the read's id once the engine has it. `settle` gets its reply or code once, unless cancelled. */
@@ -137,30 +144,49 @@ export class ByteDelivery {
   cancel(id: string): void {
     if (this.reads.delete(id)) this.current(core => core.cancel(id));
   }
-  async startDownload(key: ChannelFileKey): Promise<void> {
+  /** The session schedules projection before the attachment owner supplies its plans. Retire
+   * in-flight pulls in that same projection, before the engine sees the withdrawn plan. */
+  suspendDownload(key: ChannelFileKey): void {
+    if (!this.runtime) return;
+    this.retiring.push([key, true]);
+    this.project();
+  }
+  async startDownload(key: ChannelFileKey, current?: () => boolean): Promise<void> {
     const runtime = await this.ensure();
     if (!this.live(runtime)) throw new Error("disconnected");
+    if (current && !current()) return;
     this.invoke(runtime, core => core.start_download(JSON.stringify(key)));
   }
-  cancelDownload(key: ChannelFileKey): void { this.current(core => core.cancel_download(JSON.stringify(key))); }
-  async written(key: ChannelFileKey, offset: number, length: number): Promise<void> {
+  cancelDownload(key: ChannelFileKey): void {
+    if (!this.runtime) return;
+    this.retiring.push([key, false]);
+    this.project();
+  }
+  async written(key: ChannelFileKey, offset: number, length: number, current?: () => boolean): Promise<void> {
     const runtime = await this.runtime;
     if (!runtime || !this.live(runtime)) throw new Error("disconnected");
+    if (current && !current()) return;
     this.invoke(runtime, core => core.written(JSON.stringify(key), BigInt(offset), length));
   }
 
   reset(): void {
     const runtime = this.runtime, reads = [...this.reads.values()];
     this.lifetime.abort(); this.lifetime = new AbortController();
+    for (const reader of this.watchSlices.values()) reader.abort();
+    this.watchSlices.clear();
     this.sessionId = null; this.runtime = null; this.projecting = false;
+    this.retiring.length = 0;
     this.files = []; this.watch = []; this.loggedLanes.clear(); this.roomPeers = []; this.reads.clear();
     for (const read of reads) read.settle("disconnected");
     if (runtime) void runtime.then(value => value.core.free()).catch(() => {});
   }
 
   private plan(core: Core): Effect[] {
-    return core.update(JSON.stringify(this.files), JSON.stringify(this.watch), JSON.stringify(this.roomPeers));
+    const retiring = this.retiring.length ? JSON.stringify(this.retiring.splice(0)) : undefined;
+    return core.update(JSON.stringify(this.files), JSON.stringify(this.watch), JSON.stringify(this.roomPeers), retiring);
   }
+  /** Resolves once the engine can read. A player waits here before it starts the clocks of its own reads. */
+  async ready(): Promise<void> { await this.ensure(); }
   private ensure(): Promise<Runtime> {
     if (!this.sessionId) return Promise.reject(new Error("disconnected"));
     if (this.runtime) return this.runtime;
@@ -186,11 +212,10 @@ export class ByteDelivery {
     }
     if (this.projecting) return;
     this.projecting = true;
-    void this.runtime.then(runtime => {
-      if (!this.live(runtime)) return;
-      this.projecting = false;
-      this.invoke(runtime, core => this.plan(core));
-    }).catch(() => { this.projecting = false; });
+    const pending = this.runtime;
+    void pending.then(runtime => {
+      if (this.live(runtime)) this.flushPlan(runtime);
+    }).catch(() => { if (this.runtime === pending) this.projecting = false; });
   }
   private demand(work: (core: Core) => Effect[]): void {
     void this.ensure().then(runtime => this.invoke(runtime, work)).catch(() => {});
@@ -199,45 +224,119 @@ export class ByteDelivery {
     if (this.runtime) void this.runtime.then(runtime => this.invoke(runtime, work)).catch(() => {});
   }
   private live(runtime: Runtime): boolean { return runtime.lifetime === this.lifetime && !runtime.lifetime.signal.aborted; }
+  // A read, write or lane callback can already be queued when the room
+  // withdraws its grants. Apply the latest snapshot before consuming it.
+  private flushPlan(runtime: Runtime): void {
+    if (!this.projecting) return;
+    this.projecting = false;
+    this.effects(runtime, this.plan(runtime.core));
+  }
   private invoke(runtime: Runtime, work: (core: Core) => Effect[]): void {
+    if (this.live(runtime)) this.flushPlan(runtime);
     if (this.live(runtime)) this.effects(runtime, work(runtime.core));
   }
 
+  private watchFile(key: WatchKey): File | undefined {
+    // Core authorizes the activity, including child resources of multi-file sources.
+    // A selected local file admits only its own root.
+    if (!this.watch.some(plan => plan.roomId === key.roomId && plan.activityId === key.activityId &&
+      plan.source.sessionId === this.sessionId && plan.source.format === "file" && plan.source.resourceId === key.resourceId))
+      return undefined;
+    try { return this.owner.watchFile?.(key.roomId, key.activityId, key.resourceId); }
+    catch { return undefined; }
+  }
+
+  private readWatchFile(runtime: Runtime, requestId: string, key: WatchKey, offset: number, length: number | null): void {
+    const fail = (code = "source_failed") => this.invoke(runtime, core => core.read_failed(requestId, code));
+    try {
+      const file = this.watchFile(key);
+      if (!file || !Number.isSafeInteger(file.size) || file.size <= 0 ||
+        (file.type !== "video/mp4" && file.type !== "video/webm")) return fail();
+      if (!Number.isSafeInteger(offset) || offset < 0 || offset > file.size || length === null ||
+        !Number.isSafeInteger(length) || length <= 0 || length > RANGE_BYTES) return fail("invalid_range");
+      const end = offset + Math.min(length, file.size - offset);
+      const reader = new FileReader();
+      this.watchSlices.set(requestId, reader);
+      reader.onloadend = () => {
+        if (!this.live(runtime) || !this.watchSlices.delete(requestId)) return;
+        const bytes = reader.result;
+        if (!(bytes instanceof ArrayBuffer) || bytes.byteLength !== end - offset || this.watchFile(key) !== file) return fail();
+        const description = JSON.stringify({ mediaType: file.type, totalSize: file.size, eof: end === file.size });
+        this.invoke(runtime, core => core.read_result(requestId, new Uint8Array(bytes), description));
+      };
+      reader.readAsArrayBuffer(file.slice(offset, end));
+    } catch {
+      this.watchSlices.delete(requestId);
+      fail();
+    }
+  }
+
   private effects(runtime: Runtime, effects: Effect[]): void {
-    const sendFailed = (to: string, key: ByteKey, requestId: string) => (error: unknown) => {
+    const sendFailed = (to: string, key: ByteKey, requestId: string, reply = false) => (error: unknown) => {
       const code = error instanceof Error ? error.message : String(error);
+      // A closing bulk writer rejects before the lane reports its loss. Only that
+      // notification knows whether the original control lane can still cancel.
+      if (reply && code === "data_channel_unavailable") return;
+      // closeData already reported this lifetime. Its pending sends can reject after readmission.
+      if (code === "peer_data_unavailable" && error instanceof DOMException && error.name === "AbortError") return;
       if (laneClosed.has(code)) return this.invoke(runtime, core => core.peer_lost(to));
       this.lanes.drop(to, requestId);
       this.invoke(runtime, core => core.send_failed(to, JSON.stringify(key), requestId, code === "data_channel_busy" ? "busy" : code));
     };
-    for (const effect of effects) {
-      if (!this.live(runtime)) return;
+    // Failing one file range can cancel other pulls from this batch. Keep only
+    // refusals still awaiting Core, including any pulls it dispatches in turn.
+    let refused: Map<string, () => Effect[]> | undefined;
+    let index = 0;
+    while (this.live(runtime)) {
+      if (index === effects.length) {
+        if (!refused?.size) return;
+        const [id, fail] = refused.entries().next().value!;
+        refused.delete(id);
+        effects = fail();
+        index = 0;
+        continue;
+      }
+      const effect = effects[index++];
       switch (effect.type) {
         case "send_control": {
           const { kind, body } = effect.control;
-          const sent = this.lanes.send(effect.peer, "control", new TextDecoder().decode(runtime.module.encode_control(JSON.stringify(effect.control))));
+          if (body.type === "cancel" && refused?.delete(body.requestId)) break;
+          const control: ControlAdmission = { cancel: body.type === "cancel" };
+          const frame = new TextDecoder().decode(runtime.module.encode_control(JSON.stringify(effect.control)));
+          const sent = this.lanes.send(effect.peer, "control", frame, undefined, control);
+          if (control.busy && body.type === "pull") {
+            refused ??= new Map();
+            refused.set(body.requestId, () => runtime.core.send_failed(effect.peer, JSON.stringify({ kind, ...body.key }), body.requestId, "busy"));
+          }
           // A failed error or cancel is not reported: its peer learns from its own plan or lane.
-          void sent.catch(body.type === "pull" ? sendFailed(effect.peer, { kind, ...body.key } as ByteKey, body.requestId) : () => {});
+          void sent.catch(body.type === "pull" && !control.busy ? sendFailed(effect.peer, { kind, ...body.key } as ByteKey, body.requestId) : () => {});
           break;
         }
         case "send_reply":
           void this.lanes.send(effect.peer, "chunk", effect.frames, [effect.requestId, scopeLabel(effect.key)])
-            .finally(() => effect.frames.free()).catch(sendFailed(effect.peer, effect.key, effect.requestId));
+            .finally(() => effect.frames.free()).catch(sendFailed(effect.peer, effect.key, effect.requestId, true));
           break;
         case "drop_scope": this.lanes.drop(effect.peer, scopeLabel(effect.scope)); break;
         case "drop_request": this.lanes.drop(effect.peer, effect.requestId); break;
         case "read": {
           const { requestId, key } = effect;
-          // A page reads no watch source of its own: its App serves the page's media.
-          if (key.kind === "watch" || effect.length === null) { this.invoke(runtime, core => core.read_failed(requestId, "source_failed")); break; }
+          if (key.kind === "watch") {
+            this.readWatchFile(runtime, requestId, key, effect.offset, effect.length);
+            break;
+          }
+          if (effect.length === null) { this.invoke(runtime, core => core.read_failed(requestId, "source_failed")); break; }
           const { kind: _kind, ...file } = key;
           void this.owner.read(file, effect.offset, effect.length).then(
             bytes => this.invoke(runtime, core => core.read_result(requestId, bytes)),
             () => this.invoke(runtime, core => core.read_failed(requestId, "unavailable")));
           break;
         }
-        // A slice of a held file cannot be aborted; the engine ignores its late answer.
-        case "cancel_read": break;
+        case "cancel_read": {
+          const reader = this.watchSlices.get(effect.requestId);
+          this.watchSlices.delete(effect.requestId);
+          reader?.abort();
+          break;
+        }
         case "received": case "failed": {
           const read = this.reads.get(effect.requestId);
           this.reads.delete(effect.requestId);

@@ -27,6 +27,8 @@ impl Deadline {
 
 #[cfg(windows)]
 pub(crate) use platform::Deadline;
+#[cfg(all(windows, any(feature = "capture", test)))]
+pub(crate) use platform::WaitableTimer;
 
 #[cfg(windows)]
 mod platform {
@@ -35,6 +37,7 @@ mod platform {
         os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
         sync::{Arc, OnceLock},
         thread::{Builder, JoinHandle},
+        time::Duration,
     };
     use tokio::sync::Notify;
     use windows::{
@@ -49,8 +52,39 @@ mod platform {
         },
     };
 
+    /// One auto-reset timer for a single wait owner.
+    pub(crate) struct WaitableTimer(OwnedHandle);
+
+    impl WaitableTimer {
+        pub(crate) fn new() -> io::Result<Self> {
+            // The newly created handle belongs to this timer alone.
+            let timer = unsafe {
+                CreateWaitableTimerExW(
+                    None,
+                    PCWSTR::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    SYNCHRONIZATION_SYNCHRONIZE.0 | TIMER_MODIFY_STATE.0,
+                )
+                .map_err(io::Error::other)?
+            };
+            Ok(Self(unsafe { OwnedHandle::from_raw_handle(timer.0) }))
+        }
+
+        pub(crate) fn arm(&self, remaining: Duration) -> io::Result<()> {
+            // Negative 100 ns units are relative. Even zero uses the first tick.
+            let due = -(remaining.as_nanos().div_ceil(100).clamp(1, i64::MAX as u128) as i64);
+            unsafe { SetWaitableTimer(self.handle(), &due, 0, None, None, false) }
+                .map_err(io::Error::other)
+        }
+
+        /// Borrowed for the wait; keep the timer alive until the wait returns.
+        pub(crate) fn handle(&self) -> HANDLE {
+            HANDLE(self.0.as_raw_handle())
+        }
+    }
+
     struct Shared {
-        timer: OwnedHandle,
+        timer: WaitableTimer,
         stop: OwnedHandle,
         reached: Notify,
         failed: OnceLock<io::Error>,
@@ -63,18 +97,7 @@ mod platform {
 
     impl Deadline {
         pub(crate) fn new() -> io::Result<Self> {
-            // Each successful API call returns a fresh handle. Transfer its
-            // ownership immediately so subsequent creation failures close it.
-            let timer = unsafe {
-                let timer = CreateWaitableTimerExW(
-                    None,
-                    PCWSTR::null(),
-                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                    SYNCHRONIZATION_SYNCHRONIZE.0 | TIMER_MODIFY_STATE.0,
-                )
-                .map_err(io::Error::other)?;
-                OwnedHandle::from_raw_handle(timer.0)
-            };
+            let timer = WaitableTimer::new()?;
             let stop = unsafe {
                 let stop = CreateEventW(None, true, false, PCWSTR::null())
                     .map_err(io::Error::other)?;
@@ -105,21 +128,7 @@ mod platform {
                 if remaining.is_zero() {
                     return Ok(());
                 }
-                // A negative count of 100 ns units is relative. Round up so
-                // sub-unit waits do not become zero, and cap the conversion.
-                let due = -(remaining.as_nanos().div_ceil(100).min(i64::MAX as u128) as i64);
-                // The Arc keeps the timer open across rearm and worker waits.
-                unsafe {
-                    SetWaitableTimer(
-                        HANDLE(self.shared.timer.as_raw_handle()),
-                        &due,
-                        0,
-                        None,
-                        None,
-                        false,
-                    )
-                    .map_err(io::Error::other)?;
-                }
+                self.shared.timer.arm(remaining)?;
                 // An old notification can still be pending after a rearm.
                 self.shared.reached.notified().await;
             }
@@ -129,7 +138,7 @@ mod platform {
     fn run(shared: &Shared) {
         let handles = [
             HANDLE(shared.stop.as_raw_handle()),
-            HANDLE(shared.timer.as_raw_handle()),
+            shared.timer.handle(),
         ];
         loop {
             // Shared owns both handles for the worker's lifetime. Stop is
@@ -165,6 +174,23 @@ mod platform {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn one_shot_replaces_an_armed_timer_and_resets_after_wait() -> io::Result<()> {
+        use windows::Win32::{
+            Foundation::{WAIT_OBJECT_0, WAIT_TIMEOUT},
+            System::Threading::WaitForMultipleObjects,
+        };
+        let timer = WaitableTimer::new()?;
+        let handles = [timer.handle()];
+        for delay in [Duration::ZERO, Duration::from_nanos(1)] {
+            timer.arm(Duration::from_secs(60))?;
+            timer.arm(delay)?;
+            assert_eq!(unsafe { WaitForMultipleObjects(&handles, false, 1_000) }, WAIT_OBJECT_0);
+            assert_eq!(unsafe { WaitForMultipleObjects(&handles, false, 0) }, WAIT_TIMEOUT);
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn replaces_pending_deadlines_in_both_directions() -> io::Result<()> {

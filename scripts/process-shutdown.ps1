@@ -7,7 +7,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $spec = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($Payload)) | ConvertFrom-Json
 
-if ($Action -eq 'Start') {
+function Start-PiikProcess {
     $stdout = Join-Path $spec.directory 'stdout.log'
     $stderr = Join-Path $spec.directory 'stderr.log'
     $start = @{
@@ -26,9 +26,18 @@ if ($Action -eq 'Start') {
     }
     $target = $null
     try {
+        # A launcher may itself have inherited the flag that makes its children ignore Ctrl+C.
+        if (-not [PiikConsoleSignal]::SetConsoleCtrlHandler([IntPtr]::Zero, $false)) {
+            throw 'Cannot enable Ctrl+C for the Windows target'
+        }
         # Redirection selects CreateProcess; Hidden keeps its new console invisible.
         $target = Start-Process @start
         $null = $target.Handle
+        # The App attaches to our console. Ignore the broadcast only in this
+        # waiter, after launch so the App does not inherit the ignore flag.
+        if (-not [PiikConsoleSignal]::SetConsoleCtrlHandler([IntPtr]::Zero, $true)) {
+            throw 'Cannot isolate the Windows shutdown waiter'
+        }
         [Console]::Out.WriteLine($target.Id)
         $target.WaitForExit()
         $exitCode = $target.ExitCode
@@ -59,7 +68,7 @@ public static class PiikConsoleSignal {
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool AttachConsole(uint processId);
     [DllImport("kernel32.dll", SetLastError = true)]
-    static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+    public static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
     [DllImport("kernel32.dll", SetLastError = true)]
     static extern bool GenerateConsoleCtrlEvent(uint controlEvent, uint processGroupId);
 
@@ -79,4 +88,5 @@ public static class PiikConsoleSignal {
     }
 }
 '@
+if ($Action -eq 'Start') { Start-PiikProcess; return }
 [PiikConsoleSignal]::Stop([int]$spec.pid)

@@ -2,7 +2,8 @@
  <string name="app_name">Piik App</string>
  <string name="runtime_channel">Piik 本地服务</string>
  <string name="runtime_title">Piik 已就绪</string>
- <string name="runtime_body">可使用本地房间。使用完毕后可停止 Piik。</string>
+ <string name="runtime_body">使用完毕后可停止 Piik。</string>
+ <string name="runtime_microphone">麦克风已启用</string>
  <string name="runtime_failed">Piik 已停止</string>
  <string name="runtime_start_failed">Piik 无法启动</string>
  <string name="runtime_open_details">打开 Piik 查看详情。</string>
@@ -14,6 +15,7 @@
  <string name="no_browser">请安装或启用浏览器以打开 Piik。</string>
  <string name="preparing">正在准备 Piik…</string>
  <string name="restart_piik">重新启动 Piik</string>
+ <string name="webview_retry">重试</string>
  <string name="webview_unavailable">Piik 无法打开 Android 系统 WebView。</string>
  <string name="webview_certificate_error">Android WebView 无法验证此频道的证书。你可以在浏览器中打开此频道。</string>
  <string name="webview_open_browser">在浏览器中打开</string>

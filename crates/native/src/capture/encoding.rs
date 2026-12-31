@@ -23,7 +23,7 @@ struct State {
     limitation: Option<crate::capture::adaptation::LimitationObservation>,
     #[cfg(any(target_os = "android", target_os = "macos"))]
     implementation: Option<EncoderImplementation>,
-    error: Option<String>,
+    error: Option<anyhow::Error>,
     force: bool,
     bitrate: Option<u32>,
     output: VecDeque<EncodedFrame>,
@@ -74,18 +74,22 @@ impl Shared {
         self.changed.notify_waiters();
         self.available.notify_waiters();
     }
-    fn finish(&self, result: &Result<()>) {
-        if let Err(error) = result {
+    fn finish(&self, result: Result<()>) -> Result<()> {
+        // The reader handles the typed cause. Joining the worker still reports
+        // its failure even if the reader has already taken it.
+        let joined = result.as_ref().map(|_| ()).map_err(|error| {
             log::warn!(target: "piik.encoder", "{} ended: {error:#}", self.name);
-        }
+            anyhow!("{error:#}")
+        });
         let mut state = self.state.lock().unwrap();
         state.stop = true;
         state.done = true;
-        state.error = result.as_ref().err().map(|error| format!("{error:#}"));
+        state.error = result.err();
         state.output.clear();
         drop(state);
         self.changed.notify_waiters();
         self.available.notify_waiters();
+        joined
     }
     pub(super) fn is_stopped(&self) -> bool {
         self.state.lock().unwrap().stop
@@ -225,8 +229,7 @@ impl Encoding {
             // A worker that unwinds ends its encoding as one that fails does.
             let result = catch_unwind(AssertUnwindSafe(|| run(&worker)))
                 .unwrap_or_else(|_| Err(anyhow!("encoding worker panicked")));
-            worker.finish(&result);
-            result
+            worker.finish(result)
         })?;
         Ok(Self {
             shared,
@@ -248,7 +251,7 @@ impl Encoding {
                     return Some(Ok(frame));
                 }
                 if state.done {
-                    return state.error.take().map(|error| Err(anyhow!(error)));
+                    return state.error.take().map(Err);
                 }
             }
             ready.await;
@@ -460,7 +463,7 @@ mod tests {
         // The reader's end is the worker's: a stopped encoding is silent until its worker returns.
         let mut reader = reader(&shared);
         assert!(poll!(pin!(reader.recv())).is_pending());
-        shared.finish(&Ok(()));
+        shared.finish(Ok(())).unwrap();
         assert!(reader.recv().await.is_none());
     }
 
@@ -499,6 +502,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(end.err().unwrap().to_string(), "no encoder");
+    }
+
+    #[tokio::test]
+    async fn a_worker_preserves_the_configuration_failure_for_the_capture_owner() {
+        use crate::capture::EncoderConfigurationFailed;
+        let mut encoding = Encoding::spawn("test-encoding", |_| {
+            Err(anyhow!("configure test provider").context(EncoderConfigurationFailed))
+        }).unwrap();
+        let failure = encoding.recv().await.unwrap().err().unwrap();
+        assert!(failure.is::<EncoderConfigurationFailed>());
+        assert_eq!(failure.to_string(), "capture_encoder_configuration_failed");
+        assert_eq!(failure.root_cause().to_string(), "configure test provider");
+        assert!(encoding.recv().await.is_none());
+        assert_eq!(encoding.stop().unwrap_err().to_string(), format!("{failure:#}"));
     }
 
     #[tokio::test(flavor = "multi_thread")]

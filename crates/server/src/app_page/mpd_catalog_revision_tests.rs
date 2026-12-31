@@ -171,7 +171,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
         }
     });
     let a = connection
-        .inspect_mpd(page, None, choice, Uuid::new_v4())?
+        .inspect_mpd(page, None, choice, Uuid::new_v4(), false)?
         .await?;
     let (source_a, video_a, audio_a) = selection(&a);
     connection
@@ -181,7 +181,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     let ids_a = admitted_ids(&connection, page, root_a).await?;
     facts.version.store(1, Ordering::SeqCst);
     let b = connection
-        .inspect_mpd(candidate_page, None, choice, Uuid::new_v4())?
+        .inspect_mpd(candidate_page, None, choice, Uuid::new_v4(), false)?
         .await?;
     let (source_b, video_b, audio_b) = selection(&b);
     assert_ne!(source_a, source_b);
@@ -234,6 +234,7 @@ async fn same_manifest_url_new_revision_preserves_each_selected_resource_query_a
     );
     assert_eq!(admitted_ids(&connection, page, root_a).await?, ids_a);
     connection.stop_media(page);
+    assert!(!connection.media.lock().unwrap().contains_key(&(page, None)));
     assert!(
         matches!(connection.read_resource(page, root_a, ids_a[0], Uuid::new_v4(), 32, 32), Err(e) if e.to_string() == "watch_source_retired")
     );

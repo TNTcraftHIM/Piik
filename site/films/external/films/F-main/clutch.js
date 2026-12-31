@@ -7,7 +7,7 @@
 import { s } from '../../engine/core.js';
 import { clamp, lerp, E, spring } from '../S-kit/kit.js';
 import { PAWN } from '../S-kit/ui.js';
-import { sprite } from './pics.js';
+import { sprite, solo } from './pics.js';
 import { T, BEAT, EIGHTH, KILLS, KILL_STREAKS } from './story.js';
 import { PAPER, BLUE, YEL, F } from './look.js';
 import { f2, show, bump, starD, poly, gameWord } from './gamekit.js';
@@ -62,7 +62,7 @@ export function charge(P, L) {
 /** The wall of crystals across the hall, its foot at y: five, each rising a little after the last, the robots' heads over it. */
 const CRYSTALS = [[-31, 17, 19], [-16.5, 16, 24], [-1, 17, 21], [15, 16, 25], [30, 17, 18]];
 export function wall(P, parent, small) {
-  const L = P.layer(parent, true), clip = P.clip(c => s('rect', { x: -400, y: -100, width: 1200, height: 184 }, c));
+  const L = P.layer(parent), clip = P.clip(c => s('rect', { x: -400, y: -100, width: 1200, height: 184 }, c));
   L.g.setAttribute('clip-path', clip);
   const stones = CRYSTALS.map(([x, w, h], i) => {
     const sp = sprite(L), a = -w / 2, b = w / 2, m = a + w * (i % 2 ? 0.62 : 0.36);
@@ -72,7 +72,7 @@ export function wall(P, parent, small) {
     s('path', { d: `M${f2(a + 3.4)} ${f2(-h * 0.7)}l1.4 ${f2(h * 0.26)}`, stroke: PAPER, 'stroke-width': 1.2, 'stroke-linecap': 'round', fill: 'none' }, sp.L.f);
     return { sp, x, h };
   });
-  const rubble = sprite(P.layer(parent, true));
+  const rubble = solo(P, parent);
   s('ellipse', { rx: 42, ry: 2.6, cy: 3.4, fill: '#1B1D3A', opacity: 0.2 }, rubble.L.f);
   for (const [x, w] of [[-38, 6], [-29, 8], [-19, 7], [-8, 8], [3, 6], [12, 8], [22, 7], [32, 8], [39, 5]]) P.shape(rubble.L, 'path', { d: `M${x - w / 2} 4.6L${f2(x - w * 0.3)} ${f2(1.4 - w * 0.16)}L${f2(x + w * 0.12)} ${f2(-0.4 - w * 0.2)}L${f2(x + w * 0.42)} 1.8L${x + w / 2} 4.6Z` }, x % 2 ? '#C9FBF4' : '#7FE6DC', P.lw * 0.8);
   const glints = small ? [] : CRYSTALS.map(() => s('path', { d: starD(2.1, 0.6, 4), fill: PAPER, stroke: BLUE, 'stroke-width': 0.3 }, L.f));
@@ -94,7 +94,7 @@ export function wall(P, parent, small) {
 /** The knife in his right hand (from the picture's lower right corner, scaled with its width) and his left arm as he runs. */
 export function knife(P, parent) {
   // (a layer each, so that no sleeve's line shows through a hand)
-  const [arm, blade, fist, left, palm] = Array.from({ length: 5 }, () => sprite(P.layer(parent, true)));
+  const [arm, blade, fist, left, palm] = Array.from({ length: 5 }, () => solo(P, parent));
   // his hand is at 0 0; the blade is a short curved one with a ring at the handle's end that it turns about
   P.shape(arm.L, 'path', { d: 'M-6.4 4Q-2 -3.4 5.6 0.6L30 44H-2Z' }, SLEEVE);
   s('path', { d: 'M-6.2 4.6Q-1.8 -2.8 5.8 1.2', fill: 'none', stroke: CUFF, 'stroke-width': 1.8, 'stroke-linecap': 'round' }, arm.L.f);
@@ -119,7 +119,7 @@ export function knife(P, parent) {
 }
 /** His left hand casting: up with the light in the palm, the throw; the light's flight to the wall's foot. */
 export function caster(P, parent) {
-  const sleeve = sprite(P.layer(parent, true)), g = sprite(P.layer(parent, true)), orb = s('g', {}, parent);
+  const sleeve = solo(P, parent), g = solo(P, parent), orb = s('g', {}, parent);
   P.shape(sleeve.L, 'path', { d: 'M6.4 4Q1.4 -4 -6 0L-20 44H8Z' }, SLEEVE);
   s('path', { d: 'M6.4 4.4Q1.6 -3.4 -5.8 0.6', fill: 'none', stroke: CUFF, 'stroke-width': 1.9, 'stroke-linecap': 'round' }, sleeve.L.f);
   P.shape(g.L, 'ellipse', { cy: -2.6, rx: 6.4, ry: 5.8 }, PAWN.tuan);
@@ -153,18 +153,20 @@ const POWERS = ['M0 -1.9L1.5 -0.4L0.8 1.8H-0.8L-1.5 -0.4Z', 'M-1.8 0.9Q-0.6 -1.6
 export function roundHud(P, hud, W, { inset = 0, detail = true } = {}) {
   const cx = W / 2, k = clamp(W / 160, 0.5, 1), g = s('g', { transform: `translate(${f2(cx)} ${f2(BAR.top + inset)}) scale(${f2(k)})` }, hud);
   const half = BAR.mid / 2, side = half + BAR.score;
+  // (a cell is drawn round its middle)
   const cell = (sd, i) => {
-    const x = sd * (side + 0.9 + i * BAR.step) + (sd < 0 ? -BAR.cell : 0), c = s('g', { transform: `translate(${f2(x)} 0)` }, g);
-    const bg = s('rect', { width: BAR.cell, height: BAR.cell, rx: 1.5, fill: sd < 0 ? TEAL : CORAL, stroke: PAPER, 'stroke-width': 0.8 }, c), m = s('g', { transform: `translate(${BAR.cell / 2} ${BAR.cell / 2})` }, c);
+    const m = BAR.cell / 2, x = sd * (side + 0.9 + i * BAR.step + m), c = s('g', { transform: `translate(${f2(x)} ${f2(m)})` }, g);
+    const box = { x: -m, y: -m, width: BAR.cell, height: BAR.cell, rx: 1.5 };
+    s('rect', { ...box, fill: sd < 0 ? TEAL : CORAL, stroke: PAPER, 'stroke-width': 0.8 }, c);
     if (sd < 0) {
-      s('path', { d: 'M-2.6 3.2Q-2.6 0.9 0 0.9T2.6 3.2Z', fill: i ? '#9AA2C8' : PAWN.tuan }, m); s('circle', { cy: -0.7, r: 2, fill: i ? '#9AA2C8' : PAWN.tuan, stroke: PLATE, 'stroke-width': 0.35 }, m);
-      if (!i) for (const e of [-0.7, 0.7]) s('circle', { cx: e, cy: -0.7, r: 0.36, fill: PLATE }, m);
+      s('path', { d: 'M-2.6 3.2Q-2.6 0.9 0 0.9T2.6 3.2Z', fill: i ? '#9AA2C8' : PAWN.tuan }, c); s('circle', { cy: -0.7, r: 2, fill: i ? '#9AA2C8' : PAWN.tuan, stroke: PLATE, 'stroke-width': 0.35 }, c);
+      if (!i) for (const e of [-0.7, 0.7]) s('circle', { cx: e, cy: -0.7, r: 0.36, fill: PLATE }, c);
     } else {
-      s('rect', { x: -2, y: -1, width: 4, height: 3.3, rx: 1, fill: BOT }, m); s('rect', { x: -1.5, y: -0.3, width: 3, height: 1.3, rx: 0.6, fill: PLATE }, m);
-      s('path', { d: 'M-2.6 -0.8C-2.6 -2.5 -1.5 -3 0 -3C1.5 -3 2.6 -2.5 2.6 -0.8Z', fill: HELM }, m);
+      s('rect', { x: -2, y: -1, width: 4, height: 3.3, rx: 1, fill: BOT }, c); s('rect', { x: -1.5, y: -0.3, width: 3, height: 1.3, rx: 0.6, fill: PLATE }, c);
+      s('path', { d: 'M-2.6 -0.8C-2.6 -2.5 -1.5 -3 0 -3C1.5 -3 2.6 -2.5 2.6 -0.8Z', fill: HELM }, c);
     }
-    const out = s('g', {}, c); s('rect', { width: BAR.cell, height: BAR.cell, rx: 1.5, fill: PLATE, opacity: 0.78 }, out); s('path', { d: 'M1.9 1.9l2.8 2.8m0 -2.8l-2.8 2.8', stroke: PAPER, 'stroke-width': 0.8, 'stroke-linecap': 'round', opacity: 0.75 }, out);
-    return { c, out, x };
+    const out = s('g', {}, c); s('rect', { ...box, fill: PLATE, opacity: 0.78 }, out); s('path', { d: 'M-1.4 -1.4l2.8 2.8m0 -2.8l-2.8 2.8', fill: 'none', stroke: PAPER, 'stroke-width': 0.8, 'stroke-linecap': 'round', opacity: 0.75 }, out);
+    return { c, out, x, y: m };
   };
   const mine = [0, 1, 2, 3, 4].map(i => cell(-1, i)), robots = [0, 1, 2, 3, 4].map(i => cell(1, i));
   mine.forEach((m, i) => show(m.out, i > 0));
@@ -200,12 +202,12 @@ export function roundHud(P, hud, W, { inset = 0, detail = true } = {}) {
   }
   return { set(t) {
     const { i, end, won: over } = roundAt(t), dead = KILLS.filter(q => q <= t && q >= KILL_STREAKS[i]);
-    robots.forEach((r, j) => { show(r.out, j < dead.length); const q = j < dead.length ? bump(t, dead[j], 0.18) : 0; r.c.setAttribute('transform', `translate(${f2(r.x)} ${f2(1.4 * q)})`); });
+    robots.forEach((r, j) => { show(r.out, j < dead.length); const q = j < dead.length ? bump(t, dead[j], 0.18) : 0; r.c.setAttribute('transform', `translate(${f2(r.x)} ${f2(r.y + 1.4 * q)})`); });
     const row = SCORE[i + (t >= end + 0.35 ? 1 : 0)], pop = 1 + 0.45 * bump(t, end + 0.35, 0.3);
     scores.forEach((w, j) => { for (const n in w) { show(w[n], +n === row[j]); if (+n === row[j]) w[n].setAttribute('transform', `translate(${f2((j ? 1 : -1) * (half + BAR.score / 2 - 0.2))} 4.4) scale(${f2(j ? 1 : pop)})`); } });
     const b = beep(t); plate.setAttribute('fill', over ? TEAL : b > 0.5 ? '#FF8A8D' : CORAL);
     show(mark, !over); show(won, over); mark.setAttribute('transform', `translate(0 3.6) scale(${f2(1 + 0.12 * b)}) translate(0 -3.6)`);
-    for (const n in counts) show(counts[n], false); if (!over) show(countAt(secondsLeft(t)), true);
+    const left = over ? null : secondsLeft(t); if (!over) countAt(left); for (const n in counts) show(counts[n], +n === left && !over);
     map?.(t); foot?.(t);
   } };
 }

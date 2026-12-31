@@ -15,9 +15,10 @@ import { WatchIndexedTrackPicker, WatchMpdSourcePicker } from "./WatchIndexedTra
 export function WatchForwardSettings({ channel, activityId, disabled }: { channel: ChannelController; activityId: string; disabled: boolean }) {
   const { t } = useCopy();
   const [sources, setSources] = useState<WatchMediaSources | null>(null);
-  const discovery = useRef<AbortController | null>(null);
-  useEffect(() => () => discovery.current?.abort(), [activityId]);
-  const cancel = () => { discovery.current?.abort(); discovery.current = null; setSources(null); };
+  const discovery = useRef<{ lifetime: AbortController; choices?: Awaited<ReturnType<ChannelController["watchMediaChoices"]>> } | null>(null);
+  useEffect(() => () => discovery.current?.lifetime.abort(), [activityId]);
+  const begin = () => discovery.current ??= { lifetime: new AbortController() };
+  const cancel = () => { discovery.current?.lifetime.abort(); discovery.current = null; setSources(null); };
   const { error, run } = useSettingsAction();
   const activity = channel.state?.watchActivities.find(value => value.id === activityId);
   const busy = channel.pending.has(`watch-source:${activityId}`);
@@ -25,10 +26,10 @@ export function WatchForwardSettings({ channel, activityId, disabled }: { channe
   const retained = player?.media.retainedByteSource;
   const forwarding = activity?.byteSource || player?.forwarding.desired;
   const failure = error ?? sources?.error;
+  // A refused choice leaves the page's list open for another one.
   const forward = (choice: AppPageMediaSelection) => {
-    discovery.current?.abort();
-    const controller = discovery.current = new AbortController();
-    void run(() => channel.setWatchByteSource(activityId, choice, controller.signal));
+    const { lifetime } = begin();
+    void run(() => channel.setWatchByteSource(activityId, choice, lifetime.signal), cancel);
   };
   const hasMpdTracks = !!sources?.mpd.find(choice => choice.catalog)?.catalog?.tracks.length;
   const hasChooserHelp = !!(sources?.choices.length || sources?.indexed.length || hasMpdTracks);
@@ -47,9 +48,11 @@ export function WatchForwardSettings({ channel, activityId, disabled }: { channe
       : sources === null ? <>
         {busy ? <LoadingStatus label="watch.forward.findingSources" compact />
           : <Btn icon="share" title="watch.forward.prepare" cap="watch.forward.prepare" disabled={disabled}
-            onClick={() => { discovery.current?.abort(); const controller = discovery.current = new AbortController();
-              const publish = (value: WatchMediaSources) => { if (!controller.signal.aborted) setSources(value); };
-              void run(() => channel.watchMediaChoices(activityId, controller.signal, publish), publish); }} />}
+            onClick={() => {
+              cancel();
+              const opening = begin();
+              void run(async () => { opening.choices = await channel.watchMediaChoices(activityId, opening.lifetime.signal, setSources); });
+            }} />}
         {busy && <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancel} />}
       </> : <>
         {sources.choices.length > 0 && <><p>{t("watch.forward.choose")}</p><div className="lr-source-picker-list" data-text-list>
@@ -70,14 +73,7 @@ export function WatchForwardSettings({ channel, activityId, disabled }: { channe
           }} />
         {sources.mpd.length > 0 && <WatchMpdSourcePicker choices={sources.mpd} primary={!sources.indexed.length} disabled={disabled} busy={busy} onConfirm={forward}
           cancel={lone ? cancelAction : undefined}
-          onInspect={(choiceId, signal) => run(async () => {
-            const catalog = await channel.inspectWatchMpdSource(activity!.roomId, activityId, choiceId, signal);
-            if (!signal.aborted) setSources(previous => previous && {
-              ...previous,
-              mpd: previous.mpd.map(({ catalog: _catalog, error: _error, ...rest }) =>
-                rest.candidate.id === choiceId ? { ...rest, catalog } : rest),
-            });
-          })} />}
+          onInspect={(choiceId, signal) => run(async () => discovery.current?.choices?.inspectMpd(choiceId, signal))} />}
         {!sources.choices.length && !sources.indexed.length && !sources.mpd.length && <p role="status">{t("watch.forward.none")}</p>}
         {!lone && cancelAction}
       </>}

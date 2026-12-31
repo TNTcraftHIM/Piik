@@ -3,6 +3,129 @@ use crate::capture::{Settings, Target};
 use piik_core::wire::SessionInfo;
 use serde_json::json;
 
+#[test]
+fn live_picture_notices_keep_each_readers_wire_packet() {
+    let [local, author, first, last, attachment] = std::array::from_fn(|_| Uuid::new_v4());
+    let mut notice: ConversationReply = serde_json::from_value(json!({
+        "roomId":"room", "bindingId":Uuid::new_v4(), "sender":local, "recipient":author, "requestId":"send",
+        "notice":{"type":"live_message","message":{
+            "seq":1, "id":Uuid::new_v4(), "userId":Uuid::new_v4(), "time":0, "text":"picture",
+            "attachments":[{"id":attachment,"name":"pic.png","size":100,"mediaType":"image/png","sha256":"a".repeat(64)}],
+            "inlineImages":{(attachment.to_string()):{"data":"iVBORw0KGgo=", "mediaType":"image/png", "width":1, "height":1}}
+        }}
+    })).unwrap();
+    let mut commands = Vec::new();
+    RoomTurns::append_notice(&mut commands, local, vec![local, author], &notice, true).unwrap();
+    assert!(commands.is_empty());
+    RoomTurns::append_notice(&mut commands, local, vec![first, author, local, last], &notice, false).unwrap();
+    assert_eq!(commands.len(), 2);
+    for (actual, recipient) in commands.iter().zip([first, last]) {
+        notice.address.recipient = recipient;
+        let expected = Command::Conversation { packet: ConversationPacket::from_message(&notice).unwrap() };
+        assert_eq!(serde_json::to_vec(actual).unwrap(), serde_json::to_vec(&expected).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn live_notices_follow_only_the_admitting_carrier() -> Result<()> {
+    use piik_core::{
+        conversation::{ConversationAddress, ConversationCommand, ConversationRequest},
+        host::{HostAction, HostInput, RequestContext},
+        wire::Request,
+        Endpoint, Member,
+    };
+    let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
+    assert!(!state.channel.conversation_fanout); // Old Welcome omitted the capability.
+    let local = session.live.as_ref().unwrap().session;
+    let author = state.sessions[1].id;
+    let binding_id = Uuid::new_v4();
+    let directory = tempfile::tempdir()?;
+    let policy = RoomState::new("target".into(), "Target".into(), Default::default(),
+        state.sessions[0].user_id, RoomAccess::Public, false, None).unwrap();
+    let mut host = HostedRoom::create(&directory.path().join("room.sqlite"), policy)?;
+    host.bind(binding_id)?;
+    // The author's other endpoints are readers in their own right.
+    for _ in 0..2 {
+        state.sessions.push(SessionInfo { id: Uuid::new_v4(), ..state.sessions[1].clone() });
+    }
+    let input = |action| HostInput {
+        hosting_mode: Default::default(), channel_owner_id: Uuid::nil(),
+        service_endpoint: None, transit_policy: Default::default(), now: 1,
+        binding_id, host_session_id: local, revision: 1, confirmed_pairs: Default::default(),
+        disconnected_pairs: Default::default(), failed_pairs: vec![],
+        endpoints: state.sessions.iter().map(|s| (s.id, Endpoint {
+            helper_session_id: None, linked_forwarding_limit: None,
+            member: Member { user_id: s.user_id }, can_use_peer_transport: true,
+            can_forward_strict_video: false, connected: true,
+        })).collect(),
+        action,
+    };
+    host.dispatch(input(HostAction::Sync)).unwrap();
+    for s in &state.sessions {
+        host.dispatch(input(HostAction::Command {
+            context: RequestContext { connection: Uuid::new_v4(), session_id: s.id, request_id: None, now: 1 },
+            command: Command::Browse { room_id: "target".into(), active: true },
+        })).unwrap();
+    }
+    assert_eq!(host.current_readers().len(), 4);
+    let mut readers = [state.sessions[2].id, state.sessions[3].id];
+    readers.sort();
+    let room = &mut session.live.as_mut().unwrap().room;
+    room.rooms.insert("target".into(), host);
+    let chat = |id: &str| ConversationPacket::from_message(&ConversationRequest {
+        address: ConversationAddress { room_id: "target".into(), binding_id,
+            sender: author, recipient: local, request_id: id.into() },
+        command: ConversationCommand::Chat {
+            mentions: vec![], reply: None, inline_images: Default::default(),
+            text: id.into(), nonce: id.into(), attachments: vec![],
+        },
+    }).unwrap();
+    async fn next(remote: &mut WebSocketStream<tokio::net::TcpStream>) -> Result<Command> {
+        let frame = time::timeout(Duration::from_secs(2), remote.next()).await?.unwrap()?;
+        Ok(Request::parse(frame.to_text()?).unwrap().command)
+    }
+
+    for (id, fanout) in [("old", false), ("new", true), ("resumed", false)] {
+        state.channel.conversation_fanout = fanout;
+        session.live.as_mut().unwrap().room.snapshot.send_replace(Some(state.clone()));
+        session.event(Event::Conversation { packet: chat(id) }, &mut socket).await?;
+        assert!(matches!(next(&mut remote).await?, Command::Conversation { packet }
+            if packet.address.recipient == author && packet.address.request_id == id));
+        if !fanout {
+            for reader in readers {
+                assert!(matches!(next(&mut remote).await?, Command::Conversation { packet }
+                    if packet.address.recipient == reader && packet.address.request_id == id));
+            }
+            continue;
+        }
+        assert!(matches!(next(&mut remote).await?, Command::ConversationFanout { recipients, packet }
+            if recipients == readers && packet.address.request_id == id));
+
+        // Storage committed, but signaling retires before the completion can write.
+        session.route_event(Event::Conversation { packet: chat("late") }, &mut socket).await?;
+        let room = &mut session.live.as_mut().unwrap().room;
+        let done = time::timeout(Duration::from_secs(2), room.rooms.finished.recv()).await?.unwrap();
+        room.disconnected();
+        assert!(room.conversation_context(&chat("offline")).is_err());
+        room.rooms.connected();
+        session.finish_room(done, Some(&mut socket)).await?;
+        // The next frame must be the new carrier's confirmation, never the old reply or notice.
+    }
+    session.release().await
+}
+
+#[test]
+fn fanout_limit_includes_the_serialized_recipient_list() {
+    let packet = ConversationPacket::from_message(&json!({
+        "roomId":"room", "bindingId":Uuid::new_v4(), "sender":Uuid::new_v4(),
+        "recipient":Uuid::new_v4(), "requestId":"post", "notice":{"type":"live_message"}
+    })).unwrap();
+    let command = Command::ConversationFanout {
+        packet, recipients: vec![Uuid::new_v4(); conversation::CONVERSATION_FRAME_BYTES / 36],
+    };
+    assert!(matches!(command_frame(&command, None), Err(e) if e.to_string() == "control_frame_too_large"));
+}
+
 #[tokio::test]
 async fn a_hosted_file_does_not_confirm_channel_registration() -> Result<()> {
     use piik_core::wire::Request;
@@ -155,7 +278,7 @@ fn self_profile(state: &Snapshot, session: Uuid) -> piik_core::wire::UserInfo {
 
 #[tokio::test]
 async fn welcome_restores_stored_rooms_for_the_admitted_creator_or_hosted_service() -> Result<()> {
-    for hosted_service in [true, false] {
+    for (hosted_service, inventory_only) in [(true, false), (false, false), (true, true)] {
         let (mut session, mut socket, _remote, mut state) = capture_projection_session().await;
         let session_id = session.live.as_ref().unwrap().session;
         let user = self_profile(&state, session_id).id;
@@ -194,6 +317,12 @@ async fn welcome_restores_stored_rooms_for_the_admitted_creator_or_hosted_servic
                 name: String::new(),
                 bootstrap: false,
             });
+        }
+        if inventory_only {
+            state.channel.rooms.retain(|room| room.id != "target");
+            state.channel.managed_room_ids.push("target".into());
+            state.channel.removable_room_count = Some(1);
+            assert!(state.channel.removable_rooms.is_empty());
         }
         session
             .event(
@@ -343,6 +472,7 @@ async fn resumed_endpoint_retires_its_missing_host_after_a_deleted_output_cannot
                 helper_session_id: None, linked_forwarding_limit: None,
                 member: Member { user_id: user },
                 can_use_peer_transport: true,
+                can_forward_strict_video: false,
                 connected: true,
             },
         )]
@@ -461,9 +591,61 @@ async fn backup_controls_only_expose_rooms_created_by_the_hosting_identity() {
         own_credential: Some(OwnCredential { user_id: owner, credential: "fixture".into() }),
         result,
     }).await;
-    let snapshot = response.await.unwrap().unwrap();
-    assert_eq!(snapshot.room.metadata().own_credential.as_ref().unwrap().credential, "fixture");
+    let export = response.await.unwrap().unwrap();
+    assert_eq!(export.snapshot.room.metadata().own_credential.as_ref().unwrap().credential, "fixture");
     session.release().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_room_export_cannot_read_a_new_installation_at_the_same_path() -> Result<()> {
+    use piik_core::{backup::RoomMetadata, RoomBackup};
+    let (mut session, mut socket, _remote, state) = capture_projection_session().await;
+    let directory = tempfile::tempdir()?;
+    let owner = Uuid::new_v4();
+    let identity = (state.channel.id, owner);
+    let (_commands, received) = mpsc::channel(2);
+    session.hosting = Some(Hosting {
+        preparation: None, relay_capacity: None, directory: directory.path().into(), identity,
+        commands: received, ready: watch::channel(None).0, desktop: None,
+    });
+    let policy = |name: &str| RoomState::new("test".into(), name.into(), Default::default(),
+        owner, RoomAccess::Private, true, None).unwrap();
+    let host = HostedRoom::create(&directory.path().join("test.sqlite"), policy("Original"))?;
+    let rooms = &mut session.live.as_mut().unwrap().room.rooms;
+    rooms.insert("test".into(), host);
+    let capacity = rooms.snapshot_permits();
+    let all = capacity.available_permits();
+    let held = capacity.clone().acquire_many_owned(all as u32).await?;
+    let snapshot = |result| SnapshotRoom {
+        room_id: "test".into(), creator: None, own_credential: None, result,
+    };
+    let (send, stale) = oneshot::channel();
+    session.snapshot_room(snapshot(send)).await;
+    // Complete the source turn before replacing its database. The copy still needs a permit.
+    session.flush_tests(&mut socket).await?;
+    let stage = tempfile::tempdir()?;
+    let replacement = RoomBackup::stage(&stage.path().join("room.sqlite"), RoomMetadata {
+        version: RoomMetadata::VERSION, domain_id: identity.0, policy: policy("New"),
+        own_credential: None, retained_files: vec![],
+    }, std::iter::empty()).map_err(storage_error)?;
+    session.live.as_mut().unwrap().room.rooms.post("test", true, false, move |slot| {
+        slot.as_mut().unwrap().replace(&replacement, identity)?;
+        Ok(Box::new(|_, _| Ok(vec![])))
+    })?;
+    session.flush_tests(&mut socket).await?;
+    drop(held);
+    let reply = time::timeout(Duration::from_secs(3), stale).await??;
+    assert!(matches!(reply, Err(ref code) if code == "room_unavailable"),
+        "an old export crossed the installation boundary");
+
+    let (send, fresh) = oneshot::channel();
+    session.snapshot_room(snapshot(send)).await;
+    session.flush_tests(&mut socket).await?;
+    let export = time::timeout(Duration::from_secs(3), fresh).await??.map_err(anyhow::Error::msg)?;
+    assert_eq!(export.snapshot.room.metadata().policy.name, "New");
+    drop(export);
+    assert_eq!(capacity.available_permits(), all);
+    session.release().await
 }
 
 #[tokio::test]
@@ -517,19 +699,19 @@ async fn independent_room_snapshots_finish_while_another_waits_or_is_cancelled()
         let second = second.unwrap().unwrap().map_err(anyhow::Error::msg)?;
         release_first.send(())?;
         let mut rows = Vec::new();
-        second.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
-        assert_eq!(second.room.metadata().policy.id, "second");
+        second.snapshot.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+        assert_eq!(second.snapshot.room.metadata().policy.id, "second");
         assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "second-stored-message"));
-        let second_directory = second.directory.path().to_owned();
+        let second_directory = second.snapshot.directory.path().to_owned();
         assert!(second_directory.exists());
-        session.flush_tests(&mut socket).await;
+        session.flush_tests(&mut socket).await?;
         if let Some(first_result) = first_result {
             let first = time::timeout(Duration::from_secs(3), first_result).await??.map_err(anyhow::Error::msg)?;
             let mut rows = Vec::new();
-            first.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
-            assert_eq!(first.room.metadata().policy.id, "first");
+            first.snapshot.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+            assert_eq!(first.snapshot.room.metadata().policy.id, "first");
             assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "first-stored-message"));
-            let first_directory = first.directory.path().to_owned();
+            let first_directory = first.snapshot.directory.path().to_owned();
             drop(first);
             assert!(!first_directory.exists());
         }
@@ -540,27 +722,47 @@ async fn independent_room_snapshots_finish_while_another_waits_or_is_cancelled()
             }
         }).await?;
         assert!(second_directory.exists(), "retiring completed worker dropped the caller's snapshot");
+        let capacity = session.live.as_ref().unwrap().room.rooms.snapshot_permits();
+        let before_drop = capacity.available_permits();
         drop(second);
         assert!(!second_directory.exists());
+        assert_eq!(capacity.available_permits(), before_drop + 1,
+            "a snapshot still held by its export must retain its scratch slot");
         if !cancel_first {
             let (a, a_result) = oneshot::channel();
             let (b, b_result) = oneshot::channel();
             session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result: a }).await;
             session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result: b }).await;
-            session.flush_tests(&mut socket).await;
+            session.flush_tests(&mut socket).await?;
             let a = time::timeout(Duration::from_secs(3), a_result).await??.map_err(anyhow::Error::msg)?;
             let b = time::timeout(Duration::from_secs(3), b_result).await??.map_err(anyhow::Error::msg)?;
-            assert_ne!(a.directory.path(), b.directory.path());
+            assert_ne!(a.snapshot.directory.path(), b.snapshot.directory.path());
             for copy in [&a, &b] {
                 let mut rows = Vec::new();
-                copy.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
+                copy.snapshot.room.for_each_row(|row| { rows.push(row); Ok(()) }).map_err(storage_error)?;
                 assert!(matches!(&rows[..], [HistoryRow::Message(row)] if row.message.message.text == "second-stored-message"));
             }
-            let paths = [a.directory.path().to_owned(), b.directory.path().to_owned()];
+            let paths = [a.snapshot.directory.path().to_owned(), b.snapshot.directory.path().to_owned()];
             drop(a); drop(b);
             assert!(paths.iter().all(|path| !path.exists()));
         }
-        session.release().await?;
+        // Fill every slot with real, unconsumed exports. Shutdown must release the next waiter
+        // without taking away any snapshot already handed to its archive writer.
+        let mut held = Vec::new();
+        for _ in 0..capacity.available_permits() {
+            let (result, response) = oneshot::channel();
+            session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result }).await;
+            session.flush_tests(&mut socket).await?;
+            held.push(time::timeout(Duration::from_secs(3), response).await??.map_err(anyhow::Error::msg)?);
+        }
+        assert_eq!(capacity.available_permits(), 0);
+        let (result, response) = oneshot::channel();
+        session.snapshot_room(SnapshotRoom { room_id: "second".into(), creator: None, own_credential: None, result }).await;
+        session.flush_tests(&mut socket).await?;
+        time::timeout(Duration::from_secs(3), session.release()).await??;
+        assert_eq!(response.await?.err().as_deref(), Some("hosting_stopped"));
+        assert!(held.iter().all(|export| export.snapshot.directory.path().exists()));
+        drop(held);
         assert!(session.snapshot_jobs.is_empty());
     }
     Ok(())
@@ -587,7 +789,7 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
         ready: watch::channel(None).0,
         desktop: None,
     });
-    for outcome in ["cancel-before-replay", "denied", "remote-host", "retired"] {
+    for outcome in ["cancel-offline", "cancel-before-replay", "denied", "remote-host", "retired"] {
         let staging = tempfile::tempdir().unwrap();
         let path = staging.path().to_owned();
         let policy = RoomState::new(
@@ -625,7 +827,6 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
                     },
                     result,
                 },
-                &mut socket,
             )
             .await
             .unwrap();
@@ -637,7 +838,14 @@ async fn missing_room_restore_waits_for_domain_admission_and_drops_denied_or_ret
             stored_rooms(directory.path()).unwrap().is_empty(),
             "no destination room was written before admission"
         );
-        if outcome == "cancel-before-replay" {
+        if outcome == "cancel-offline" {
+            session.disconnect_openings();
+            assert!(path.exists(), "a live restore can still resume");
+            drop(response);
+            let mut stop = std::future::pending::<()>();
+            let retried = session.wait_unadmitted(std::future::ready(()), &mut stop).await.unwrap();
+            assert_eq!(retried, Some(()));
+        } else if outcome == "cancel-before-replay" {
             session.disconnect_openings();
             drop(response);
             let native = session.live.as_ref().unwrap().session;
@@ -746,7 +954,7 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
         if caller == owner {
             assert_eq!(result.err().unwrap(), "room_unavailable");
         } else {
-            assert_eq!(result.unwrap().room.metadata().policy.name, "Private");
+            assert_eq!(result.unwrap().snapshot.room.metadata().policy.name, "Private");
         }
     }
     for (access, cancelled, reject_acceptance) in [
@@ -816,7 +1024,6 @@ async fn hosted_private_backup_checks_creator_and_policy_before_replacing_bound_
                     snapshot: RoomSnapshot { room, directory },
                     result,
                 },
-                &mut socket,
             )
             .await
             .unwrap();
@@ -983,7 +1190,6 @@ async fn invite_only_existing_room_restore_admits_by_preserved_authority_in_both
                 snapshot: RoomSnapshot { room: pub_backup, directory: pub_stage_dir },
                 result: tx,
             },
-            &mut socket,
         )
         .await
         .unwrap();
@@ -1129,7 +1335,7 @@ async fn invite_only_existing_room_restore_admits_by_preserved_authority_in_both
         existing: None,
         snapshot,
         result,
-    }, &mut socket).await.unwrap();
+    }).await.unwrap();
     let done = session.live.as_mut().unwrap().room.rooms.finished.recv().await.unwrap();
     assert_eq!(done.id, "pub-room");
     drop(cancelled);
@@ -1150,7 +1356,6 @@ async fn invite_only_existing_room_restore_admits_by_preserved_authority_in_both
                 snapshot: make_hidden_backup(),
                 result: tx_admit,
             },
-            &mut socket,
         )
         .await
         .unwrap();
@@ -1190,7 +1395,6 @@ async fn invite_only_existing_room_restore_admits_by_preserved_authority_in_both
                 snapshot: make_hidden_backup(),
                 result: tx_http,
             },
-            &mut socket,
         )
         .await
         .unwrap();
@@ -1297,7 +1501,6 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                     },
                     result: restored,
                 },
-                &mut socket,
             )
             .await
             .unwrap();
@@ -1389,7 +1592,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
         if failure == "success" {
             use piik_core::{
                 conversation::{ConversationAddress, ConversationCommand, ConversationRequest},
-                history::{HistoryRequest, HistoryResult},
+                history::{HistoryRequest, HistoryResult, InlineImages},
                 host::{HostAction, HostInput},
                 Endpoint, Member,
             };
@@ -1448,6 +1651,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                                     helper_session_id: None, linked_forwarding_limit: None,
                                     member: Member { user_id: user },
                                     can_use_peer_transport: true,
+                                    can_forward_strict_video: false,
                                     connected: true,
                                 },
                             )]
@@ -1493,7 +1697,7 @@ async fn committed_restore_registration_completes_each_coalesced_reply_with_its_
                 .history(&HistoryRequest::Read {
                     room_id: "target".into(),
                     before: None,
-                    inline_images: true,
+                    inline_images: InlineImages::Full,
                 })
                 .unwrap()
             else {
@@ -1719,12 +1923,12 @@ async fn dial_releases_stopped_driver_and_accepts_fresh_generation() -> Result<(
     let held = crate::peer::hold_udp_for_test(&fixed);
     live.peers.close().await?;
     let (commands, receiver) = mpsc::channel(64);
-    live.commands = receiver;
+    live.events.commands = receiver;
     live.peers = NativePeers::with_input(
         old, vec![], commands, live.room.snapshot.subscribe(), None, Some(fixed.clone()),
     );
     time::timeout(Duration::from_secs(3), async {
-        while live.commands.recv().await.is_some() {}
+        while live.events.commands.recv().await.is_some() {}
     }).await?;
     drop(held);
     session.config.server_udp = Some(fixed);
@@ -1762,7 +1966,7 @@ async fn release_keeps_peer_shutdown_owned_when_cancelled() {
 
     let (mut session, _socket, _remote, _state) = capture_projection_session().await;
     let mut commands = std::mem::replace(
-        &mut session.live.as_mut().unwrap().commands,
+        &mut session.live.as_mut().unwrap().events.commands,
         mpsc::channel(1).1,
     );
     {
@@ -1826,9 +2030,9 @@ async fn capture_confirmation_returns_shared_signal_failure_to_carrier() {
     let id = session.pending_captures.keys().next().unwrap().clone();
     let live = session.live.as_mut().unwrap();
     let pair_id = Uuid::new_v4();
-    live.pairs.insert(pair_id);
+    live.events.pairs.insert(pair_id);
     let (send, commands) = mpsc::channel(1);
-    let _driver_output = std::mem::replace(&mut live.commands, commands);
+    let _driver_output = std::mem::replace(&mut live.events.commands, commands);
     send.send(NativeEvent::Command(Command::Signal {
         pair_id,
         payload: serde_json::from_value(json!({"resync":true})).unwrap(),
@@ -2211,7 +2415,7 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
                 // the real Session's pending room-authority acknowledgement.
                 session.pending_captures.insert(request_id.clone(), PendingCapture::Commit(CommitCapture {
                     scope: CaptureScope { publication_id, room_id: id.into(), binding_id: binding },
-                    capture_id: Uuid::new_v4(), lifetime: CaptureLifetime::NetworkSession, replacing: false, retaining: false,
+                    capture_id: Uuid::new_v4(), lifetime: CaptureLifetime::NetworkSession, control_off: false, replacing: false, retaining: false,
                     video_settings: Some(Settings { degradation_preference: piik_core::wire::DegradationPreference::Balanced,  width: 640, height: 360, fps: 30, bitrate: 5_000_000 }.into()), result,
                 }));
                 requests.push((
@@ -2300,25 +2504,86 @@ async fn pending_capture_commit_ends_with_its_room_and_retires_a_late_publicatio
     .expect("capture lifecycle and websocket responses complete");
 }
 
+#[test]
+fn unreadable_forwarding_limit_never_enables_auto_or_rewrites_the_file() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("forwarding-limit.json");
+    let read = || Hosting::forwarding_limit(directory.path());
+    assert_eq!(read().unwrap(), None);
+    for input in ["", "{", "nul", "false", "-1", "4294967296", "0 trailing"] {
+        std::fs::write(&path, input).unwrap();
+        assert_eq!(read().unwrap(), Some(0));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), input);
+    }
+    for (input, expected) in [("0", Some(0)), ("24", Some(24)), ("null", None)] {
+        std::fs::write(&path, input).unwrap();
+        assert_eq!(read().unwrap(), expected);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::write(&path, "24").unwrap();
+        let hold = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(read().is_err());
+        drop(hold);
+        assert_eq!(read().unwrap(), Some(24));
+    }
+    let blocked = tempfile::tempdir().unwrap();
+    std::fs::create_dir(blocked.path().join("forwarding-limit.json")).unwrap();
+    assert_eq!(Hosting::forwarding_limit(blocked.path()).unwrap_err().to_string(), "storage_failed");
+}
+
+#[test]
+fn blocked_room_directory_returns_only_the_storage_code_on_welcome() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("blocked");
+    std::fs::write(&path, b"sentinel").unwrap();
+    for resumed in [false, true] {
+        let result = welcome_files(vec![], Some(path.clone()), BTreeMap::new(), resumed);
+        assert_eq!(result.err().unwrap().to_string(), "storage_failed");
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), b"sentinel");
+}
+
 #[tokio::test]
 async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_restarts() {
     let (mut session, mut socket, mut remote, mut state) = capture_projection_session().await;
-    let directory = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let mut parent = root.path().to_owned();
+    while parent.as_os_str().len() < 270 {
+        parent.push("nested-forwarding-settings");
+    }
+    std::fs::create_dir_all(&parent).unwrap();
+    let directory = tempfile::tempdir_in(parent).unwrap();
     let session_id = session.live.as_ref().unwrap().session;
     state.channel.rooms[0].reading = true;
     session.state(state.clone(), &mut socket, BTreeSet::new()).await.unwrap();
     let (_commands, received) = mpsc::channel(1);
+    let (publish, mut observed) = watch::channel(None);
     session.hosting = Some(Hosting {
         preparation: None,
-        relay_capacity: None,
+        relay_capacity: Some(publish),
         directory: directory.path().into(), identity: (state.channel.id, state.sessions[0].user_id),
         commands: received, ready: watch::channel(None).0, desktop: None,
     });
     assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), None);
-    for capacity in [Some(0), Some(24), None] {
+    let saved = directory.path().join("forwarding-limit.json");
+    std::fs::write(&saved, "nul").unwrap();
+    session.forwarding_limit = Hosting::forwarding_limit(directory.path()).unwrap();
+    let (answer, response) = oneshot::channel();
+    session.relay_capacity(RelayCapacityRequest::Read {}, answer, Some(&mut socket)).await.unwrap();
+    assert_eq!(response.await.unwrap().unwrap().relay_override, Some(0));
+    let (answer, response) = oneshot::channel();
+    session.relay_capacity(RelayCapacityRequest::Set { session_id: Uuid::new_v4(), capacity: None }, answer, Some(&mut socket)).await.unwrap();
+    assert!(matches!(response.await.unwrap(), Err(code) if code == "app_context_changed"));
+    assert_eq!(std::fs::read_to_string(&saved).unwrap(), "nul");
+    assert!(!observed.has_changed().unwrap());
+    for capacity in [Some(24), Some(0), None] {
         let (answer, response) = oneshot::channel();
         session.relay_capacity(RelayCapacityRequest::Set { session_id, capacity }, answer, Some(&mut socket)).await.unwrap();
         assert_eq!(response.await.unwrap().unwrap().relay_override, capacity);
+        assert!(observed.has_changed().unwrap());
+        assert_eq!(*observed.borrow_and_update(), session.relay_capacity_state());
         assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), capacity);
         let frame = tokio::time::timeout(Duration::from_secs(2), remote.next()).await.unwrap().unwrap().unwrap();
         let request = piik_core::wire::Request::parse(frame.to_text().unwrap()).unwrap();
@@ -2332,6 +2597,29 @@ async fn app_forwarding_limit_follows_the_admitted_identity_across_rooms_and_res
     session.relay_capacity(RelayCapacityRequest::Set { session_id: Uuid::new_v4(), capacity: Some(24) }, answer, Some(&mut socket)).await.unwrap();
     assert!(matches!(response.await.unwrap(), Err(code) if code == "app_context_changed"));
     assert_eq!(Hosting::forwarding_limit(&session.hosting.as_ref().unwrap().directory).unwrap(), None);
+
+    // Persistence fails before either the planner or the watch can see the proposed limit.
+    std::fs::rename(&saved, directory.path().join("saved.json")).unwrap();
+    std::fs::create_dir(&saved).unwrap();
+    let before = session.relay_capacity_state();
+    let (answer, response) = oneshot::channel();
+    session.relay_capacity(RelayCapacityRequest::Set { session_id, capacity: Some(0) }, answer, None).await.unwrap();
+    assert!(matches!(response.await.unwrap(), Err(code) if code == "storage_failed"));
+    assert_eq!(session.relay_capacity_state(), before);
+    assert!(!observed.has_changed().unwrap());
+    std::fs::remove_dir(&saved).unwrap();
+
+    session.live.as_mut().unwrap().room.disconnected();
+    let (answer, response) = oneshot::channel();
+    session.relay_capacity(RelayCapacityRequest::Set { session_id, capacity: Some(0) }, answer, None).await.unwrap();
+    let offline = response.await.unwrap().unwrap();
+    assert_eq!(offline.relay_override, Some(0));
+    assert_eq!(*observed.borrow_and_update(), Some(offline));
+    session.state(state, &mut socket, BTreeSet::new()).await.unwrap();
+    assert!(!observed.has_changed().unwrap());
+    session.release().await.unwrap();
+    assert!(observed.has_changed().unwrap());
+    assert!(observed.borrow().is_none());
 }
 
 #[tokio::test]
@@ -2493,7 +2781,7 @@ async fn capture_ended_drains_saturated_native_driver() -> Result<()> {
     live.room.snapshot.send_replace(Some(state));
     live.peers.close().await?;
     let (output, events) = mpsc::channel(64);
-    live.commands = events;
+    live.events.commands = events;
     live.peers = NativePeers::new(live.session, vec![], output.clone());
     for _ in 0..64 {
         // A stale pair command still consumes a bounded output slot.
@@ -2505,9 +2793,9 @@ async fn capture_ended_drains_saturated_native_driver() -> Result<()> {
         live.peers.block_output_for_test(Command::Unpublish {
             publication_id: Uuid::new_v4(), successor_watch_id: None,
         }).await?;
-        process_peer(
+        live.events.process(
             NativeEvent::CaptureEnded { publication_id: publication, error: None },
-            &mut live.commands, &live.pairs, &live.room, &live.peers, &session.pending_captures, &mut socket,
+            &live.room, &live.peers, &session.pending_captures, &mut socket,
         ).await?;
         let message = remote.next().await.ok_or_else(|| anyhow!("missing unpublish"))??.into_text()?;
         let value: serde_json::Value = serde_json::from_str(&message)?;
@@ -2541,9 +2829,9 @@ async fn capture_ended_preserves_replacement_and_audio_only() -> Result<()> {
     }
     let result = time::timeout(Duration::from_secs(2), async {
         for publication_id in [video, audio, ended] {
-            process_peer(
+            live.events.process(
                 NativeEvent::CaptureEnded { publication_id, error: None },
-                &mut live.commands, &live.pairs, &live.room, &live.peers, &session.pending_captures, &mut socket,
+                &live.room, &live.peers, &session.pending_captures, &mut socket,
             ).await?;
         }
         let message = remote.next().await.ok_or_else(|| anyhow!("missing unpublish"))??.into_text()?;
@@ -2612,6 +2900,7 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
                         if value["requestId"] != request { continue; }
                         assert_eq!(value["type"], "publish");
                         assert_eq!(value["publication"]["id"], new_pub.to_string());
+                        assert_eq!(value["publication"]["videoSettings"]["strictCodec"], "vp8");
                         if end == "same_session" {
                             assert!(value["publication"].get("previousId").is_none());
                         } else {
@@ -2620,7 +2909,9 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
                         return Ok::<_, anyhow::Error>(());
                     }
                 }).await??;
-                state.publications.push(piik_core::wire::PublicationInfo { id: new_pub, session_id: fresh, ..publication });
+                state.publications.push(piik_core::wire::PublicationInfo {
+                    id: new_pub, session_id: fresh, video_settings: fixture.control.publication_settings(), ..publication
+                });
                 let epoch = std::time::Instant::now();
                 let frame = |byte: u8, keyframe| crate::EncodedFrame {
                     bytes: vec![byte], vp8: None, keyframe, presentation_time: epoch + Duration::from_millis(byte.into()),
@@ -2678,5 +2969,24 @@ async fn retained_source_republishes_only_after_current_writer_confirmation() ->
         }
         session.release().await?;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn offline_diagnostics_share_local_capacity_until_room_delivery() -> Result<()> {
+    let (mut session, _socket, _remote, _) = capture_projection_session().await;
+    let slots = Arc::new(tokio::sync::Semaphore::new(1));
+    session.local_slots = Some(slots.clone());
+    session.live.as_mut().unwrap().room.rooms.reserve("probe", Uuid::new_v4());
+    let (first, response) = oneshot::channel();
+    HostCommand::LocalDiagnostics(first).unavailable(&mut session).await?;
+    let first = response.await?;
+    assert_eq!(slots.available_permits(), 0);
+    let (second, response) = oneshot::channel();
+    HostCommand::LocalDiagnostics(second).unavailable(&mut session).await?;
+    assert_eq!(response.await?.snapshot["partial"], true);
+    drop(first);
+    session.release().await?;
+    assert_eq!(slots.available_permits(), 1);
     Ok(())
 }

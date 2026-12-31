@@ -117,29 +117,19 @@ async fn write(
     let writing = async {
         let (feed, codec, packets, dimensions) = packets;
         let timestamp = packets.first().map(|p| p.header.timestamp).unwrap_or(0);
-        let wallclock = {
+        let (clock, report) = {
             let streams = output_reports.0.lock().unwrap();
             let stream = &streams[&ssrc];
-            let report = stream.report.lock().unwrap();
-            report
-                .as_ref()
-                .and_then(|(sr, at)| {
-                    if let Some(clock) = &stream.clock {
-                        return clock.projected(*at).map(|(at, _)| at);
-                    }
-                    let ticks = timestamp.wrapping_sub(sr.rtp_time) as i32;
-                    let duration = std::time::Duration::from_nanos(
-                        u64::from(ticks.unsigned_abs()) * 1_000_000_000 / u64::from(clock_rate),
-                    );
-                    let projected = if ticks >= 0 {
-                        *at + duration
-                    } else {
-                        *at - duration
-                    };
-                    Some(projected)
-                })
-                .unwrap_or_else(std::time::Instant::now)
+            let report = stream.report.lock().unwrap().clone();
+            (stream.clock.clone(), report)
         };
+        let wallclock = report.and_then(|(sr, at)| {
+            if let Some(clock) = clock {
+                return clock.projected(at).map(|(at, _)| at);
+            }
+            let ticks = timestamp.wrapping_sub(sr.rtp_time) as i32;
+            super::clock::advance(at, i64::from(ticks), u64::from(clock_rate))
+        }).unwrap_or_else(std::time::Instant::now);
         let first_media = packets.iter().find(|packet| !packet.payload.is_empty());
         if let (Reader::Video(input, _), Some((_, keyframe)), Some(first)) =
             (&reader.2, &feed, first_media)
@@ -147,7 +137,6 @@ async fn write(
             input.note_ready(wallclock, first.header.timestamp, *keyframe);
         }
         let has_media = first_media.is_some();
-        let feed = feed.map(|(video, _)| video);
         let queued = std::time::Instant::now();
         if wallclock > queued {
             tokio::time::sleep_until(wallclock.into()).await;
@@ -170,7 +159,10 @@ async fn write(
                 .await?
             {
                 (sent, None) => {
-                    if sent && has_media { writer.delivered.store(!codec.is_picture_family(),std::sync::atomic::Ordering::Relaxed); }
+                    if sent && has_media {
+                        let trial = matches!(&reader.2, Reader::Video(input, _) if input.wants_picture());
+                        writer.delivered.store(!trial, Ordering::Relaxed);
+                    }
                     break;
                 }
                 (_, Some(au)) => pending = au,
@@ -326,7 +318,15 @@ impl Output {
                                 || video::Input::new(video.time(), video.changed()),
                                 video::Video::subscribe,
                             ),
-                        None => video.subscribe_with_supply(carrier_supply.is_some()),
+                        None if carrier_supply.is_some() => {
+                            video.subscribe_as(video::Subscription::Carrier)
+                        }
+                        None if source.layers.is_some()
+                            && matches!(source.origin, SourceOrigin::Incoming { .. }) =>
+                        {
+                            video.subscribe_as(video::Subscription::Switchable)
+                        }
+                        None => video.subscribe(),
                     };
                     // Adaptive sources wait for confirmed transport demand. A relay
                     // without a decoder can directly consume its original AU feed.
@@ -364,16 +364,13 @@ impl Output {
         }
         let (negotiated, mut format) = watch::channel(formats);
         let source_id = source.id;
-        let upstream = source.clone();
         let feedback_inputs = encodings.clone();
         let feedback = tokio::spawn(async move {
             while let Some(rid) = feedback_rx.recv().await {
-                if let Some(encoding) = feedback_inputs.iter().find(|encoding| encoding.rid == rid)
+                if let Some(Encoding { input: Input::Video(input), .. }) =
+                    feedback_inputs.iter().find(|encoding| encoding.rid == rid)
                 {
-                    match &encoding.input {
-                        Input::Rtp(_) => upstream.request_keyframe(),
-                        Input::Video(input) => input.request_keyframe(),
-                    }
+                    input.request_keyframe();
                 }
             }
         });
@@ -557,19 +554,19 @@ impl Output {
     }
     pub fn select_layers(
         &self,
-        layers: &video::Layers,
+        source: &Source,
         demand: video::EncodingDemand,
         now: std::time::Instant,
     ) -> Result<()> {
         let input = self.video_input().and_then(|input| input.upgrade());
         let ordinary_return = input.as_ref().is_some_and(|input| input.returning_ordinary());
-        let layers = video::Supply::new(layers.snapshot(), |video| {
+        let layers = source.filtered_video_supply(|video| {
             if ordinary_return {
                 self.has_floor(video)
             } else {
                 self.can_forward_video(video)
             }
-        });
+        }, input.as_ref().map(|_| now));
         if let Some(input) = input {
             layers.select(&input, demand, now)
         } else {
@@ -638,7 +635,7 @@ impl Output {
         self.rejected_carrier = None;
         if let Some(input) = self.video_input().and_then(|i| i.upgrade()) {
             if let Some(feed) = input.presented_feed() {
-                if feed.codec().is_some_and(|codec| !self.permits_picture_family(codec)) {
+                if source.codec().is_picture_family() || feed.codec().is_some_and(|codec| !self.permits_picture_family(codec)) {
                     input.resume_ordinary(Some(&feed));
                 }
             }
@@ -763,16 +760,20 @@ impl Output {
         let codecs = codecs.unwrap_or_default();
         let viable = codecs.iter().any(|p| {
             super::compatible(original, &p.rtp_codec)
-                || candidates
-                    .iter()
-                    .any(|c| !c.is_picture_candidate() && super::compatible(&c.matching_format(), &p.rtp_codec))
+                || candidates.iter().any(|c| {
+                    let format = c.encoder_format();
+                    // An optional upgrade cannot stand in for a missing primary.
+                    (!c.is_picture_candidate() || format.mime_type.eq_ignore_ascii_case(&original.mime_type))
+                        && super::compatible(&format, &p.rtp_codec)
+                })
         });
         if !viable {
             log::warn!(target: "piik.rtc", "Native output negotiation rejected: output={} source={} negotiated={}",
                 self.id, diagnostic_format(original),
                 serde_json::Value::Array(codecs.iter().map(|format| diagnostic_format(&format.rtp_codec)).collect()));
         }
-        // Retain the full negotiated set for a later explicitly requested encoder change.
+        // Another simulcast layer can use a different negotiated H.264 profile.
+        // Each access unit still needs a compatible payload type at send time.
         let codecs = viable.then(|| {
             codecs
                 .into_iter()
@@ -782,8 +783,8 @@ impl Output {
                             .is_some_and(|actual| super::picture_compatible(actual, &format.rtp_codec))
                         || candidates
                             .iter()
-                            .any(|c| super::compatible(&c.matching_format(), &format.rtp_codec))
-                        || (capture.is_some()
+                            .any(|c| super::compatible(&c.encoder_format(), &format.rtp_codec))
+                        || ((capture.is_some() || original.mime_type.eq_ignore_ascii_case(&format.rtp_codec.mime_type))
                             && super::supported(&format.rtp_codec, super::MediaKind::Video))
                 })
                 .collect()
@@ -861,6 +862,46 @@ mod delivery_tests {
     use crate::media::{clock::SourceTime, EncodedFrame};
     use rtc_shared::time::SystemInstant;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn submitted_h264_idr_pairs_follow_the_output_across_feeds() -> Result<()> {
+        // The 16x16 libx264 parameter sets and IDR slice from media/h264.rs.
+        let idr: &[u8] = &[
+            0, 0, 1, 0x67, 0x64, 0, 0x1f, 0xac, 0xd9, 0x5e, 0xc0, 0x44, 0, 0, 3, 0, 4, 0, 0, 3,
+            0, 8, 0x3c, 0x60, 0xc6, 0x58, 0, 0, 1, 0x68, 0xeb, 0xe3, 0xcb, 0x22, 0xc0,
+            0, 0, 1, 0x65, 0x88, 0x84, 0, 0x15, 0xff, 0xfe, 0xf7, 0xc9, 0xef, 0xc0, 0xa6, 0xeb, 0xdb, 0xdf, 0x81,
+        ];
+        let epoch = Instant::now();
+        let time = SourceTime::local(epoch, SystemInstant::now(epoch));
+        let first = video::Video::new(time.clone(), Default::default());
+        let next = video::Video::new(time.clone(), Default::default());
+        let codec = RtpCodec::h264([0x64, 0, 0x1f]);
+        first.set_codec(codec.clone())?;
+        next.set_codec(codec.clone())?;
+        let mut sender = Packetizer::new(&codec, 96, 7, time, Default::default())?;
+        let mut totals = crate::diagnostics::SubmittedH264Idrs::default();
+        let mut payload = 0;
+        for (ms, feed, bytes, keyframe, confirmed, pairs) in [
+            (490, &first, idr, true, 1, 0),
+            (510, &next, idr, true, 2, 1),
+            (530, &next, idr, true, 3, 2),
+            (550, &next, &[0x41, 0xe0], false, 3, 2), // Retains the previous dimensions.
+            (570, &next, idr, true, 4, 2),
+            (590, &next, &[0x65, 0x88, 0x84], true, 4, 2), // No matching parameter sets.
+            (610, &next, idr, true, 5, 2),
+        ] {
+            let frame = Arc::new(EncodedFrame {
+                bytes: bytes.to_vec(), keyframe, presentation_time: epoch + Duration::from_millis(ms), vp8: None,
+            });
+            let packets = sender.packetize_source(feed, &frame)?;
+            let len = packets.iter().map(|packet| packet.payload.len()).sum::<usize>();
+            assert!(len > 0);
+            if bytes == idr { payload += len as u64; }
+            totals.record(&codec.mime_type, keyframe, sender.dimensions, len);
+            assert_eq!((totals.confirmed, totals.adjacent_pairs, totals.payload_bytes), (confirmed, pairs, payload));
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn large_h264_reader_waits_for_independent_recovery() -> Result<()> {

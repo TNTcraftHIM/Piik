@@ -68,43 +68,44 @@ fn read_checkpoint(path: &Path) -> io::Result<Option<Vec<u8>>> {
 }
 
 struct Checkpoint {
+    written: bool,
     directory: PathBuf,
     started_at_ms: u128,
-    baseline: diagnostics::SessionBaseline,
     sequence: u64,
     events: Vec<diagnostics::SessionEvent>,
     trimmed_events: usize,
 }
 
 impl Checkpoint {
-    fn open(directory: PathBuf) -> io::Result<Self> {
-        fs::create_dir_all(&directory)?;
-        rotate(&directory)?;
-        let baseline = diagnostics::session_baseline();
-        let mut session = Self {
+    fn new(directory: PathBuf) -> Self {
+        let sequence = diagnostics::begin_session_checkpoint();
+        Self {
+            written: false,
             directory,
             started_at_ms: SystemTime::now()
                 .duration_since(SystemTime::UNIX_EPOCH)
                 .unwrap_or_default()
                 .as_millis(),
-            baseline,
-            sequence: baseline.sequence,
+            sequence,
             events: Vec::new(),
             trimmed_events: 0,
-        };
-        session.write("unconfirmed_exit", true)?;
-        Ok(session)
+        }
     }
 
     fn write(&mut self, status: &str, force: bool) -> io::Result<()> {
-        if let Some((events, trimmed)) = self.baseline.changes_since(self.sequence) {
+        if !self.written {
+            fs::create_dir_all(&self.directory)?;
+            // A completed rotation leaves no current file until the first rename succeeds.
+            rotate(&self.directory)?;
+        }
+        if let Some((events, trimmed)) = diagnostics::session_changes(self.sequence) {
             self.events = events;
             self.trimmed_events = trimmed;
-        } else if !force {
+        } else if self.written && !force {
             return Ok(());
         }
         if status == "clean" && !self.events.iter().any(diagnostics::SessionEvent::retains_clean_session) {
-            return fs::remove_file(self.directory.join(CURRENT));
+            return if self.written { fs::remove_file(self.directory.join(CURRENT)) } else { Ok(()) };
         }
         let sequence = self.sequence.max(self.events.last().map_or(0, |event| event.sequence));
         let mut record = serde_json::json!({
@@ -130,6 +131,7 @@ impl Checkpoint {
         let temporary = self.directory.join("current-session.tmp");
         fs::write(&temporary, bytes)?;
         fs::rename(temporary, self.directory.join(CURRENT))?;
+        self.written = true;
         self.sequence = sequence;
         Ok(())
     }
@@ -137,7 +139,7 @@ impl Checkpoint {
 
 pub(crate) struct Session {
     finish: mpsc::Sender<&'static str>,
-    worker: Option<thread::JoinHandle<io::Result<()>>>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Session {
@@ -148,27 +150,30 @@ impl Session {
     }
 
     pub(super) fn start(profile: &Path) -> io::Result<Self> {
-        let mut checkpoint = Checkpoint::open(profile.join("diagnostics"))?;
+        let mut checkpoint = Checkpoint::new(profile.join("diagnostics"));
         let (finish, stop) = mpsc::channel();
         let mut reported_error = false;
+        let mut save = move |outcome: &'static str, force| {
+            if let Err(error) = checkpoint.write(outcome, force) {
+                if !reported_error {
+                    if super::terminal::full_screen() {
+                        log::error!(target: "piik.app", "Cannot write App session checkpoint: {:?}", error.kind());
+                    } else {
+                        eprintln!("Cannot write App session checkpoint: {:?}", error.kind());
+                    }
+                    reported_error = true;
+                }
+            }
+        };
+        // Keep the immediate checkpoint and the same owner even if the first write fails.
+        save("unconfirmed_exit", true);
         let worker = thread::Builder::new()
             .name("piik-diagnostics".into())
             .spawn(move || loop {
                 match stop.recv_timeout(Duration::from_secs(1)) {
-                    Ok(outcome) => return checkpoint.write(outcome, true),
-                    Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
-                    Err(mpsc::RecvTimeoutError::Timeout) => {
-                        if let Err(error) = checkpoint.write("unconfirmed_exit", false) {
-                            if !reported_error {
-                                if super::terminal::full_screen() {
-                                    log::error!(target: "piik.app", "Cannot write App session checkpoint: {error}");
-                                } else {
-                                    eprintln!("Cannot write App session checkpoint: {error}");
-                                }
-                                reported_error = true;
-                            }
-                        }
-                    }
+                    Ok(outcome) => return save(outcome, true),
+                    Err(mpsc::RecvTimeoutError::Disconnected) => return,
+                    Err(mpsc::RecvTimeoutError::Timeout) => save("unconfirmed_exit", false),
                 }
             })?;
         Ok(Self {
@@ -186,7 +191,7 @@ impl Session {
         if self
             .worker
             .take()
-            .is_some_and(|worker| !matches!(worker.join(), Ok(Ok(()))))
+            .is_some_and(|worker| worker.join().is_err())
         {
             eprintln!("App session checkpoint unavailable");
         }
@@ -232,6 +237,71 @@ mod tests {
         assert_eq!(runs[1].as_ref().unwrap_err().kind(), io::ErrorKind::InvalidData);
         assert_eq!(runs[2].as_ref().unwrap(), &vec![9]);
         Ok(())
+    }
+
+    #[test]
+    fn startup_write_failure_keeps_this_sessions_tail_and_previous_run() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_CHECKPOINT_START_RETRY";
+        if let Some(profile) = std::env::var_os(CHILD) {
+            let profile = PathBuf::from(profile);
+            let records = profile.join("diagnostics");
+            diagnostics::install()?;
+            fs::create_dir_all(&records)?;
+            fs::write(records.join(CURRENT), b"prior run")?;
+            let blocked = records.join("current-session.tmp");
+            fs::create_dir(&blocked)?;
+            let session = Session::start(&profile)?;
+            assert_eq!(previous(&records)?.unwrap(), b"prior run");
+            log::warn!(target: "piik.capture", "synthetic startup failure errno=5 token=must-not-export");
+            fs::remove_dir(blocked)?;
+            session.finish("service_error");
+            let bytes = fs::read(records.join(CURRENT))?;
+            let text = String::from_utf8(bytes)?;
+            assert!(text.contains("synthetic startup failure errno=5"));
+            assert!(!text.contains("must-not-export"));
+            assert_eq!(serde_json::from_str::<serde_json::Value>(&text)?["outcome"], "service_error");
+            assert_eq!(previous(&records)?.unwrap(), b"prior run");
+            assert!(!records.join(HISTORY[1]).exists());
+
+            // Drive the exact scheduled write without sleeping or creating another timer.
+            let missing = profile.join("not-yet-a-directory");
+            fs::write(&missing, b"synthetic obstacle")?;
+            let mut pending = Checkpoint::new(missing.clone());
+            let started = pending.started_at_ms;
+            assert!(pending.write("unconfirmed_exit", true).is_err());
+            fs::remove_file(&missing)?;
+            pending.write("unconfirmed_exit", false)?;
+            let marker: serde_json::Value = serde_json::from_slice(&fs::read(missing.join(CURRENT))?)?;
+            assert_eq!(marker["startedAtMs"], serde_json::json!(started));
+            assert_eq!(marker["outcome"], "unconfirmed_exit");
+            assert_eq!(marker["events"], serde_json::json!([]));
+            pending.write("clean", true)?;
+            assert!(!missing.join(CURRENT).exists());
+
+            // A failed rotation must leave the previous current file intact.
+            let other = profile.join("blocked");
+            let dir = other.join("diagnostics");
+            fs::create_dir_all(&dir)?;
+            fs::write(dir.join(CURRENT), b"untouched")?;
+            // A directory at the last slot makes the first rename fail.
+            for name in &HISTORY[..HISTORY.len() - 1] { fs::write(dir.join(name), b"older")?; }
+            fs::create_dir(dir.join(HISTORY[HISTORY.len() - 1]))?;
+            let session = Session::start(&other)?;
+            assert_eq!(fs::read(dir.join(CURRENT))?, b"untouched");
+            fs::remove_dir(dir.join(HISTORY[HISTORY.len() - 1]))?;
+            // Finish immediately, without relying on a timer tick.
+            session.finish("clean");
+            assert_eq!(previous(&dir)?.unwrap(), b"untouched");
+            assert!(!dir.join(CURRENT).exists());
+            Ok(())
+        } else {
+            let profile = tempfile::tempdir()?;
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "app::session_history::tests::startup_write_failure_keeps_this_sessions_tail_and_previous_run", "--nocapture"])
+                .env(CHILD, profile.path()).output()?;
+            assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+            Ok(())
+        }
     }
 
     #[test]
@@ -536,6 +606,18 @@ mod tests {
             assert!(!records.join(CURRENT).exists(), "clean run 2 must not inherit run 1 failures");
             assert_eq!(previous(&records)?, Some(run1_previous.clone()));
 
+            // Old warnings must not displace this run's sole media outcome on a routine close.
+            let media = Session::start(&profile)?;
+            let owner = uuid::Uuid::new_v4();
+            diagnostics::page_receiver_observed(owner, uuid::Uuid::new_v4(), uuid::Uuid::new_v4(),
+                diagnostics::PageReceiverObservation::Presented);
+            diagnostics::app_retired(owner, None, "control_closed");
+            media.finish("clean");
+            let media_record = fs::read(records.join(CURRENT))?;
+            let record: serde_json::Value = serde_json::from_slice(&media_record)?;
+            assert_eq!(record["trimmedEvents"], 0);
+            assert_eq!(record["events"][0]["detail"]["event"], "page_receiver_observed");
+
             // Run 3 starts in the same PID and records its own warning; it keeps ONLY Run 3's events.
             let third = Session::start(&profile)?;
             log::warn!(target: "piik.app", "run3 isolated warning errno=22");
@@ -551,7 +633,7 @@ mod tests {
             assert!(!run3_text.contains("render_process_crashed"));
             let fourth = Session::start(&profile)?;
             let runs = history(&records, true).filter_map(Result::transpose).collect::<io::Result<Vec<_>>>()?;
-            assert_eq!(runs, vec![run3_current, run1_previous]);
+            assert_eq!(runs, vec![run3_current, media_record, run1_previous]);
             fourth.finish("clean");
             return Ok(());
         }

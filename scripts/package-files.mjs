@@ -1,11 +1,28 @@
+import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 
 function fail(message) { throw new Error(message); }
 
 export function sha256(path) {
   return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+// Check the extracted Piik executable before the archive gains release metadata.
+export function checkWindowsVersion(path, version, revision) {
+  const info = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `
+    $ErrorActionPreference = 'Stop'
+    [Diagnostics.FileVersionInfo]::GetVersionInfo($env:PIIK_CHECK_EXE) |
+      Select-Object ProductName,ProductVersion,FileVersion,OriginalFilename,Comments,IsPreRelease |
+      ConvertTo-Json -Compress
+  `], { env: { ...process.env, PIIK_CHECK_EXE: resolve(path) }, encoding: "utf8", windowsHide: true, timeout: 30_000 }));
+  const prerelease = version === "development" || version.includes("-");
+  if (info.ProductName !== "Piik" || info.OriginalFilename !== basename(path) ||
+      info.ProductVersion !== version || info.FileVersion !== version || info.IsPreRelease !== prerelease ||
+      info.Comments !== `Source revision: ${revision}`) {
+    fail(`Windows version resource mismatch in ${basename(path)} for ${version} at ${revision}`);
+  }
 }
 
 function normalizedRelative(root, path) {

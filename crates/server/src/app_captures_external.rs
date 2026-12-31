@@ -485,20 +485,20 @@ mod tests {
                 "files":[],"users":[],"sessions":[],"publications":[],"voice":[],"subscriptions":[],"pairs":[],"iceServers":[],
                 "watchActivities":[],"watchSubscriptions":[],"watchBytes":[]
             })).unwrap();
-            let (_snapshot, observed) = watch::channel(Some(state));
+            let (snapshot, observed) = watch::channel(Some(state));
             let inputs = Inputs::default();
-            let (requests, _queue) = mpsc::channel(1);
-            let permit = inputs.permit(
-                requests,
-                piik_native::peer::InputAuthority {
-                    scope: piik_native::peer::CaptureScope {
-                        publication_id: publication,
-                        room_id: "room".into(),
-                        binding_id: binding,
-                    },
-                    snapshot: observed,
+            let mut captures = PageCaptures::new(mpsc::channel(1).0, &inputs, 0);
+            let (cancel, _) = captures.begin_external(publication).unwrap();
+            let authority = piik_native::peer::InputAuthority {
+                scope: piik_native::peer::CaptureScope {
+                    publication_id: publication,
+                    room_id: "room".into(),
+                    binding_id: binding,
                 },
-            );
+                snapshot: observed,
+            };
+            captures.finish_authorization(("arm".into(), publication, "room".into(), cancel, Ok(authority)));
+            let permit = captures.external_page.permits[&publication].clone();
             let mut headers = HeaderMap::new();
             headers.insert(
                 header::AUTHORIZATION,
@@ -507,11 +507,12 @@ mod tests {
                     .unwrap(),
             );
             assert!(inputs.authorized(permit.id, &headers).is_some());
-            let mut captures = PageCaptures::new(mpsc::channel(1).0, &inputs, 0);
-            captures
-                .external_page
-                .permits
-                .insert(publication, permit.clone());
+            let current = snapshot.send_replace(None);
+            assert!(inputs.authorized(permit.id, &headers).is_none());
+            assert!(captures.next().now_or_never().is_none(), "signaling loss sent closed");
+            snapshot.send_replace(current);
+            assert!(captures.next().now_or_never().is_none());
+            assert!(inputs.authorized(permit.id, &headers).is_some());
             let previous = Uuid::new_v4();
             let cancelled = first_frame.then(|| {
                 captures.begin_external(publication).unwrap();

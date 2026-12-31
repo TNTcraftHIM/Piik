@@ -1,0 +1,88 @@
+/* The pad lies over the picture in the dark, translucent face of the picture's own tools, in both themes. */
+.lr-remote-pad { position: absolute; inset: 0; z-index: 1; container-type: size; pointer-events: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.lr-remote-pad[data-editing] { pointer-events: auto; }
+.lr-pad-control {
+  --length: calc(var(--size) * var(--pad-unit));
+  position: absolute;
+  bottom: clamp(0px, calc(var(--y) * var(--pad-unit) - var(--length) / 2), calc(100% - var(--length)));
+  /* A control keeps its distance from the edge of its own side. */
+  left: clamp(0px, calc(var(--side) * 100% + (1 - 2 * var(--side)) * var(--x) * var(--pad-unit) - var(--length) / 2), calc(100% - var(--length)));
+  display: grid; place-items: center;
+  width: var(--length); height: var(--length); padding: 0;
+  border: 1px solid color-mix(in srgb, currentColor 52%, transparent); border-radius: 50%;
+  background: rgb(var(--piik-dark-paper-rgb) / .64); color: var(--piik-dark-ink);
+  box-shadow: 0 0 0 1px rgb(var(--piik-dark-surface-shade-rgb) / .4);
+  opacity: var(--pad-opacity); touch-action: none; pointer-events: auto;
+}
+/* A thumb covers more than the button it aims at. */
+.lr-pad-control:not(.is-stick, .is-dpad)::before { content: ""; position: absolute; inset: -4px; border-radius: 50%; }
+.lr-pad-control > b { display: grid; justify-items: center; font: 600 calc(var(--length) * .38 * var(--scale))/1.1 var(--font); }
+.lr-pad-control > svg { width: 56%; height: 56%; }
+.lr-pad-control svg { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.lr-pad-control svg .is-filled { fill: currentColor; }
+.lr-pad-control[data-down] { background: var(--piik-dark-ink); color: var(--piik-dark-wall); }
+.lr-pad-control > span { position: absolute; font: 600 max(10px, calc(var(--length) * .13))/1 var(--mono); }
+.lr-pad-control > span:is(:nth-child(1), :nth-child(3)) { left: 50%; translate: -50% 0; }
+.lr-pad-control > span:is(:nth-child(2), :nth-child(4)) { top: 50%; translate: 0 -50%; }
+.lr-pad-control > span:nth-child(1) { top: 5%; }
+.lr-pad-control > span:nth-child(2) { left: 5%; }
+.lr-pad-control > span:nth-child(3) { bottom: 5%; }
+.lr-pad-control > span:nth-child(4) { right: 5%; }
+.lr-pad-control > i {
+  display: grid; place-items: center; width: 42%; height: 42%;
+  border: 1px solid color-mix(in srgb, currentColor 75%, transparent); border-radius: 50%;
+  background: rgb(var(--piik-dark-paper-rgb) / .8); box-shadow: 0 1px 2px var(--piik-dark-wall);
+  font: 600 calc(var(--length) * .13)/1 var(--font);
+  transform: translate(var(--thumb-x, 0), var(--thumb-y, 0));
+}
+.lr-pad-control > i > svg { width: 60%; height: 60%; }
+.lr-pad-control.is-stick[data-held] > i { background: var(--piik-dark-ink); color: var(--piik-dark-wall); }
+/* The cross is one plate; each arm lights while it is held. */
+.lr-pad-control.is-dpad {
+  border: 0; border-radius: 0; background: none; box-shadow: none;
+}
+.lr-pad-control.is-dpad > span {
+  display: grid; place-items: center; width: 34%; height: 34%; translate: none; font-size: calc(var(--length) * .14);
+  background: rgb(var(--piik-dark-paper-rgb) / .64); border: 1px solid color-mix(in srgb, currentColor 52%, transparent);
+  box-shadow: 0 0 0 1px rgb(var(--piik-dark-surface-shade-rgb) / .4);
+}
+.lr-pad-control.is-dpad::before { content: ""; position: absolute; inset: 34%; background: rgb(var(--piik-dark-paper-rgb) / .64); }
+.lr-pad-control.is-dpad > span:nth-child(1) { inset: 0 auto auto 33%; border-block-end: 0; border-radius: 8px 8px 0 0; }
+.lr-pad-control.is-dpad > span:nth-child(2) { inset: 33% auto auto 0; border-inline-end: 0; border-radius: 8px 0 0 8px; }
+.lr-pad-control.is-dpad > span:nth-child(3) { inset: auto auto 0 33%; border-block-start: 0; border-radius: 0 0 8px 8px; }
+.lr-pad-control.is-dpad > span:nth-child(4) { inset: 33% 0 auto auto; border-inline-start: 0; border-radius: 0 8px 8px 0; }
+.is-dpad[data-held~="up"] > span:nth-child(1), .is-dpad[data-held~="left"] > span:nth-child(2),
+.is-dpad[data-held~="down"] > span:nth-child(3), .is-dpad[data-held~="right"] > span:nth-child(4) { background: var(--piik-dark-ink); color: var(--piik-dark-wall); }
+.lr-remote-pad[data-editing] .lr-pad-control { cursor: grab; outline: 1px dashed var(--action); outline-offset: 3px; opacity: max(.5, var(--pad-opacity)); }
+.lr-remote-pad[data-editing] .lr-pad-control:is([aria-pressed="true"], :focus-visible) { outline: 2px solid var(--action); }
+.lr-pad-settings-open {
+  position: absolute; top: 4px; left: 50%; translate: -50% 0; display: grid; place-items: center;
+  width: var(--control-compact-size); height: var(--control-compact-size); padding: 0; border: 0; background: none;
+  color: var(--piik-dark-ink); opacity: var(--pad-opacity); pointer-events: auto; touch-action: manipulation;
+}
+.lr-pad-settings-open::before { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: rgb(var(--piik-dark-paper-rgb) / .64); box-shadow: 0 0 0 1px rgb(var(--piik-dark-surface-shade-rgb) / .4); }
+.lr-pad-settings-open > svg { position: relative; }
+.lr-pad-settings-open:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.lr-pad-settings {
+  --inset: 8px;
+  position: absolute; top: var(--inset); left: 50%; z-index: 1;
+  /* A resize or a taller set of actions must leave the drag handle inside the picture. */
+  translate: clamp(-50cqw, -50% + var(--move-x), 50cqw - 100%) clamp(0px, var(--move-y), 100cqh - 100% - var(--inset));
+  display: flex; flex-direction: column; gap: 8px;
+  box-sizing: border-box; width: min(300px, 100% - 2 * var(--inset)); max-height: calc(100% - 2 * var(--inset)); padding: 12px; overflow: auto; outline: none;
+  border: 1px solid var(--control-edge); border-radius: 14px; background: var(--paper); color: var(--ink);
+  box-shadow: 0 4px 16px var(--surface-shade); overscroll-behavior: contain; user-select: none;
+}
+/* Park the editor on either side without covering a button placed in the centre. */
+@container (aspect-ratio >= 1/1) {
+  .lr-pad-settings { width: min(300px, 50% - var(--inset)); }
+}
+.lr-pad-settings .lr-cap { white-space: normal; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+.lr-pad-settings > .lr-remote-panel-header { margin-block-end: 0; cursor: grab; touch-action: none; }
+.lr-pad-settings p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-pad-range { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 12px; }
+.lr-pad-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.lr-pad-actions .lr-btn { width: 100%; min-height: var(--button-size); height: auto; padding-inline: 4px; gap: 4px; }
+.lr-pad-picker { display: grid; gap: 10px; min-height: 0; overflow: auto; }
+.lr-pad-picker > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.lr-pad-picker .lr-chip { min-width: var(--control-compact-size); justify-content: center; }

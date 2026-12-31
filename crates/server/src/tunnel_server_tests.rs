@@ -1105,7 +1105,7 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
             let confirmed_check = confirmed_check.clone();
             async move {
                 ws.on_upgrade(move |socket| async move {
-                    let (ws_io, _ws_state) = WsIo::from_axum(socket);
+                    let (ws_io, _ws_state) = WsIo::new(socket);
                     let (mut sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
                         .handshake::<_, ObservedUploadBody>(TokioIo::new(ws_io))
                         .await
@@ -1321,7 +1321,7 @@ async fn pre_publish_settings_gate_rejects_non_8441_peer_without_evicting_incumb
     );
     let (ws, resp) = tokio_tungstenite::connect_async(ws_req).await.unwrap();
     assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
-    let (ws_io, _ws_state) = WsIo::from_tungstenite(ws);
+    let (ws_io, _ws_state) = WsIo::new(ws);
     let no_8441_router = Router::new().route("/healthz", get(|| async { "ok" }));
     let h2_srv = hyper::server::conn::http2::Builder::new(TokioExecutor::new()).serve_connection(
         TokioIo::new(ws_io),
@@ -1759,7 +1759,7 @@ async fn pong_timeout_fires_at_exact_pong_deadline_before_next_ping_tick() {
                 ws.on_upgrade(move |socket| async move {
                     // Use raw `h2::client` (not `hyper`, which spawns the h2 driver onto
                     // `TokioExecutor`) so stopping polling `conn` genuinely stops PONG replies.
-                    let (ws_io, _ws_state) = WsIo::from_axum(socket);
+                    let (ws_io, _ws_state) = WsIo::new(socket);
                     let Ok((sender, mut conn)) =
                         h2::client::Builder::new().handshake::<_, Bytes>(ws_io).await
                     else {
@@ -2717,8 +2717,15 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
 async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() {
     let server_dir = tempfile::tempdir().unwrap();
     let domain_dir = tempfile::tempdir().unwrap();
+    let slot = Arc::new(std::sync::OnceLock::new());
+    let hooks = TestHooks {
+        visitor_permits: Some(slot.clone()),
+        skip_operator_ipc: true,
+        ..Default::default()
+    };
     let (server_addr, control_origin, stop_server, server_task) =
-        start_tunnel_server(server_dir.path(), None).await;
+        start_tunnel_server_with_hooks(server_dir.path(), hooks).await;
+    assert!(server_addr.ip().is_loopback());
     let key = generate_channel_key().unwrap();
     let reg = register_channel(&control_origin, &key, None).await.unwrap();
     let host = origin_host_port(&reg.origin);
@@ -2764,16 +2771,19 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     assert_eq!(body, crate::domain::HEALTH_MARKER);
 
     // 2. Real Domain /channel WebSocket over RFC 8441 Extended CONNECT receives typed Welcome!
-    let mut ws_req = format!("ws://{server_addr}/channel")
-        .into_client_request()
-        .unwrap();
-    ws_req
-        .headers_mut()
-        .insert(header::HOST, HeaderValue::from_str(&host).unwrap());
-    ws_req
-        .headers_mut()
-        .insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
-    let (mut ws, resp) = tokio_tungstenite::connect_async(ws_req).await.unwrap();
+    // Reserve all but one real visitor permit. Keep production HTTP/2 settings unchanged.
+    let permits = slot.get().unwrap();
+    let reserved = time::timeout(Duration::from_secs(5), permits.acquire_many(MAX_CONCURRENT_STREAMS - 1))
+        .await.unwrap().unwrap();
+    // Let the preceding health response release its own permit, too.
+    drop(time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap());
+    let visitor = || {
+        let mut req = format!("ws://{server_addr}/channel").into_client_request().unwrap();
+        req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
+        req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
+        tokio_tungstenite::connect_async(req)
+    };
+    let (mut ws, resp) = time::timeout(Duration::from_secs(5), visitor()).await.unwrap().unwrap();
     assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
     ws.send(WsMessage::Text(
         serde_json::json!({
@@ -2795,7 +2805,25 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     let text = first.into_text().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(parsed["type"], "welcome");
-    let _ = ws.close(None).await;
+    assert_eq!(permits.available_permits(), 0);
+    let full = time::timeout(Duration::from_secs(5), visitor()).await.unwrap().unwrap_err();
+    let tokio_tungstenite::tungstenite::Error::Http(response) = full else {
+        panic!("the full tunnel should return an HTTP response");
+    };
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+
+    ws.close(None).await.unwrap();
+    drop(ws);
+    // Wait for the bridge to finish, without guessing when its task will run.
+    let returned = time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap();
+    drop(returned);
+    let (st, _, body) = time::timeout(
+        Duration::from_secs(5), visitor_http_get(server_addr, &host, "/healthz", &[]),
+    ).await.unwrap();
+    assert_eq!(st, StatusCode::OK);
+    assert_eq!(body, crate::domain::HEALTH_MARKER);
+    drop(reserved);
 
     // 3. Spoofing local Origin (http://127.0.0.1:8787) over tunnel is rejected with 403.
     let mut spoof_req = format!("ws://{server_addr}/channel")
@@ -4452,7 +4480,7 @@ async fn tunnel_local_html_pages_and_5_locale_default_404_work_end_to_end() {
         ("zh-TW,zh;q=0.8", "lang=\"zh-Hant\"", "這個頻道連結現在打不開", "來自 localhost 隧道"),
         ("en-US,en;q=0.9", "lang=\"en\"", "This channel link can’t be opened right now", "From the localhost tunnel"),
         ("ja-JP,ja;q=0.9", "lang=\"ja\"", "このチャンネルリンクは現在開けません", "localhost トンネルより"),
-        ("ko-KR,ko;q=0.9", "lang=\"ko\"", "이 채널 링크를 지금은 열 수 없습니다", "localhost 터널 제공"),
+        ("ko-KR,ko;q=0.9", "lang=\"ko\"", "이 채널 링크를 지금은 열 수 없어요", "localhost 터널 제공"),
     ] {
         let (off_st, off_hdr, off_body) = visitor_http_get(
             server_addr,

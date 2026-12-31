@@ -119,6 +119,24 @@ impl HeldInputFixture {
             return;
         }
         assert!(self.view.borrow().requests.is_empty());
+        self.verify_released_input();
+    }
+
+    pub fn verify_reroute(&mut self, intent: Uuid) {
+        assert_eq!(self.view.borrow().requests, [RequestView {
+            id: intent.simple().to_string(), peer_id: self.client.id,
+            state: "suspended", reason: Some("route"),
+        }]);
+        self.verify_released_input();
+    }
+
+    pub fn resume(&mut self, flow: Uuid, key: [u8; 32], intent: Uuid) -> String {
+        self.client.flow = flow;
+        self.client.key = key;
+        self.client.packet(json!({"type":"resume", "intent":intent}))
+    }
+
+    fn verify_released_input(&mut self) {
         let expected = vec![
             Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), true),
             Action::Held(Held::Button(0), true),
@@ -145,7 +163,7 @@ impl HeldInputFixture {
     }
 }
 
-#[cfg(feature = "capture")]
+#[cfg(any(feature = "capture", target_os = "windows"))]
 pub(crate) fn lifecycle_fixture_desktop() -> Desktop {
     desktop().0
 }
@@ -229,6 +247,7 @@ pub(super) fn source(d: &Desktop) -> (Source, mpsc::Receiver<Reply>, watch::Rece
 async fn pending_os_permission_obeys_current_source_consent() {
     let (desktop, _) = desktop();
     let (source, _, state) = source(&desktop);
+    let initial = state.borrow().mode;
     let (permit, granted) = tokio::sync::oneshot::channel();
     let pending = source
         .configure(Mode::Room, None, Some(true), |_| async move {
@@ -241,7 +260,7 @@ async fn pending_os_permission_obeys_current_source_consent() {
     desktop.revoke();
     permit.send(()).unwrap();
     assert!(pending.await.is_err());
-    assert_eq!(state.borrow().mode, Mode::Off);
+    assert_eq!(state.borrow().mode, initial);
     assert!(!state.borrow().simultaneous);
 
     // A newer request takes ownership even before the old future is polled.
@@ -409,29 +428,93 @@ fn auth(direction: u8, sequence: &[u8], flow: Uuid) -> Vec<u8> {
     .concat()
 }
 
+#[cfg(target_os = "windows")]
 #[test]
-fn only_page_policy_requests_os_permission_and_denial_keeps_input_off() {
-    let (d, recording) = desktop();
-    recording.lock().unwrap().deny_permission = true;
-    let (s, mut replies, view) = source(&d);
-    let mut c = Client::new(&s);
-    c.send(&s, json!({"type":"sync"}));
-    c.send(
-        &s,
-        json!({"type":"request","intent":Uuid::new_v4().simple().to_string()}),
-    );
+fn notification_requires_a_live_matching_request() {
+    let (desktop, recording) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    let mut client = Client::new(&source);
+    let intent = Uuid::new_v4();
+    let publication = source.publication();
+    assert!(!desktop.pending_control(publication, client.id, intent));
+    client.send(&source, json!({"type":"request","intent":intent}));
+    assert_eq!(client.state(&mut replies)["state"], "pending");
+    assert!(desktop.pending_control(publication, client.id, intent));
+    assert!(!desktop.pending_control(Uuid::new_v4(), client.id, intent));
+    assert!(!desktop.pending_control(publication, Uuid::new_v4(), intent));
+    assert!(!desktop.pending_control(publication, client.id, Uuid::new_v4()));
+    assert!(source.ensure_decision_shortcut(client.id, intent, Some(0)).is_err());
+    assert!(desktop.pending_control(publication, client.id, intent));
+    source.decide(client.id, intent, false).unwrap();
+    assert!(!desktop.pending_control(publication, client.id, intent));
+    assert!(source.ensure_decision_shortcut(client.id, intent, None).is_err());
     assert_eq!(recording.lock().unwrap().permission_requests, 0);
-    assert!(s.set_mode(Mode::Ask).is_err());
-    assert_eq!(view.borrow().mode, Mode::Off);
-    assert!(view.borrow().requests.is_empty());
-    s.set_mode(Mode::Off).unwrap();
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[tokio::test]
+async fn ask_checks_permission_only_for_current_approval_before_exclusive_handover() -> Result<()> {
+    let (desktop, recording) = desktop();
+    let (source, mut replies, view) = source(&desktop);
+    assert_eq!(view.borrow().mode, Mode::Ask);
+    let mut first = Client::new(&source);
+    assert_eq!(first.state(&mut replies)["state"], "ready");
+    let denied = Uuid::new_v4();
+    first.send(&source, json!({"type":"request","intent":denied}));
+    assert_eq!(first.state(&mut replies)["state"], "pending");
+    source.decide(first.id, denied, false)?;
+    assert!(source.decide(first.id, denied, true).is_err());
+    assert_eq!(recording.lock().unwrap().permission_requests, 0);
+
+    let grant = first.approve(&source, &mut replies);
     assert_eq!(recording.lock().unwrap().permission_requests, 1);
+    first.send(&source, json!({"type":"button","button":0,"down":true,"grant":grant}));
+    let mut next = Client::new(&source);
+    let intent = Uuid::new_v4();
+    next.send(&source, json!({"type":"request","intent":intent}));
+    assert_eq!(next.state(&mut replies)["state"], "pending");
+    recording.lock().unwrap().deny_permission = true;
+    assert!(source.decide(next.id, intent, true).is_err());
+    assert_eq!(source.participants()[0].controller_session_id, first.id);
+    assert!(view.borrow().requests.iter().any(|r| r.peer_id == next.id && r.state == "pending"));
+    assert_eq!(recording.lock().unwrap().events.len(), 1);
     recording.lock().unwrap().deny_permission = false;
-    s.set_mode(Mode::Ask).unwrap();
-    c.approve(&s, &mut replies);
-    assert_eq!(recording.lock().unwrap().permission_requests, 2);
-    assert_eq!(view.borrow().requests[0].state, "active");
-    assert!(recording.lock().unwrap().events.is_empty());
+    source.decide(next.id, intent, true)?;
+    assert_eq!(source.participants()[0].controller_session_id, next.id);
+    assert_eq!(recording.lock().unwrap().events.len(), 2);
+    source.decide(next.id, intent, true)?;
+    assert_eq!(recording.lock().unwrap().permission_requests, 3);
+    Ok(())
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[tokio::test]
+async fn ask_needs_no_permission_to_configure_and_off_survives_replacement() -> Result<()> {
+    let (desktop, recording) = desktop();
+    let (s, _, _) = source(&desktop);
+    let window = Target { kind: crate::capture::TargetKind::Window, source_id: "2".into(),
+        title: "fixture".into(), pid: 1, creation_time: None };
+    s.set_mode(Mode::Off)?;
+    let (s, _, view) = s.replace(Uuid::new_v4(), window.clone())?;
+    assert!(view.borrow().ask_before_permission);
+    assert_eq!(view.borrow().mode, Mode::Off);
+    recording.lock().unwrap().deny_permission = true;
+    for simultaneous in [false, true, false] {
+        s.configure(Mode::Ask, None, Some(simultaneous), |_| async { bail!("unexpected authorization") })?.await?;
+        assert_eq!(view.borrow().mode, Mode::Ask);
+        assert_eq!(view.borrow().simultaneous, simultaneous);
+    }
+    assert_eq!(recording.lock().unwrap().permission_requests, 0);
+    assert!(s.set_mode(Mode::Room).is_err());
+    assert!(s.set_policy(Mode::Password, "separate").is_err());
+    assert_eq!(view.borrow().mode, Mode::Ask);
+    recording.lock().unwrap().deny_permission = false;
+    s.set_policy(Mode::Password, "separate")?;
+    s.set_simultaneous(true)?;
+    let (_s, _, view) = s.replace(Uuid::new_v4(), window)?;
+    assert_eq!(view.borrow().mode, Mode::Ask);
+    assert!(!view.borrow().simultaneous);
+    Ok(())
 }
 
 #[test]
@@ -439,6 +522,7 @@ fn ask_requires_matching_intent_and_keeps_holds_until_reset_release_or_route_ret
     let (d, recording) = desktop();
     let (s, mut replies, view) = source(&d);
     let mut c = Client::new(&s);
+    s.set_mode(Mode::Off).unwrap();
     c.send(&s, json!({"type":"request","intent":Uuid::new_v4()}));
     assert_eq!(c.state(&mut replies)["state"], "unavailable");
     s.set_mode(Mode::Ask).unwrap();
@@ -635,7 +719,7 @@ fn target_loss_cancels_pending_permission_and_releases_all_controllers() {
         let intent = Uuid::new_v4();
         waiting.send(&s, json!({"type":"request","intent":intent}));
         let permission = s
-            .configure(Mode::Ask, None, Some(false), |_| std::future::pending())
+            .configure(Mode::Room, None, Some(false), |_| std::future::pending())
             .unwrap();
         let mut permission = std::pin::pin!(permission);
         assert!(permission.as_mut().now_or_never().is_none());
@@ -658,6 +742,97 @@ fn target_loss_cancels_pending_permission_and_releases_all_controllers() {
         let result = permission.now_or_never().expect("permission still pending");
         assert_eq!(result.unwrap_err().to_string(), "input_authorization_cancelled");
     }
+}
+
+fn supports_remote_control(state: &Value) -> bool {
+    state["capabilities"].as_array().unwrap().contains(&json!("remoteControl"))
+}
+
+#[test]
+fn stop_shortcut_tracks_pending_consent_and_paused_automatic_policy() {
+    let (desktop, _) = desktop();
+    let (source, _replies, _) = source(&desktop);
+    let available = || desktop.0.lock().unwrap().stop_available();
+    source.set_mode(Mode::Ask).unwrap();
+    assert!(!available());
+    let mut client = Client::new(&source);
+    let intent = Uuid::new_v4();
+    client.send(&source, json!({"type":"request","intent":intent}));
+    assert!(available());
+    source.decide(client.id, intent, true).unwrap();
+    assert!(available());
+    desktop.revoke();
+    assert!(!available());
+    source.set_mode(Mode::Room).unwrap();
+    source.set_share_paused(true);
+    assert!(available());
+    desktop.revoke();
+    assert!(!available());
+}
+
+#[test]
+fn replacement_reports_the_ended_request_on_the_new_video() {
+    for approved in [false, true] {
+        let (desktop, _) = desktop();
+        let (old, mut replies, _) = source(&desktop);
+        old.set_mode(Mode::Ask).unwrap();
+        let mut client = Client::new(&old);
+        let intent = Uuid::new_v4();
+        client.send(&old, json!({"type":"request","intent":intent}));
+        if approved {
+            old.decide(client.id, intent, true).unwrap();
+        }
+        let before = client.state(&mut replies);
+        assert_eq!(before["state"], if approved { "active" } else { "pending" });
+        let target = Target {
+            kind: crate::capture::TargetKind::Display,
+            source_id: "2".into(),
+            title: "replacement".into(),
+            pid: 0,
+            creation_time: None,
+        };
+        let (next, mut replies, view) = old.replace(Uuid::new_v4(), target).unwrap();
+        next.register(Registration { controller: client.id, flow: client.flow, secret: client.key }).unwrap();
+        let terminal = client.state(&mut replies);
+        assert_eq!(terminal["intent"], intent.simple().to_string());
+        assert!(terminal.get("grant").is_none());
+        assert!(view.borrow().requests.is_empty());
+        assert_eq!(terminal["state"], if view.borrow().mode == Mode::Off { "unavailable" } else { "ready" });
+    }
+}
+
+#[test]
+fn an_off_source_reports_retirement_and_replacement_on_the_same_route() {
+    let (desktop, _) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    source.set_mode(Mode::Off).unwrap();
+    let client = Client::new(&source);
+    let (initial, off) = client.state_packet(&mut replies);
+    assert_eq!(off["mode"], "off");
+    assert_eq!(off["state"], "unavailable");
+    assert!(supports_remote_control(&off));
+
+    // Only the capability changes. It must be delivered exactly once.
+    source.retire_capture();
+    source.retire_capture();
+    assert_eq!(replies.len(), 1);
+    let (retired, gone) = client.state_packet(&mut replies);
+    assert_eq!(gone["mode"], "off");
+    assert_eq!(gone["state"], "unavailable");
+    assert!(!supports_remote_control(&gone));
+
+    let target = Target {
+        kind: crate::capture::TargetKind::Display,
+        source_id: "2".into(),
+        title: "replacement".into(),
+        pid: 0,
+        creation_time: None,
+    };
+    let (next, mut replies, _) = source.replace(Uuid::new_v4(), target).unwrap();
+    next.register(Registration { controller: client.id, flow: client.flow, secret: client.key }).unwrap();
+    let (restored, state) = client.state_packet(&mut replies);
+    assert!(initial < retired && retired < restored);
+    assert_eq!(state, off);
 }
 
 #[tokio::test]
@@ -691,12 +866,19 @@ async fn share_pause_releases_input_and_only_fresh_consent_resumes() {
     assert_eq!(view.borrow().mode, Mode::Ask);
     assert!(view.borrow().requests.is_empty());
     assert!(source.decide(waiting.id, intent, true).is_err());
-    assert_eq!(active.state(&mut replies)["state"], "unavailable");
+    let paused = active.state(&mut replies);
+    assert_eq!(paused["state"], "unavailable");
+    assert_eq!(paused["mode"], "ask");
+    assert!(supports_remote_control(&paused));
+    assert!(paused.get("grant").is_none());
     pause(true);
     waiting.send(&source, json!({"type":"request","intent":Uuid::new_v4()}));
     assert!(view.borrow().requests.is_empty());
     pause(false);
-    assert_eq!(active.state(&mut replies)["state"], "ready");
+    let resumed = active.state(&mut replies);
+    assert_eq!(resumed["state"], "ready");
+    assert!(supports_remote_control(&resumed));
+    assert!(resumed.get("grant").is_none());
     source.receive(active.id, active.flow, &pending_moves[1]).unwrap();
     assert_eq!(recording.lock().unwrap().events, released);
     assert!(view.borrow().requests.is_empty());
@@ -708,6 +890,12 @@ async fn share_pause_releases_input_and_only_fresh_consent_resumes() {
     let fresh = active.approve(&source, &mut replies);
     assert_ne!(fresh, old);
     source.retire_capture();
+    let retired = active.state(&mut replies);
+    assert_eq!(retired["state"], "unavailable");
+    assert_eq!(retired["mode"], "off");
+    assert!(!supports_remote_control(&retired));
+    assert!(retired.get("grant").is_none());
+    assert_eq!(view.borrow().mode, Mode::Ask);
     pause(false);
     assert!(source.set_mode(Mode::Room).is_err());
 }
@@ -865,6 +1053,101 @@ fn os_failure_keeps_permission_and_only_failed_releases_are_retried() {
         .all(|e| *e == Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), false)));
 }
 
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn gamepad_reprobe_on_reenable_preserves_consent_and_keyboard_release() -> Result<()> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let attempts = Arc::new(AtomicUsize::new(0));
+    let calls = attempts.clone();
+    let recording = Arc::new(Mutex::new(Recording::default()));
+    let desktop = Desktop::with_backend(Box::new(Recorder(recording.clone())), Some(Arc::new(move || {
+        if calls.fetch_add(1, Ordering::SeqCst) < 2 { bail!("no test bus"); }
+        Ok(gamepad::Backend::with_open(Arc::new(|| panic!("probe allocated a device"))))
+    })));
+    let (s, mut replies, view) = source(&desktop);
+    let (other, mut other_replies, other_view) = source(&desktop);
+    let mut client = Client::new(&s);
+    let configure = |mode| s.configure(mode, None, None, |_| async { bail!("unexpected OS prompt") });
+    assert_eq!(view.borrow().gamepad, Some(false));
+    configure(Mode::Off)?.await?;
+    configure(Mode::Ask)?.await?;
+    assert_eq!(view.borrow().gamepad, Some(false));
+    configure(Mode::Ask)?.await?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 2);
+    let grant = client.approve(&s, &mut replies);
+    client.send(&s, json!({"type":"key","code":"KeyA","down":true,"grant":grant}));
+    let off = configure(Mode::Off)?;
+    assert!(s.participants().is_empty());
+    assert_eq!(recording.lock().unwrap().events, [
+        Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), true),
+        Action::Held(Held::Key(keyboard::scan("KeyA").unwrap()), false),
+    ]);
+    off.await?;
+    let mut viewer = Client::new(&other);
+    let live = viewer.approve(&other, &mut other_replies);
+    viewer.send(&other, json!({"type":"key","code":"KeyB","down":true,"grant":live}));
+    configure(Mode::Ask)?.await?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(view.borrow().gamepad, Some(true));
+    assert_eq!(other_view.borrow().gamepad, Some(true));
+    // The active source learns about the bus on its ordinary observation tick.
+    desktop.tick();
+    let updated = viewer.state(&mut other_replies);
+    assert_eq!(updated["grant"], live);
+    assert!(updated["capabilities"].as_array().unwrap().contains(&json!("gamepad")));
+    let ready = client.state(&mut replies);
+    assert_eq!(ready["state"], "ready");
+    assert!(ready["capabilities"].as_array().unwrap().contains(&json!("gamepad")));
+    assert!(ready["grant"].is_null() && s.participants().is_empty());
+    configure(Mode::Off)?.await?;
+    configure(Mode::Ask)?.await?;
+    assert_eq!(attempts.load(Ordering::SeqCst), 3);
+    assert_eq!(recording.lock().unwrap().events.len(), 3);
+    desktop.revoke();
+    desktop.revoke();
+    viewer.send(&other, json!({"type":"key","code":"KeyB","down":true,"grant":live}));
+    assert_eq!(&recording.lock().unwrap().events[2..], &[
+        Action::Held(Held::Key(keyboard::scan("KeyB").unwrap()), true),
+        Action::Held(Held::Key(keyboard::scan("KeyB").unwrap()), false),
+    ]);
+    desktop.close();
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+#[tokio::test]
+async fn gamepad_reprobe_cannot_reopen_a_cancelled_policy() -> Result<()> {
+    let (desktop, _) = desktop();
+    let (s, _, view) = source(&desktop);
+    s.set_mode(Mode::Off)?;
+    let (started, mut starts) = mpsc::unbounded_channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let gate = Mutex::new(gate);
+    desktop.0.lock().unwrap().gamepad_probe = Some(Arc::new(move || {
+        started.send(())?;
+        gate.lock().unwrap().recv_timeout(Duration::from_secs(3))?;
+        Ok(gamepad::Backend::with_open(Arc::new(|| panic!("unexpected device"))))
+    }));
+    let pending = s.configure(Mode::Ask, None, None, |_| async { Ok(()) })?;
+    tokio::pin!(pending);
+    tokio::select! {
+        result = &mut pending => panic!("probe did not wait: {result:?}"),
+        started = starts.recv() => assert!(started.is_some()),
+    }
+    // The shared executor must be available even while the bus lookup waits.
+    let unlocked = desktop.0.try_lock().is_ok();
+    let off = s.configure(Mode::Off, None, None, |_| async { Ok(()) })?;
+    release.send(())?;
+    off.await?;
+    assert!(pending.await.is_err());
+    assert!(unlocked);
+    assert_eq!(view.borrow().mode, Mode::Off);
+    assert_eq!(view.borrow().gamepad, Some(false));
+    assert!(desktop.0.lock().unwrap().gamepad.is_none());
+    desktop.close();
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -915,7 +1198,8 @@ async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
         }
     }));
     let recording = Arc::new(Mutex::new(Recording::default()));
-    let d = Desktop::with_backend(Box::new(Recorder(recording.clone())), Some(backend));
+    let d = Desktop::with_sink(Box::new(Recorder(recording.clone())));
+    d.0.lock().unwrap().gamepad = Some(backend);
     let (s, mut replies, view) = source(&d);
     assert_eq!(
         view.borrow().gamepad,
@@ -1020,8 +1304,33 @@ async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
         .as_array()
         .unwrap()
         .contains(&json!("gamepad")));
+    // Observe the submitted report directly: the worker can coalesce updates.
+    let controller = b.id;
+    let submitted = || {
+        let executor = d.0.lock().unwrap();
+        executor.sources[&s.0.key].controllers[&controller]
+            .pad.as_ref().unwrap().latest_report().map(|r| r.buttons)
+    };
+    b.send(&s, json!({"type":"key","code":"KeyB","down":true,"grant":gb}));
+    recording.lock().unwrap().fail_release = true;
+    b.send(&s, json!({"type":"key","code":"KeyB","down":false,"grant":gb}));
+    for _ in 0..2 {
+        b.send(&s, report(&gb, 64));
+        assert_eq!(submitted(), Some(8));
+    }
+    b.send(&s, json!({"type":"gamepad-reset","grant":gb}));
+    assert_eq!(submitted(), None);
+    b.send(&s, report(&gb, 64));
+    assert_eq!(submitted(), None);
+    assert_eq!(b.state(&mut replies)["inputFailed"], true);
     b.send(&s, json!({"type":"gamepad-stop","grant":gb}));
     until(|| events.lock().unwrap().contains(&PadEvent::Closed(2))).await;
+    b.send(&s, report(&gb, 64));
+    assert!(d.0.lock().unwrap().sources[&s.0.key].controllers[&controller].pad.is_none());
+    recording.lock().unwrap().fail_release = false;
+    d.tick();
+    assert!(d.0.lock().unwrap().releases.is_empty());
+    assert_eq!(created.load(Ordering::SeqCst), 2);
     until(|| {
         b.send(&s, report(&gb, 16));
         events.lock().unwrap().contains(&PadEvent::Report(3, 16))
@@ -1042,6 +1351,56 @@ async fn gamepads_follow_grants_without_blocking_or_revoking_keyboard_input() {
         Held::Key(keyboard::scan("KeyA").unwrap()),
         false
     )));
+}
+
+#[test]
+fn focus_loss_releases_both_controllers_chords_once_before_the_next_tick() {
+    let (desktop, recording) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    source.set_simultaneous(true).unwrap();
+    let mut a = Client::new(&source);
+    let ga = a.approve(&source, &mut replies);
+    let mut b = Client::new(&source);
+    let gb = b.approve(&source, &mut replies);
+    for (client, grant, key) in [(&mut a, &ga, "KeyA"), (&mut b, &gb, "KeyB")] {
+        for code in ["ControlLeft", key] {
+            client.send(&source, json!({"type":"key","code":code,"down":true,"grant":grant}));
+        }
+    }
+    recording.lock().unwrap().suspended = true;
+    a.send(&source, json!({"type":"key","code":"KeyA","down":false,"grant":ga}));
+    {
+        let events = &recording.lock().unwrap().events;
+        assert_eq!(events.len(), 6);
+        for code in ["ControlLeft", "KeyA", "KeyB"] {
+            let key = Held::Key(keyboard::scan(code).unwrap());
+            assert!(events[..3].contains(&Action::Held(key, true)));
+            assert!(events[3..].contains(&Action::Held(key, false)));
+        }
+    }
+    recording.lock().unwrap().suspended = false;
+    desktop.tick();
+    for code in ["ControlLeft", "KeyB"] {
+        b.send(&source, json!({"type":"key","code":code,"down":false,"grant":gb}));
+    }
+    assert_eq!(recording.lock().unwrap().events.len(), 6);
+}
+
+#[test]
+fn approving_another_controller_while_unfocused_releases_existing_holds() {
+    let (desktop, recording) = desktop();
+    let (source, mut replies, _) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    source.set_simultaneous(true).unwrap();
+    let mut a = Client::new(&source);
+    let grant = a.approve(&source, &mut replies);
+    let mut b = Client::new(&source);
+    a.send(&source, json!({"type":"key","code":"KeyA","down":true,"grant":grant}));
+    recording.lock().unwrap().suspended = true;
+    b.approve(&source, &mut replies);
+    let key = Held::Key(keyboard::scan("KeyA").unwrap());
+    assert_eq!(recording.lock().unwrap().events, [Action::Held(key, true), Action::Held(key, false)]);
 }
 
 #[test]
@@ -1185,6 +1544,236 @@ fn room_password_and_exclusive_source_ownership_share_the_same_grant_path() {
 }
 
 #[test]
+fn unmapped_key_reports_failure_without_touching_the_sink_or_revoking_control() {
+    let (desktop, recording) = desktop();
+    let (s, mut replies, _) = source(&desktop);
+    s.set_mode(Mode::Ask).unwrap();
+    let mut client = Client::new(&s);
+    let grant = client.approve(&s, &mut replies);
+    client.send(&s, json!({"type":"key","code":"invented","down":true,"grant":grant}));
+    let failed = client.state(&mut replies);
+    assert_eq!(failed["inputFailed"], true);
+    assert_eq!(failed["grant"], grant);
+    assert!(recording.lock().unwrap().events.is_empty());
+    client.send(&s, json!({"type":"key","code":"KeyA","down":true,"grant":grant}));
+    assert_eq!(client.state(&mut replies)["inputFailed"], false);
+    assert_eq!(recording.lock().unwrap().events.len(), 1);
+}
+
+impl Client {
+    fn register_new_flow(&mut self, source: &Source) {
+        self.flow = Uuid::new_v4();
+        self.key[0] += 1;
+        self.sequence = 0;
+        source
+            .register(Registration {
+                controller: self.id,
+                flow: self.flow,
+                secret: self.key,
+            })
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn reroute_cannot_resume_between_disabling_control_and_polling_its_reply() {
+    let (desktop, _) = desktop();
+    let (source, mut replies, view) = source(&desktop);
+    source.set_mode(Mode::Ask).unwrap();
+    let mut viewer = Client::new(&source);
+    viewer.approve(&source, &mut replies);
+    let intent = view.borrow().requests[0].id.clone();
+    source.reroute(viewer.id, viewer.flow).unwrap();
+    viewer.register_new_flow(&source);
+    let off = source.configure(Mode::Off, None, None, |_| async { Ok(()) }).unwrap();
+    viewer.send(&source, json!({"type":"resume","intent":intent}));
+    assert_eq!(viewer.state(&mut replies)["state"], "unavailable");
+    assert!(source.participants().is_empty());
+    assert!(view.borrow().requests.is_empty());
+    off.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn reroute_keeps_only_confirmed_consent_for_less_than_thirty_seconds() {
+    for elapsed in [29_999, 30_000] {
+        let (d, recording) = desktop();
+        let (s, mut replies, view) = source(&d);
+        s.set_mode(Mode::Ask).unwrap();
+        let mut c = Client::new(&s);
+        let old = c.approve(&s, &mut replies);
+        let intent = view.borrow().requests[0].id.clone();
+        let key = |grant: &str| json!({"type":"key","code":"KeyA","down":true,"grant":grant});
+        c.send(&s, key(&old));
+        c.send(
+            &s,
+            json!({"type":"button","button":0,"down":true,"grant":old}),
+        );
+        let stale = c.packet(key(&old));
+        let previous = c.flow;
+        s.reroute(c.id, previous).unwrap();
+        assert_eq!(recording.lock().unwrap().events.len(), 4);
+        assert!(s.participants().is_empty());
+        assert!(d.0.lock().unwrap().owner.is_none());
+        assert!(d.0.lock().unwrap().stop_available());
+        assert_eq!(
+            view.borrow().requests,
+            [RequestView {
+                id: intent.clone(),
+                peer_id: c.id,
+                state: "suspended",
+                reason: Some("route"),
+            }]
+        );
+        assert!(s.decide(c.id, intent.parse().unwrap(), true).is_err());
+        c.register_new_flow(&s);
+        let ready = c.state(&mut replies);
+        assert_eq!(ready["state"], "ready");
+        assert!(ready["capabilities"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("route-resume")));
+        c.send(&s, json!({"type":"resume", "intent":Uuid::new_v4()}));
+        assert_eq!(c.state(&mut replies)["state"], "ready");
+        tokio::time::advance(Duration::from_millis(10_000)).await;
+        // A second switch before the viewer resumes cannot extend the original window.
+        s.reroute(c.id, c.flow).unwrap();
+        c.register_new_flow(&s);
+        c.state(&mut replies);
+        tokio::time::advance(Duration::from_millis(elapsed - 10_000)).await;
+        let resume = json!({"type":"resume","intent":intent});
+        c.send(&s, resume.clone());
+        let state = c.state(&mut replies);
+        if elapsed == 30_000 {
+            assert_eq!(state["state"], "ready");
+            assert_eq!(state["intent"], intent);
+            assert!(state.get("grant").is_none());
+            assert!(view.borrow().requests.is_empty());
+            continue;
+        }
+        assert_eq!(state["state"], "active");
+        let fresh = state["grant"].as_str().unwrap();
+        assert_ne!(fresh, old);
+        c.send(&s, resume);
+        assert_eq!(c.state(&mut replies)["grant"], fresh);
+        s.receive(c.id, previous, &stale).unwrap();
+        c.send(&s, key(&old));
+        assert_eq!(recording.lock().unwrap().events.len(), 4);
+        c.send(&s, key(fresh));
+        assert_eq!(recording.lock().unwrap().events.len(), 5);
+        c.send(&s, json!({"type":"release","intent":intent}));
+        assert_eq!(recording.lock().unwrap().events.len(), 6);
+        c.send(&s, json!({"type":"resume","intent":intent}));
+        assert_eq!(c.state(&mut replies)["state"], "ready");
+        assert!(s.participants().is_empty());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn reroute_never_survives_revocation_or_a_change_of_owner() {
+    for end in [
+        "pending",
+        "pause",
+        "policy",
+        "simultaneous",
+        "shortcut",
+        "deny",
+        "authority",
+        "expired",
+        "other",
+        "desktop",
+        "lost",
+        "release",
+        "retire",
+        "replacement",
+    ] {
+        let (d, recording) = desktop();
+        let (s, mut replies, view) = source(&d);
+        s.set_mode(Mode::Ask).unwrap();
+        let mut c = Client::new(&s);
+        let intent = Uuid::new_v4();
+        c.send(&s, json!({"type":"request","intent":intent}));
+        if end != "pending" {
+            s.decide(c.id, intent, true).unwrap();
+        }
+        c.state(&mut replies);
+        s.reroute(c.id, c.flow).unwrap();
+        let resume = json!({"type":"resume","intent":intent});
+        match end {
+            "pending" => {}
+            "pause" => {
+                s.set_share_paused(true);
+                s.set_share_paused(false);
+            }
+            "policy" => s.set_mode(Mode::Room).unwrap(),
+            "simultaneous" => s.set_simultaneous(true).unwrap(),
+            "shortcut" => d.revoke(),
+            "deny" => s.decide(c.id, intent, false).unwrap(),
+            "authority" => s.cancel_reroute(c.id).unwrap(),
+            "expired" => {
+                tokio::time::advance(Duration::from_secs(30)).await;
+                d.tick();
+            }
+            "other" => {
+                let mut other = Client::new(&s);
+                other.send(&s, resume.clone());
+                assert_eq!(other.state(&mut replies)["state"], "ready");
+                other.approve(&s, &mut replies);
+                assert_eq!(s.participants()[0].controller_session_id, other.id);
+            }
+            "desktop" => {
+                let (next, mut next_replies, _) = source(&d);
+                next.set_mode(Mode::Ask).unwrap();
+                Client::new(&next).approve(&next, &mut next_replies);
+                next.close();
+            }
+            "lost" => {
+                recording.lock().unwrap().lost = true;
+                d.tick();
+                assert!(view.borrow().requests.is_empty());
+                continue;
+            }
+            "release" => {
+                c.register_new_flow(&s);
+                c.send(&s, json!({"type":"release","intent":intent}));
+                c.state(&mut replies);
+            }
+            "retire" => {
+                s.retire_capture();
+                assert!(view.borrow().requests.is_empty());
+                continue;
+            }
+            "replacement" => {
+                let (next, mut next_replies, _) = s
+                    .replace(
+                        Uuid::new_v4(),
+                        Target {
+                            kind: TargetKind::Display,
+                            source_id: "2".into(),
+                            title: "fixture".into(),
+                            pid: 0,
+                            creation_time: None,
+                        },
+                    )
+                    .unwrap();
+                next.set_mode(Mode::Ask).unwrap();
+                c.register_new_flow(&next);
+                c.send(&next, resume);
+                assert_eq!(c.state(&mut next_replies)["state"], "ready");
+                continue;
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            !view.borrow().requests.iter().any(|r| r.peer_id == c.id),
+            "{end}"
+        );
+        c.register_new_flow(&s);
+        c.send(&s, resume);
+        assert_eq!(c.state(&mut replies)["state"], "ready", "{end}");
+    }
+}
+
+#[test]
 fn registered_route_replacement_and_cipher_replay_cannot_reuse_a_grant() {
     let (d, r) = desktop();
     let (s, mut replies, _) = source(&d);
@@ -1294,9 +1883,10 @@ fn source_replacement_retires_consent_without_rewinding_registered_cipher() {
             })
             .unwrap();
         let (next_sequence, state) = client.state_packet(&mut replies);
-        assert_eq!(state["state"], "unavailable");
+        let ask = cfg!(any(target_os = "windows", target_os = "macos"));
+        assert_eq!(state["state"], if ask { "ready" } else { "unavailable" });
         assert!(state.get("grant").is_none());
-        assert_eq!(view.borrow().mode, Mode::Off);
+        assert_eq!(view.borrow().mode, if ask { Mode::Ask } else { Mode::Off });
         assert_eq!(
             recording.lock().unwrap().events.len(),
             4,

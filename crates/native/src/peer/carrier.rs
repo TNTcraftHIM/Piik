@@ -185,7 +185,7 @@ impl Driver {
         let Some(source) = self.sources.get(&source) else {
             return false;
         };
-        let Some((upstream, input, target_page, target_flow)) = self.carrier_page(source) else {
+        let Some((_, _, target_page, target_flow)) = self.carrier_page(source) else {
             return false;
         };
         (page, flow) == (target_page, target_flow) && self.live_carrier(source, video).is_some()
@@ -272,8 +272,7 @@ impl Driver {
                 .filter_map(|flow| {
                     let floor = pair.outputs.get(&(flow.id, MediaKind::Video))?;
                     let source = super::picture::live_capture(&self.local_producers, floor.source)?;
-                    if !source.matches(flow, MediaKind::Video) || source.codec().is_picture_family()
-                    {
+                    if !source.matches(flow, MediaKind::Video) {
                         return None;
                     }
                     Some((flow.id, floor, source))
@@ -743,6 +742,7 @@ async fn carrier_metrics_follow_actual_outputs_and_receiving_mids() -> Result<()
         };
         let measured = transport::TransportMetrics {
             connection_id: pair.pc.instance,
+            relayed: None,
             sample_timestamp_ms: None,
             age_ms: None,
             rtt_ms: None,
@@ -1246,7 +1246,7 @@ async fn received_carrier_uses_the_floor_clock_with_its_own_sender_report() -> R
         }).await?;
         let output = floor.subscribe();
         output.select(&picture, true)?;
-        let at = picture.time().presentation(clock.rtp_time + 4500);
+        let at = picture.time().presentation(clock.rtp_time + 4500).unwrap();
         let projected = at.duration_since(time.epoch);
         assert!((Duration::from_millis(299)..=Duration::from_millis(301)).contains(&projected));
         let foreign = Video::new(SourceTime::local(now, SystemInstant::now(now)), Default::default());

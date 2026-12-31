@@ -4,6 +4,11 @@ import type { WatchTimeline } from "./protocol";
 
 export interface WatchLiveWindow { active: boolean; seekable: [number, number][]; syncPosition: number | null }
 
+// Adding a duration to a Unix timestamp may round differently from projecting the next start.
+function sameTime(a: number, b: number): boolean {
+  return Math.abs(a - b) <= Number.EPSILON * Math.max(1, Math.abs(a), Math.abs(b));
+}
+
 function programRanges(fragments: MediaFragment[]) {
   const explicit = (fragment: MediaFragment) => Boolean(fragment.rawProgramDateTime);
   const first = fragments.find(explicit);
@@ -26,17 +31,20 @@ function programRanges(fragments: MediaFragment[]) {
     const program = anchor.programDateTime! / 1000 + (start - anchor.start);
     if (!Number.isFinite(program) || !Number.isFinite(start) || !Number.isFinite(end) || end <= start)
       throw new Error("watch_live_timeline_unsupported");
-    return { fragment, anchor, start, end, program, mappedEnd: end, programLimit: Infinity };
+    return { fragment, anchor, start, end, program, programEnd: program + (end - start), mappedEnd: end, programLimit: Infinity };
   });
 
   let nextAnchor: typeof ranges[number] | undefined;
   for (let i = ranges.length - 1; i >= 0; i--) {
     const range = ranges[i];
-    if (nextAnchor && range.program + (range.end - range.start) > nextAnchor.program) {
+    const next = ranges[i + 1];
+    if (next && sameTime(range.end, next.start) && sameTime(range.programEnd, next.program))
+      range.programEnd = next.program;
+    if (nextAnchor && range.programEnd > nextAnchor.program) {
       if (Number.isFinite(range.anchor.startPTS) && Number.isFinite(range.fragment.endPTS) && Number.isFinite(nextAnchor.fragment.startPTS)
-        && range.program + (range.end - range.start) > nextAnchor.program + 0.001)
+        && range.programEnd > nextAnchor.program + 0.001)
         throw new Error("watch_live_timeline_unsupported");
-      range.programLimit = nextAnchor.program;
+      range.programEnd = range.programLimit = nextAnchor.program;
       range.mappedEnd = Math.max(range.start, range.start + (nextAnchor.program - range.program));
     }
     if (explicit(range.fragment)) nextAnchor = range;
@@ -70,15 +78,26 @@ export class WatchHlsTimeline {
     if (position === null && (date === undefined || !Number.isFinite(date)))
       throw new Error("watch_live_timeline_unavailable");
     const buffered: [number, number][] = [];
-    for (let i = 0; i < video.buffered.length; i++) for (const range of ranges) {
-      if (range.fragment.gap) continue;
-      const start = Math.max(video.buffered.start(i), range.start), end = Math.min(video.buffered.end(i), range.mappedEnd);
-      if (end > start) buffered.push([range.program + (start - range.start), range.program + (end - range.start)]);
+    for (let i = 0; i < video.buffered.length; i++) {
+      // One buffered run can span several fragments. Join only where both clocks meet.
+      const startTime = video.buffered.start(i), endTime = video.buffered.end(i);
+      let previousEnd: number | undefined;
+      for (const range of ranges) {
+        if (range.fragment.gap) { previousEnd = undefined; continue; }
+        const start = Math.max(startTime, range.start), end = Math.min(endTime, range.mappedEnd);
+        if (end <= start) continue;
+        const from = range.program + (start - range.start), to = end === range.mappedEnd ? range.programEnd : range.program + (end - range.start);
+        const previous = buffered.at(-1);
+        if (previous && previousEnd !== undefined && sameTime(previousEnd, start) && previous[1] === from
+          && !range.fragment.tagList.some(([tag]) => tag === "DIS")) previous[1] = to;
+        else buffered.push([from, to]);
+        previousEnd = end;
+      }
     }
     return { position: position ?? date! / 1000, buffered, live: { active: details.live,
       seekable: ranges.flatMap((range, index): [number, number][] => {
         if (range.fragment.gap || range.mappedEnd <= range.start) return [];
-        const end = range.program + (range.mappedEnd - range.start);
+        const end = range.programEnd;
         const next = ranges[index + 1];
         // Step inside the old fragment so the browser can seek without rounding to a shared endpoint.
         return [[range.program, range.mappedEnd < range.end || next && next.start <= range.end && (next.fragment.gap || next.program > end)
@@ -94,7 +113,7 @@ export class WatchHlsTimeline {
     const ranges = programRanges(details.fragments);
     const range = ranges.findLast((range, index) => {
       if (range.fragment.gap || range.mappedEnd <= range.start) return false;
-      const end = range.program + (range.mappedEnd - range.start);
+      const end = range.programEnd;
       const next = ranges[index + 1];
       return range.program <= position && (position < end ||
         position === end && range.mappedEnd === range.end && (!next || next.start > range.end));

@@ -6,9 +6,9 @@ import { Btn } from "./primitives";
 
 type DeviceList = { status: "loading" | "ready" | "failed"; devices: CaptureDevice[]; failure?: CopyKey };
 // The caller owns ongoing capture and device replacement.
-export function AudioDevicePicker({ value, load, onChange, label, disabled, revision, browser = true, output = false }: {
+export function AudioDevicePicker({ value, load, onChange, label, disabled, changing, revision, browser = true, output = false }: {
   value: string; load: (signal?: AbortSignal) => Promise<CaptureDevice[]>;
-  onChange: (id: string) => void; label: CopyKey; disabled?: boolean; revision?: unknown; browser?: boolean; output?: boolean;
+  onChange: (id: string) => void; label: CopyKey; disabled?: boolean; changing?: boolean; revision?: unknown; browser?: boolean; output?: boolean;
 }) {
   const [list, setList] = useState<DeviceList>({ status: "loading", devices: [] });
   const pending = useRef<{ controller: AbortController; requestAccess: boolean } | null>(null);
@@ -44,12 +44,12 @@ export function AudioDevicePicker({ value, load, onChange, label, disabled, revi
     };
   }, [update, revision, mediaDevices, unavailable]);
 
-  return <AudioDeviceSelect value={value} list={list} label={label} disabled={disabled} unavailable={unavailable}
+  return <AudioDeviceSelect value={value} list={list} label={label} disabled={disabled} changing={changing} unavailable={unavailable}
     onChange={onChange} onRefresh={() => update(canProbe)} output={output} permissionHint={canProbe} />;
 }
 
-export function AudioDeviceSelect({ value, list, label, disabled, unavailable, onChange, onRefresh, output, permissionHint }: {
-  value: string; list: DeviceList; label: CopyKey; disabled?: boolean; unavailable?: boolean;
+export function AudioDeviceSelect({ value, list, label, disabled, changing, unavailable, onChange, onRefresh, output, permissionHint }: {
+  value: string; list: DeviceList; label: CopyKey; disabled?: boolean; changing?: boolean; unavailable?: boolean;
   onChange: (id: string) => void; onRefresh?: () => void; output?: boolean; permissionHint?: boolean;
 }) {
   const { t } = useCopy();
@@ -65,8 +65,8 @@ export function AudioDeviceSelect({ value, list, label, disabled, unavailable, o
     : permissionHint && !busy && devices.every(device => !device.label)
       ? t(output ? "voice.output.permissionHint" : "host.device.permission.microphone") : undefined;
 
-  const select = <select id={id} value={value} disabled={disabled || unavailable} aria-busy={busy || undefined}
-      aria-describedby={status ? messageId : undefined} onChange={event => onChange(event.target.value)}>
+  const select = <select id={id} value={value} disabled={disabled || unavailable} aria-busy={busy || changing || undefined}
+      aria-describedby={status ? messageId : undefined} onChange={event => { if (!changing) onChange(event.target.value); }}>
       <option value="">{t("host.device.default")}</option>
       {value !== "" && !devices.some(device => device.id === value) &&
         <option value={value} disabled>{selectedFallback}</option>}
@@ -82,7 +82,7 @@ export function AudioDeviceSelect({ value, list, label, disabled, unavailable, o
       </Tooltip>
       {onRefresh && <Btn icon="refresh" size="compact" quiet controls={id}
         title={{ text: t("host.device.refreshFor", { device: t(label) }) }} textTooltip hintText="host.device.refresh"
-        disabled={busy || disabled || unavailable} busy={busy} onClick={onRefresh} />}
+        disabled={busy || changing || disabled || unavailable} busy={busy} onClick={onRefresh} />}
     </div>
     {status && <small id={messageId} role="status">{status}</small>}
   </div>;

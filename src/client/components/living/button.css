@@ -2,11 +2,15 @@
 :root {
   --spring: cubic-bezier(.3, 1.45, .45, 1);
   /* Changes of size and place start gently and settle without overshoot: Material 3's standard easing
-     (md.sys.motion.easing.standard). A control's own lift answers with the spring; opacity and colour use ease. */
+     (md.sys.motion.easing.standard). A control's own lift and return use the control spring; opacity and colour use ease. */
   --ease-standard: cubic-bezier(.2, 0, 0, 1);
+  /* A damped spring (ratio .45) sampled over its own time: it passes the end by a fifth of the way and comes back once.
+     Controls travel 1 to 4 px, where the curve above passes the end by a tenth of a pixel and reads as a plain stop. */
+  --spring-control: linear(0, .01 1.4%, .057 3.5%, .153 6%, .301 8.9%, .479 12%, .675 15.4%, .857 18.9%, 1.015 22.7%, 1.126 26.6%, 1.189 30.7%, 1.205 34.9%, 1.184 39.2%, 1.139 43.7%, 1.084 48.3%, 1.032 53%, .992 57.8%, .967 62.8%, .958 67.8%, .961 73%, .972 78.2%, .985 83.5%, .996 88.9%, 1);
   --motion-press: 70ms;
   --motion-feedback: 110ms;
   --motion-control: 150ms;
+  --motion-return: 340ms;
   --motion-surface: 240ms;
   --motion-emphasis: 400ms;
   --control-size: 52px;
@@ -26,7 +30,8 @@
   /* A lead action keeps 2.x's travel. */
   --control-lead-hover-transform: translateY(-2px);
   --control-lead-press-transform: translateY(2px);
-  --control-motion: transform var(--motion-control) var(--spring);
+  /* Every control that answers a press lifts and returns this way. */
+  --control-motion: transform var(--motion-return) var(--spring-control);
 }
 button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .lr-btn {
@@ -47,8 +52,10 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   font-weight: var(--type-weight-strong);
   white-space: nowrap;
   text-decoration: none;
+  /* A press shows on the control itself; the browser's own highlight is a square around it. */
+  -webkit-tap-highlight-color: transparent;
   box-shadow: var(--control-shadow);
-  transition: var(--control-motion), background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease;
+  transition: var(--control-motion), background-color var(--motion-feedback) ease, border-color var(--motion-feedback) ease, box-shadow var(--motion-feedback) ease;
 }
 /* The pointer lifts a control; keyboard focus shows the ring and the hover fill and moves nothing, so stepping
    through controls with Tab never sets them bobbing. */
@@ -58,22 +65,21 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: var(--control-hover); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]):not(.is-primary):not(.is-on):not(.is-danger) { background: color-mix(in srgb, var(--control-hover) 88%, var(--ink)); border-color: var(--ink); }
 .lr-btn:active:not(:disabled):not([aria-disabled="true"]) { transform: var(--control-press-transform); box-shadow: none; transition-duration: var(--motion-press); }
-/* A screen's lead action is its filled one. It travels as 2.x's controls did and settles on the surface beat, so the
-   spring's overshoot is seen. */
+/* A screen's lead action is its filled one. It travels as 2.x's controls did. */
 .lr-btn.is-primary {
   --control-hover-transform: var(--control-lead-hover-transform);
   --control-press-transform: var(--control-lead-press-transform);
-  --control-motion: transform var(--motion-surface) var(--spring);
 }
 .lr-btn.is-primary { --primary-fill: var(--primary); border-color: var(--primary-fill); background: var(--primary-fill); color: var(--primary-ink); }
 .lr-btn.is-primary:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { --primary-fill: color-mix(in srgb, var(--primary) 88%, #000); }
 .lr-btn.is-primary:active:not(:disabled):not([aria-disabled="true"]) { --primary-fill: color-mix(in srgb, var(--primary) 76%, #000); }
 .lr-btn.is-danger { border-color: var(--danger); color: var(--danger-ink); }
 .lr-btn.is-danger:is(:hover, :focus-visible):not(:disabled):not([aria-disabled="true"]) { background: color-mix(in srgb, var(--danger) 10%, var(--paper)); }
-.lr-btn.is-on { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); }
+.lr-btn.is-on { border-color: var(--action); background: var(--control-selected); color: var(--control-selected-ink); forced-color-adjust: none; }
 /* A flat control stays flat when it is on. */
 .lr-btn:is(.is-quiet, .is-tonal).is-on { box-shadow: none; }
 .lr-btn .lr-cap { font: inherit; }
+.lr-cap[data-captions]::after { content: attr(data-captions); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
 .lr-btn > .lr-glyph { width: var(--button-icon-size, var(--control-icon-size)); height: var(--button-icon-size, var(--control-icon-size)); pointer-events: none; }
 .lr-btn.is-compact { --button-size: var(--control-compact-size); --button-padding: 10px; }
 .lr-btn.is-dense { --button-size: var(--control-dense-size); --button-padding: 8px; --button-icon-size: var(--control-dense-icon-size); }
@@ -105,6 +111,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   background: color-mix(in srgb, var(--ink) 8%, transparent);
   color: var(--ink);
   box-shadow: none;
+  forced-color-adjust: auto;
 }
 .lr-btn.is-tonal:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) {
   border-color: transparent;
@@ -113,6 +120,7 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
 .lr-btn.is-tonal:active:not(:disabled, [aria-disabled="true"]) {
   background: color-mix(in srgb, var(--ink) 22%, transparent);
 }
+.lr-btn.is-tonal.is-danger { color: var(--danger-ink); }
 .lr-btn.is-tonal.is-on, .lr-btn.is-tonal.is-on:is(:hover, :focus-visible):not(:disabled, [aria-disabled="true"]) { border-color: var(--action); }
 
 /* The targets retain independent focus while the whole shape moves. */
@@ -129,30 +137,18 @@ button { -webkit-user-select: none; user-select: none; -webkit-touch-callout: no
   transform: var(--control-press-transform);
   transition-duration: var(--motion-press);
 }
-/* A filled split action is its screen's lead action, so the whole shape takes the lead press. */
-.lr-btn-split:has(.lr-btn.is-primary) {
-  --control-press-transform: var(--control-lead-press-transform);
-  --control-motion: transform var(--motion-surface) var(--spring);
-}
 .lr-btn-split .lr-btn {
   --control-hover-transform: none;
   --control-press-transform: none;
   box-shadow: none;
 }
 .lr-btn-split .lr-btn:focus-visible { outline-color: currentColor; outline-offset: -5px; }
-.lr-btn-split .lr-btn.is-split-main { border-start-end-radius: 0; border-end-end-radius: 0; }
-.lr-btn-split .lr-btn.is-split-more {
-  padding: 0;
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-  border-inline-start: 1px solid color-mix(in srgb, currentColor 42%, transparent);
-}
 
 /* Embedded actions stay in place on hover and focus and inherit the shared press. */
 .lr-embedded-actions { --control-hover-transform: none; --control-lead-hover-transform: none; }
 .lr-embedded-actions :is(.lr-btn, .lr-chip):focus-visible { outline-color: currentColor; outline-offset: -3px; }
 @media (prefers-reduced-motion: reduce) {
-  :root { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
+  :root { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-return: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
   .lr-btn { transform: none !important; transition: none !important; }
 }
-html[data-reduced-motion] { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }
+html[data-reduced-motion] { --control-hover-transform: none; --control-press-transform: none; --control-lead-hover-transform: none; --control-lead-press-transform: none; --motion-press: 0ms; --motion-feedback: 0ms; --motion-control: 0ms; --motion-return: 0ms; --motion-surface: 0ms; --motion-emphasis: 0ms; }

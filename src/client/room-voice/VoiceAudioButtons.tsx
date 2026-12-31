@@ -9,7 +9,7 @@ type ButtonState = Pick<ComponentProps<typeof Btn>, "cap" | "capOverflowTooltip"
 /** A closed microphone and paused listening carry the calling convention's red mark. */
 const stateClass = (className: string | undefined, open: boolean) => open ? className : `${className ?? ""} is-voice-closed`.trim();
 
-type Volume = Pick<ComponentProps<typeof AudioVolumeMenu>, "volume" | "onVolume">;
+type Volume = Pick<ComponentProps<typeof AudioVolumeMenu>, "volume" | "onVolume" | "onSettings">;
 
 export function VoiceMicrophoneButton({ active, level, cancelPending, title = "host.device.microphone", input, ...button }: ButtonState & { title?: ComponentProps<typeof Btn>["title"]; active: boolean; level?: number; cancelPending?: boolean; input?: Volume }) {
   const unavailable = cancelPending || button.disabled;
@@ -29,4 +29,11 @@ export function VoiceListeningButton({ deafened, output, ...button }: ButtonStat
     <Btn {...button} className={stateClass(button.className, !deafened)} icon={deafened ? "headphonesOff" : "headphones"}
       title="voice.listening" size="compact" pressed={!deafened} />
   </AudioVolumeMenu>;
+}
+
+/** Whether one person's voice plays here. */
+export function PersonListeningButton({ muted, ...button }: Pick<ComponentProps<typeof Btn>, "onClick" | "textTooltip"> & {
+  muted: boolean; size: "dense" | "compact"; title: ComponentProps<typeof Btn>["title"];
+}) {
+  return <Btn {...button} quiet className={stateClass(undefined, !muted)} icon={muted ? "speakerOff" : "speaker"} pressed={!muted} />;
 }

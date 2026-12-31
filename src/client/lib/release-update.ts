@@ -11,7 +11,7 @@ const RELEASE_PAGE = "https://github.com/TNTcraftHIM/Piik/releases/tag/";
 export const webVersion = import.meta.env?.VITE_PIIK_VERSION ?? "development";
 // A channel can be on a different release line from the public download page.
 export const webRelease = /^v\d+\.\d+\.\d+$/.test(webVersion) ? RELEASE_PAGE + webVersion : null;
-const MIRROR_RELEASE_PAGE = "https://atomgit.com/TNTcraftHIM/Piik/releases";
+export const MIRROR_RELEASE_PAGE = "https://atomgit.com/TNTcraftHIM/Piik/releases";
 
 export interface ReleaseIdentity {
   version: string;

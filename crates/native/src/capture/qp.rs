@@ -68,6 +68,43 @@ mod tests {
     const H264_P: &[u8] = &[0x00, 0x00, 0x00, 0x01, 0x41, 0x9a, 0x39, 0xea];
 
     #[test]
+    fn android_avc_retains_the_referenced_pair_until_codec_replacement() -> anyhow::Result<()> {
+        use crate::media::h264::{nals, AndroidAvc};
+        let (sps, rest) = H264_QP38.split_at(25);
+        let (pps, idr) = rest.split_at(9);
+        let mut codec = AndroidAvc::default();
+        codec.configure(pps)?;
+        assert!(codec.prepare(&mut idr.to_vec()).is_err());
+        codec.configure(sps)?;
+        for update in [&[][..], pps, sps, &H264_QP38[..34]] {
+            codec.configure(update)?;
+            let mut picture = idr.to_vec();
+            assert!(codec.prepare(&mut picture)?);
+            assert!(nals(&picture)?.eq(nals(H264_QP38)?));
+            assert_eq!(H264::default().parse(&picture), Some(38));
+        }
+        // Same SPS ID, a higher valid level for the same 16x16 picture.
+        let mut replacement = sps.to_vec();
+        replacement[7] = 0x1f;
+        codec.configure(&replacement)?;
+        codec.configure(pps)?;
+        let mut updated = idr.to_vec();
+        assert!(codec.prepare(&mut updated)?);
+        assert_eq!(nals(&updated)?.next(), nals(&replacement)?.next());
+        assert_eq!(H264::default().parse(&updated), Some(38));
+
+        let mut inline = H264_QP38.to_vec();
+        assert!(codec.prepare(&mut inline)?);
+        assert_eq!(inline, H264_QP38);
+        let mut restored = idr.to_vec();
+        assert!(codec.prepare(&mut restored)?);
+        assert!(nals(&restored)?.eq(nals(H264_QP38)?));
+        assert!(!codec.prepare(&mut H264_P.to_vec())?);
+        assert!(AndroidAvc::default().prepare(&mut idr.to_vec()).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn h264_keeps_parameter_sets_but_never_reuses_another_aus_qp() {
         let mut reader = H264::default();
         assert_eq!(reader.parse(H264_P), None);

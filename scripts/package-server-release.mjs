@@ -21,7 +21,7 @@ import { createZip, extractZip, tarExecutable } from "./archive-tool.mjs";
 import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } from "./build-workspace.mjs";
 import { buildVersion } from "./release-version.mjs";
 import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-targets.mjs";
-import { sha256, fileRecords, compareFileRecords } from "./package-files.mjs";
+import { sha256, fileRecords, compareFileRecords, checkWindowsVersion } from "./package-files.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
 import { buildWeb } from "./build-web.mjs";
 import { webSourceAssets } from "./container-web-identity.mjs";
@@ -162,6 +162,7 @@ try {
     createZip(runtimeRoot, artifactPath);
     mkdirSync(verifyRoot);
     extractZip(artifactPath, verifyRoot);
+    checkWindowsVersion(join(verifyRoot, binaryName), version, revision);
   } else {
     const tar = tarExecutable();
     run(tar, ["-czf", artifactPath, "-C", runtimeRoot, "."], repositoryRoot);

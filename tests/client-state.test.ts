@@ -4,8 +4,10 @@ import { clientLaunchURL, takeClientLaunchBootstrap, isClientActivated } from ".
 import {
   collectConnectionMetrics,
   collectConnectionMetricsFromReport,
+  collectTrackConnectionMetrics,
   createStatsAccumulator,
   decodedVideoFrameSamples,
+  type StatsAccumulator,
 } from "../src/client/webrtc/stats.ts";
 
 it("identifies decoded AV1 by codecId in receiver stats without a transport record", () => {
@@ -732,7 +734,7 @@ describe("WebRTC stats parsing", () => {
     });
   });
 
-  it("reports verified inbound audio codec and interval transport facts", async () => {
+  it("reports verified inbound audio codec and interval transport facts", () => {
     const report = (
       timestamp: number,
       videoPacketsReceived: number,
@@ -777,6 +779,7 @@ describe("WebRTC stats parsing", () => {
             timestamp,
             kind: "video",
             ssrc: 101,
+            trackIdentifier: "shared-video",
             transportId: "transport",
             codecId: "video-codec",
             bytesReceived: timestamp * 10,
@@ -808,26 +811,9 @@ describe("WebRTC stats parsing", () => {
       report(3_000, 190, 15, 50_000, 1_180, 10),
       report(5_000, 190, 15, 50_000, 1_180, 10),
     ];
-    const connection = {
-      getStats: async () => reports.shift()!,
-    } as unknown as RTCPeerConnection;
-    const accumulator = createStatsAccumulator();
-
-    const first = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const stable = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const zeroDenominator = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
+    const previous = new Map<string, StatsAccumulator>();
+    const [first, stable, zeroDenominator] = reports.map(value => collectTrackConnectionMetrics(value, "receive", previous,
+      { kind: "video", trackIdentifier: "shared-video", audioTrackIdentifier: "shared-audio" })[0]);
 
     expect(first).toMatchObject({
       packetLossPercent: null,
@@ -847,7 +833,7 @@ describe("WebRTC stats parsing", () => {
     });
   });
 
-  it("derives local inbound playout, jitter-buffer, and concealment evidence safely", async () => {
+  it("derives local inbound playout, jitter-buffer, and concealment evidence safely", () => {
     const report = (
       timestamp: number,
       video: Record<string, unknown> = {},
@@ -953,44 +939,18 @@ describe("WebRTC stats parsing", () => {
       ),
       report(9_000, {}, { ssrc: 303, trackIdentifier: "replacement-audio" }),
     ];
-    const voiceHistory = createStatsAccumulator();
+    const voiceHistory = new Map<string, StatsAccumulator>();
     const voice = { kind: "audio", trackIdentifier: "shared-audio", audioTrackIdentifier: "shared-audio" } as const;
-    collectConnectionMetricsFromReport(reports[0]!, "receive", voiceHistory, voice);
-    const voiceMetrics = collectConnectionMetricsFromReport(reports[1]!, "receive", voiceHistory, voice);
+    collectTrackConnectionMetrics(reports[0]!, "receive", voiceHistory, voice);
+    const [voiceMetrics] = collectTrackConnectionMetrics(reports[1]!, "receive", voiceHistory, voice);
     expect(voiceMetrics.audioJitterBufferDelayMs).toBeCloseTo(22.5);
     expect(voiceMetrics.videoJitterBufferDelayMs).toBeNull();
     expect(voiceMetrics.audioVideoPlayoutDeltaMs).toBeNull();
 
-    const connection = {
-      getStats: async () => reports.shift()!,
-    } as unknown as RTCPeerConnection;
-    const accumulator = createStatsAccumulator();
-
-    const first = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const stable = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const changedAudio = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const reset = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
-    const unsupported = await collectConnectionMetrics(
-      connection,
-      "receive",
-      accumulator,
-    );
+    const previous = new Map<string, StatsAccumulator>();
+    const [first, stable, changedAudio, reset, unsupported] = reports.map((value, index) =>
+      collectTrackConnectionMetrics(value, "receive", previous, { kind: "video", trackIdentifier: "shared-video",
+        audioTrackIdentifier: index < 2 ? "shared-audio" : "replacement-audio" })[0]);
 
     expect(first).toMatchObject({
       audioVideoPlayoutDeltaMs: 12.5,
@@ -1027,7 +987,7 @@ describe("WebRTC stats parsing", () => {
     });
   });
 
-  it("uses linked RTCP feedback for outbound audio loss", async () => {
+  it("uses linked RTCP feedback for outbound audio loss", () => {
     const report = (
       timestamp: number,
       audioBytesSent: number,
@@ -1080,6 +1040,10 @@ describe("WebRTC stats parsing", () => {
           },
         ],
         [
+          "audio-source",
+          { id: "audio-source", type: "media-source", timestamp, kind: "audio", trackIdentifier: "voice" },
+        ],
+        [
           "audio-remote-inbound",
           {
             id: "audio-remote-inbound",
@@ -1104,32 +1068,9 @@ describe("WebRTC stats parsing", () => {
       report(7_000, 110_000, 50, 1),
       report(9_000, 140_000, 200, undefined, -1),
     ];
-    const connection = {
-      getStats: async () => reports.shift()!,
-    } as unknown as RTCPeerConnection;
-    const accumulator = createStatsAccumulator();
-
-    await collectConnectionMetrics(connection, "send", accumulator);
-    const remoteAppeared = await collectConnectionMetrics(
-      connection,
-      "send",
-      accumulator,
-    );
-    const stable = await collectConnectionMetrics(
-      connection,
-      "send",
-      accumulator,
-    );
-    const reset = await collectConnectionMetrics(
-      connection,
-      "send",
-      accumulator,
-    );
-    const invalid = await collectConnectionMetrics(
-      connection,
-      "send",
-      accumulator,
-    );
+    const previous = new Map<string, StatsAccumulator>();
+    const [, remoteAppeared, stable, reset, invalid] = reports.map(value => collectTrackConnectionMetrics(value, "send", previous,
+      { kind: "audio", trackIdentifier: "voice", audioTrackIdentifier: "voice" })[0]);
 
     expect(remoteAppeared).toMatchObject({
       audioBitrateKbps: 120,

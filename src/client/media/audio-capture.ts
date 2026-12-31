@@ -8,6 +8,9 @@ type BrowserAudioConstraints = MediaTrackConstraints & {
   restrictOwnAudio?: ConstrainBoolean;
 };
 
+/** What the room microphone does to a voice: nothing, the Browser's own processing, or that with the stronger suppressor. */
+export const voiceProcessingModes = ["off", "standard", "enhanced"] as const;
+
 export function audioInputConstraints(voiceProcessing: boolean): BrowserAudioConstraints {
   return {
     echoCancellation: voiceProcessing,

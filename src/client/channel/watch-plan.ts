@@ -1,15 +1,22 @@
 import type { NativePageMpdCatalog, NativePageMpdSelection } from "../native/wire";
+import { directWatchFormat } from "../../shared/watch-format";
 import type { WatchActivity, WatchFormat, WatchMode } from "./protocol";
-import { canWatchInBrowser } from "./watch-embed-source";
+import { canMoveWatchEmbed, canWatchInBrowser, watchEmbed } from "./watch-embed-source";
 import type { WatchMediaSources } from "./watch-page-media";
 import type { WatchPlayer } from "./watch-playback";
-import { watchDashMediaSource } from "./watch-resource";
+import { playerMediaSource } from "./watch-resource";
 
 /**
  * The order in which a shared video reaches people is one fact with one owner. A person gives an
  * address and presses one button; which resource, which tracks and which route are the software's
  * to try in this order, and a way that fails gives its place to the next.
  */
+
+/** What an entered address becomes: the site's own player, its webpage in the linked App, or the address itself as a video. */
+export function watchEntry(address: URL, pagePlayer: boolean): "embed" | "page" | "direct" {
+  if (watchEmbed(address.href) && canMoveWatchEmbed()) return "embed";
+  return pagePlayer && directWatchFormat(address) === undefined ? "page" : "direct";
+}
 
 /** One thing the sharer's webpage can offer for a chosen video. */
 export type WatchOffer =
@@ -20,8 +27,8 @@ export type WatchOffer =
   | { kind: "current"; url: string }
   /** A picture track and a sound track the page loaded as separate files. */
   | { kind: "indexed"; videoId: string; audioId?: string }
-  /** A manifest; its tracks are chosen once it has been read. */
-  | { kind: "mpd"; choiceId: string }
+  /** A manifest, with the tracks a person chose from it. Without them its tracks are chosen once it has been read. */
+  | { kind: "mpd"; choiceId: string; tracks?: NativePageMpdSelection }
   /** Nothing could be taken out of the page: each person plays it in their own App. */
   | { kind: "website" };
 
@@ -37,7 +44,7 @@ export function watchOffers(sources: Pick<WatchMediaSources, "currentChoiceId" |
 const picture = (track: { width?: number | null; height?: number | null }) => (track.width ?? 0) * (track.height ?? 0);
 
 export function supportsWatchTrack(mimeType: string, codec: string): boolean {
-  return watchDashMediaSource()?.isTypeSupported(`${mimeType}; codecs="${codec}"`) ?? true;
+  return playerMediaSource()?.isTypeSupported(`${mimeType}; codecs="${codec}"`) ?? true;
 }
 
 /** Prefer picture tracks near the player's duration, then picture size. Match sound to the chosen picture. */

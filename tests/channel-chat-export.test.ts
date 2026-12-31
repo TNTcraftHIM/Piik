@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, test, vi } from "vitest";
 import { RoomChatExport } from "../src/client/channel/components/ChannelRoomControls";
 import type { ChannelMessage } from "../src/client/channel/protocol";
-import { downloadBlob } from "../src/client/lib/download";
+import { saveBlob } from "../src/client/lib/download";
 import { en } from "../src/client/locales/en";
 
 const actions = vi.hoisted(() => [] as { icon: string; label: string; disabled?: boolean; onClick?: () => void }[]);
@@ -13,7 +13,7 @@ vi.mock("../src/client/channel/components/ChannelAction", () => ({ ChannelAction
 } }));
 vi.mock("../src/client/ui/copy", () => ({ isCopyKey: () => false, say: (key: keyof typeof en) => en[key],
   useCopy: () => ({ lang: "en", t: (key: keyof typeof en) => en[key] }) }));
-vi.mock("../src/client/lib/download", () => ({ downloadBlob: vi.fn() }));
+vi.mock("../src/client/lib/download", () => ({ saveBlob: vi.fn(async () => {}) }));
 
 beforeEach(() => { actions.length = 0; vi.clearAllMocks(); });
 
@@ -35,7 +35,7 @@ test("exports the loaded window as readable UTF-8 text without fetching history,
   expect(action.label).toBe("Export chat text (TXT)");
   expect(action.disabled).toBe(false);
   action.onClick!();
-  const [blob, filename] = vi.mocked(downloadBlob).mock.calls[0];
+  const [blob, filename] = vi.mocked(saveBlob).mock.calls[0];
   expect(blob.type).toBe("text/plain;charset=utf-8");
   expect(filename).toMatch(/^piik-chat-.*\.txt$/);
   expect(new Uint8Array(await blob.arrayBuffer()).slice(0, 3)).toEqual(new Uint8Array([239, 187, 191]));
@@ -44,12 +44,12 @@ test("exports the loaded window as readable UTF-8 text without fetching history,
 
 test.each([{ messages: [] }, { messages: [message(1, "")] }])("disables export when the loaded window has no text: $messages", ({ messages }) => {
   expect(render(messages).disabled).toBe(true);
-  expect(downloadBlob).not.toHaveBeenCalled();
+  expect(saveBlob).not.toHaveBeenCalled();
 });
 
 test("copied unnamed authors retain their own label in the transcript", async () => {
   const archived = { ...message(1, "Copied"), archivedAuthorName: "" };
   render([archived]).onClick!();
-  const [blob] = vi.mocked(downloadBlob).mock.calls[0];
+  const [blob] = vi.mocked(saveBlob).mock.calls[0];
   expect(await blob.text()).toMatch(/Guest #[2-9A-HJ-NP-Z]{4}\r\nCopied/);
 });

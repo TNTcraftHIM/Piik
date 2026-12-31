@@ -1,20 +1,14 @@
 // Control hint scenes (操作提示漫画): small explanatory scenes used
 // when contextual guidance helps, with captions added by Tooltip.
 // Same cast, palette, 180x108 (5:3) canvas, and motion
-// constitution as the state comics. Each scene group defines exactly its
-// own HintKind subset — the merge below then proves
-// completeness at compile time.
+// constitution as the state comics.
 
 import { createElement, memo, type CSSProperties } from "react";
-import type { HintKind, HintScene } from "../../../ui/visual-kinds";
-import { GENERAL_SCENES } from "./scenes";
+import type { HintKind } from "../../../ui/visual-kinds";
+import { HINT_SCENES } from "./scenes";
 import { comicStyle, getComicPresentation, type ComicTone, type ComicMotion } from "../comic-presentation";
 
-export type { HintKind, HintScene };
-
-export const HINT_SCENES: Record<HintKind, HintScene> = {
-  ...GENERAL_SCENES,
-};
+export type { HintKind };
 
 export const HINT_KINDS = Object.keys(HINT_SCENES) as HintKind[];
 
@@ -48,7 +42,6 @@ export const HintComic = memo(function HintComic({
     {
       key: kind,
       viewBox: "0 0 180 108",
-      "data-comic-tone": resolvedTone,
       "data-comic-motion": resolvedMotion,
       style,
       "aria-hidden": true,

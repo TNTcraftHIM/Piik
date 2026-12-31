@@ -136,6 +136,14 @@ pub struct Pad {
 }
 
 impl Pad {
+    #[cfg(test)]
+    pub(super) fn latest_report(&self) -> Option<Report> {
+        match *self.latest.borrow() {
+            Some(Update::Report(report)) => Some(report),
+            _ => None,
+        }
+    }
+
     pub fn update(&self, report: Report) -> Result<()> {
         self.send(Update::Report(report))
     }

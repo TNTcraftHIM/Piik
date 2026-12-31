@@ -76,7 +76,9 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     let candidate_page = Uuid::new_v4();
     let choice_a = Uuid::new_v4();
     let choice_b = Uuid::new_v4();
-    let (_page_lifetime, retired) = watch::channel(false);
+    let (page_lifetime, retired) = watch::channel(false);
+    let changed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let replacement = changed.clone();
     let (events, _events) = mpsc::channel(8);
     let connection = Arc::new(Connection::new(
         Some(Arc::new(move |command| {
@@ -98,7 +100,7 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
                         url: format!("{origin}/{directory}/manifest.mpd"),
                         request: None,
                         format: Format::Dash,
-                        size: None,
+                        size: replacement.load(Ordering::SeqCst).then_some(123),
                         retired: retired.clone(),
                         cookies: Arc::new(|_| Box::pin(async { Ok(None) })),
                     }, Default::default())));
@@ -141,12 +143,13 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
         }
     });
     let a = connection
-        .inspect_mpd(page, None, choice_a, Uuid::new_v4())?
+        .inspect_mpd(page, None, choice_a, Uuid::new_v4(), false)?
         .await?;
     if let Ok(path) = std::env::var("PIIK_MPD_CATALOG_EXPORT") {
         std::fs::write(path, serde_json::to_vec_pretty(&a)?)?;
     }
     let (source_a, video_a, audio_a) = selection(&a);
+    assert!(a.get("retainedOnStop").is_none());
     connection
         .prepare_mpd_media(page, None, source_a, video_a, Some(audio_a), true, host.clone())?
         .await?;
@@ -160,9 +163,10 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert!(prefix.contains("avc1.4d401f"));
     assert_eq!(registrations.load(Ordering::SeqCst), 1);
     let b = connection
-        .inspect_mpd(page, None, choice_b, Uuid::new_v4())?
+        .inspect_mpd(page, None, choice_b, Uuid::new_v4(), true)?
         .await?;
     let (source_b, video_b, audio_b) = selection(&b);
+    assert_eq!(b["retainedOnStop"], true);
     assert_ne!(source_a, source_b);
     assert_ne!(video_a, video_b);
     assert!(
@@ -182,9 +186,10 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert_eq!(connection.media_sources(page, None).byte_source.unwrap().resource_id, root_a);
     // Both players live inside the same document.
     let candidate = connection
-        .inspect_mpd(page, Some(candidate_page), choice_b, Uuid::new_v4())?
+        .inspect_mpd(page, Some(candidate_page), choice_b, Uuid::new_v4(), true)?
         .await?;
     let (candidate_source, candidate_video, candidate_audio) = selection(&candidate);
+    assert!(candidate.get("retainedOnStop").is_none());
     assert_ne!(candidate_source, source_b);
     assert!(
         matches!(connection.prepare_mpd_media(page, Some(candidate_page), source_b, video_b, Some(audio_b), false, host.clone()), Err(e) if e.to_string() == "watch_source_changed")
@@ -237,6 +242,36 @@ async fn mpd_catalog_replacement_rejects_stale_choices_without_retiring_active_r
     assert!(
         matches!(connection.read_resource(page, root_a, root_a, Uuid::new_v4(), 0, 16), Err(e) if e.to_string() == "watch_source_retired")
     );
+    // Leave a new inspection and preparation unpolled: stop must cancel
+    // both without losing the last completed catalog or its original IDs.
+    let inspect = connection.inspect_mpd(page, None, choice_a, Uuid::new_v4(), true)?;
+    let pending = connection.prepare_mpd_media(page, None, source_b, video_b, None, false, host.clone())?;
+    connection.stop_media(page);
+    assert!(inspect.await.is_err());
+    assert!(pending.await.is_err());
+    changed.store(true, Ordering::SeqCst);
+    let changed_source = connection.prepare_mpd_media(page, None, source_b, video_b, None, false, host.clone())?;
+    assert_eq!(changed_source.await.unwrap_err().to_string(), "watch_source_changed");
+    changed.store(false, Ordering::SeqCst);
+    let retry = connection.prepare_mpd_media(page, None, source_b, video_b, Some(audio_b), false, host.clone())?;
+    retry.await?;
+    let new_root = connection.media_sources(page, None).reader.unwrap().resource_id;
+    assert_ne!(new_root, root_a);
+    connection.retire_media(page, root_a);
+    assert_eq!(connection.media_sources(page, None).reader.unwrap().resource_id, new_root);
+    assert_eq!(paths.lock().unwrap().len(), 3);
+    connection.stop_media(page);
+    let other = connection.inspect_mpd(candidate_page, None, choice_b, Uuid::new_v4(), true)?.await?;
+    let (other_source, other_video, _) = selection(&other);
+    connection.close_page(candidate_page);
+    assert!(connection.prepare_mpd_media(candidate_page, None, other_source, other_video, None, false, host.clone()).is_err());
+    page_lifetime.send_replace(true);
+    assert!(connection.prepare_mpd_media(page, None, source_b, video_b, None, false, host.clone()).is_err());
+    tokio::time::timeout(Duration::from_secs(1), async {
+        while connection.media.lock().unwrap().contains_key(&(page, None)) {
+            tokio::task::yield_now().await;
+        }
+    }).await?;
     drop(connection);
     drop(host);
     host_task.abort();
@@ -264,7 +299,7 @@ async fn mpd_inspection_cancel_uses_existing_read_owner_and_releases_pending_con
     ));
     let page = Uuid::new_v4();
     let read_id = Uuid::new_v4();
-    let work = connection.inspect_mpd(page, None, Uuid::new_v4(), read_id)?;
+    let work = connection.inspect_mpd(page, None, Uuid::new_v4(), read_id, false)?;
     let waiting = tokio::spawn(work);
     tokio::time::timeout(Duration::from_secs(1), async {
         while held.lock().unwrap().is_none() {

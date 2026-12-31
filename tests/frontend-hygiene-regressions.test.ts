@@ -74,12 +74,12 @@ describe("Tier 1B frontend hygiene regressions", () => {
       readyState = FakeSocket.OPEN;
       onopen: (() => void) | null = null;
       onmessage: ((event: { data: string }) => void) | null = null;
-      onclose: (() => void) | null = null;
+      onclose: ((event: CloseEvent) => void) | null = null;
       onerror: (() => void) | null = null;
       sent: Array<Record<string, unknown>> = [];
       constructor(_url: URL) { FakeSocket.current = this; }
       send(data: string) { this.sent.push(JSON.parse(data)); }
-      close() { this.readyState = 3; this.onclose?.(); }
+      close() { this.readyState = 3; this.onclose?.(new CloseEvent("close")); }
       receive(event: object) { this.onmessage?.({ data: JSON.stringify(event) }); }
     }
     const view = Object.assign(new EventTarget(), {
@@ -176,7 +176,7 @@ describe("Tier 1B frontend hygiene regressions", () => {
     try {
       await act(async () => { root.render(createElement(Harness)); });
       await act(async () => { await vi.waitFor(() => expect(FakeSocket.current).toBeDefined()); });
-      const firstSocket = FakeSocket.current;
+      const firstSocket = FakeSocket.current, place = () => controller.historyByRoom["room-1"]?.places?.get("page");
       await act(async () => {
         await firstSocket.onopen?.();
         firstSocket.receive({
@@ -195,7 +195,7 @@ describe("Tier 1B frontend hygiene regressions", () => {
         });
       }
       await act(async () => {
-        const loading = initial.loadMessage("room-1", 2);
+        const loading = initial.loadMessage("room-1", "page", 2);
         await vi.waitFor(() => expect(pendingConversation.some(cmd => cmd.type === "history" && cmd.before === 3)).toBe(true));
         const histReq = pendingConversation.findLast(cmd => cmd.type === "history" && cmd.before === 3)!;
         deliver({
@@ -208,16 +208,16 @@ describe("Tier 1B frontend hygiene regressions", () => {
         });
         await loading;
       });
-      expect(controller.messagesByRoom["room-1"]?.map(m => m.seq)).toEqual([2]);
-      expect(controller.historyByRoom["room-1"]?.atLatest).toBe(false);
+      expect(place()?.messages.map(m => m.seq)).toEqual([2]);
+      expect(place()?.history.atLatest).toBe(false);
 
       // Persisted pagehide closes the transport; identity-owned paged-away history survives.
       await act(async () => {
         view.dispatchEvent(Object.assign(new Event("pagehide"), { persisted: true }));
       });
       expect(controller.connection).toBe("closed");
-      expect(controller.messagesByRoom["room-1"]?.map(m => m.seq)).toEqual([2]);
-      expect(controller.historyByRoom["room-1"]?.atLatest).toBe(false);
+      expect(place()?.messages.map(m => m.seq)).toEqual([2]);
+      expect(place()?.history.atLatest).toBe(false);
 
       // Persisted pageshow restarts the same session; same-owner Welcome retains the paged-away history window.
       await act(async () => {
@@ -234,8 +234,8 @@ describe("Tier 1B frontend hygiene regressions", () => {
         });
       });
       expect(controller.connection).toBe("connected");
-      expect(controller.messagesByRoom["room-1"]?.map(m => m.seq)).toEqual([2]);
-      expect(controller.historyByRoom["room-1"]?.atLatest).toBe(false);
+      expect(place()?.messages.map(m => m.seq)).toEqual([2]);
+      expect(place()?.history.atLatest).toBe(false);
 
       // A Welcome for a different identity evicts the prior owner's history, readers, and playback overrides cleanly.
       await act(async () => {

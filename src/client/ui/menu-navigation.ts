@@ -13,6 +13,8 @@ export function navigateMenu(event: KeyboardEvent<HTMLDivElement>) {
   else if (event.key === "Home") next = items[0];
   else if (event.key === "End") next = items.at(-1);
   else if (event.key.length === 1 && event.key !== " ") {
+    // Typing belongs to the menu, also when no item starts with it.
+    event.preventDefault();
     next = [...items.slice(current + 1), ...items.slice(0, current + 1)].find(item =>
       (item.querySelector(".lr-choice-menu-label") ?? item).textContent?.toLocaleLowerCase().startsWith(event.key.toLocaleLowerCase()));
   }

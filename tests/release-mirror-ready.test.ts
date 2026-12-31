@@ -147,6 +147,20 @@ test("a missing attachment or conflicting source marker fails rather than claimi
   await expect(mirrorReadiness(source, async () => ({ ...mirror, body: `<!-- piik-source: ${"c".repeat(40)} -->` }))).rejects.toThrow("different or unknown source revision");
 });
 
+test("a reserved source marker in release notes is rejected before mirror creation", async () => {
+  const request = vi.fn();
+  await expect(prepareMirrorRelease({ ...source, body: mirror.body }, request)).rejects.toThrow("mirror source marker");
+  expect(request).not.toHaveBeenCalled();
+});
+
+test.each([revision, "c".repeat(40)])("rejects a second source marker on stable and pending mirrors (%s)", async other => {
+  for (const prerelease of [false, true]) {
+    const body = [mirror.body, `<!-- piik-source: ${other} -->`].join("\r\n");
+    await expect(mirrorReadiness(source, async () => ({ ...mirror, prerelease, body })))
+      .rejects.toThrow("different or unknown source revision");
+  }
+});
+
 test("a provider source archive cannot stand in for a published package", async () => {
   await expect(mirrorReadiness(source, async () => ({ ...mirror,
     assets: mirror.assets.map(asset => ({ ...asset, type: "source" })),

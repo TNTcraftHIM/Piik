@@ -53,7 +53,7 @@ pub enum Routing {
 
 pub(crate) struct Signaling {
     destination: Uri,
-    proxy: Option<Intercept>,
+    use_proxy: bool,
     connector: Option<Connector>,
     proxy_tls: Option<rustls::ClientConfig>,
 }
@@ -61,8 +61,7 @@ pub(crate) struct Signaling {
 impl Signaling {
     pub(crate) async fn new(url: &str, routing: Routing) -> Result<Self> {
         let url = url::Url::parse(url)?;
-        let proxy = (!matches!(routing, Routing::OwnedListener) && !is_loopback(&url))
-            .then(Matcher::from_system);
+        let use_proxy = !matches!(routing, Routing::OwnedListener) && !is_loopback(&url);
         let connector = match routing {
             Routing::ConfiguredWithTls(tls) => Some(Connector::Rustls(tls)),
             #[cfg(target_os = "android")]
@@ -70,14 +69,6 @@ impl Signaling {
             #[cfg(not(target_os = "android"))]
             _ => None,
         };
-        Self::with_matcher(&url, proxy.as_ref(), connector)
-    }
-
-    fn with_matcher(
-        url: &url::Url,
-        matcher: Option<&Matcher>,
-        connector: Option<Connector>,
-    ) -> Result<Self> {
         let scheme = match url.scheme() {
             "ws" => "http",
             "wss" => "https",
@@ -94,19 +85,9 @@ impl Signaling {
             .authority(format!("{host}:{port}"))
             .path_and_query("/")
             .build()?;
-        let proxy = matcher.and_then(|matcher| matcher.intercept(&destination));
-        if let Some(proxy) = &proxy {
-            ensure!(
-                matches!(
-                    proxy.uri().scheme_str(),
-                    Some("http" | "https" | "socks5" | "socks5h")
-                ),
-                "unsupported signaling proxy scheme"
-            );
-        }
         Ok(Self {
             destination,
-            proxy,
+            use_proxy,
             connector,
             proxy_tls: None,
         })
@@ -117,15 +98,31 @@ impl Signaling {
         request: Request,
         limits: WebSocketConfig,
     ) -> Result<Socket> {
-        let stream = match &self.proxy {
+        self.connect_with(request, limits, Matcher::from_system).await
+    }
+
+    // A host outlives its sockets. Select a route for each dial, never for an open socket.
+    fn proxy_for_attempt(&self, lookup: impl FnOnce() -> Matcher) -> Option<Intercept> {
+        self.use_proxy.then(lookup)?.intercept(&self.destination)
+    }
+
+    async fn connect_with(
+        &mut self,
+        request: Request,
+        limits: WebSocketConfig,
+        lookup: impl FnOnce() -> Matcher,
+    ) -> Result<Socket> {
+        let stream = match self.proxy_for_attempt(lookup) {
             Some(proxy) => {
-                connect_proxy(proxy, &self.destination, &mut self.proxy_tls).await?
+                connect_proxy(&proxy, &self.destination, &mut self.proxy_tls).await?
             }
             None => {
-                let stream =
-                    TcpStream::connect(self.destination.authority().unwrap().as_str()).await?;
-                stream.set_nodelay(true)?;
-                TokioIo::new(MaybeHttpsStream::Http(TokioIo::new(stream)))
+                // Race address families inside the session's connect deadline.
+                // The WebSocket handshake below owns TLS for wss.
+                let mut tcp = HttpConnector::new();
+                tcp.enforce_http(false);
+                tcp.set_nodelay(true);
+                TokioIo::new(MaybeHttpsStream::Http(tcp.call(self.destination.clone()).await?))
             }
         };
         Ok(
@@ -589,11 +586,7 @@ mod tests {
             .https(format!("https://fixture:secret@{}", proxy.local_addr()?))
             .build();
         let url = url::Url::parse("wss://signal.invalid/channel")?;
-        let mut dial = Signaling::with_matcher(
-            &url,
-            Some(&matcher),
-            Some(Connector::Rustls(Arc::new(target_trust))),
-        )?;
+        let mut dial = Signaling::new(url.as_str(), Routing::ConfiguredWithTls(Arc::new(target_trust))).await?;
         dial.proxy_tls = Some(proxy_trust);
         let mut request = url.as_str().into_client_request()?;
         request
@@ -633,7 +626,7 @@ mod tests {
         };
         timeout(Duration::from_secs(5), async {
             let client = async {
-                let _socket = dial.connect(request, WebSocketConfig::default()).await?;
+                let _socket = dial.connect_with(request, WebSocketConfig::default(), || matcher).await?;
                 Result::<()>::Ok(())
             };
             tokio::try_join!(client, target_task, proxy_task)
@@ -702,12 +695,27 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn unsupported_proxy_scheme_reaches_the_signaling_owner() -> Result<()> {
-        let matcher = Matcher::builder().https("socks4://localhost:1080").build();
-        let url = url::Url::parse("wss://signal.invalid/channel")?;
-        let result = Signaling::with_matcher(&url, Some(&matcher), None);
-        assert_eq!(result.err().unwrap().to_string(), "unsupported signaling proxy scheme");
+    #[tokio::test]
+    async fn signaling_rechecks_routes_between_attempts_without_changing_bypasses() -> Result<()> {
+        let url = "wss://signal.invalid/channel";
+        let mut dial = Signaling::new(url, Routing::Configured).await?;
+        let unsupported = || Matcher::builder().https("socks4://localhost:1080").build();
+        let result = dial.connect_with(url.into_client_request()?, WebSocketConfig::default(), unsupported).await;
+        assert_eq!(result.err().unwrap().to_string(), "unsupported proxy scheme");
+
+        for port in [None, Some(8123), Some(8124), None] {
+            let proxy = dial.proxy_for_attempt(|| match port {
+                Some(port) => Matcher::builder().https(format!("http://localhost:{port}")).build(),
+                None => Matcher::builder().build(),
+            });
+            assert_eq!(proxy.and_then(|p| p.uri().port_u16()), port);
+        }
+        assert!(dial.proxy_for_attempt(|| Matcher::builder()
+            .https("http://localhost:8124").no("signal.invalid").build()).is_none());
+        for (target, routing) in [(url, Routing::OwnedListener), ("ws://localhost/channel", Routing::Configured)] {
+            let direct = Signaling::new(target, routing).await?;
+            assert!(direct.proxy_for_attempt(|| panic!("direct route consulted system proxy")).is_none());
+        }
         Ok(())
     }
 
@@ -730,11 +738,7 @@ mod tests {
             };
             let matcher = Matcher::builder().https(proxy_url).build();
             let url = url::Url::parse("wss://signal.invalid/channel")?;
-            let mut dial = Signaling::with_matcher(
-                &url,
-                Some(&matcher),
-                Some(Connector::Rustls(Arc::new(target_trust))),
-            )?;
+            let mut dial = Signaling::new(url.as_str(), Routing::ConfiguredWithTls(Arc::new(target_trust))).await?;
             let request = url.as_str().into_client_request()?;
             let target_task = async {
                 let (tcp, _) = target.accept().await?;
@@ -785,7 +789,7 @@ mod tests {
             };
             timeout(Duration::from_secs(5), async {
                 let client = async {
-                    let _socket = dial.connect(request, WebSocketConfig::default()).await?;
+                    let _socket = dial.connect_with(request, WebSocketConfig::default(), || matcher).await?;
                     Result::<()>::Ok(())
                 };
                 tokio::try_join!(client, target_task, proxy_task)
@@ -1063,7 +1067,8 @@ mod tests {
             .build();
         let url = url::Url::parse(&format!("ws://{}/channel", target.local_addr()?))?;
         // Inject a matcher to test the refusal branch even for a local fixture.
-        let mut dial = Signaling::with_matcher(&url, Some(&matcher), None)?;
+        let mut dial = Signaling::new(url.as_str(), Routing::Configured).await?;
+        dial.use_proxy = true;
         let request = url.as_str().into_client_request()?;
         let reject = async {
             let (mut tcp, _) = proxy.accept().await?;
@@ -1077,7 +1082,7 @@ mod tests {
             Result::<()>::Ok(())
         };
         let (result, rejected) = timeout(Duration::from_secs(5), async {
-            tokio::join!(dial.connect(request, WebSocketConfig::default()), reject)
+            tokio::join!(dial.connect_with(request, WebSocketConfig::default(), || matcher), reject)
         })
         .await?;
         rejected?;

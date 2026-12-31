@@ -1,64 +1,62 @@
-import { createRef, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from "react";
+import { createRef, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { VoiceOverlay, isRoomToolPinned, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
-import { FloatingPanel, type PanelWindowControl } from "../../components/living/FloatingPanel";
-import { Btn, RangeSlider, SegmentedChoice } from "../../components/living/primitives";
+import { ChatTabLabel } from "./ChatTabLabel";
+import { isRoomToolPinned, isSpeakerOverlay, type OverlayMode } from "./voice-overlay";
+import { FloatingPanel } from "../../components/living/FloatingPanel";
+import { Btn, SegmentedChoice, SwitchItem } from "../../components/living/primitives";
 import { useAnchoredPopover } from "../../components/living/use-anchored-popover";
 import { Tooltip } from "../../components/living/Tooltip";
+import { readRoomPreferences, saveRoomPreferences } from "../../lib/room-preferences";
 import { Glyph } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
-import { panelWindowAPI, SurfaceDocument } from "../../ui/panel-window";
+import { panelWindowAPI } from "../../ui/panel-window";
 import "./channel-room-tool.css";
 
 export interface RoomToolSurface { open: boolean; document: Document | null; mode?: OverlayMode }
-type Slots = { couch: RefObject<HTMLDivElement | null>; conversation: RefObject<HTMLDivElement | null>; voice: RefObject<HTMLDivElement | null> };
-const parts = ["couch", "conversation", "voice"] as const;
-function target() { const node = document.createElement("div"); node.style.display = "contents"; return node; }
-function move(node: HTMLElement, parent: HTMLElement | null) {
-  if (!parent || node.parentElement === parent) return;
-  if (node.isConnected && parent.isConnected && node.ownerDocument === parent.ownerDocument && "moveBefore" in parent) {
-    parent.moveBefore(node, null);
-  } else parent.append(node);
-}
 
-function WindowSettings({ opacity, perPixel, onOpacity, onPin }: { opacity: number; perPixel(): boolean; onOpacity(value: number): void; onPin(): void }) {
+function WindowSettings({ transparent, perPixel, onTransparent, onPin, onOpenChange }: {
+  transparent: boolean; perPixel(): boolean; onTransparent(value: boolean): void; onPin(): void; onOpenChange(open: boolean): void;
+}) {
   const { t } = useCopy();
   const id = useId();
   const anchor = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const panelRef = useAnchoredPopover(anchor, panel, { side: "above" });
   return <span ref={anchor} className="c3-room-tool-settings">
-    <Btn icon="pin" size="compact" quiet textTooltip title="channel.roomTool.settings"
+    <Btn icon="pin" size="compact" quiet title="channel.roomTool.settings" cap="channel.roomTool.pin"
       hasPopup="dialog" popoverTarget={id} controls={id} expanded={open} />
     <div ref={panelRef} id={id} popover="auto" role="dialog" aria-label={t("channel.roomTool.settings")} className="lr-anchored-card"
-      onToggle={event => { if (event.target === event.currentTarget) setOpen(event.newState === "open"); }}>
+      onToggle={event => {
+        if (event.target === event.currentTarget) {
+          const next = event.newState === "open";
+          setOpen(next);
+          onOpenChange(next);
+        }
+      }}>
       <p>{t("channel.roomTool.pinHelp")}</p>
-      <label className="c3-room-tool-opacity">
-        <span>{t(open && perPixel() ? "channel.roomTool.backingOpacity" : "channel.roomTool.opacity")}</span><span aria-hidden="true">{opacity}%</span>
-        <RangeSlider min={0} max={100} value={opacity} aria-valuetext={`${opacity}%`} onChange={event => onOpacity(event.currentTarget.valueAsNumber)} />
-      </label>
+      {open && perPixel() && <SwitchItem label={t("channel.roomTool.transparent")} checked={transparent} onChange={onTransparent} />}
       <Btn icon="pin" className="c3-room-tool-pin" size="compact" tone="primary" title="channel.roomTool.pin" cap="channel.roomTool.pin"
         onClick={() => { panel.current?.hidePopover(); onPin(); }} />
     </div>
   </span>;
 }
 
-/** Three page slots share one room tool without remounting their content. */
-export function ChannelRoomTool({ sessionId, title, voiceRoomName, home, returnHome, triggerHome, allowInlineTrigger = true, surface, onSurfaceChange, couch, conversation, voice }: {
-  sessionId: string | null; title: string; voiceRoomName?: string; home: Slots; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
-  returnHome?: HTMLElement | null;
+/** The room beside other windows: its couch, its chat and its call once more, while the page keeps its own. */
+export function ChannelRoomTool({ sessionId, title, voiceRoomName, unread = false, triggerHome, allowInlineTrigger = true, surface, onSurfaceChange, children, voicePeople, voiceControls }: {
+  sessionId: string | null; title: string; voiceRoomName?: string; unread?: boolean; surface: RoomToolSurface; onSurfaceChange: (surface: RoomToolSurface) => void;
   triggerHome?: HTMLElement | null;
   allowInlineTrigger?: boolean;
-  couch: ReactNode; conversation: ReactNode; voice: ReactNode;
+  /** The tool's Chat page, given whether it shows. It stays while the Voice page does. */
+  children(shown: boolean): ReactNode;
+  /** The tool's Voice page. */
+  voicePeople: ReactNode;
+  /** The call's controls at the foot of the window. */
+  voiceControls: ReactNode;
 }) {
   const { t } = useCopy();
   const id = useId();
-  const couchSlot = useRef<HTMLDivElement>(null), conversationSlot = useRef<HTMLDivElement>(null), voiceSlot = useRef<HTMLDivElement>(null);
-  const [targets] = useState(() => ({ couch: target(), conversation: target(), voice: target() }));
-  const panel = useRef<PanelWindowControl>(null);
-  const [opacity, setOpacity] = useState(80);
+  const [transparent, setTransparent] = useState(() => readRoomPreferences("roomWindowTransparent"));
   const mode = surface.mode ?? "panel";
-  const [overlayTarget, setOverlayTarget] = useState<HTMLDivElement | null>(null);
   const [readyDocument, setReadyDocument] = useState<Document | null>(null);
   useLayoutEffect(() => { setReadyDocument(null); }, [sessionId]);
   const detached = Boolean(surface.document && surface.document !== document);
@@ -77,35 +75,25 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, home, returnH
   // A window the App composes per pixel shows the desktop where the page paints nothing. The App can add its flag after
   // the window is ready, so it is read when the settings open and when pinning.
   const perPixel = () => !!bridge && readyDocument?.defaultView?.piikVoiceOverlayTransparency === "per-pixel";
-  const [seeThrough, setSeeThrough] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const overlay = isSpeakerOverlay(mode);
   const pinned = isRoomToolPinned(mode);
   const canPin = bridge && (overlay || bridge.supportedModes?.includes("panel-pinned"));
-  const panelOpen = surface.open && !overlay;
-  const voiceInTool = surface.open && !pinned;
+  const interactive = surface.open && !pinned;
+  if (settingsOpen && (!canPin || !interactive)) setSettingsOpen(false);
+  // The settings show what pinning leaves while they are open.
+  const clearSurface = transparent && (pinned || settingsOpen) && perPixel();
   const presentation = (next: OverlayMode) => {
-    // Per pixel, the window stays whole and the slider sets the content's backing instead.
-    const clear = perPixel();
-    if (bridge && !bridge(next, clear ? 100 : opacity)) return;
-    setSeeThrough(clear);
+    // An App that cannot leave the background out fades the whole window a little instead.
+    if (bridge && !bridge(next, perPixel() ? 100 : 80)) return;
     onSurfaceChange({ ...surface, mode: next });
   };
   useLayoutEffect(() => {
     if (overlay && !voiceRoomName) presentation("panel");
   }, [overlay, voiceRoomName, bridge]);
-  const label = pinned ? t("channel.roomTool.unlock") : surface.open ? t("channel.roomTool.returnRoomToPage")
-    : inline ? t("channel.roomTool.roomPanel")
+  const label = pinned ? t("channel.roomTool.unlock") : surface.open ? t(detached ? "channel.roomTool.closeWindow" : "channel.roomTool.closePanel")
+    : inline ? t("channel.roomTool.openPanel")
     : t("channel.roomTool.popOutRoom");
-  // A stable home ref can point to a new layout slot; an open tool keeps its content.
-  const place = (open: boolean) => {
-    move(targets.couch, (open && !overlay ? couchSlot : home.couch).current);
-    move(targets.conversation, (open && !overlay ? conversationSlot : home.conversation).current);
-    move(targets.voice, (open && !pinned ? voiceSlot : home.voice).current);
-  };
-  useLayoutEffect(() => {
-    place(surface.open);
-  });
-  useEffect(() => () => { for (const part of parts) targets[part].remove(); }, [targets]);
   const entry = <div className="c3-room-tool-entry">
     <Tooltip text={label}>
       <button ref={trigger} type="button" className={`lr-btn is-compact is-quiet${surface.open ? " is-on" : ""}`} aria-label={label}
@@ -115,45 +103,28 @@ export function ChannelRoomTool({ sessionId, title, voiceRoomName, home, returnH
     </Tooltip>
   </div>;
   return <>
-    {panelOpen && returnHome && createPortal(<>
-      <strong>{title}</strong><p>{t("channel.roomTool.inWindow")}</p>
-      <Btn icon="pipExit" size="compact" cap="channel.roomTool.returnRoomToPage" title="channel.roomTool.returnRoomToPage"
-        onClick={() => detached ? panel.current?.close() : trigger.current?.click()} />
-    </>, returnHome)}
     {showTrigger && (triggerHome ? createPortal(entry, triggerHome) : entry)}
     <FloatingPanel key={sessionId} onDetachedTrigger={pinned ? () => presentation(overlay ? "editing" : "panel") : undefined} onNativeReady={setReadyDocument}
-      windowControl={panel} id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
-      directWindow className={`c3-room-tool${pinned ? " is-room-pinned" : ""}${pinned && seeThrough ? " is-see-through" : ""}`}
-      style={seeThrough ? { "--room-backing": opacity / 100 } as CSSProperties : undefined}
+      id={id} trigger={trigger} title={overlay ? voiceRoomName ?? title : title}
+      directWindow className={`c3-room-tool${pinned ? " is-room-pinned" : ""}${clearSurface ? " is-see-through" : ""}`}
       onOpenChange={(open, owner) => {
-        // Placement-dependent children must render against their new ancestry.
         if (owner === document) setReadyDocument(null);
-        place(open);
         onSurfaceChange({ open, document: owner, mode: open ? mode : "panel" });
       }}>
-      {voiceInTool && voiceRoomName && <div className="c3-room-tool-modes">
+      {interactive && voiceRoomName && <div className="c3-room-tool-modes">
         <SegmentedChoice<"panel" | "editing"> label={t("channel.roomTool.roomPanel")}
-          options={[{ value: "panel", label: t("conversation.chat") },
+          options={[{ value: "panel", label: <ChatTabLabel unread={unread && overlay} /> },
             { value: "editing", label: t("channel.roomTool.voice") }]}
           value={overlay ? "editing" : "panel"} onChange={presentation} />
       </div>}
-      <div ref={couchSlot} className="c3-room-slot" />
-      <div ref={conversationSlot} className="c3-room-slot" />
-      <div ref={setOverlayTarget} className="c3-room-slot" />
-      <div className="c3-room-tool-footer" hidden={!voiceInTool}>
-        <div ref={voiceSlot} className="c3-room-slot" />
-        {canPin && voiceInTool && <WindowSettings opacity={opacity} perPixel={perPixel} onOpacity={setOpacity}
-          onPin={() => presentation(overlay ? "pinned" : "panel-pinned")} />}
-      </div>
+      {surface.open && children(!overlay)}
+      {overlay && voicePeople}
+      {interactive && detached && <div className="c3-room-tool-footer">
+        {voiceControls}
+        {canPin && <WindowSettings transparent={transparent} perPixel={perPixel}
+          onTransparent={value => { setTransparent(value); saveRoomPreferences({ roomWindowTransparent: value }); }}
+          onPin={() => presentation(overlay ? "pinned" : "panel-pinned")} onOpenChange={setSettingsOpen} />}
+      </div>}
     </FloatingPanel>
-    <SurfaceDocument.Provider value={panelOpen ? surface.document : null}>
-      {createPortal(couch, targets.couch, sessionId)}
-      {createPortal(conversation, targets.conversation)}
-    </SurfaceDocument.Provider>
-    <SurfaceDocument.Provider value={voiceInTool ? surface.document : null}>
-      <VoiceOverlay.Provider value={overlay && overlayTarget ? { mode, target: overlayTarget } : null}>
-        {createPortal(voice, targets.voice, sessionId)}
-      </VoiceOverlay.Provider>
-    </SurfaceDocument.Provider>
   </>;
 }

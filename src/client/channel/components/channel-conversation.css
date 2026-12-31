@@ -1,36 +1,27 @@
 .c3-conversation { flex: 1; min-width: 0; min-height: min-content; display: flex; flex-direction: column; gap: 16px; padding: 20px 24px; container: conversation / inline-size; }
 .c3-conversation[hidden] { display: none; }
 .c3-workspace:not(.has-screens) .c3-conversation { width: 100%; }
-.c3-workspace:not(.has-screens) .c3-chat-heading { display: none; }
-.c3-chat-heading { display: flex; align-items: center; gap: 7px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
-.c3-chat-heading > span { color: var(--muted); margin-inline-start: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* History yields space; the composer and a readable message remain part of the minimum. */
-.c3-message-log { flex: 1; min-height: 2lh; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 2px 3px; }
+.c3-message-frame { --search-end: calc(var(--control-dense-size) + 12px); position: relative; flex: 1; min-height: 2lh; display: flex; flex-direction: column; }
+.c3-message-log { flex: 1; min-height: 0; container: message-log / size; overflow-y: auto; overflow-wrap: anywhere; padding: 4px var(--room-inset) 0; }
+/* A button that leads out of the view floats at the edge it leads over, so the messages stay where they are. */
+.c3-history-jump { position: absolute; z-index: 1; inset: auto 0 8px; display: grid; justify-items: center; gap: 6px; pointer-events: none; }
+/* At the upper edge it leaves the search its place: beside the button, below the open field. */
+.c3-history-jump.is-top { inset: 8px calc(var(--room-inset) + var(--search-end)) auto; }
+.c3-chat-search.lr-input ~ .c3-history-jump.is-top { inset-block-start: var(--chat-search-clear); }
+.c3-history-jump > * { pointer-events: auto; }
+.c3-history-jump > .lr-floating-surface { padding: 2px; }
+.c3-history-jump:not(.is-top) > .c3-settings-error { max-width: calc(100% - 2 * var(--room-inset)); }
+.c3-history-jump > .c3-settings-error { margin: 0; padding: 4px 10px; border-radius: var(--c3-inset-radius);
+  background: var(--surface-floating); box-shadow: var(--control-shadow); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }
 .c3-message-content { --chat-avatar-width: 2.5rem; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
-.c3-message-content:has(> .c3-room-start.is-entry),
-.c3-message-content:has(> .c3-chat-empty:only-child) { display: flex; flex-direction: column; }
+.c3-message-content[data-empty] { display: flex; flex-direction: column; }
 .c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
-.c3-room-start { display: flex; align-items: center; gap: 15px; margin: 16px 0 24px; }
-.c3-room-start-mark { display: grid; place-items: center; flex: none; width: 62px; height: 62px; border: 1px solid var(--line); border-radius: 20px; background: var(--wall); color: var(--couch-dark); }
-.c3-room-start h3 { margin: 0; font-size: var(--type-heading-size); line-height: var(--type-heading-line); font-weight: var(--type-weight-strong); letter-spacing: -.025em; overflow-wrap: anywhere; text-wrap: balance; }
-.c3-room-start p { max-width: 34ch; margin: 9px 0 0; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-wrap: pretty; }
-.c3-room-start.is-entry { flex: none; flex-direction: column; gap: 14px; width: min(390px, 100%); margin: auto; padding: 16px 12px; border: 0; text-align: center; }
-.c3-room-start.is-entry > div { min-width: 0; max-width: 100%; }
-.c3-room-start.is-entry .c3-room-start-mark { width: 78px; height: 78px; border-radius: 25px; }
-@container message-log (max-height: 13em) {
-  .c3-message-log .c3-room-start.is-entry { flex-direction: row; justify-content: center; gap: 8px; margin: auto; padding: 0; text-align: start; }
-  .c3-message-log .c3-room-start.is-entry .c3-room-start-mark { width: 36px; height: 36px; border-radius: var(--c3-inset-radius); }
-  .c3-message-log .c3-room-start.is-entry .c3-room-start-mark > svg { width: 26px; height: 26px; }
-  .c3-message-log .c3-room-start.is-entry p { margin-top: 2px; }
-}
-
-.c3-chat-panel .c3-room-start.is-entry h3 { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-chat-empty { margin: auto; padding: 24px 12px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-align: center; text-wrap: balance; }
 @media (max-width: 700px) {
   .c3-conversation { padding: 16px 14px; gap: 12px; }
 }
-.c3-message { display: flex; align-items: flex-start; gap: var(--chat-author-gap); margin: 16px 0 0; width: fit-content; max-width: 100%; }
-.c3-message:first-child { margin-top: 8px; }
+.c3-message { position: relative; display: flex; align-items: flex-start; gap: var(--chat-author-gap); margin: 8px 0 0; padding-block: 4px; }
 .c3-message > :is(.lr-person, .c3-message-avatar) { width: var(--chat-avatar-width); height: var(--chat-avatar-width); flex: none; margin-block-start: calc(var(--type-body-line) - var(--chat-avatar-width) / 2); }
 /* An author's name and picture, and a mention, open the person's card without changing the row's look; under a
    pointer the name underlines, as a voice room's name does. */
@@ -38,39 +29,113 @@
 .c3-message-avatar > .lr-person { display: block; width: 100%; height: 100%; }
 .c3-message-author { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 :is(.c3-message-author, button.c3-message-mention):hover { text-decoration: underline; text-underline-offset: 3px; }
-.c3-message-content-body { display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); }
-.c3-message-body { flex: 0 1 auto; width: fit-content; max-width: 100%; min-width: 0; }
+.c3-message-content-body { position: relative; display: flow-root; font-size: var(--type-body-size); line-height: var(--type-body-line); }
+.c3-message-body { flex: 1; min-width: 0; }
 .c3-message-content-body { --message-action-size: max(24px, var(--type-body-line)); max-width: 80ch; }
 .c3-message-content-body > .c3-message-reactions { display: inline; position: static; margin: 0; }
-.c3-message-content-body .c3-content-actions:not(:is(:popover-open, .\:popover-open)) {
-  position: static;
-  width: auto;
-  margin: 0;
-  margin-inline-start: 6px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  color: inherit;
-  overflow: visible;
-  vertical-align: top;
-  visibility: hidden;
+/* A row keeps the state of its own actions and hands it down: a rule that reaches them through the row's :has() would
+   restyle every loaded message whenever any :has() on the page changes. Buttons that slide are a layer that each frame of
+   the page has to place, seen or not, so a message out of use has none. One that keeps the focus of a mouse click has them,
+   so Tab reaches them. */
+.c3-message { --message-actions: none; }
+.c3-message:is(:hover, :focus-within, :has([aria-expanded="true"])) {
+  --message-actions: inline-flex;
+  --message-actions-container: message-actions / size;
+  --message-actions-timeline: --message-text;
 }
-.c3-message:not(.is-sending):is(:hover, :focus-within, :has([aria-expanded="true"])) .c3-content-actions { visibility: visible; }
-.c3-message .c3-content-actions:where(:not(:is(:popover-open, .\:popover-open))) .lr-btn { --button-size: var(--message-action-size); --button-icon-size: 16px; min-width: var(--message-action-size); height: var(--message-action-size); padding: 0 2px; line-height: 1; }
-@media (hover: none) and (pointer: coarse) {
-  .c3-message-content-body .c3-content-actions:not(:is(:popover-open, .\:popover-open)) { display: none; }
+.c3-message:is(:hover, :focus-visible, :has(:focus-visible, [aria-expanded="true"])) {
+  --message-actions-opacity: 1;
+  --message-actions-pointer: auto;
 }
-.c3-content-actions:is(:popover-open, .\:popover-open) {
+/* Keep the actions above the first line of a short message. */
+.c3-message-content-body .c3-message-actions-rail {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
   display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  /* The row ends before the chat's search, which floats over this corner of the messages. */
+  padding-inline-end: calc(var(--control-dense-size) + 4px);
+  pointer-events: none;
+  container: var(--message-actions-container, none);
+  view-timeline: var(--message-actions-timeline, none);
+}
+.c3-message-content-body .c3-content-actions:not(:popover-open) {
+  --actions-height: calc(var(--message-action-size) + 6px);
+  position: sticky;
+  inset: var(--actions-height) auto auto;
+  transform: translateY(-100%);
+  width: max-content;
+  /* Without a height of its own it can slide in a message of one line too. */
+  margin: 0 0 calc(-1 * var(--actions-height));
+  padding: 2px;
+  overflow: visible;
+  opacity: var(--message-actions-opacity, 0);
+  pointer-events: var(--message-actions-pointer, none);
+  transition: opacity var(--motion-feedback) ease;
+  @starting-style { opacity: 0; }
+}
+/* The header can scroll out while three or four lines are still in view. Keep those actions in
+   the avatar column until only the horizontal row fits again. */
+@supports (animation-timeline: view()) {
+  @media (hover: hover) and (pointer: fine) {
+    @container message-actions (3lh <= height < 5lh) {
+      .c3-message-content-body .c3-content-actions:not(:popover-open) {
+        animation: c3-actions-beside 1ms;
+        animation-timeline: --message-text;
+        animation-range: exit calc(-1 * var(--actions-height)) exit calc(100% - 2 * var(--actions-height));
+      }
+    }
+  }
+  @keyframes c3-actions-beside {
+    from, to {
+      display: grid;
+      grid-template-columns: repeat(2, max-content);
+      inset-block-start: 0;
+      align-self: flex-start;
+      transform: translateX(-100%);
+      margin: calc(var(--chat-avatar-width) / 2) 0 0;
+      padding: 0;
+      gap: 0;
+    }
+  }
+}
+/* Four actions fit in five lines when the gaps below the avatar give way.
+   A continuation already has the avatar column free. */
+@container message-actions (height >= 5lh) {
+  .c3-message-content-body .c3-content-actions:not(:popover-open) {
+    inset-block-start: 4px;
+    transform: none;
+    flex-direction: column;
+    align-self: flex-start;
+    width: var(--chat-avatar-width);
+    margin: var(--type-body-line) 0 0 calc(-1 * (var(--chat-avatar-width) + var(--chat-author-gap)));
+  }
+  .c3-message.is-continuation .c3-content-actions:not(:popover-open) { margin-block-start: 0; }
+}
+@container message-actions (5lh <= height < 6lh) {
+  .c3-message-content-body .c3-content-actions:not(:popover-open) { padding-block: 0; row-gap: 0; }
+  .c3-message:not(.is-continuation) .c3-content-actions:not(:popover-open) { margin-block-start: calc(var(--chat-avatar-width) / 2); }
+}
+.c3-message .c3-content-actions:where(:not(:popover-open)) .lr-btn { --button-size: var(--message-action-size); --button-icon-size: 16px; min-width: var(--message-action-size); height: var(--message-action-size); padding: 0 2px; line-height: 1; }
+@media (hover: none) and (pointer: coarse) {
+  .c3-message-content-body .c3-content-actions:not(:popover-open) { display: none; }
+  /* Holding a picture opens the message's actions, so it does not lift the picture for dragging. */
+  .c3-attachment img { -webkit-user-drag: none; }
+}
+.c3-content-actions:popover-open {
+  display: flex;
+  pointer-events: auto;
   flex-direction: column;
   align-items: stretch;
   gap: 4px;
   --sheet-padding-bottom: 8px;
 }
-.c3-content-actions:is(:popover-open, .\:popover-open) .lr-reaction-grid { align-self: center; }
-.c3-content-actions:is(:popover-open, .\:popover-open) > .lr-btn,
-.c3-content-actions:is(:popover-open, .\:popover-open) .c3-mention-author { justify-content: flex-start; min-height: var(--control-compact-size); width: 100%; }
-.c3-message-content-body .c3-message-reaction-counts:not(:empty) { display: inline-flex; flex-wrap: wrap; gap: 5px; margin-inline-start: 6px; vertical-align: middle; }
+.c3-content-actions:popover-open .lr-reaction-grid { align-self: center; }
+.c3-content-actions:popover-open > .lr-btn,
+.c3-content-actions:popover-open .c3-mention-author { justify-content: flex-start; min-height: var(--control-compact-size); width: 100%; }
+.c3-message-content-body .c3-message-reaction-counts:not(:empty) { display: inline-flex; flex-wrap: wrap; gap: 5px; vertical-align: middle; }
 .c3-message-edited {
   display: inline-block;
   color: var(--muted);
@@ -78,7 +143,6 @@
   line-height: var(--type-caption-line);
   font-style: italic;
 }
-.c3-message-markdown:has(> p:only-child) + .c3-message-edited { margin-inline-start: .5em; }
 .c3-mention-author { font-size: var(--button-icon-size); }
 .c3-mention-author.lr-btn > .lr-cap { font-size: var(--control-label-size); }
 @media (pointer: coarse) {
@@ -87,24 +151,23 @@
 .c3-message-meta { display: flex; align-items: baseline; gap: 0 8px; flex-wrap: wrap; }
 .c3-message-meta strong { font-size: var(--type-body-size); line-height: var(--type-body-line); font-weight: var(--type-weight-strong); }
 .c3-message-meta time { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); font-variant-numeric: tabular-nums; }
-.c3-message.is-sending { position: relative; }
 .c3-message.is-sending .c3-message-content-body { color: var(--muted); }
 .c3-message-sending { display: inline-flex; align-self: center; color: var(--muted); }
 .c3-message.is-continuation > .c3-message-sending { position: absolute; inset-block-start: 0; inset-inline-start: 0; justify-content: center; align-items: center;
   inline-size: var(--chat-avatar-width); block-size: var(--type-body-line); }
 .c3-message p { white-space: pre-wrap; font-size: inherit; line-height: inherit; margin: 0; }
-.c3-message.is-continuation { margin-top: 2px; padding-inline-start: calc(var(--chat-avatar-width) + var(--chat-author-gap)); }
+.c3-message.is-continuation { margin-top: 0; padding-inline-start: calc(var(--chat-avatar-width) + var(--chat-author-gap)); }
 .c3-message-date { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 24px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-message-date::before, .c3-message-date::after,
 .c3-unread-divider::before, .c3-unread-divider::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
 .c3-message-date > time { flex: none; }
-.c3-message-date + .c3-message { margin-top: 12px; }
+.c3-message-date + .c3-message { margin-top: 10px; }
 .c3-composer { display: flex; flex-direction: column; gap: 8px; flex: none; }
-.c3-compose-input { display: flex; align-items: center; gap: 2px; width: 100%; min-width: 0;
+.c3-compose-input { display: flex; align-items: end; gap: 2px; width: 100%; min-width: 0;
   padding: 3px 6px 3px 2px; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--surface-room);
   /* Its controls are concentric with it: its radius less its edge and padding. */
   --button-radius: calc(var(--c3-inset-radius) - 4px); }
-.c3-compose-reply { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.c3-compose-reply { display: flex; align-items: center; gap: 6px; width: 100%; min-width: 0; padding-block-end: 6px; padding-inline-end: 7px; border-bottom: 1px solid var(--line); }
 .c3-compose-reply > span:first-child { flex: 1; min-width: 0; }
 .c3-compose-reply > .lr-comic-tip-wrap { flex: none; }
 .c3-compose-reply strong, .c3-compose-reply small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
@@ -114,7 +177,7 @@
 .c3-message-reference { display: flex; align-items: center; gap: 6px; max-width: 100%; min-width: 0; padding: 3px 0; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: start; cursor: pointer; }
 .c3-message-reference.is-deleted { cursor: default; }
 .c3-message-reference > svg, .c3-message-reference > strong { flex: none; }
-.c3-message-reference > strong { max-width: 35%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.c3-message-reference > strong { max-width: 8em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-message-reference > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .c3-message-mention { padding: 0 2px; border-radius: 3px; color: var(--action); background: var(--control-hover); }
 .c3-message-mention.is-self { font-weight: var(--type-weight-strong); background: color-mix(in srgb, var(--action) 22%, var(--paper)); }
@@ -132,28 +195,51 @@ button.c3-message-mention { border: 0; font: inherit; line-height: normal; curso
   .c3-message:focus { background: color-mix(in srgb, var(--action) 12%, transparent); }
 }
 .c3-composer:focus-within .c3-compose-input { border-color: var(--action); }
-.c3-history-more { display: flex; justify-content: center; margin-bottom: 14px; }
-.c3-history-more:has(> .c3-settings-error) { flex-direction: column; align-items: center; gap: 4px; }
-:is(.c3-chat-history-layout, .c3-history-more) > .c3-settings-error { margin-block: 8px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }
-.c3-draft-files { display: grid; gap: 6px; max-height: 150px; overflow-y: auto; }
-.c3-draft-files > div { display: grid; grid-template-columns: auto minmax(0, 1fr) max-content max-content; align-items: center; gap: 8px; min-width: 0; padding: 4px 8px; background: var(--wall); border-radius: var(--c3-inset-radius); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-draft-file-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-draft-files small { color: var(--muted); white-space: nowrap; }
-.c3-draft-files .lr-btn { width: var(--control-compact-size); padding-inline: 0; }
-.c3-failed-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-file-error { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--danger-ink); }
+.c3-history-more { display: flex; justify-content: center; align-items: center; gap: 4px; margin-bottom: 14px; }
+.c3-history-more:has(> .c3-settings-error) { padding-inline-end: var(--search-end); }
+.c3-history-more > .c3-settings-error { margin: 0; min-width: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: balance; }
+.c3-history-more > .lr-btn { flex: none; }
+/* What has not gone out waits above the composer, in lists that scroll before they crowd out the composer. */
+.c3-draft-files, .c3-unsent { flex: none; max-height: 30dvh; overflow-y: auto; }
+.c3-draft-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.c3-unsent { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; padding-block-start: 8px; }
+.c3-draft-file { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; max-width: min(100%, 13rem); padding-inline-start: 10px; overflow: hidden; background: var(--wall); border-radius: var(--c3-inset-radius); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-draft-file > .lr-glyph { flex: none; color: var(--muted); }
+.c3-draft-file > div { flex: 1; min-width: 0; }
+.c3-draft-file-name { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A name that does not fit gives way before its end, where the number and the type stand. */
+.c3-file-name { display: flex; min-width: 0; white-space: pre; }
+.c3-file-name > :first-child { overflow: hidden; text-overflow: ellipsis; }
+.c3-file-name > :last-child { flex: none; }
+.c3-draft-file small { color: var(--muted); white-space: nowrap; }
+.c3-draft-file .lr-btn { width: var(--button-size); min-width: 0; padding-inline: 0; }
+.c3-draft-file.is-picture { padding: 0; }
+.c3-draft-file.is-picture img { display: block; width: 64px; height: 64px; object-fit: cover; }
+.c3-draft-file.is-picture > .lr-comic-tip-wrap:last-child { position: absolute; inset-block-start: 4px; inset-inline-end: 4px; }
+.c3-draft-file.is-picture .lr-btn { --button-size: 24px; --button-icon-size: 14px; --button-radius: 8px; border-width: 1px; box-shadow: none; }
+/* A finger gets the picture's whole corner. */
+.c3-draft-file.is-picture .lr-btn::after { content: ""; position: absolute; inset: -5px -5px -11px -11px; }
+/* A message that did not go out stays there as its own row: the words, then why, then what to do with it, under them
+   where the panel is narrow. */
+.c3-file-retry:has(> .c3-failed-message) { flex-wrap: wrap; row-gap: 0; }
+.c3-file-retry > .lr-notice-actions { margin-inline-start: auto; }
+.c3-failed-message { flex: 1 1 14em; min-width: 0; }
+.c3-failed-message > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-body-size); line-height: var(--type-body-line); color: var(--ink); }
+.c3-chat-compose-layout .c3-settings-error { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-draft-files ~ .c3-settings-error { margin-block-start: 6px; }
 .c3-chat-compose-layout { min-inline-size: 0; }
-.c3-file-limit-error :is(.lr-comic-tip-wrap, .c3-draft-file-name) { display: block; min-width: 0; }
+:is(.c3-file-limit-error, .c3-file-preparation, .c3-draft-file > div) .lr-comic-tip-wrap { display: block; min-width: 0; }
 .c3-file-retry, .c3-file-preparation { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-file-preparation { flex-wrap: wrap; }
 .c3-file-preparation > .c3-attachment-progress { flex: 1 1 12ch; }
+.c3-file-preparation .c3-draft-file-name { color: var(--ink); font-size: var(--type-body-size); line-height: var(--type-body-line); }
 .c3-attachment { display: grid; gap: 8px; max-width: 440px; border: 1px solid var(--line); border-radius: var(--c3-inset-radius); background: var(--wall); padding: 10px; margin-top: 8px; }
 .c3-message-content-body > .c3-attachment:first-child { margin-top: 0; }
 .c3-attachment-file { display: flex; align-items: center; gap: 10px; min-width: 0; container: attachment / inline-size; }
 .c3-attachment-file > svg { flex: none; color: var(--muted); }
 .c3-attachment-file > div { flex: 1 1 8ch; min-width: 0; }
 .c3-attachment-file > div > .lr-comic-tip-wrap { display: block; }
-.c3-attachment-file strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-attachment-file .c3-file-name { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-attachment-file .c3-attachment-saved { flex: none; margin: 0; white-space: nowrap; }
 .c3-attachment-saved > svg { display: none; }
 @container attachment (max-width: 330px) {
@@ -176,8 +262,40 @@ button.c3-message-mention { border: 0; font: inherit; line-height: normal; curso
 /* A ratio beyond Signal's 4:9 and 6:1 is cropped to it, so a long screenshot or a panorama never becomes a sliver; the
    viewer shows the whole picture. */
 .c3-attachment.is-image img { --box-ratio: clamp(4 / 9, var(--image-ratio), 6); display: block;
-  width: min(var(--image-width), 400px, 300px * var(--box-ratio)); max-width: 100%; max-height: var(--image-height);
+  width: min(var(--image-width), 400px, 300px * var(--box-ratio)); max-width: 100%; height: auto; max-height: var(--image-height);
   aspect-ratio: var(--box-ratio); object-fit: cover; }
+/* A picture still on its way keeps its place, as tall and wide as it will be. */
+.c3-attachment img.is-blank { background: color-mix(in srgb, var(--ink) 8%, transparent); }
+/* Two to five pictures share one album in Signal's layouts, 300 px wide or the column's width and at most 300 px high,
+   as one picture is: two side by side, one large beside two, four in a square, two above three. Each tile is square and
+   cropped to its centre, a sixth or later picture is behind the fifth tile's count, and 1 px parts the tiles. */
+.c3-attachment.is-album { width: 300px; max-width: 100%; padding: 0; border: 0; background: none; }
+.c3-album { display: grid; gap: 1px; min-height: 0; overflow: hidden; border-radius: inherit; }
+.c3-album[data-layout="2"] { aspect-ratio: 2; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.c3-album[data-layout="3"] { aspect-ratio: 3 / 2; grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 2fr) minmax(0, 1fr); }
+.c3-album[data-layout="3"] > :first-child { grid-row: span 2; }
+.c3-album[data-layout="4"] { aspect-ratio: 1; grid-template: repeat(2, minmax(0, 1fr)) / repeat(2, minmax(0, 1fr)); }
+.c3-album[data-layout="5"] { aspect-ratio: 6 / 5; grid-template: minmax(0, 3fr) minmax(0, 2fr) / repeat(6, minmax(0, 1fr)); }
+.c3-album[data-layout="5"] > * { grid-column: span 2; }
+.c3-album[data-layout="5"] > :nth-child(-n + 2) { grid-column: span 3; }
+.c3-album-tile { position: relative; display: block; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; }
+button.c3-album-tile { cursor: zoom-in; }
+/* The album clips at its rounded edge, so a tile's focus ring is drawn inside it. */
+.c3-album-tile:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.c3-album-tile > img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* Signal dims the fifth tile with a fifth of black, which leaves white text near 1.6:1 on a white picture; half black
+   keeps text of the title size above WCAG's 3:1 for large text on any picture. */
+.c3-album-more { position: absolute; inset: 0; display: grid; place-items: center; background: rgb(0 0 0 / .5); color: #fff;
+  font-size: var(--type-title-size); line-height: 1; font-weight: var(--type-weight-strong); }
+/* Under an album, each picture's transfer is named. */
+.c3-attachment-transfer { display: grid; gap: 5px; min-width: 0; }
+.c3-attachment-transfer > strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
+/* A sending row's pictures fade in once their renditions are made; the confirmed message then shows the same pictures at once. */
+.c3-message.is-sending :is(.c3-attachment.is-image > img, .c3-album img) { transition: opacity var(--motion-surface) ease; }
+@starting-style {
+  .c3-message.is-sending :is(.c3-attachment.is-image > img, .c3-album img) { opacity: 0; }
+}
 .c3-composer textarea { flex: 1; min-width: 0; width: 100%; border: 0; border-radius: 0; background: transparent; color: var(--ink); font: inherit; font-size: var(--type-body-size); line-height: var(--type-body-line); padding: calc((var(--control-compact-size, 44px) - 1lh) / 2) 4px; min-height: var(--control-compact-size, 44px); max-height: min(160px, 30dvh); overflow-y: auto; resize: none; field-sizing: content; }
 .c3-composer textarea:focus { outline: 0; }
 
@@ -186,10 +304,5 @@ button.c3-message-mention { border: 0; font: inherit; line-height: normal; curso
 .c3-attachment-progress small { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .c3-attachment-progress [role="status"], .c3-attachment-saved { color: var(--ink); font-weight: var(--type-weight-strong); }
 .c3-attachment-progress > progress { display: block; width: 100%; height: 12px; accent-color: var(--busy); }
-.c3-shell .c3-message-log { padding: 4px var(--room-inset) 0; }
-.c3-shell .c3-composer .lr-btn.is-primary[aria-disabled="true"] { border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
-.c3-shell .c3-message { position: relative; width: auto; margin-top: 8px; padding-block: 4px; }
-.c3-shell .c3-message.is-continuation { margin-top: 0; }
-.c3-shell .c3-message-date + .c3-message { margin-top: 10px; }
-.c3-shell .c3-message-body { flex: 1; width: auto; }
+.c3-composer .lr-btn.is-primary[aria-disabled="true"] { border-color: transparent; background: transparent; color: var(--muted); box-shadow: none; }
 .c3-chat-history-layout, .c3-chat-compose-layout { display: contents; }

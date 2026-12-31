@@ -434,6 +434,9 @@ fn encoder_factories(codec: VideoCodec, execution: EncodingExecution) -> Vec<gst
             })
     })
     .collect();
+    if execution == EncodingExecution::HardwareOnly {
+        return factories;
+    }
     let software = match codec {
         VideoCodec::H264 => gst::ElementFactory::find("x264enc"),
         VideoCodec::Hevc { .. } => gst::ElementFactory::find("x265enc"),
@@ -1007,7 +1010,7 @@ async fn run_pipeline(
                 admission_rate.fps.unwrap_or(0.0),
             );
         }
-        let raw = tokio::select! {
+        let (generation, raw) = tokio::select! {
             biased;
             stopped = source.stopped() => return stopped.map(|()| None),
             message = messages.next() => {
@@ -1021,9 +1024,10 @@ async fn run_pipeline(
             },
         };
         let force = shared.state.lock().unwrap().force
+            || previous.is_some_and(|(seen, _)| seen != generation)
             || raw.buffer.flags().contains(gst::BufferFlags::DISCONT);
-        let repeated = previous == Some(raw.time);
-        previous = Some(raw.time);
+        let repeated = previous == Some((generation, raw.time));
+        previous = Some((generation, raw.time));
         let timestamp = (clock.timestamp(raw.time)?.nseconds() / 100).try_into()?;
         if !force && frame_limit.is_some() && !cadence.accept(timestamp) {
             continue;
@@ -1082,9 +1086,9 @@ async fn run_pipeline(
             if let Some(fps) = admission_rate.observe(timestamp) {
                 let now_ms = started.elapsed().as_millis() as u64;
                 if now_ms - last_rate_update_ms >= 1_000 {
-                    last_rate_update_ms = now_ms;
                     let measured = fps.round() as u32;
                     if measured > 0 {
+                        last_rate_update_ms = now_ms;
                         input_rate = Some(gst::Fraction::new(measured as i32, 1));
                     }
                 }
@@ -1098,8 +1102,7 @@ async fn run_pipeline(
                 }
             }
         }
-        let force = force
-            || (current.width, current.height, current.fps) != (next.width, next.height, next.fps);
+        let force = force || (current.width, current.height) != (next.width, next.height);
         current = next;
         let duration = gst::ClockTime::from_nseconds(
             (1_000_000_000.0 / admission_rate.fps.unwrap_or(current.fps as f32) as f64)
@@ -1164,6 +1167,24 @@ async fn run_pipeline(
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn hardware_only_excludes_software_fallbacks() -> Result<()> {
+        gst::init()?;
+        for codec in [VideoCodec::H264, VideoCodec::Hevc { main_tier_ceiling: 30 }, VideoCodec::Av1] {
+            let hardware = encoder_factories(codec, EncodingExecution::HardwareOnly);
+            let software = encoder_factories(codec, EncodingExecution::Software);
+            assert!(hardware.iter().all(|factory| factory.metadata("klass")
+                .is_some_and(|class| class.split('/').any(|part| part == "Hardware"))));
+            assert!(software.iter().all(|factory| !hardware.contains(factory)));
+            let mut expected = hardware;
+            expected.extend(software);
+            for execution in [EncodingExecution::Auto, EncodingExecution::Hardware] {
+                assert_eq!(encoder_factories(codec, execution), expected);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn hardware_frame_id_matches_across_encoder_segment_offsets() -> Result<()> {

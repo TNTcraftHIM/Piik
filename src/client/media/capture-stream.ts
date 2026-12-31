@@ -1,3 +1,5 @@
+import { playbackOutput } from "./playback-output";
+
 /** Retire the caller immediately; a late permission grant still owns real tracks. */
 export async function acquireMediaStream(start: () => Promise<MediaStream>, signal?: AbortSignal): Promise<MediaStream> {
   signal?.throwIfAborted();
@@ -17,13 +19,18 @@ export async function acquireMediaStream(start: () => Promise<MediaStream>, sign
   });
 }
 
-/** Device access can fail with AbortError even while the caller still wants capture. */
+/** Device access can fail with AbortError even while the caller still wants capture. A chosen device that is gone fails
+ *  its exact constraint. A computer without a microphone has nothing to free or allow, so that is an answer of its own. */
 export async function acquireUserMedia(constraints: MediaStreamConstraints, signal?: AbortSignal): Promise<MediaStream> {
   try {
-    return await acquireMediaStream(() => navigator.mediaDevices.getUserMedia(constraints), signal);
+    const stream = await acquireMediaStream(() => navigator.mediaDevices.getUserMedia(constraints), signal);
+    // Some browsers name playback devices only after microphone access.
+    if (constraints.audio) playbackOutput.restore();
+    return stream;
   } catch (error) {
     signal?.throwIfAborted();
-    if (error instanceof DOMException && error.name === "AbortError") {
+    if (constraints.audio && error instanceof Error && error.name === "NotFoundError") throw new Error("microphone_not_found", { cause: error });
+    if (error instanceof Error && ["AbortError", "OverconstrainedError"].includes(error.name)) {
       throw new Error(constraints.audio ? "microphone_unavailable" : "capture_unavailable", { cause: error });
     }
     throw error;

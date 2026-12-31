@@ -68,12 +68,12 @@ fn copy_for(language: Language) -> Copy {
             copied: "詳細をコピーしました。", copy_failed: "詳細をコピーできませんでした。",
         },
         Language::Ko => Copy {
-            title: "Piik을 시작할 수 없습니다",
+            title: "Piik을 시작할 수 없어요",
             generic: "도움이 필요하면 시작 오류의 세부 정보를 복사하세요.",
-            storage: "이 버전의 Piik은 이 기기의 앱 설정을 열 수 없습니다. 해당 설정을 만든 Piik 버전으로 여세요.",
+            storage: "이 버전의 Piik은 이 기기의 앱 설정을 열 수 없어요. 해당 설정을 만든 Piik 버전으로 여세요.",
             show: "세부 정보 표시", hide: "세부 정보 숨기기", copy: "세부 정보 복사", close: "닫기",
             sharing_note: "공유하기 전에 세부 정보를 확인하세요.",
-            copied: "세부 정보를 복사했습니다.", copy_failed: "세부 정보를 복사할 수 없습니다.",
+            copied: "세부 정보를 복사했어요.", copy_failed: "세부 정보를 복사할 수 없어요.",
         },
     }
 }

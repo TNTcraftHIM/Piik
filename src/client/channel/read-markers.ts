@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { ChannelRoom } from "./protocol";
-import { can } from "./protocol";
+import { can, readableRoom } from "./protocol";
 
 type Room = Pick<ChannelRoom, "id" | "can" | "available" | "lastMessageSeq" | "historyLineage" | "delivery">;
 type Positions = Record<string, number>;
@@ -40,7 +40,7 @@ export class RoomReadMarkers {
   }
 
   advance(rooms: readonly Room[], roomId: string, seq: number): Positions {
-    const room = rooms.find(room => room.id === roomId && can(room, "read"));
+    const room = readableRoom(rooms, roomId);
     if (!this.key || !room?.available || !room.delivery || !room.historyLineage || Math.min(seq, room.lastMessageSeq) <= (this.positions[roomId] ?? 0)) return this.positions;
     this.load(this.key);
     return this.update(rooms, false, { roomId, seq });

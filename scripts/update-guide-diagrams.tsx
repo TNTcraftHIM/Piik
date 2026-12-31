@@ -11,36 +11,11 @@ const style = `${palette}
   text { fill: var(--ink); font: 600 26px system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif; text-anchor: middle; }
   .node { fill: var(--paper); stroke: var(--control-edge); stroke-width: 2; }
   /* A diagram has no surface behind it, so the selected tint is laid over paper. */
-  .input { fill: color-mix(in srgb, var(--ink) 10%, var(--paper)); }
   .glyph { color: var(--ink); }
   .source .glyph { color: var(--control-selected-ink); }
   .source text { fill: var(--control-selected-ink); }
   .path { fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 `;
-
-function AudioPaths({ english }: { english: boolean }) {
-  const rows: { source: GlyphName; output: GlyphName; from: string; to: string }[] = [
-    { source: "window", output: "speaker", from: english ? "Source audio" : "来源声音", to: english ? "Playback volume" : "播放音量" },
-    { source: "microphone", output: "speaker", from: english ? "Share microphone" : "分享麦克风", to: english ? "Playback volume" : "播放音量" },
-    { source: "microphone", output: "headphones", from: english ? "Room voice" : "房间语音", to: english ? "Voice volume" : "语音收听" },
-  ];
-  return <svg xmlns="http://www.w3.org/2000/svg" width="600" height="502" viewBox="0 0 600 502" role="img" aria-labelledby="title desc">
-    <title id="title">{english ? "Shared sound and room voice" : "分享声音与房间语音"}</title>
-    <desc id="desc">{english ? "Source audio and the optional share microphone follow the picture and playback volume. Room voice uses its separate listening controls." : "来源声音与可选的分享麦克风跟随画面，由播放音量控制。房间语音使用独立的收听音量。"}</desc>
-    <style>{style}</style>
-    {rows.map((row, i) => <g key={row.source} transform={`translate(0 ${i * 170})`}>
-      <g className="source">
-        <rect className="node input" x="12" y="4" width="220" height="146" rx="22" />
-        <g className="glyph" transform="translate(95 21)"><Glyph name={row.source} size={54} /></g>
-        <text x="122" y="118">{row.from}</text>
-      </g>
-      <rect className="node" x="368" y="4" width="220" height="146" rx="22" />
-      <g className="glyph" transform="translate(451 21)"><Glyph name={row.output} size={54} /></g>
-      <path className="path" d="M250 77h96m-9-9 9 9-9 9" />
-      <text x="478" y="118">{row.to}</text>
-    </g>)}
-  </svg>;
-}
 
 function NetworkPaths({ english }: { english: boolean }) {
   return <svg xmlns="http://www.w3.org/2000/svg" width="600" height="340" viewBox="0 0 600 340" role="img" aria-labelledby="title desc">
@@ -94,7 +69,7 @@ function publish(path: URL, image: string) {
 }
 
 for (const language of ["en", "zh-CN"]) {
-  for (const [name, Diagram] of [["audio-paths", AudioPaths], ["network-paths", NetworkPaths], ["virtual-lan", VirtualLanSteps]] as const) {
+  for (const [name, Diagram] of [["network-paths", NetworkPaths], ["virtual-lan", VirtualLanSteps]] as const) {
     publish(new URL(`../docs/assets/guide/${name}.${language}.svg`, import.meta.url),
       renderToStaticMarkup(<Diagram english={language === "en"} />) + "\n");
   }

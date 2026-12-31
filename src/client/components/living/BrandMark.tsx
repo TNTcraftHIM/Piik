@@ -1,26 +1,31 @@
-import { useEffect, useRef, useState, type AnimationEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type AnimationEvent } from "react";
 import { bindSvgReplayOnPointerEnter } from "../../ui/animation";
 
-export type BrandMotion = "static" | "once" | "loop";
-
-export function BrandLockup({ size, motion, className = "", titleClassName, heading = false, suffix, children }: {
-  size?: number; motion?: BrandMotion; className?: string; titleClassName?: string;
-  heading?: boolean; suffix?: ReactNode; children?: ReactNode;
-}) {
-  const Title = heading ? "h1" : "strong";
-  return <div className={`lr-brand-lockup ${className}`}>
-    <BrandMark size={size} motion={motion} />
-    <Title className={titleClassName}>Piik<span className="lr-brand-dot">.</span>{suffix}</Title>
-    {children}
-  </div>;
+/** Both eyes stay open until this page has the App; then one winks. */
+export function AppIcon({ connected = false }: { connected?: boolean }) {
+  return <BrandMark size={20} className={`lr-app-icon${connected ? "" : " is-waiting"}`} />;
 }
+
+/** The mascot's outline on its 32-unit square, shared with the explanatory cast. */
+export const MASCOT = {
+  frame: { x: 3.6, y: 7.8, width: 24.8, height: 18.2, rx: 5.4 },
+  antenna: "M10.4 3.6 16 7.8 21.6 3.6",
+  feet: "M9.8 29.2 12 26m10.2 3.2L20 26",
+  leftEye: { cx: 11.4, cy: 17.5, r: 1.85 },
+  rightEye: { cx: 20.6, cy: 17.5, r: 1.85 },
+  wink: "M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0",
+} as const;
+
+export type BrandMotion = "static" | "once" | "loop";
 
 export function BrandMark({
   size = 32,
   motion = "static",
+  className,
 }: {
   size?: number;
   motion?: BrandMotion;
+  className?: string;
 }) {
   const animated = motion !== "static";
   const [phase, setPhase] = useState<"drawing" | "intro" | "active">("drawing");
@@ -50,7 +55,7 @@ export function BrandMark({
   return (
     <svg
       ref={markRef}
-      className={`lr-brand-mark${motionClass}${animated && phase === "drawing" ? " is-drawing" : ""}`}
+      className={`lr-brand-mark${className ? " " + className : ""}${motionClass}${animated && phase === "drawing" ? " is-drawing" : ""}`}
       width={size}
       height={size}
       viewBox="0 0 32 32"
@@ -63,32 +68,27 @@ export function BrandMark({
       focusable="false"
     >
       <g className="lr-brand-shell">
-        <rect className="lr-brand-frame" pathLength={1} x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4" />
-        <g className="lr-brand-antenna-motion"><path className="lr-brand-antenna" pathLength={1} d="M10.4 3.6 16 7.8 21.6 3.6" /></g>
-        <path className="lr-brand-feet" pathLength={1} d="M9.8 29.2 12 26m10.2 3.2L20 26"
+        <rect className="lr-brand-frame" pathLength={1} {...MASCOT.frame} />
+        <g className="lr-brand-antenna-motion"><path className="lr-brand-antenna" pathLength={1} d={MASCOT.antenna} /></g>
+        <path className="lr-brand-feet" pathLength={1} d={MASCOT.feet}
           onAnimationEnd={event => { if (event.animationName === "lr-brand-draw") setPhase("intro"); }} />
       </g>
       <g className="lr-brand-face">
         <circle
-          className="lr-brand-eye-left"
-          cx="11.4"
-          cy="17.5"
-          r="1.85"
+          {...MASCOT.leftEye}
           fill="currentColor"
           stroke="none"
         />
         <circle
           className="lr-brand-eye-open"
-          cx="20.6"
-          cy="17.5"
-          r="1.85"
+          {...MASCOT.rightEye}
           fill="currentColor"
           stroke="none"
         />
         <path
           className="lr-brand-eye-wink"
           pathLength={1}
-          d="M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0"
+          d={MASCOT.wink}
         />
       </g>
       <g className="lr-brand-sparkles" strokeWidth={1.2} fill="#f4c14d">

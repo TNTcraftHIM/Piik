@@ -2,6 +2,7 @@ import { act, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChannelSiteEntry } from "../src/client/channel/components/ChannelSiteEntry";
+import { StageShareButton } from "../src/client/pages/room-workspace/RoomOverview";
 import { ChannelRoomPage } from "../src/client/pages/ChannelPage";
 import type { ChannelController } from "../src/client/channel/types";
 import * as diagnosticExport from "../src/client/lib/diagnostic-export";
@@ -12,7 +13,10 @@ import { mountReactDOM } from "./fixtures/react-dom";
 
 // The hook's clock is held by the picture caption's test; here only what the entry shows on either side of it.
 const longWait = vi.hoisted(() => ({ reached: false }));
-vi.mock("../src/client/ui/long-wait", () => ({ useLongWait: (since: number | undefined) => since !== undefined && longWait.reached }));
+vi.mock("../src/client/ui/long-wait", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/client/ui/long-wait")>(),
+  useLongWait: (since: number | undefined) => since !== undefined && longWait.reached,
+}));
 vi.mock("../src/client/channel/bootstrap", () => ({}));
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => ({
   ...await importOriginal<typeof import("../src/client/channel/components/ChannelSettingsDialog")>(),
@@ -64,7 +68,7 @@ it("says a first connection is taking long and offers the site check and a new a
   expect(waiting).toContain('class="lr-waiting-caption"');
   longWait.reached = true;
   const long = render("connecting");
-  expect(long).toContain(`<p role="status">${slow}</p>`);
+  expect(long).toMatch(new RegExp(`<p role="status">${slow}<span[^>]*>${t("en", "waitingGame.invite")}</span></p>`));
   expect(long).not.toContain('class="lr-waiting-caption"');
   expect(long).toContain(t("en", "channel.siteEntry.connectionHelp"));
   expect(long).toContain(`<h1 id="c3-site-entry-title">${t("en", "channel.siteEntry.connecting")}</h1>`);
@@ -75,6 +79,28 @@ it("says a first connection is taking long and offers the site check and a new a
   const closed = render("closed");
   expect(closed).not.toContain(slow);
   expect(closed).not.toContain('class="lr-waiting-caption"');
+});
+
+it.each(["launch_unconfirmed", "invalid_owner_key"])("a one-time link cannot be retried from the failed entry (%s)", error => {
+  setCopy({ lang: "en" });
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  const failure = channelErrorPresentation(error, (key, vars) => t("en", key, vars));
+  const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
+    channel: { connection: "closed", error, reconnect: vi.fn(), canReplaceAttempt: () => false }, failure,
+  }));
+  expect(html).toContain("Reopen the channel");
+  expect(html).not.toContain(`aria-label="${t("en", "channel.siteEntry.reconnect")}"`);
+  expect(html).toContain(`aria-label="${t("en", "report.title")}"`);
+});
+
+it.each([["launch_unconfirmed", true], ["invalid_owner_key", false]] as const)("an identity saved in this browser reconnects after a refused launch, not with a wrong key (%s)", (error, offered) => {
+  setCopy({ lang: "en" });
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  const html = renderToStaticMarkup(createElement(ChannelSiteEntry, {
+    channel: { connection: "closed", error, reconnect: vi.fn(), canReplaceAttempt: () => true },
+    failure: channelErrorPresentation(error, (key, vars) => t("en", key, vars)),
+  }));
+  expect(html.includes(`aria-label="${t("en", "channel.siteEntry.reconnect")}"`)).toBe(offered);
 });
 
 it.each([
@@ -139,7 +165,39 @@ it("stops reading a response as soon as it differs from the site marker", async 
   expect(cancel).toHaveBeenCalledOnce();
 });
 
-it("keeps a single App diagnostic export available from a slow join through failure", async () => {
+it("keeps the share trigger mounted and blocks it until the room and channel are back", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const onClick = vi.fn();
+  const render = (connected: boolean, available?: boolean, busy = false) =>
+    act(() => root.render(createElement(StageShareButton, { connected, available, busy, onClick })));
+  const button = () => container.getElementsByTagName("button")[0]!;
+  try {
+    await render(true, true);
+    const trigger = button();
+    const action = t("en", "host.start");
+    for (const connected of [true, false]) {
+      await render(connected, false);
+      expect(button()).toBe(trigger);
+      expect(trigger.hasAttribute("disabled")).toBe(false);
+      expect(trigger.getAttribute("aria-disabled")).toBe("true");
+      expect(trigger.getAttribute("aria-label")).toBe(t("en", connected ? "screen.actionWhenRoomOnline" : "screen.actionAfterReconnect", { action }));
+      await act(async () => { dispatch("click", trigger); });
+    }
+    await render(true, undefined, true);
+    await act(async () => { dispatch("click", trigger); });
+    expect(onClick).not.toHaveBeenCalled();
+    for (const available of [true, undefined]) {
+      await render(true, available);
+      expect(button()).toBe(trigger);
+      expect(trigger.hasAttribute("aria-disabled")).toBe(false);
+      await act(async () => { dispatch("click", trigger); });
+    }
+    expect(onClick).toHaveBeenCalledTimes(2);
+  } finally { await act(() => root.unmount()); }
+});
+
+it("keeps a single report available from a slow join through failure without a live App link", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
   vi.stubGlobal("location", new URL("https://site.invalid/"));
@@ -156,7 +214,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
   });
   const makeChannel = (connection: ChannelController["connection"], error: string | null) => ({
     state: null, self: null, sessionId: null, connection, error,
-    diagnosticAppPort: 43123,
+    diagnosticApp: "unavailable",
     pending: new Set<string>(), streams: new Map(), profiles: new Map(),
     roomOpenFailures: new Map(), ownedScreens: new Set<string>(), localScreens: new Set<string>(),
     watchPlayers: new Map(), interactionsByRoom: new Map(), sourceReactions: new Map(),
@@ -166,7 +224,7 @@ it("keeps a single App diagnostic export available from a slow join through fail
     voiceTransmission: { mode: "open" },
     shareTargets: () => [], receiveStage: () => undefined,
     sourceAudio: () => undefined, sourceMicrophone: () => undefined,
-    screenPreviewFailure: () => undefined, screenPlaybackError: () => undefined,
+    screenPreviewFailure: () => undefined, screenPlaybackError: () => undefined, sourceSound: () => undefined, setSourceSound: () => {},
     externalInput: () => undefined, browserCapturePreparation: () => undefined,
     watchEmbedPreparation: () => undefined, sourceSelectionCommitting: () => false,
     setConversationPopout: vi.fn(), reopenRoom: vi.fn().mockResolvedValue(undefined),
@@ -195,9 +253,9 @@ it("keeps a single App diagnostic export available from a slow join through fail
     expect(exportSpy).not.toHaveBeenCalled();
     await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
-    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+    expect(exportSpy.mock.calls[0][0]).toBe("unavailable");
 
-    // Network failure (with SiteConnectionHelp): still the same one report entry, with the page's App.
+    // Network failure (with SiteConnectionHelp): still the same one report entry, with the missing App accounted for.
     exportSpy.mockClear();
     await render("closed", "disconnected");
     expect(container.getElementsByTagName("details")).toHaveLength(1);
@@ -207,9 +265,9 @@ it("keeps a single App diagnostic export available from a slow join through fail
     await act(() => dispatch("click", waitingButton));
     await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
-    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+    expect(exportSpy.mock.calls[0][0]).toBe("unavailable");
 
-    // Non-network failure (without SiteConnectionHelp): still one report entry, with the page's App.
+    // Non-network failure (without SiteConnectionHelp): still one report entry, with the missing App accounted for.
     exportSpy.mockClear();
     await render("closed", "page_update_required");
     expect(exportButtons()).toHaveLength(1);
@@ -217,7 +275,20 @@ it("keeps a single App diagnostic export available from a slow join through fail
     await act(() => dispatch("click", waitingButton));
     await act(() => dispatch("click", exportReport()));
     expect(exportSpy).toHaveBeenCalledTimes(1);
-    expect(exportSpy.mock.calls[0][0]).toBe(43123);
+    expect(exportSpy.mock.calls[0][0]).toBe("unavailable");
+
+    // A successful reconnect can retire the feedback button while the App is still saving.
+    const dialog = container.getElementsByTagName("dialog")[0];
+    exportSpy.mockImplementationOnce(async (_port, _launcher, _signal, onState) => onState("started"));
+    await act(() => dispatch("click", exportReport()));
+    const [, , signal, finish] = exportSpy.mock.calls[1];
+    longWait.reached = false;
+    await render("connecting", null);
+    expect(exportButtons()).toHaveLength(0);
+    expect(signal.aborted).toBe(false);
+    expect(container.getElementsByTagName("dialog")[0]).toBe(dialog);
+    await act(() => finish("unconfirmed"));
+    expect(container.textContent).toContain(t("en", "debug.unconfirmed"));
   } finally {
     await act(() => root.unmount());
   }

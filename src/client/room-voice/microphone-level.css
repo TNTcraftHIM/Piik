@@ -1,4 +1,7 @@
-.lr-voice-mic-level { position: absolute; left: 50%; top: 50%; width: var(--control-icon-size); height: var(--control-icon-size); transform: translate(-50%, -50%); pointer-events: none; fill: var(--live); }
+/* The box is the microphone glyph's, cut to its capsule. The fill moves instead of growing, so the page is not laid
+   out again on every frame while the level follows a voice. A layer of its own keeps it on whole pixels, as the glyph. */
+.lr-voice-mic-level { position: absolute; left: 50%; top: 50%; width: var(--control-icon-size); height: var(--control-icon-size); transform: translate(-50%, -50%); pointer-events: none; will-change: transform; clip-path: inset(11.25% 40.4167% 40.4167% round calc(var(--control-icon-size) * 2.3 / 24)); }
+.lr-voice-mic-level > span { display: block; height: 48.3333%; margin: 11.25% 40.4167% 0; background: var(--live); }
 @media (prefers-reduced-motion: no-preference) {
-  :where(html:not([data-reduced-motion])) .lr-voice-mic-level > rect { transition: y 140ms linear, height 140ms linear; }
+  :where(html:not([data-reduced-motion])) .lr-voice-mic-level > span { transition: transform 140ms linear; }
 }

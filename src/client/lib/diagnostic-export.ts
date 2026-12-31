@@ -1,9 +1,11 @@
-import { clientRuntimePort } from "./app-launch";
+import { hasAndroidPickerHandoff } from "../native/activation";
 import { debugError, exportBrowserDebug, stringifyDebugValue } from "./debug";
 import { downloadBlob, type DownloadOutcome } from "./download";
 import { launcherPost } from "./launcher-request";
-import { openLinkedDiagnostic, type AppDiagnosticFailure, type PageDiagnostic } from "./linked-diagnostic";
+import { openLinkedDiagnostic, type AppDiagnosticFailure, type DiagnosticTarget, type PageDiagnostic } from "./linked-diagnostic";
 
+/** An App is expected even when it has not connected yet or its previous link has ended. */
+export type DiagnosticApp = DiagnosticTarget | "unavailable";
 export type DiagnosticExportOutcome = DownloadOutcome | "app-pending";
 export type DiagnosticExportOptions = NonNullable<Parameters<typeof exportBrowserDebug>[0]>;
 export interface DiagnosticExportCoverage {
@@ -11,8 +13,13 @@ export interface DiagnosticExportCoverage {
   partial: boolean;
 }
 
-export async function downloadAppDiagnostic(
-  report: PageDiagnostic, source: { mode: "local" } | { mode: "linked"; scope: string },
+/** The host determines expected coverage, never permission to send the page report. */
+export function isAppDiagnosticHost(launcher: boolean | undefined, view: Window | null | undefined): boolean {
+  return Boolean(launcher || view?.piikNativeWindow || hasAndroidPickerHandoff(view));
+}
+
+async function downloadAppDiagnostic(
+  report: PageDiagnostic,
   signal: AbortSignal, outcome: (state: DownloadOutcome) => void, coverage: (partial: boolean) => void,
 ): Promise<AppDiagnosticFailure | undefined> {
   let stage: "request" | "archive-body" = "request";
@@ -20,7 +27,7 @@ export async function downloadAppDiagnostic(
   let partial = report.page.partial === true;
   try {
     const response = await launcherPost("debug/export", {
-      source, page: report.page, options: { includeNetworkAddresses: report.options.includeNetworkAddresses },
+      source: { mode: "local" }, page: report.page, options: { includeNetworkAddresses: report.options.includeNetworkAddresses },
     }, signal);
     signal.throwIfAborted();
     if (!response.ok) {
@@ -38,22 +45,33 @@ export async function downloadAppDiagnostic(
       ? undefined : JSON.parse(stringifyDebugValue(recorded, report.options.includeNetworkAddresses)) };
   }
   coverage(partial);
-  downloadBlob(archive, `piik-app-${reportTimestamp()}.zip`, { signal, outcome });
+  saveAppDiagnostic(archive, signal, outcome);
 }
 
 const reportTimestamp = () => new Date().toISOString().replace(/[:.]/g, "-");
 
+export function saveAppDiagnostic(archive: Blob, signal: AbortSignal, outcome: (state: DownloadOutcome) => void) {
+  // Once the archive has arrived, a local save error must not trigger a page-only download.
+  try {
+    downloadBlob(archive, `piik-app-${reportTimestamp()}.zip`, { signal, outcome });
+  } catch (error) {
+    if (signal.aborted) return;
+    debugError("export", "save-failed", error);
+    outcome("failed");
+  }
+}
+
 export async function exportDiagnostics(
-  appPort: number | undefined, launcher: boolean | undefined, signal: AbortSignal,
+  target: DiagnosticApp | undefined, launcher: boolean | undefined, signal: AbortSignal,
   outcome: (state: DiagnosticExportOutcome) => void, coverage: (value: DiagnosticExportCoverage) => void,
   pageOnly = false, options: DiagnosticExportOptions = {},
 ): Promise<void> {
   const selected = { includeNetworkAddresses: options.includeNetworkAddresses === true };
-  const port = appPort ?? clientRuntimePort();
-  const expectedApp = Boolean(launcher || port !== null || window.piikNativeWindow);
+  const expectedApp = target !== undefined || isAppDiagnosticHost(launcher, window);
   const app: DiagnosticExportCoverage["app"] = expectedApp ? pageOnly ? "skipped" : "unavailable" : "not_connected";
-  const linked = !pageOnly && !launcher && port !== null ? openLinkedDiagnostic(port, signal, (state, partial) => {
-    if (state !== "cancelled") coverage({ app: "included", partial });
+  const available = target && target !== "unavailable" && !!target.diagnosticInstance && !target.signal.aborted;
+  const linked = !pageOnly && !launcher && available ? openLinkedDiagnostic(target, signal, (state, partial) => {
+    if (state === "saved" || state === "dispatched") coverage({ app: "included", partial });
     outcome(state);
   }) : null;
   try {
@@ -63,12 +81,12 @@ export async function exportDiagnostics(
     let failure: object | undefined;
     if (!pageOnly && launcher) {
       outcome("app-pending");
-      failure = await downloadAppDiagnostic(report, { mode: "local" }, signal, outcome,
+      failure = await downloadAppDiagnostic(report, signal, outcome,
         partial => coverage({ app: "included", partial }));
       if (!failure) return;
-    } else if (!pageOnly && port !== null) {
+    } else if (!pageOnly && available) {
       if (linked) {
-        outcome("app-pending");
+        if (linked.pending) outcome("app-pending");
         const result = await linked.send(report);
         signal.throwIfAborted();
         if (result === true) return;
@@ -77,7 +95,7 @@ export async function exportDiagnostics(
         failure = { reason: "popup_blocked" };
       }
     } else if (app === "unavailable") {
-      failure = { reason: "no_runtime_port" };
+      failure = { reason: target ? "linked_app_unavailable" : "no_runtime_port" };
     }
     const partial = page.partial === true || app === "unavailable" || app === "skipped";
     coverage({ app, partial });

@@ -1,20 +1,29 @@
 use crate::transport::pair;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
+
+#[derive(Default)]
+pub(crate) struct Standby {
+    pub(crate) pairs: BTreeSet<(Uuid, Uuid)>,
+    // Empty when the graph is connected: every peer then belongs to the same component.
+    pub(crate) components: BTreeMap<Uuid, usize>,
+}
 
 /// Keep a sparse subset of real links and propose ring neighbors across actual gaps.
 /// A failed ring neighbor unlocks one further neighbor in that direction.
 pub(crate) fn standby(
     sessions: &BTreeSet<Uuid>,
     confirmed: &BTreeSet<(Uuid, Uuid)>,
+    include_components: bool,
     rejected: impl Fn((Uuid, Uuid)) -> bool,
-) -> BTreeSet<(Uuid, Uuid)> {
+) -> Standby {
     let peers: Vec<_> = sessions.iter().copied().collect();
     let mut pairs = BTreeSet::new();
     if peers.len() < 2 {
-        return pairs;
+        return Standby::default();
     }
     let graph = Cuts::from_pairs(&peers, confirmed);
+    let blocks = graph.standby_blocks();
     for (i, &a) in peers.iter().enumerate() {
         let edge = |j: usize| pair(a, peers[j]);
         // Tree edges preserve components. Back edges witnessing the DFS
@@ -34,14 +43,21 @@ pub(crate) fn standby(
                 let pair = edge(target);
                 if rejected(pair)
                     || graph.component[i] != graph.component[target]
-                    || graph.separating_cuts(i, target) > 0
+                    || (blocks[i] != blocks[target]
+                        && graph.parent[blocks[i]] != Some(target)
+                        && graph.parent[blocks[target]] != Some(i))
                 {
                     pairs.insert(pair);
                 }
             }
         }
     }
-    pairs
+    let components = if !include_components || graph.component.windows(2).all(|roots| roots[0] == roots[1]) {
+        BTreeMap::new()
+    } else {
+        peers.into_iter().zip(graph.component).filter_map(|(id, root)| root.map(|r| (id, r))).collect()
+    };
+    Standby { pairs, components }
 }
 
 /// Select one missing link that restores a demanded path or protects one
@@ -133,42 +149,36 @@ fn select(
     if let Some((_, _, std::cmp::Reverse(edge))) = exact {
         return Some(edge);
     }
-    let mut benefit = Vec::new();
-    score_gaps(&graph.component, &demands, &mut benefit);
-    for (cut, branches) in graph.branches.iter().enumerate() {
-        if branches.is_empty() || (graph.component[cut] == Some(cut) && branches.len() == 1) {
-            continue;
-        }
-        // The parent side occupies group 'cut'. Each separating DFS subtree
-        // occupies one contiguous range in discovery order.
-        let mut groups = vec![None; peers.len()];
-        for &peer in &graph.order {
-            if graph.component[peer] == graph.component[cut] && peer != cut {
-                groups[peer] = Some(cut);
+    let best = if let &[(source, viewer)] = demands.as_slice() {
+        // Separating cuts are ordered from source to viewer. Each peer is on
+        // the viewer side of a prefix and the source side of a suffix. Count
+        // their overlap instead of updating every crossing pair at every cut.
+        let mut sides = Vec::new();
+        let mut gaps = 0;
+        graph.score_partitions(|groups| {
+            let (Some(left), Some(right)) = (groups[source], groups[viewer]) else {
+                return;
+            };
+            if left == right {
+                return;
             }
-        }
-        for branch in branches {
-            let members = &graph.order[branch.clone()];
-            for &peer in members {
-                groups[peer] = Some(members[0]);
+            gaps += 1;
+            sides.resize(groups.len(), (0usize, 0usize));
+            for ((a, b), &group) in sides.iter_mut().zip(groups) {
+                *a += usize::from(group == Some(left));
+                *b += usize::from(group == Some(right));
             }
-        }
-        score_gaps(&groups, &demands, &mut benefit);
-    }
-    let mut best = None;
-    for (i, row) in benefit.iter().enumerate() {
-        let a = peers[i];
-        for (j, &b) in peers.iter().enumerate().skip(i + 1) {
-            if row[j] == 0 || !available(a, b) {
-                continue;
-            }
-            let rank = (graph.component[i] != graph.component[j], row[j]);
-            if best.is_none_or(|(prior, _)| rank > prior) {
-                best = Some((rank, (a, b)));
-            }
-        }
-    }
-    best.map(|(_, pair)| pair).or_else(|| {
+        });
+        graph.best_edge(&peers, &available, &sides, |&(ai, bi), j| {
+            let (aj, bj) = sides[j];
+            (ai + bj).max(aj + bi).saturating_sub(gaps)
+        })
+    } else {
+        let mut benefit = Vec::new();
+        graph.score_partitions(|groups| score_gaps(groups, &demands, &mut benefit));
+        graph.best_edge(&peers, &available, &benefit, |row, j| row[j])
+    };
+    best.or_else(|| {
         if !expand_frontier {
             return None;
         }
@@ -232,6 +242,54 @@ struct Cuts {
 }
 
 impl Cuts {
+    fn score_partitions(&self, mut score: impl FnMut(&[Option<usize>])) {
+        score(&self.component);
+        for (cut, branches) in self.branches.iter().enumerate() {
+            if branches.is_empty() || (self.component[cut] == Some(cut) && branches.len() == 1) {
+                continue;
+            }
+            // The parent side occupies group 'cut'. Each separating DFS subtree
+            // occupies one contiguous range in discovery order.
+            let mut groups = vec![None; self.order.len()];
+            for &peer in &self.order {
+                if self.component[peer] == self.component[cut] && peer != cut {
+                    groups[peer] = Some(cut);
+                }
+            }
+            for branch in branches {
+                let members = &self.order[branch.clone()];
+                for &peer in members {
+                    groups[peer] = Some(members[0]);
+                }
+            }
+            score(&groups);
+        }
+    }
+
+    fn best_edge<T>(
+        &self,
+        peers: &[Uuid],
+        available: impl Fn(Uuid, Uuid) -> bool,
+        rows: &[T],
+        gain: impl Fn(&T, usize) -> usize,
+    ) -> Option<(Uuid, Uuid)> {
+        let mut best = None;
+        for (i, row) in rows.iter().enumerate() {
+            let a = peers[i];
+            for (j, &b) in peers.iter().enumerate().skip(i + 1) {
+                let gain = gain(row, j);
+                if gain == 0 || !available(a, b) {
+                    continue;
+                }
+                let rank = (self.component[i] != self.component[j], gain);
+                if best.is_none_or(|(prior, _)| rank > prior) {
+                    best = Some((rank, (a, b)));
+                }
+            }
+        }
+        best.map(|(_, pair)| pair)
+    }
+
     fn from_pairs(peers: &[Uuid], confirmed: &BTreeSet<(Uuid, Uuid)>) -> Self {
         let mut neighbors = vec![Vec::new(); peers.len()];
         for &(a, b) in confirmed {
@@ -247,6 +305,22 @@ impl Cuts {
             }
         }
         graph
+    }
+
+    // Label each vertex by the block containing its incoming DFS edge. The
+    // parent of a block's first vertex also belongs to that block.
+    fn standby_blocks(&self) -> Vec<usize> {
+        let mut blocks = vec![usize::MAX; self.order.len()];
+        for branch in self.branches.iter().flatten() {
+            let first = self.order[branch.start];
+            blocks[first] = first;
+        }
+        for &at in &self.order {
+            if blocks[at] == usize::MAX {
+                blocks[at] = self.parent[at].map_or(at, |parent| blocks[parent]);
+            }
+        }
+        blocks
     }
 
     fn separating_cuts(&self, a: usize, b: usize) -> usize {
@@ -341,11 +415,32 @@ mod tests {
     }
 
     #[test]
+    fn standby_blocks_keep_cut_endpoints_but_separate_sibling_branches() {
+        let id = Uuid::from_u128;
+        let peers = (1..=8).map(id).collect::<Vec<_>>();
+        let links = [(1, 2), (2, 3), (1, 3), (2, 4), (4, 5), (2, 5), (2, 6), (1, 7)]
+            .map(|(a, b)| (id(a), id(b))).into();
+        let graph = Cuts::from_pairs(&peers, &links);
+        let blocks = graph.standby_blocks();
+        for i in 0..peers.len() {
+            for j in i+1..peers.len() {
+                if graph.component[i] == graph.component[j] {
+                    assert_eq!(
+                        blocks[i] == blocks[j] || graph.parent[blocks[i]] == Some(j)
+                            || graph.parent[blocks[j]] == Some(i),
+                        graph.separating_cuts(i, j) == 0
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn idle_neighbors_form_a_sparse_cycle_and_reuse_confirmed_bridges() {
         let id = Uuid::from_u128;
         let peers = (1..=6).map(id).collect();
         let standby = |peers: &BTreeSet<Uuid>, graph: &BTreeSet<(Uuid, Uuid)>| {
-            super::standby(peers, graph, |_| false)
+            super::standby(peers, graph, false, |_| false).pairs
         };
         let ring: BTreeSet<_> = [(1, 2), (2, 3), (3, 4), (4, 5), (5, 6), (1, 6)]
             .map(|(a, b)| (id(a), id(b)))
@@ -377,11 +472,11 @@ mod tests {
         let peers = (0..40).map(id).collect();
         let chain = (1..39).map(|n| (id(n), id(n + 1))).collect();
         let failed: BTreeSet<_> = [(id(0), id(1)), (id(0), id(39))].into();
-        let options = standby(&peers, &chain, |pair| failed.contains(&pair));
+        let options = standby(&peers, &chain, false, |pair| failed.contains(&pair)).pairs;
         assert!(options.contains(&(id(0), id(2))));
         assert!(options.contains(&(id(0), id(38))));
         assert!(failed.is_subset(&options));
-        assert_eq!(standby(&peers, &BTreeSet::new(), |_| true).len(), 80);
+        assert_eq!(standby(&peers, &BTreeSet::new(), false, |_| true).pairs.len(), 80);
     }
 
     #[test]
@@ -408,6 +503,26 @@ mod tests {
         let pair = candidate(&peers, &confirmed, &demand, |a, b| (a, b) != (id(3), id(4))).unwrap();
         assert!([id(2), id(3)].contains(&pair.0));
         assert!([id(4), id(5)].contains(&pair.1));
+    }
+
+    #[test]
+    fn a_detour_counts_only_demanded_cuts_and_keeps_the_first_tied_edge() {
+        let id = Uuid::from_u128;
+        let peers = (1..=7).map(id).collect();
+        let links = [(1, 2), (2, 3), (3, 4), (4, 5), (3, 6), (3, 7)]
+            .map(|(a, b)| (id(a), id(b)))
+            .into();
+        let demand = [(id(1), id(5))].into();
+        let chosen = repair_candidate(&peers, &links, &demand, |a, b| {
+            // The side branches at 3 cannot bypass 3 for this demand.
+            assert_ne!((a, b), (id(6), id(7)));
+            (a, b) != (id(1), id(5))
+        });
+        assert_eq!(chosen, Some((id(1), id(4))));
+        let detour = candidate(&peers, &links, &demand, |a, b| {
+            (a, b) == (id(1), id(6)) || (a, b) == (id(2), id(5))
+        });
+        assert_eq!(detour, Some((id(2), id(5))));
     }
 
     #[test]

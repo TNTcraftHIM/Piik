@@ -1,7 +1,8 @@
 import { anySignal } from "../lib/abort-signal";
-import { beginHistoryPage, RoomHistory, type CompletedPage, type HistoryPage, type PageRead, type PendingPage } from "./room-history";
+import { beginHistoryPage, RoomHistory, type CompletedPage, type HistoryRefresh, type HistoryPage, type PageRead, type PendingPage } from "./room-history";
 import { memberName } from "./member-name";
-import { RoomInteractionSession, type Rejection, type RoomInteraction } from "../lib/room-interactions";
+import type { RoomPictures } from "./room-pictures";
+import { RoomInteractionSession, type RoomInteraction } from "../lib/room-interactions";
 import { MAX_CHAT_CODE_POINTS, type ReactionId } from "../../shared/room-interactions";
 import type { ChannelCommand, ChannelMessage, ConversationReply, SourceReactionSnapshot } from "./protocol";
 
@@ -18,27 +19,34 @@ interface RoomReaderOptions {
   feedback(event: RoomInteraction): void;
   userName(userId: string): string | undefined;
   sourceReactions(snapshot: SourceReactionSnapshot): void;
+  /** The room's pictures, which outlive this reader's binding. */
+  pictures(): RoomPictures;
 }
 
 /** One reader per room binding, re-admitted on each connection. */
 export class RoomReader {
   private page?: PendingPage;
-  readonly history = new RoomHistory(() => this.page);
+  readonly history = new RoomHistory(() => this.page, () => this.options.pictures());
+  /** The copy of the room this history was read from, and the binding whose writer last confirmed it. */
+  copy?: { lineage: string; creator: string; bindingId: string };
 
-  async readPage(read: PageRead, signal?: AbortSignal): Promise<void> {
+  async readPage(read: PageRead, signal?: AbortSignal): Promise<HistoryRefresh | undefined> {
     const controller = new AbortController();
     const lifetime = signal ? anySignal([signal, controller.signal]) : controller.signal;
     const finish = () => { if (this.page?.controller === controller) this.page = undefined; };
+    // A view can close while the request is still waiting for the room to admit it.
+    const page = this.page = beginHistoryPage(read, this.bindingId, controller, this.history.messagesIn(read.view));
     lifetime.addEventListener("abort", finish, { once: true });
     try {
       await this.options.requestPage(read.before, lifetime, latestThrough => {
-        this.page = beginHistoryPage(read, this.bindingId, controller, this.history.messages, latestThrough);
+        if (read.before === undefined) page.latestThrough = latestThrough;
       }, record => {
         const complete = this.history.completePage(record);
         if (!complete) throw new Error("incomplete_history");
         this.options.applyPage(this.history, complete);
         finish();
       });
+      return page.tail;
     } finally {
       finish();
       lifetime.removeEventListener("abort", finish);
@@ -46,36 +54,28 @@ export class RoomReader {
     }
   }
 
-  private follow?: { controller: AbortController; page?: Promise<void> };
+  /** The views that return to the newest messages once their sends are confirmed, until the person navigates elsewhere. */
+  private readonly follows = new Map<string, object>();
 
-  cancelFollow(): Promise<void> | undefined {
-    const follow = this.follow;
-    follow?.controller.abort();
-    return follow?.page;
-  }
+  cancelFollow(view: string): void { this.follows.delete(view); }
 
-  async followAfterSend(sent: Promise<void>, pendingPage: () => Promise<void> | undefined,
-    readLatest: (signal: AbortSignal) => Promise<void> | undefined): Promise<void> {
-    const follow = { controller: new AbortController(), page: this.cancelFollow() };
-    this.follow = follow;
-    try {
-      await sent;
-      if (follow.controller.signal.aborted) return;
-      const pending = pendingPage();
-      if (pending) await pending.catch(() => {});
-      if (!follow.controller.signal.aborted) {
-        follow.page = readLatest(follow.controller.signal)?.catch(() => {});
-        await follow.page;
-      }
-    } finally {
-      if (this.follow === follow) this.follow = undefined;
-    }
+  async followAfterSend(view: string, sent: Promise<void>, pendingPage: () => Promise<void> | undefined, follow: () => Promise<void>): Promise<void> {
+    const wish = this.follows.get(view) ?? {};
+    this.follows.set(view, wish);
+    await sent;
+    // An older page on its way would take the view back.
+    await pendingPage()?.catch(() => {});
+    if (this.follows.get(view) === wish) await follow();
   }
 
   private interactionSession?: RoomInteractionSession;
   private admission?: { userId: string; readyRequestId?: string };
 
-  constructor(readonly roomId: string, readonly bindingId: string, private readonly options: RoomReaderOptions) {}
+  constructor(readonly roomId: string, readonly bindingId: string, private readonly options: RoomReaderOptions, previous?: RoomReader) {
+    if (!previous?.copy) return;
+    this.history.adopt(previous.history);
+    this.copy = previous.copy;
+  }
 
   get interaction(): RoomInteractionSession | undefined { return this.interactionSession; }
 
@@ -83,7 +83,7 @@ export class RoomReader {
     if (this.admission) return;
     this.admission = { userId };
     if (!this.interactionSession) {
-      this.interactionSession = new RoomInteractionSession(this.send, Date.now, undefined, this.options.feedback);
+      this.interactionSession = new RoomInteractionSession(this.send, Date.now, this.options.feedback);
       this.options.interactionChanged();
     }
     this.interactionSession?.authenticated(userId);
@@ -110,7 +110,9 @@ export class RoomReader {
           : { type: "person", userId: payload.targetPeerId ?? admission.userId },
       };
     }
-    void this.options.send(command, requestId).catch(() => {
+    void this.options.send(command, requestId).then(() => {
+      if (this.admission?.readyRequestId === requestId) this.interactionSession?.subscribed();
+    }, () => {
       if (this.admission === admission) this.undelivered(requestId);
     });
     return nonce === undefined ? true : { nonce };
@@ -150,8 +152,7 @@ export class RoomReader {
         return true;
       }
       case "error":
-        if (requestId) this.settle(requestId, record.code === "rate_limited" ? "rate-limited"
-          : record.code === "target_unavailable" ? "target-unavailable" : "busy");
+        if (requestId) this.settle(requestId, true);
         return true;
     }
   }
@@ -161,9 +162,9 @@ export class RoomReader {
     this.settle(requestId);
   }
 
-  private settle(requestId: string, rejection?: Rejection): void {
+  private settle(requestId: string, rejected = false): void {
     if (this.admission?.readyRequestId === requestId) this.clearInteraction();
-    else if (rejection) this.interactionSession?.receive({ type: "room-interaction-rejected", requestId, reason: rejection });
+    else if (rejected) this.interactionSession?.receive({ type: "room-interaction-rejected", requestId });
     else this.interactionSession?.undelivered(requestId);
   }
 
@@ -184,18 +185,18 @@ export class RoomReader {
   }
 
   removeMessages(removed: (seq: number) => boolean): void {
-    this.interactionSession?.removeChatMessages(removed);
+    this.interactionSession?.removeMessages(removed);
   }
 
   disconnect(): void {
-    this.cancelFollow();
+    this.follows.clear();
     this.admission = undefined;
     this.interactionSession?.disconnected();
   }
 
   close(reason?: Error): void {
     this.page?.controller.abort(reason);
-    this.cancelFollow();
+    this.follows.clear();
     this.clearInteraction();
   }
 

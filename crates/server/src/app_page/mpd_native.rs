@@ -65,8 +65,7 @@ impl OriginReader {
             root: Uuid::new_v4(),
             context: self.context.clone(),
             stopped,
-            direct_client: self.direct_client.clone(),
-            external_client: self.external_client.clone(),
+            clients: self.clients.clone(),
             resources: Arc::default(),
             segments: Arc::default(),
         });

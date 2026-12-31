@@ -19,10 +19,9 @@
 - `contentHint = "motion"` is the correct game-motion intent. Removing it may
   retain spatial resolution by changing another quality tradeoff; the observed
   improvement was not free.
-- Chromium's `motion + balanced` startup can retain an early low-resolution
-  restriction. Starting at `maintain-resolution` and applying the desired
-  preference after five encoded frames clears that native restriction without a
-  timer or periodic quality controller.
+- Chromium's `motion + balanced` startup can retain a low resolution. Five
+  frames at `maintain-resolution` were enough in the first VP8 tests. Later
+  tests reproduced a drop when the target bitrate was still rising at handoff.
 - With the 2.x LiveKit SDK, forcing a permanent lower encoding consumed the same
   Host-to-SFU budget and reduced the high representation, while publishing only
   the high representation abandoned constrained subscribers.
@@ -137,12 +136,75 @@ sender ceiling:
 
 Changing only degradation preference at connection or after one encoded frame
 retained 270p or 720p. Changing after five encoded frames retained 1080p and
-cleared the limitation through the measured window. Five frames is the first
-measured safe point and follows libwebrtc's four-frame startup-drop bound;
-one- or two-second timers are unnecessary. Senders therefore start with
-temporary `maintain-resolution` and apply the user's preference once the current
-source has five encoded frames (`STARTUP_VIDEO_ENCODED_FRAMES` in
-`src/client/media/quality.ts`).
+cleared the limitation through the measured window. Five frames was the first
+safe point measured in this experiment.
+
+Chrome 160.0.8195.45 on Windows later reproduced the drop in a local Piik
+room with a single H.264 layer. The publisher captured a moving 640×360
+canvas at 30 fps. At frame eight the target was 228 kbps. The sender returned
+to `balanced` and encoded frame nine at 320×180. The viewer reached 360p
+again about 16 seconds later. The input size never changed.
+
+Enabling the quality scaler can
+[restart initial drops](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/adaptation/video_stream_encoder_resource_manager.cc#230).
+For a single layer, [libwebrtc's size check](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/video_stream_encoder.cc#2698)
+uses encoder limits when available. Its fallback checks for 300 kbps above
+320×240 pixels and 500 kbps above 640×480 pixels. The outbound RTP
+[target bitrate](https://www.w3.org/TR/webrtc-stats/#dom-rtcoutboundrtpstreamstats-targetbitrate)
+and encoded dimensions give a proxy for that check. The browser exposes
+neither the encoder's private thresholds nor the exact cause of each drop.
+
+Local loopbacks held the sender to 230 kbps for the first second after the
+first presented frame, then raised the limit to 2.5 Mbps. Each test used a
+new pair and ran for 12 seconds. The target check used the same 500 ms
+sampling as the five-frame check, with up to two extra seconds.
+
+| Source | Handoff at five frames, lowest → final | Handoff after target check |
+| --- | --- | --- |
+| H.264 and VP8, 360p | 180p → 270p | 360p throughout |
+| VP8, 720p | 180p → 270p | 720p throughout |
+| H.264, 720p | 270p → 360p | 720p throughout |
+
+In both runs per setting the five-frame handoff dropped resolution and
+the target check kept the input size. Waiting one extra 500 ms sample
+still dropped resolution in both H.264 360p runs. With a sustained limit
+the bounded wait expired and the browser reduced resolution as usual.
+These tests varied the sending ceiling on loopback. They do not measure
+WAN congestion or establish an optimal threshold. In Chrome 159 a 1080p
+H.264 loopback still fell to 720p several seconds after either handoff.
+
+A static tab can exhaust the codec probe's four seconds before a sender
+encodes a frame. On Windows with Chrome 160.0.8195.45, the AV1 probe at
+`58ed252b1` received three 1904×928 source frames and encoded none.
+The local pair connected and reported a 235,533 bps target. With only
+the probe requesting `maintain-resolution` before the offer, it encoded one
+of two input frames at the same target and passed in 2.38 seconds. Both
+runs used the `motion` hint and a synthetic tab. This check ends at the first
+confirmed encode. A later relay received no new input during its probe.
+The next picture arrived about 603 ms after that probe ended.
+
+On 2026-12-29, four browser media runtimes at `f6f86d149` shared a single
+synthetic tab through three real AV1 hops on the same Windows machine. In
+two runs, the last relay received no new probe input within four seconds.
+The test room withdrew that copy, kept the same decoded upstream and assigned
+a new downstream flow about five seconds later. Both probes then encoded a
+frame. The last viewer saw a picture 2.70 and 1.90 seconds after reassignment,
+respectively. Measured from the viewer's first assignment, those waits were
+17.47 and 10.91 seconds. The room schedule was simulated. The
+[room tests](../../crates/core/src/room.rs) check reassignment and stale
+reports separately. In a separate timing experiment, starting the local
+probe before upstream decode still required one reassignment.
+
+Keep live codec changes separate from this one-frame probe. In two synthetic
+Chrome 160 runs, two video tracks shared a BUNDLE connection and the same
+960×540 canvas. Both switched from AV1 to VP8 at 250 kbps per track and
+reported a 208,333 bps target. The track kept at `balanced` displayed all
+ten updates. The track returned to `balanced` after five VP8 frames had
+source input but no encoding on updates six through eight. Reversing the
+track order reproduced the difference. WebRTC can
+[restart initial drops when scaling changes](https://webrtc.googlesource.com/src/+/af168e84bf68c2224eb4646cb142d0552276cf8e/video/adaptation/video_stream_encoder_resource_manager.cc#230).
+The experiment did not isolate an internal drop cause. A manually stepped
+canvas also lacks the native idle refresh observed on the shared tab.
 
 Six Chrome 152 loopbacks with VP8 at 1080p30 and a 5 Mbps ceiling found no new
 startup restriction after `replaceTrack` on an established connection: immediate

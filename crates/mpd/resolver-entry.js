@@ -62,7 +62,6 @@ function catalog(d) {
     ...(logical.playlists || []).map((p) => ({
       p,
       kind: "video",
-      language: "",
     })),
     ...Object.values(logical.mediaGroups?.AUDIO || {}).flatMap((g) =>
       Object.values(g).flatMap((a) =>
@@ -79,7 +78,7 @@ function catalog(d) {
       const a = r.attributes;
       return a.id === p.attributes.NAME &&
         a.baseUrl === p.resolvedUri &&
-        (a.lang || "") === language &&
+        (kind === "video" || (a.lang || "") === language) &&
         (a.mimeType || "").split("/")[0] === kind
         ? [i]
         : [];
@@ -92,10 +91,13 @@ function catalog(d) {
       allStarts.some((t) => !starts.includes(t))
     )
       return [];
+    // mpd-parser omits the language from formatted video playlists. Recover it
+    // from the inherited representations only if every Period agrees.
     const first = values[0];
     if (
       values.some(
-        (a) => a.mimeType !== first.mimeType || a.codecs !== first.codecs,
+        (a) => a.mimeType !== first.mimeType || a.codecs !== first.codecs ||
+          (a.lang || "") !== (first.lang || ""),
       )
     )
       return [];
@@ -107,7 +109,7 @@ function catalog(d) {
         label: first.label || first.id || "",
         mimeType: first.mimeType,
         codec: first.codecs || "",
-        language,
+        language: first.lang || "",
         role: first.role?.value || "",
         width: positive(first.width),
         height: positive(first.height),

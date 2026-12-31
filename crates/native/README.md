@@ -21,22 +21,22 @@ service lifetime. The [App composition](../server/README.md#local-app-link) owns
 from the Browser's personal activities. The App reuses the product's site approval
 and saved-site interface, and starts its own domain through the shared
 Local/public-invitation launcher. Windows WGC captures each source once in the
-parent, which copies each captured surface into a texture of its own before
+parent, which copies each selected surface into a texture of its own before
 releasing the frame: the
 [capture frame pool](https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframepool)
 reuses a returned frame's surface. Each encoding owns a separate same-executable child for D3D11 conversion,
 hardware H264/AV1/HEVC or software H264/VP8/AV1, bitrate, keyframe requests and ordered output.
-Before a Windows Native share starts, its encoding method can be Automatic,
-Hardware or Software. Automatic and Hardware start with hardware encoding; for
-H264 and AV1, a classified `HardwareEncoderFailed` initialization or
-encode-operation failure can retry through software for that codec (HEVC has no
-software encoder, and device-loss recovery remains separate). A failed retry
-reports its error. With Auto codec selection, software startup uses the system
-CPU H264 encoder and a failed H264 startup can try software VP8. An explicit
-format selection keeps that codec family.
-With manual AV1 or HEVC selection, supported adapters can try that family per output and
-keep it after that receiver presents the candidate. The compatible video stays
-available during the trial. [Codec decisions](../../docs/standards/media-quality.md#codec-decision)
+Auto codec selection is limited to H264 and VP8. AV1 and HEVC require
+explicit selection. A manual choice applies from the first frame.
+For a manually selected codec, the App's Auto encoding method prefers hardware
+and can fall back to software only for the same codec. Selecting Hardware
+or Software restricts the App to that method.
+On Windows, the Auto method can retry H264 or AV1 in software after a classified
+`HardwareEncoderFailed` initialization or encode-operation failure. HEVC
+requires hardware and VP8 uses software. Device loss has separate recovery.
+With Auto codec selection, software startup uses the system CPU H264 encoder.
+In this mode, Piik can try software VP8 if H264 fails to start.
+[Codec decisions](../../docs/standards/media-quality.md#codec-decision)
 Software availability is advertised from the local component; actual startup
 still requires an independent encoded frame. This choice belongs to the capture
 and all its encodings, including child-process replacement. Remote forwarding
@@ -161,7 +161,10 @@ device workers. Focus/reset keeps the neutral device, while grant retirement
 stops it; gamepad failures leave keyboard and mouse permission intact.
 The macOS input backend uses public Quartz/Accessibility bindings in the same
 executor, including physical keys, Unicode text, pointer/drag/scroll and the
-Browser-selected stop chord observed by the existing App tick. Only the source
+Browser-selected stop chord. The App samples the bound chord about every 20 ms
+while a grant exists. Pending requests and automatic policies use the ordinary
+100 ms check. An idle Ask source needs no samples once the chord is released. A short tap between samples can be missed.
+Target checks and release retries stay at 100 ms. Only the source
 page enabling control can request Accessibility permission. Window identity,
 focused-window geometry and permission are checked separately; macOS does not
 advertise gamepad support.
@@ -188,12 +191,17 @@ Cached WinRT factories span successive captures and source-list refreshes; their
 runtime must therefore span the process, while capture workers still stop and
 join with their individual page lease.
 
-The source picker requests one independent still image at a time. Windows uses
-WGC and the system bitmap encoder; macOS 13 uses the existing ScreenCaptureKit
-frames and ImageIO. Each JPEG fits within 320×180 and 64 KiB. A two-second first-frame
-deadline, picker cancellation and connection closure stop and join this capture
-before completing its request. These previews neither publish nor retain images;
-Linux and Android keep their system picker.
+The source picker requests up to two independent still images per App connection
+when the App advertises this limit, and one otherwise. Windows uses WGC and
+the system bitmap encoder. The catalog marks cloaked windows so the picker
+can omit their cards while retaining their processes for audio exclusion.
+Minimized windows keep their cards. The App checks both states again before
+starting a preview worker. macOS 13 uses ScreenCaptureKit and ImageIO.
+Each JPEG fits within 640×360. If it exceeds 64 KiB, the encoder tries the
+same frame at up to 320×180. The two-second first-frame deadline, picker
+cancellation and connection closure stop the capture. Its slot stays occupied
+until the request finishes. Previews are private and transient. Linux and
+Android keep their system picker.
 
 Each incoming audio/video track keeps its RTP clock and source Sender Report
 mapping. Outputs in one flow share a stream while owning separate SSRCs and
@@ -420,16 +428,33 @@ pictures after a live bitrate change:
 cargo +1.91.0 test --manifest-path crates/native/Cargo.toml --features capture --lib av1_software_worker_produces_main_keyframes -- --ignored
 ```
 
-The optional Windows AV1 forwarding acceptance uses generated capture data:
-`source.obu` contains concatenated access units, and `source.json` lists their
-byte lengths. Its control expects Main profile, level-idx 9, tier 1. It writes
-`forwarded.obu` and `forwarded.json` beside the input for independent decoding;
-use a test directory. It is excluded from ordinary suites because no capture
-fixture ships in the repository.
+The AV1 forwarding test reads generated access units from `source.obu` and a
+JSON array of their byte lengths from `source.json`. Start with an independent
+frame and include a later keyframe with a sequence header. The test removes
+that header and checks that the relay restores it. It reads the operating point
+from the input. A high-tier sample also exercises rejection by a main-tier
+receiver.
+
+Use a test directory. The test writes `forwarded.obu` and `forwarded.json`
+beside the input. For independent decoding, use the `sizes` array to split the
+output into access units. [AV1 over RTP](https://aomediacodec.github.io/av1-rtp-spec/)
+can omit temporal delimiters. A decoder that needs frame boundaries can read
+these units in an IVF container.
 
 ```powershell
 $env:PIIK_AV1_INPUT = "<generated AV1 fixture directory>"
-cargo +1.91.0 test --manifest-path crates/native/Cargo.toml --features capture --lib received_av1_reuses_sequence_and_forwards_real_payload -- --ignored
+cargo +1.91.0 test --manifest-path crates/native/Cargo.toml --no-default-features --lib received_av1_reuses_sequence_and_forwards_real_payload -- --ignored
+```
+
+To check Native recovery after packet loss, the ordinary library suite covers
+H.264, VP8 and AV1. For the HEVC case, put a generated, self-contained Main
+8-bit Annex B IDR large enough for multiple RTP packets in `idr-0.hevc`.
+The test drops a tail packet and stops input immediately after the next IDR.
+It checks cold and active readers, presentation time and keyframe requests.
+
+```powershell
+$env:PIIK_HEVC_INPUT = "<generated HEVC fixture directory>"
+cargo +1.91.0 test --manifest-path crates/native/Cargo.toml --no-default-features --lib complete_hevc_idr_after_a_lost_tail_needs_no_more_packets_or_pli -- --ignored
 ```
 
 The Browser check also needs a built domain executable and the existing

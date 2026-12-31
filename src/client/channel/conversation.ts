@@ -1,23 +1,30 @@
 import { loadRoomHosting } from "./hosting";
 import type { HostedRoom } from "../../../crates/browser/src/hosting-contract";
-import { conversationCommandPacket, requireConversationDelivery, type ConversationCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
+import { conversationCommandPacket, noticeFanout, requireConversationDelivery, type ConversationCommand, type ChannelSnapshot, type ConversationAddress, type ConversationNotice, type ConversationReply, type ReceivedConversation, type ReceivedRecord, type ConversationPacket } from "./protocol";
 
 type Runtime = Awaited<ReturnType<typeof loadRoomHosting>>;
 
-interface Context { sessionId: string | null; state: ChannelSnapshot | null; connected: boolean }
+interface Context { sessionId: string | null; state: ChannelSnapshot | null; connected: boolean; socket?: WebSocket | null }
 interface ConversationOptions {
   context(): Context;
   host(roomId: string): HostedRoom | undefined;
+  /** The runtime has loaded, before anything that waited for it goes on. */
+  loaded?(): void;
+  /** The runtime cannot be loaded. The next attempt loads it again. */
+  failed?(error: unknown): void;
   pending?(requestId: string, bindingId: string): boolean;
-  send(packet: ConversationPacket, requestId?: string): void;
+  /** `readers` stand in place of the packet's own recipient, for a Domain that sends a notice on to each of them. */
+  send(packet: ConversationPacket, requestId?: string, readers?: string[]): void;
   reply(reply: ReceivedRecord): void;
   projection?(roomId: string, output: unknown): void;
 }
 
-/** Browser I/O for the shared Rust conversation protocol. Callers own requests. */
+/** Browser I/O for the shared Rust conversation protocol and the session's one load of its runtime. Callers own requests. */
 export class ChannelConversation {
   private initialization: Promise<Runtime> | undefined;
   private runtime: Runtime | undefined;
+  /** Replaces the running download of the runtime. */
+  retryDownload?: () => void;
   constructor(private options: ConversationOptions) {}
 
   private async ready() {
@@ -28,23 +35,31 @@ export class ChannelConversation {
     return value;
   }
 
-  initialize(): Promise<void> | void {
-    if (this.runtime) return;
-    if (!this.initialization) {
-      // A failed load is not an initialized runtime; the next attempt loads again.
-      const initialization: Promise<Runtime> = loadRoomHosting().then(async runtime => {
-        await runtime.initializeRuntime();
-        if (this.initialization === initialization) this.runtime = runtime;
-        return runtime;
-      }).catch((error) => {
-        if (this.initialization === initialization) this.initialization = undefined;
-        throw error;
-      });
-      this.initialization = initialization;
-    }
-    return this.ready().then(() => {});
+  /** Starts the load. One that runs or has succeeded stays, whatever attempts begin meanwhile. */
+  initialize(): void {
+    if (this.initialization) return;
+    const initialization: Promise<Runtime> = this.initialization = loadRoomHosting().then(async runtime => {
+      if (this.initialization !== initialization) throw new Error("disconnected");
+      this.retryDownload = () => {
+        if (this.initialization === initialization && !this.runtime) runtime.retryRuntimeDownload();
+      };
+      await runtime.initializeRuntime();
+      if (this.initialization !== initialization) throw new Error("disconnected");
+      this.retryDownload = undefined;
+      this.runtime = runtime;
+      this.options.loaded?.();
+      return runtime;
+    });
+    void initialization.catch(error => {
+      if (this.initialization !== initialization) return;
+      this.retryDownload = undefined;
+      this.initialization = undefined;
+      this.runtime = undefined;
+      this.options.failed?.(error);
+    });
   }
 
+  get loading(): boolean { return !!this.initialization && !this.runtime; }
 
   forwardingBudget() { return this.runtime && new this.runtime.ForwardingBudget(); }
   limitedCopies() { return this.runtime && new this.runtime.LimitedCopies(); }
@@ -60,7 +75,9 @@ export class ChannelConversation {
   }
 
   async receive(packet: ConversationPacket): Promise<void> {
+    const { socket } = this.options.context();
     const runtime = await this.ready();
+    if (socket !== this.options.context().socket) return;
     const { state, sessionId, connected } = this.options.context();
     if (!connected || !state || !sessionId) throw new Error("disconnected");
     const rooms = state.channel.rooms.map(({ id, can, available, delivery }) => ({ id, can, available, delivery }));
@@ -76,28 +93,38 @@ export class ChannelConversation {
     if (!host) throw new Error("room_host_offline");
     const { replies, broadcast } = await host.dispatchPeer(packet, Date.now(), undefined, output => {
       const current = this.options.context();
-      if (current.connected && current.sessionId === sessionId && this.options.host(address.roomId) === host
+      if (socket === current.socket && current.connected && current.sessionId === sessionId && this.options.host(address.roomId) === host
         && current.state?.channel.rooms.find(room => room.id === address.roomId)?.delivery?.bindingId === address.bindingId) {
         this.options.projection?.(address.roomId, output);
       }
     });
-    await this.sendHostReplies(host, replies);
-    if (broadcast && this.currentWriter(host, broadcast)) {
-      const recipients = await host.broadcastRecipients(broadcast.recipient);
-      await this.sendHostReplies(host, recipients.map(recipient => ({ ...broadcast, recipient })));
+    await this.sendHostReplies(host, replies, socket);
+    if (broadcast && this.currentWriter(host, broadcast, socket)) {
+      const readers = await host.broadcastRecipients(broadcast.recipient);
+      if (this.currentWriter(host, broadcast, socket)) this.sendNotice(broadcast, readers);
     }
   }
 
-  private currentWriter(host: HostedRoom, reply: ConversationAddress): boolean {
+  /** One notice to its readers, with as few copies as this Domain takes: a picture in it is most of what a writer sends. */
+  private sendNotice(notice: ConversationNotice, recipients: string[]): void {
+    const fits = recipients.length > 1 && this.options.context().state?.channel.conversationFanout ? noticeFanout(notice) : 1;
+    for (let at = 0; at < recipients.length; at += fits) {
+      const readers = recipients.slice(at, at + fits);
+      if (readers.length > 1) this.options.send(notice, undefined, readers);
+      else this.options.send({ ...notice, recipient: readers[0] });
+    }
+  }
+
+  private currentWriter(host: HostedRoom, reply: ConversationAddress, socket: Context["socket"]): boolean {
     const current = this.options.context();
-    return this.options.host(reply.roomId) === host && current.connected && current.sessionId === reply.sender
+    return socket === current.socket && this.options.host(reply.roomId) === host && current.connected && current.sessionId === reply.sender
       && current.state?.channel.rooms.find(room => room.id === reply.roomId)?.delivery?.bindingId === reply.bindingId;
   }
 
-  async sendHostReplies(host: HostedRoom, replies: (ConversationReply | ConversationNotice)[]): Promise<void> {
+  async sendHostReplies(host: HostedRoom, replies: (ConversationReply | ConversationNotice)[], socket = this.options.context().socket): Promise<void> {
     await this.ready();
     for (const reply of replies) {
-      if (this.currentWriter(host, reply))
+      if (this.currentWriter(host, reply, socket))
         this.options.send(reply);
     }
   }
@@ -105,5 +132,6 @@ export class ChannelConversation {
   close(): void {
     this.initialization = undefined;
     this.runtime = undefined;
+    this.retryDownload = undefined;
   }
 }

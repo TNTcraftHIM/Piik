@@ -18,8 +18,18 @@ interface Binding {
   upstream: Hop | null; downstream: Hop | null;
 }
 interface Routed { frame: Frame; route: { nextHop: string | null; binding: Binding } }
-interface Endpoint { pairId: string; flowId: string; channel: EncryptedInput }
+interface Endpoint { pairId: string; flowId: string; channel: EncryptedInput; scope?: string }
 interface RetryState { flowId: string; attempts: number; timer: ReturnType<typeof setTimeout> | null }
+
+function controlScope(state: ChannelSnapshot, sessionId: string, id: string): string | undefined {
+  const screen = state.publications.find(p => p.id === id);
+  if (screen?.kind !== "screen" || screen.paused !== false) return;
+  const room = state.channel.rooms.find(r => r.id === screen.roomId);
+  const controller = state.sessions.find(s => s.id === sessionId);
+  if (!controller?.online || !room?.available || !room.delivery || !room.can.includes("read")) return;
+  return JSON.stringify([state.channel.id, sessionId, controller.userId, room.id, room.delivery.hostSessionId,
+    room.delivery.bindingId, screen.sessionId, screen.userId]);
+}
 
 const MAX_REGISTRATION_RETRIES = 5;
 const REGISTRATION_RETRY_BASE_MS = 1000;
@@ -96,7 +106,21 @@ export class ChannelInput {
       }
       this.bindings.delete(key);
     }
-    for (const endpoint of this.endpoints.values()) if (endpoint.pairId === pairId) endpoint.channel.close();
+    for (const [id, endpoint] of this.endpoints) if (endpoint.pairId === pairId) this.retireEndpoint(id, endpoint);
+  }
+
+  private retireEndpoint(id: string, endpoint: Endpoint): void {
+    const { sessionId, state, connected } = this.options.context();
+    // Media can retire the old carrier before update(), or before its replacement opens.
+    if (connected && state && sessionId && endpoint.scope && !globalThis.document?.hidden
+      && state.subscriptions.includes(id) && endpoint.scope === controlScope(state, sessionId, id)) {
+      const selected = state.pairs.flatMap(pair => pair.incoming.filter(flow => flow.publicationId === id && flow.selected));
+      if (selected.length === 1 && selected[0].id !== endpoint.flowId) {
+        endpoint.channel.closeForRouteChange();
+        return;
+      }
+    }
+    endpoint.channel.close();
   }
 
   update(): void {
@@ -117,8 +141,11 @@ export class ChannelInput {
     }
     for (const [id, endpoint] of this.endpoints) {
       const flow = selected.get(id);
-      if (flow?.pairId === endpoint.pairId && flow.flowId === endpoint.flowId && endpoint.channel.readyState !== "closed") continue;
-      endpoint.channel.close();
+      if (flow?.pairId === endpoint.pairId && flow.flowId === endpoint.flowId && endpoint.channel.readyState !== "closed") {
+        if (!state || !sessionId || endpoint.scope !== controlScope(state, sessionId, id)) endpoint.scope = undefined;
+        continue;
+      }
+      this.retireEndpoint(id, endpoint);
       this.endpoints.delete(id);
       changed = true;
     }
@@ -133,12 +160,13 @@ export class ChannelInput {
           ...(packet.closed ? { closed: true as const } : { data: packet }) },
         () => this.endpoints.get(publicationId)?.channel === channel);
       }, flow.flowId.replaceAll("-", ""), { publicationId, ...flow });
-      this.endpoints.set(publicationId, { ...flow, channel });
+      this.endpoints.set(publicationId, { ...flow, channel, scope: controlScope(state!, sessionId!, publicationId) });
       const details = { publicationId, ...flow };
       debugEvent("remote-input", "registration-started", details);
       channel.addEventListener("close", () => debugEvent("remote-input", "endpoint-closed", details), { once: true });
       void this.options.register({ type: "input_register", publicationId, flowId: flow.flowId, secret: Array.from(secret) })
         .then(() => {
+          if (this.endpoints.get(publicationId)?.channel !== channel) return;
           this.clearRetry(publicationId);
           debugEvent("remote-input", "registration-accepted", details);
           // Only a previously accepted registration can refresh on close.
@@ -177,9 +205,15 @@ export class ChannelInput {
     return this.routing.routes;
   }
 
-  private async ready(): Promise<Runtime> {
-    this.loading ??= loadRoomHosting();
-    return this.runtime ??= await this.loading;
+  private ready(): Promise<Runtime> {
+    if (this.loading) return this.loading;
+    const loading = this.loading = loadRoomHosting().then(async runtime => {
+      await runtime.initializeRuntime();
+      return this.runtime = runtime;
+    });
+    // A failed load is not a runtime; the next frame loads again.
+    loading.catch(() => { if (this.loading === loading) this.loading = undefined; });
+    return loading;
   }
 
   private key(frame: Frame): string { return `${frame.publicationId}:${frame.controllerSessionId}`; }

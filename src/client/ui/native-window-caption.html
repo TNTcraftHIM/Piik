@@ -13,10 +13,13 @@ body { color: var(--ink); font: var(--type-caption-size)/var(--type-caption-line
 body[data-standalone] { touch-action: none; background: var(--wall); }
 body[data-panel] { background: var(--paper); }
 .panel-icon { display: none; }
-body[data-panel] .panel-icon { display: block; margin-inline-start: 16px; }
-body[data-panel] .title { padding-inline-start: 8px; }
+body[data-standalone] .panel-icon { display: block; margin-inline-start: 16px; }
 .title { display: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-inline: 16px 8px; font-weight: var(--type-weight-strong); }
-body[data-standalone] .title { display: block; flex: 1; }
+body[data-standalone] .title { display: block; flex: 1; padding-inline-start: 8px; }
+.resize-edge { position: fixed; inset: 0 0 auto 0; height: 5px; z-index: 2; cursor: ns-resize; }
+.resize-edge[hidden] { display: none; }
+.resize-edge[data-edge="nw"] { cursor: nwse-resize; }
+.resize-edge[data-edge="ne"] { cursor: nesw-resize; }
 html[data-modal-material] body[data-standalone]::before { content: ""; position: fixed; inset: 0; pointer-events: none; }
 .controls { position: relative; display: flex; flex: none; gap: 3px; padding: 0 7px; }
 html[data-modal-material="image"] .controls { color: var(--primary-ink); }
@@ -31,24 +34,36 @@ button:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 button:last-child:hover { background: var(--danger); color: var(--primary-ink); }
 svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 </style>
+<div class="resize-edge" aria-hidden="true"></div>
 <img class="panel-icon" width="20" height="20" alt="" src="data:image/svg+xml;base64,__PIIK_PANEL_ICON__">
 <span class="title"></span><div class="controls"></div>
 <script type="module">
 const controls = __PIIK_WINDOW_CONTROLS__;
+const resizeEdge = document.querySelector('.resize-edge');
 let language = 'en';
 let maximized = false;
+let topEdge = true;
+function syncResizeEdge() { resizeEdge.hidden = maximized || !topEdge; }
+const edgeFor = x => (window.piikCaptionStandalone && x < 10) ? 'nw' : x >= innerWidth - 10 ? 'ne' : 'n';
+resizeEdge.addEventListener('mousemove', event => { resizeEdge.dataset.edge = edgeFor(event.clientX); });
+resizeEdge.addEventListener('mousedown', event => {
+  if (event.button !== 0) return;
+  event.preventDefault();
+  event.stopPropagation();
+  window.ipc.postMessage('resize:' + edgeFor(event.clientX));
+});
 __PIIK_CAPTION_TOUCH__
 if (window.piikCaptionStandalone) {
-  installCaptionTouch(document.body, ".controls");
+  installCaptionTouch(document.body, ".controls, .resize-edge");
   document.body.dataset.standalone = '';
   // The host moves the window; a CSS drag region would load its window thread.
   addEventListener('mousedown', event => {
-    if (event.button !== 0 || event.detail > 2 || event.target.closest('.controls')) return;
+    if (event.button !== 0 || event.detail > 2 || event.target.closest('.controls, .resize-edge')) return;
     event.preventDefault();
     window.ipc.postMessage(event.detail === 2 ? 'maximize' : 'drag');
   });
   addEventListener('contextmenu', event => {
-    if (event.button !== 2 || event.target.closest('.controls')) return;
+    if (event.button !== 2 || event.target.closest('.controls, .resize-edge')) return;
     event.preventDefault();
     window.ipc.postMessage('systemmenu');
   });
@@ -109,7 +124,12 @@ window.updateAppearance = (theme, lang, material) => {
 window.updateMaximized = value => {
   if (maximized === value) return;
   maximized = value;
+  syncResizeEdge();
   render([document.querySelector('[data-action="maximize"]')]);
+};
+window.updateTopEdge = value => {
+  topEdge = Boolean(value);
+  syncResizeEdge();
 };
 window.usePanelSurface = () => { document.body.dataset.panel = ''; };
 window.updateTitle = value => { document.querySelector('.title').textContent = value; };

@@ -27,6 +27,44 @@ pub struct SenderRates {
 }
 
 impl SenderRates {
+    /// Choose one live screen path before testing headroom. A shortfall on the
+    /// chosen path must not cause a second attempt on a more generous estimate.
+    pub fn screen_reference(
+        &self,
+        snapshot: &Snapshot,
+        publication: Option<Uuid>,
+        current: impl Fn(Uuid, Uuid) -> bool,
+    ) -> Option<(Uuid, Uuid)> {
+        let screens: BTreeSet<_> = snapshot.publications.iter()
+            .filter(|p| p.kind == Kind::Screen && !p.paused)
+            .map(|p| p.id).collect();
+        let mut best = None;
+        for pair in &snapshot.pairs {
+            let Some(PathRate { available_bps: Some(_), sent_bps: Some(sent) }) = self.paths.get(&pair.id).copied()
+            else { continue };
+            for flow in &pair.outgoing {
+                if !flow.selected || flow.presentation || !screens.contains(&flow.publication_id)
+                    || snapshot.linked_outputs.local_media.contains(&flow.id)
+                    || (sent == 0 && !self.sent_outputs.contains(&flow.id))
+                    || !current(pair.id, flow.id)
+                {
+                    continue;
+                }
+                let output = self.outputs.get(&flow.id).copied().unwrap_or(0);
+                let same = output > 0 && publication == Some(flow.publication_id);
+                let rank = (same, output, sent, pair.id, flow.id);
+                best = best.max(Some(rank));
+            }
+        }
+        best.map(|(_, _, _, pair, flow)| (pair, flow))
+    }
+
+    /// Only an approved linked check can ask another sender to measure its own path.
+    pub fn delegated_copy_cost(&self, snapshot: &Snapshot, pending: PendingScreenCopy) -> Option<u64> {
+        pending.check_id?;
+        self.checked_copy_cost(snapshot, pending, pending.pair_id)
+    }
+
     /// Answer one additional copy against a measured current reference pair.
     pub fn screen_copy_fits(
         &self,
@@ -34,6 +72,22 @@ impl SenderRates {
         pending: PendingScreenCopy,
         reference_pair: Uuid,
     ) -> Option<bool> {
+        self.screen_copy_assessment(snapshot, pending, reference_pair).1
+    }
+
+    /// The admitted reference's checked copy cost and the decision made at that price.
+    pub fn screen_copy_assessment(
+        &self,
+        snapshot: &Snapshot,
+        pending: PendingScreenCopy,
+        reference_pair: Uuid,
+    ) -> (Option<u64>, Option<bool>) {
+        let cost = self.checked_copy_cost(snapshot, pending, reference_pair);
+        let fits = cost.and_then(|bps| self.screen_reference_fits(snapshot, reference_pair, bps));
+        (cost, fits)
+    }
+
+    fn checked_copy_cost(&self, snapshot: &Snapshot, pending: PendingScreenCopy, reference_pair: Uuid) -> Option<u64> {
         if pending
             .previous_flow_id
             .is_some_and(|flow| !self.sent_outputs.contains(&flow))
@@ -43,8 +97,7 @@ impl SenderRates {
         if snapshot.linked_outputs.local_media.contains(&pending.flow_id) {
             return None;
         }
-        let cost = self.screen_copy_cost(snapshot, pending.publication_id, reference_pair)?;
-        self.screen_reference_fits(snapshot, reference_pair, cost)
+        self.screen_copy_cost(snapshot, pending.publication_id, reference_pair)
     }
 
     /// Compare an already priced copy with this runtime's active reference.
@@ -186,6 +239,40 @@ mod tests {
             previous_flow_id: None,
             check_id: None,
         }
+    }
+
+    #[test]
+    fn one_reference_before_headroom_even_when_pair_order_changes() {
+        let (mut snapshot, mut rates) = fixture();
+        rates.outputs.insert(id(22), 1_500_000);
+        rates.sent_outputs.insert(id(22));
+        for _ in 0..2 {
+            assert_eq!(rates.screen_reference(&snapshot, None, |_, _| true), Some((id(31), id(22))));
+            assert_eq!(rates.screen_reference(&snapshot, Some(id(10)), |_, _| true), Some((id(30), id(11))));
+            assert_eq!(rates.screen_reference(&snapshot, None, |_, flow| flow != id(22)), Some((id(30), id(11))));
+            snapshot.pairs.reverse();
+        }
+        snapshot.publications[1].kind = Kind::Voice;
+        assert_eq!(rates.screen_reference(&snapshot, None, |_, _| true), Some((id(30), id(11))));
+        snapshot.publications[1].kind = Kind::Screen;
+        snapshot.publications[1].paused = true;
+        assert_eq!(rates.screen_reference(&snapshot, None, |_, _| true), Some((id(30), id(11))));
+        snapshot.publications[1].paused = false;
+        snapshot.pairs[1].outgoing[0].selected = false;
+        snapshot.linked_outputs.local_media.insert(id(11));
+        assert_eq!(rates.screen_reference(&snapshot, None, |_, _| true), None);
+    }
+
+    #[test]
+    fn delegation_requires_current_copy_proof() {
+        let (mut snapshot, mut rates) = fixture();
+        assert_eq!(rates.delegated_copy_cost(&snapshot, pending()), None);
+        let copy = PendingScreenCopy { check_id: Some(id(51)), previous_flow_id: Some(id(41)), ..pending() };
+        assert_eq!(rates.delegated_copy_cost(&snapshot, copy), None);
+        rates.sent_outputs.insert(id(41));
+        assert_eq!(rates.delegated_copy_cost(&snapshot, copy), Some(300_000));
+        snapshot.linked_outputs.local_media.insert(copy.flow_id);
+        assert_eq!(rates.delegated_copy_cost(&snapshot, copy), None);
     }
 
     #[test]

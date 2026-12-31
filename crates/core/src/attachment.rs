@@ -16,6 +16,8 @@ pub struct AttachmentDescriptor {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageRendition {
+    /// Left out where a page of history only names the thumbnail.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub data: String,
     pub media_type: String,
     pub width: u32,

@@ -27,6 +27,11 @@ pub struct LimitedCopies {
 }
 
 impl LimitedCopies {
+    /// The last reported state, for a current copy after signaling resumes.
+    pub fn reported(&self, pair: Uuid, flow: Uuid) -> bool {
+        self.reported.contains(&(pair, flow))
+    }
+
     /// A paused copy no longer owns a run or a report, even between sampling ticks.
     pub fn forget(&mut self, pair: Uuid, flow: Uuid) {
         self.runs.remove(&(pair, flow));

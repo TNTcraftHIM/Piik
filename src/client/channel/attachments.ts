@@ -1,29 +1,38 @@
-import { debugOperation } from "../lib/debug";
-import { anySignal } from "../lib/abort-signal";
+import { debugError, debugOperation } from "../lib/debug";
+import { abortable, anySignal } from "../lib/abort-signal";
 import { z } from "zod";
 import { downloadBlob, type DownloadOutcome, type DownloadProgress } from "../lib/download";
 import { FileStore, sameContent, type FileScope, type FileRetentionLimits, type RetainedFile, type SavedReceipt } from "./file-store";
 import { loadRoomHosting } from "./hosting";
 import type { AttachmentHash } from "../../../crates/browser/pkg/piik_browser";
 import type { ByteDelivery, FileOwner } from "./byte-delivery";
-import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
+import { can, attachmentMediaTypeSchema, attachmentSchema, canPreviewImage, fileKeyString, readableRoom, refusesReading, type ChannelAttachment, type ChannelCommand, type ChannelFileKey, type ChannelFilePlan, type ChannelMessage, type ChannelRoom, type ImageRendition } from "./protocol";
+import { roomsById } from "./routing-snapshot";
 import { VisibleFileAvailability } from "./file-availability";
 import { MAX_ATTACHMENT_NAME_CODE_POINTS } from "../../shared/core-limits";
 import { prepareInlineImage } from "./image-preview";
+import { HeldPictures, RoomPictures } from "./room-pictures";
 import { openTransferStorage, type TransferStorage } from "./transfer-storage";
 
-export const attachmentLimitsSchema = z.object({ maxFileBytes: z.number().positive(), maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
+export const attachmentLimitsSchema = z.object({ maxRetainedBytes: z.number().positive(), maxRetainedFiles: z.number().positive(), maxInlineImageBytes: z.number().int().positive(), maxInlineImageEdge: z.number().int().positive() });
 export type AttachmentLimits = z.infer<typeof attachmentLimitsSchema>;
 
-export function draftAttachmentIssue(file: File, maxFileBytes: number): "size" | "name" | undefined {
-  if (file.size > maxFileBytes) return "size";
-  if (Array.from(file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS) return "name";
-}
+export const attachmentNameTooLong = (file: File) => Array.from(file.name).length > MAX_ATTACHMENT_NAME_CODE_POINTS;
 export interface DraftFile { id: string; file: File }
+/** A chosen file that was moved, changed or deleted before it was sent. The browser refuses to read it again. */
+export class DraftFileUnreadable extends Error {
+  constructor(readonly file: File, cause: unknown) { super("attachment_unreadable", { cause }); }
+}
+async function readDraft(file: File, start: number, end: number): Promise<Uint8Array<ArrayBuffer>> {
+  try { return new Uint8Array(await file.slice(start, end).arrayBuffer()); }
+  catch (error) { throw new DraftFileUnreadable(file, error); }
+}
 export interface PreparedFile extends DraftFile { attachment: ChannelAttachment; inlineImage?: ImageRendition }
 type Hosting = Awaited<ReturnType<typeof loadRoomHosting>>;
-export type FileDelivery = Pick<ByteDelivery, "setFiles" | "startDownload" | "cancelDownload"> & {
-  written(key: ChannelFileKey, offset: number, length: number): void | Promise<void>;
+export type FileDelivery = Pick<ByteDelivery, "setFiles" | "cancelDownload"> & {
+  suspendDownload?(key: ChannelFileKey): void;
+  startDownload(key: ChannelFileKey, current?: () => boolean): Promise<void>;
+  written(key: ChannelFileKey, offset: number, length: number, current?: () => boolean): void | Promise<void>;
 };
 interface Sink {
   lifetime: AbortController;
@@ -31,8 +40,20 @@ interface Sink {
   writer: FileSystemWritableFileStream; complete: boolean;
   tail: Promise<void>; promise: Promise<File>; resolve(file: File): void; reject(error: Error): void;
 }
+export interface RoomCache { roomId: string; files: number; bytes: number }
 export interface AttachmentProgress { received: number; total: number; state: "waiting" | "connecting" | "waiting-source" | "receiving" | "finishing" }
-interface PendingSink { key: ChannelFileKey; attachment: ChannelAttachment; ready: Promise<Sink>; consumers: Set<symbol>; progress: AttachmentProgress | null; clearing?: boolean; receive?: symbol }
+/** A running download tells the page about new bytes at most this often. A change of state is told at once. */
+const PROGRESS_NOTICE_MS = 100;
+interface PendingSink {
+  key: ChannelFileKey; attachment: ChannelAttachment; ready: Promise<Sink>; consumers: Set<symbol>;
+  progress: AttachmentProgress | null; announcedAt?: number; clearing?: boolean; receive?: symbol;
+  copy?: { creator: string; lineage: string };
+  suspended?: { due?: number; requested?: string };
+}
+interface FileRecovery {
+  changes?: ReadonlySet<string>;
+  waiting: ReadonlySet<string> | undefined;
+}
 export function isNativeSavePending(outcome?: DownloadOutcome): boolean {
   return outcome === "requested" || outcome === "started";
 }
@@ -45,7 +66,10 @@ export function attachmentDownloadDocument(surface?: Document | null): Document 
 }
 
 interface Download { key: ChannelFileKey; attachment: ChannelAttachment; controller: AbortController; promise: Promise<void>; status: { busy: boolean; error: string | null; outcome?: DownloadOutcome; saveProgress?: DownloadProgress } }
-interface Source extends RetainedFile { selectedFile?: File; status: typeof idle; storage: "original" | "restored" | "retained" | "session-cache"; offer?: Promise<void> }
+interface Source extends RetainedFile {
+  selectedFile?: File; status: typeof idle; storage: "original" | "restored" | "retained" | "session-cache"; offer?: Promise<void>;
+  copy?: { creator: string; lineage: string; bindingId?: string };
+}
 interface CacheClear { revision: number; pending?: Promise<void> }
 const idle: Download["status"] = { busy: false, error: null };
 const cacheRoom = (scope: FileScope, roomId: string) => JSON.stringify([scope.domainId, scope.userId, roomId]);
@@ -83,11 +107,15 @@ export class ChannelAttachments implements FileOwner {
   private sinkDisposals = new Set<Promise<void>>();
   private downloads = new Map<string, Download>();
   private listeners = new Set<() => void>();
-  constructor(private command: (command: ChannelCommand) => Promise<void>,
+  private heldPictures = new HeldPictures();
+  private roomPictures = new Map<string, { pictures: RoomPictures; lineage?: string }>();
+  constructor(private command: (command: Extract<ChannelCommand, { type: "observe_files" | "file_offer" | "file_receive" }>) => Promise<void>,
     private delivery: FileDelivery,
     private messageRemoved: (key: Pick<ChannelFileKey, "roomId" | "messageSeq">) => boolean = () => false,
-    private confirmedMessage?: (key: ChannelFileKey) => ChannelMessage | undefined,
-    private fileDataReady: (peer: string, roomId: string) => boolean = () => false) {}
+    private confirmedMessage?: (key: Pick<ChannelFileKey, "roomId" | "messageSeq">) => ChannelMessage | undefined,
+    private fileDataReady: (peer: string, roomId: string) => boolean = () => false,
+    private readPictures: (roomId: string, seq: number, signal: AbortSignal) => Promise<readonly ChannelMessage[]>
+      = async () => { throw new Error("room_unavailable"); }) {}
 
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => { this.listeners.delete(listener); }; };
   status = (key: ChannelFileKey, attachment?: ChannelAttachment) => {
@@ -99,10 +127,40 @@ export class ChannelAttachments implements FileOwner {
   };
   observe(key: ChannelFileKey): () => void { return this.availability.observe(key); }
 
+  /** The pictures this page holds of the room's messages. */
+  pictures(roomId: string): RoomPictures {
+    let room = this.roomPictures.get(roomId);
+    if (!room) this.roomPictures.set(roomId, room = {
+      lineage: this.rooms.find(room => room.id === roomId)?.historyLineage,
+      pictures: new RoomPictures({
+        message: seq => this.confirmedMessage?.({ roomId, messageSeq: seq }),
+        read: (seq, signal) => this.readPictures(roomId, seq, signal),
+        changed: () => this.changed(),
+      }, this.heldPictures),
+    });
+    return room.pictures;
+  }
+
+  /** Retire both the bytes and the old writer's media-clear watermark. */
+  retirePictures(roomId: string): void {
+    this.roomPictures.get(roomId)?.pictures.close();
+    this.roomPictures.delete(roomId);
+  }
+
+  private updatePictures(rooms: readonly ChannelRoom[], waiting?: ReadonlySet<string>): void {
+    for (const [roomId, held] of this.roomPictures) {
+      const room = roomsById(rooms).get(roomId), lineage = room?.historyLineage;
+      // Keep the pictures already shown with a room while its writer has yet to answer.
+      const shown = room ? !refusesReading(room) : waiting?.has(roomId);
+      if (!shown || lineage && held.lineage && lineage !== held.lineage) this.retirePictures(roomId);
+      else held.lineage = lineage ?? held.lineage;
+    }
+  }
+
   originalAvailability(key: ChannelFileKey, attachment: ChannelAttachment): boolean | undefined {
     if (this.messageRemoved(key) || !this.matchesRead(key, attachment)) return undefined;
     const room = this.rooms.find(room => room.id === key.roomId);
-    if (room && !can(room, "read")) return undefined;
+    if (!room || !can(room, "read")) return undefined;
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && sameContent(source.attachment, attachment)) return true;
     return this.availability.current(key, room);
@@ -140,13 +198,42 @@ export class ChannelAttachments implements FileOwner {
   progress = (key: ChannelFileKey): AttachmentProgress | null => this.sinks.get(fileKeyString(key))?.progress ?? null;
   private changed() { for (const listener of this.listeners) listener(); }
   private async module(): Promise<Hosting> { const module = await loadRoomHosting(); await module.initializeRuntime(); return module; }
-  limits = async (signal?: AbortSignal): Promise<AttachmentLimits> => {
-    const module = await this.module(); signal?.throwIfAborted();
+  limits = async (): Promise<AttachmentLimits> => {
+    const module = await this.module();
     return attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
   };
 
-  update(sessionId: string, scope: FileScope, plans: ChannelFilePlan[], rooms: ChannelRoom[]): void {
-    if ((this.sessionId && this.sessionId !== sessionId) || (this.scope && (this.scope.domainId !== scope.domainId || this.scope.userId !== scope.userId))) this.reset();
+  /** A returning writer hands each unfinished download the remainder of its own wait.
+   * A second handoff can introduce new downloads without extending earlier ones. */
+  advanceRecovery(now: number, answered?: ReadonlyMap<string, number>): number {
+    let next = Infinity;
+    for (const entry of this.sinks.values()) {
+      const held = entry.suspended;
+      if (!held || !entry.progress || !entry.consumers.size) continue;
+      const due = held.due ??= answered?.get(entry.key.roomId);
+      if (due === undefined) continue;
+      if (due <= now) {
+        // An accepted request can still be awaiting its first plan.
+        const active = held.requested && this.ownsRoomBinding(entry.key.roomId, held.requested);
+        void this.stopSink(entry, new Error("file_transfer_interrupted"), !!active);
+        continue;
+      }
+      next = Math.min(next, due);
+    }
+    return next;
+  }
+
+  expireRoomRecovery(rooms: ReadonlySet<string>): void {
+    for (const entry of this.sinks.values()) {
+      if (entry.suspended && entry.progress && rooms.has(entry.key.roomId))
+        void this.stopSink(entry, new Error("file_transfer_interrupted"), false);
+    }
+    for (const id of rooms) if (!roomsById(this.rooms).has(id)) this.retirePictures(id);
+  }
+
+  update(sessionId: string, scope: FileScope, plans: ChannelFilePlan[], rooms: ChannelRoom[], recovery?: FileRecovery): void {
+    const samePerson = !this.scope || (this.scope.domainId === scope.domainId && this.scope.userId === scope.userId);
+    if (!samePerson || (this.sessionId && this.sessionId !== sessionId)) this.reset(samePerson);
     this.sessionId = sessionId;
     const opening = !this.store;
     this.scope = scope;
@@ -155,34 +242,104 @@ export class ChannelAttachments implements FileOwner {
     const authorized = new Set(rooms.filter(room => can(room, "read")).map(room => room.id));
     plans = plans.filter(plan => authorized.has(plan.roomId) && !this.messageRemoved(plan));
     this.rooms = rooms; this.plans = plans;
-    this.delivery.setFiles(plans);
+    this.updatePictures(rooms, recovery?.waiting);
     let changed = this.availability.update(scope, previous);
-    for (const entry of this.sinks.values()) {
-      if (!authorized.has(entry.key.roomId)) {
-        void this.stopSink(entry, new Error("room_unavailable"));
+    // Room recovery alone decides how long a room whose writer left is awaited. Until then nothing here is given up.
+    const awaited = (roomId: string) => !!recovery?.waiting?.has(roomId);
+    // Suspend before the byte engine observes a missing plan; restart after the verified plan.
+    const restart: PendingSink[] = [];
+    for (const [id, entry] of this.sinks) {
+      // The temporary file of a finished download lives as long as the source read from it, below.
+      if (!entry.progress && !entry.clearing && this.sources.has(id)) continue;
+      const { key, copy } = entry;
+      const room = rooms.find(r => r.id === key.roomId);
+      const pending = room && (!room.available || room.unanswered || !room.historyLineage);
+      const lost = recovery?.changes?.has(key.roomId) || awaited(key.roomId);
+      // A disconnected writer keeps its delivery and can resume it.
+      const retired = !room || !room.available && !room.delivery && !awaited(key.roomId)
+        || copy && (room.creatorId !== copy.creator || room.historyLineage && room.historyLineage !== copy.lineage);
+      if (retired || this.messageRemoved(key)) {
+        void this.stopSink(entry, new Error("room_unavailable"), false);
         changed = true;
         continue;
       }
-      const plan = this.filePlan(entry.key);
+      const plan = this.filePlan(key);
       if (plan && !sameContent(plan.attachment, entry.attachment)) {
-        void this.stopSink(entry, new Error("attachment_unavailable"));
+        void this.stopSink(entry, new Error("attachment_unavailable"), false);
+        continue;
+      }
+      if (entry.progress?.state === "finishing") {
+        // A verified file still being stored shares the room wait, but needs no more reads.
+        if (awaited(key.roomId)) {
+          entry.suspended ??= {};
+          continue;
+        }
+        entry.suspended = undefined;
+      } else if (lost && entry.progress && !entry.suspended && !plan?.receiving) {
+        this.delivery.suspendDownload?.(key);
+        entry.receive = undefined;
+        entry.suspended = {};
+      }
+      if (entry.suspended) {
+        const disconnected = room.offlineReason === "disconnected" && !room.available && entry.suspended.due !== undefined
+          && !!entry.suspended.requested && room.delivery?.bindingId === entry.suspended.requested;
+        if (disconnected || pending && awaited(key.roomId) && (!room.available || room.unanswered || can(room, "read"))) {
+          entry.receive = undefined;
+        } else if (copy && room.available && !room.unanswered && room.delivery && can(room, "read")
+          && room.historyLineage === copy.lineage && this.matchesRead(key, entry.attachment)) {
+          if (plan?.receiving) {
+            entry.suspended = undefined;
+            entry.receive = undefined;
+            restart.push(entry);
+          } else {
+            this.requestReceive(entry);
+          }
+        } else {
+          void this.stopSink(entry, new Error("room_unavailable"), false);
+          changed = true;
+          continue;
+        }
+      } else if (!authorized.has(key.roomId) && !awaited(key.roomId)) {
+        void this.stopSink(entry, new Error("room_unavailable"));
+        changed = true;
         continue;
       }
       if (!entry.progress || entry.progress.state === "finishing") continue;
       const state = this.transferState(plan, entry.progress.received);
       if (state !== entry.progress.state) { entry.progress = { ...entry.progress, state }; changed = true; }
     }
+    this.delivery.setFiles(plans);
+    for (const entry of restart) {
+      const { key } = entry;
+      const generation = entry.receive = Symbol();
+      const current = () => this.sinks.get(fileKeyString(key)) === entry && entry.receive === generation
+        && !entry.suspended && !!this.filePlan(key)?.receiving;
+      void this.delivery.startDownload(key, current).catch(error => {
+        if (current()) void this.stopSink(entry, errorOf(error));
+      });
+    }
     for (const [id, download] of this.downloads) {
-      if (authorized.has(download.key.roomId)) continue;
+      if (authorized.has(download.key.roomId) || awaited(download.key.roomId) || this.sinks.get(id)?.suspended) continue;
       this.downloads.delete(id);
       download.controller.abort();
       changed = true;
     }
     for (const [id, source] of this.sources) {
       if (!authorized.has(source.key.roomId)) {
-        this.sources.delete(id);
+        // A listed private room has no read permission until the writer answers.
+        if (rooms.some(room => room.id === source.key.roomId && room.available && !room.unanswered)) this.sources.delete(id);
         changed = true;
       } else if (!this.matchesPlan(source)) this.withdraw(source, true);
+      else if (this.uploaderCopy(source)) {
+        // A public summary can carry read and the new binding before the writer answers.
+        const before = previous.find(room => room.id === source.key.roomId);
+        const room = rooms.find(room => room.id === source.key.roomId);
+        if (before?.available && can(before, "read") && !before.historyLineage && room?.historyLineage
+          && before.delivery?.bindingId === room.delivery?.bindingId) this.reofferKey(source.key);
+      }
+    }
+    for (const [id, entry] of this.sinks) {
+      if (!entry.progress && !entry.clearing && !this.sources.has(id)) void this.stopSink(entry, new Error("room_unavailable"), false);
     }
     for (const [id, { key }] of this.savedReceipts) {
       if (!authorized.has(key.roomId)) {
@@ -201,7 +358,7 @@ export class ChannelAttachments implements FileOwner {
           for (const entry of entries) {
             const { key } = entry, id = fileKeyString(key);
             if (this.messageRemoved(key) || this.savedReceipts.has(id)
-              || !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) continue;
+              || !readableRoom(this.rooms, key.roomId)) continue;
             this.savedReceipts.set(id, entry); changed = true;
           }
           if (changed) this.changed();
@@ -213,16 +370,16 @@ export class ChannelAttachments implements FileOwner {
         if (this.store !== store) return;
         for (const { key, attachment, file, authorId } of files) if (this.cacheReadable(scope, key, revision)
           && (this.cacheClears.get(cacheRoom(scope, key.roomId))?.revision ?? 0) <= revision
-          && !this.messageRemoved(key) && this.rooms.some(room => room.id === key.roomId && can(room, "read")) && !this.sources.has(fileKeyString(key))) {
+          && !this.messageRemoved(key) && readableRoom(this.rooms, key.roomId) && !this.sources.has(fileKeyString(key))) {
           this.installSource({ key, attachment, file, authorId, status: idle, storage: "retained" });
         }
       }).catch(() => {});
     }
-    for (const room of rooms) if (can(room, "read") && room.available && previous.some(old => old.id === room.id
-      && (!old.available || old.delivery?.bindingId !== room.delivery?.bindingId))) this.resume(room.id);
+    for (const room of rooms) if (can(room, "read") && room.available && !previous.some(old => old.id === room.id
+      && old.available && can(old, "read") && old.delivery?.bindingId === room.delivery?.bindingId)) this.resume(room.id);
   }
-  private filePlan(key: ChannelFileKey, plans = this.plans): ChannelFilePlan | undefined {
-    return plans.find(plan => plan.roomId === key.roomId && plan.messageSeq === key.messageSeq && plan.attachment.id === key.attachmentId);
+  private filePlan(key: ChannelFileKey): ChannelFilePlan | undefined {
+    return this.plans.find(plan => plan.roomId === key.roomId && plan.messageSeq === key.messageSeq && plan.attachment.id === key.attachmentId);
   }
 
   /** A written byte is evidence that bytes arrive; the plan and the upstream's lane say whether more can. */
@@ -236,8 +393,9 @@ export class ChannelAttachments implements FileOwner {
     const plan = this.filePlan(source.key);
     return !plan || sameContent(source.attachment, plan.attachment);
   }
-  private listCachedFiles(store: FileStore, scope: FileScope, roomIds: string[]): Promise<RetainedFile[]> {
-    const clearing = roomIds.flatMap(roomId => this.cacheClears.get(cacheRoom(scope, roomId))?.pending ?? []);
+  private listCachedFiles(store: FileStore, scope: FileScope, roomIds?: string[]): Promise<RetainedFile[]> {
+    const clears = roomIds ? roomIds.map(roomId => this.cacheClears.get(cacheRoom(scope, roomId))) : [...this.cacheClears.values()];
+    const clearing = clears.flatMap(clear => clear?.pending ?? []);
     return clearing.length ? Promise.allSettled(clearing).then(() => store.list(roomIds)) : store.list(roomIds);
   }
   private cacheReadable(scope: FileScope, key: ChannelFileKey, revision: number): boolean {
@@ -247,8 +405,7 @@ export class ChannelAttachments implements FileOwner {
 
   async clearRetainedFor(roomId: string, lineage: string, throughSeq: number): Promise<void> {
     const store = this.store, scope = this.scope;
-    const current = () => this.store === store && this.rooms.some(room => room.id === roomId
-      && can(room, "read") && room.historyLineage === lineage);
+    const current = () => this.store === store && readableRoom(this.rooms, roomId)?.historyLineage === lineage;
     if (!scope || !store || !current()) throw new Error("room_unavailable");
     const id = cacheRoom(scope, roomId), previous = this.retainedClears.get(id);
     if (previous?.pending) {
@@ -276,9 +433,30 @@ export class ChannelAttachments implements FileOwner {
     return clear.pending;
   }
 
-  async clearLocalCache(roomId: string): Promise<void> {
+  /** What this device keeps for each room that has any, whether or not the room can still be read. */
+  async roomCaches(): Promise<RoomCache[]> {
     const store = this.store, scope = this.scope;
-    if (!store || !scope || !this.rooms.some(room => room.id === roomId && can(room, "read"))) throw new Error("room_unavailable");
+    if (!store || !scope) return [];
+    const caches = new Map<string, RoomCache>();
+    const cached = await this.listCachedFiles(store, scope);
+    // A received file the cache did not take stays in the temporary folder for this session.
+    const temporary = [...this.sinks.keys()].flatMap(id => {
+      const source = this.sources.get(id);
+      return source?.storage === "session-cache" && !source.selectedFile ? [source] : [];
+    });
+    for (const { key: { roomId }, file } of [...cached, ...temporary]) {
+      const { files, bytes } = caches.get(roomId) ?? { files: 0, bytes: 0 };
+      caches.set(roomId, { roomId, files: files + 1, bytes: bytes + file.size });
+    }
+    return [...caches.values()];
+  }
+
+  get cacheLifetime(): AbortSignal { return this.lifetime.signal; }
+
+  async clearLocalCache(roomId: string, owner = this.cacheLifetime): Promise<void> {
+    if (owner !== this.cacheLifetime || owner.aborted) throw new Error("disconnected");
+    const store = this.store, scope = this.scope;
+    if (!store || !scope) throw new Error("disconnected");
     const id = cacheRoom(scope, roomId), previous = this.cacheClears.get(id);
     if (previous?.pending) return previous.pending;
     const clear: CacheClear = { revision: ++this.cacheRevision };
@@ -345,7 +523,7 @@ export class ChannelAttachments implements FileOwner {
     if (clear?.pending) return null;
     const allowed = () => this.store === store && this.cacheClears.get(id) === clear
       && this.cacheReadable(scope, key, revision) && ownsFile()
-      && this.rooms.some(room => room.id === key.roomId && can(room, "read"))
+      && !!readableRoom(this.rooms, key.roomId)
       && !this.messageRemoved(key) && this.matchesPlan({ key, attachment });
     try {
       const limits: FileRetentionLimits = await this.limits();
@@ -362,11 +540,11 @@ export class ChannelAttachments implements FileOwner {
   }
   async retained(roomId: string): Promise<RetainedFile[]> {
     const store = this.store, scope = this.scope, lifetime = this.lifetime;
-    if (!store || !scope || !this.rooms.some(room => room.id === roomId && can(room, "read"))) return [];
+    if (!store || !scope || !readableRoom(this.rooms, roomId)) return [];
     const revision = this.cacheRevision;
     const files = await this.listCachedFiles(store, scope, [roomId]);
     if (this.store !== store || this.lifetime !== lifetime || lifetime.signal.aborted
-      || !this.rooms.some(room => room.id === roomId && can(room, "read"))) return [];
+      || !readableRoom(this.rooms, roomId)) return [];
     const fresh = (this.cacheClears.get(cacheRoom(scope, roomId))?.revision ?? 0) <= revision;
     const available = new Map((fresh ? files : []).filter(file => file.key.roomId === roomId && this.cacheReadable(scope, file.key, revision) && !this.messageRemoved(file.key)).map(file => [fileKeyString(file.key), file]));
     for (const { key, attachment, file, storage } of this.sources.values()) {
@@ -378,7 +556,7 @@ export class ChannelAttachments implements FileOwner {
   async restoreRetained(roomId: string, files: RetainedFile[]): Promise<boolean> {
     const store = this.store, lifetime = this.lifetime, scope = this.scope, revision = this.cacheRevision;
     const current = () => this.store === store && this.lifetime === lifetime && !lifetime.signal.aborted
-      && this.rooms.some(room => room.id === roomId && can(room, "read"));
+      && !!readableRoom(this.rooms, roomId);
     if (!store || !scope || !current() || files.some(file => file.key.roomId !== roomId)) return false;
     let saved = true;
     for (const { key, attachment, file, authorId } of files) {
@@ -413,17 +591,32 @@ export class ChannelAttachments implements FileOwner {
     }
   }
   private ownsRoomBinding(roomId: string, bindingId: string | undefined): boolean {
-    return this.rooms.some(room => room.id === roomId && room.available && can(room, "read") && room.delivery?.bindingId === bindingId);
+    const room = readableRoom(this.rooms, roomId);
+    return !!room?.available && room.delivery?.bindingId === bindingId;
   }
   private requestReceive(entry: PendingSink): void {
     const { key } = entry, id = fileKeyString(key);
-    const bindingId = this.rooms.find(room => room.id === key.roomId)?.delivery?.bindingId;
+    const room = this.rooms.find(room => room.id === key.roomId);
+    const bindingId = room?.delivery?.bindingId;
+    if (entry.suspended) {
+      if (!bindingId || !room?.available || room.unanswered || !can(room, "read") || !entry.copy
+        || room.historyLineage !== entry.copy.lineage || room.creatorId !== entry.copy.creator) return;
+      if (entry.suspended.requested === bindingId) return;
+      entry.suspended.requested = bindingId;
+    }
     const request = entry.receive = Symbol();
-    const current = () => this.sinks.get(id) === entry && entry.receive === request && this.ownsRoomBinding(key.roomId, bindingId);
+    const current = () => this.sinks.get(id) === entry && entry.receive === request && !entry.clearing
+      && entry.consumers.size > 0 && this.ownsRoomBinding(key.roomId, bindingId);
     void entry.ready.then(async () => {
       if (!current()) return;
+      if (entry.suspended && (this.messageRemoved(key) || !this.matchesRead(key, entry.attachment))) {
+        await this.stopSink(entry, new Error("attachment_unavailable"), false);
+        return;
+      }
       try { await this.command({ type: "file_receive", ...key, enabled: true }); }
-      catch (error) { if (current()) await this.stopSink(entry, errorOf(error)); }
+      catch (error) {
+        if (current()) await this.stopSink(entry, errorOf(error));
+      }
     }, () => this.stopSink(entry, "released")); // Local storage errors are delivered to the sink's consumers.
   }
   private installSource(source: Source): void {
@@ -445,15 +638,28 @@ export class ChannelAttachments implements FileOwner {
   private uploaderCopy(source: Source): boolean {
     return !!source.authorId && source.authorId === this.scope?.userId;
   }
+  private canSupply(source: Source, room: ChannelRoom): boolean {
+    if (!this.uploaderCopy(source) || room.unanswered || !can(room, "read")) return false;
+    const plan = this.filePlan(source.key);
+    if (plan && plan.authorId !== source.authorId) return false;
+    const copy = source.copy;
+    if (!copy) return true;
+    if (room.creatorId !== copy.creator) return false;
+    // A disconnected writer can still project the same binding and its existing file plan.
+    return room.historyLineage === copy.lineage || !room.available && !room.historyLineage && !!plan
+      && !!copy.bindingId && room.delivery?.bindingId === copy.bindingId;
+  }
   private reofferKey(key: ChannelFileKey) {
     if (this.messageRemoved(key)) return;
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && !this.matchesPlan(source)) { this.withdraw(source, true); return; }
     const room = this.rooms.find(room => room.id === key.roomId);
-    if (!source || !this.uploaderCopy(source) || !room?.available || !can(room, "read")) return;
+    if (!source || !room?.available || !this.canSupply(source, room) || !this.matchesRead(key, source.attachment)) return;
     const bindingId = room.delivery?.bindingId;
+    if (room.historyLineage) source.copy = { creator: room.creatorId, lineage: room.historyLineage, bindingId };
     const offer = source.offer = this.command({ type: "file_offer", ...key, sha256: source.attachment.sha256, available: true });
-    const current = () => this.sources.get(id) === source && source.offer === offer && this.ownsRoomBinding(key.roomId, bindingId);
+    const current = () => this.sources.get(id) === source && source.offer === offer
+      && this.rooms.some(value => value.id === key.roomId && value.available && value.delivery?.bindingId === bindingId && this.canSupply(source, value));
     void offer.then(() => {
       if (current()) { source.status = idle; this.changed(); }
     }).catch(error => {
@@ -470,10 +676,12 @@ export class ChannelAttachments implements FileOwner {
   async describe(files: DraftFile[], signal?: AbortSignal, onProgress?: (percent: number) => void): Promise<PreparedFile[]> {
     const lifetime = this.lifetime;
     const preparation = signal ? anySignal([signal, lifetime.signal]) : lifetime.signal;
-    const module = await this.module(), limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     preparation.throwIfAborted();
+    const module = await abortable(this.module(), preparation);
+    preparation.throwIfAborted();
+    const limits = attachmentLimitsSchema.parse(JSON.parse(module.attachment_limits()));
     // Validate upload metadata before reading and hashing the files.
-    if (files.some(entry => draftAttachmentIssue(entry.file, limits.maxFileBytes))) throw new Error("invalid_attachments");
+    if (files.some(entry => attachmentNameTooLong(entry.file))) throw new Error("invalid_attachments");
     const prepared: PreparedFile[] = [];
     let inlineBytes = 0;
     const totalBytes = files.reduce((total, entry) => total + entry.file.size, 0);
@@ -481,7 +689,7 @@ export class ChannelAttachments implements FileOwner {
     const mediaTypes: string[] = [];
     let remainingImages = 0;
     for (const { file } of files) {
-      const bytes = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+      const bytes = await readDraft(file, 0, 12);
       preparation.throwIfAborted();
       const detected = module.attachment_media_type(bytes);
       if (canPreviewImage(detected)) {
@@ -497,7 +705,7 @@ export class ChannelAttachments implements FileOwner {
       try {
         for (let offset = 0; offset < entry.file.size; offset += 65536) {
           preparation.throwIfAborted();
-          const bytes = new Uint8Array(await entry.file.slice(offset, offset + 65536).arrayBuffer());
+          const bytes = await readDraft(entry.file, offset, offset + 65536);
           preparation.throwIfAborted(); hash.update(bytes);
           if (onProgress) {
             hashedBytes += bytes.byteLength;
@@ -570,7 +778,7 @@ export class ChannelAttachments implements FileOwner {
       download.controller.signal.throwIfAborted();
       const rememberSaved = store && scope ? (receipt: string) => {
         if (this.store !== store || this.downloads.get(id) !== download || download.controller.signal.aborted
-          || this.messageRemoved(key) || !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) return;
+          || this.messageRemoved(key) || !readableRoom(this.rooms, key.roomId)) return;
         const entry = { key, sha256: attachment.sha256.toLowerCase(), receipt };
         this.savedReceipts.set(id, entry);
         void store.saveReceipt(entry, () => this.savedReceipts.get(id) === entry).catch(() => {
@@ -609,7 +817,7 @@ export class ChannelAttachments implements FileOwner {
   async content(key: ChannelFileKey, attachment: ChannelAttachment, signal: AbortSignal): Promise<File> {
     signal.throwIfAborted();
     if (this.messageRemoved(key)) throw new Error("attachment_unavailable");
-    if (this.sessionId && !this.rooms.some(room => room.id === key.roomId && can(room, "read"))) throw new Error("room_unavailable");
+    if (this.sessionId && !readableRoom(this.rooms, key.roomId)) throw new Error("room_unavailable");
     if (!this.matchesRead(key, attachment)) throw new Error("attachment_unavailable");
     const id = fileKeyString(key), source = this.sources.get(id);
     if (source && sameContent(source.attachment, attachment)) return source.file;
@@ -629,6 +837,7 @@ export class ChannelAttachments implements FileOwner {
       const consumers = new Set<symbol>();
       const plan = this.filePlan(key);
       entry = { key, attachment, consumers, ready: this.createSink(key, consumers),
+        copy: room.historyLineage ? { creator: room.creatorId, lineage: room.historyLineage } : undefined,
         progress: { received: 0, total: attachment.size, state: plan ? this.transferState(plan, 0) : "waiting" } };
       this.sinks.set(id, entry);
       const finish = debugOperation("files", "receive", { ...key, size: attachment.size });
@@ -671,7 +880,10 @@ export class ChannelAttachments implements FileOwner {
       await this.disposeSink(sink, aborted()); throw aborted();
     }
     try {
-      await this.delivery.startDownload(key);
+      await this.delivery.startDownload(key, () => {
+        const current = this.sinks.get(fileKeyString(key));
+        return current?.consumers === consumers && !current.suspended && !current.clearing;
+      });
       return sink;
     } catch (error) {
       if (this.sinks.get(fileKeyString(key))?.consumers === consumers) this.delivery.cancelDownload(key);
@@ -681,7 +893,8 @@ export class ChannelAttachments implements FileOwner {
   /** Reads a held file for the engine. A file this session can no longer read is withdrawn. */
   async read(key: ChannelFileKey, offset: number, length: number): Promise<Uint8Array> {
     const id = fileKeyString(key), source = this.sources.get(id);
-    if (!source || !this.uploaderCopy(source)) throw new Error("file_source_unavailable");
+    const room = this.rooms.find(room => room.id === key.roomId);
+    if (!source || !room || !this.canSupply(source, room)) throw new Error("file_source_unavailable");
     const original = source.file;
     const read = async (file: File) => new Uint8Array(await file.slice(offset, offset + length).arrayBuffer());
     try { return await read(original); }
@@ -691,6 +904,7 @@ export class ChannelAttachments implements FileOwner {
       if (this.sources.get(id) === source && source.file !== original) {
         try { return await read(source.file); } catch { /* Withdrawn below. */ }
       }
+      debugError("files", "supply-failed", error, { ...key, storage: source.storage });
       this.withdraw(source);
       throw error;
     }
@@ -703,9 +917,17 @@ export class ChannelAttachments implements FileOwner {
       if (this.sinks.get(fileKeyString(key)) !== entry || !entry.progress) return;
       // Count the completed write even when the selected upstream is no longer live.
       const received = offset + bytes.length;
-      entry.progress = { ...entry.progress, received, state: this.transferState(this.filePlan(key), received) };
-      this.changed();
-      await this.delivery.written(key, offset, bytes.length);
+      const state = this.transferState(this.filePlan(key), received), now = performance.now();
+      const due = state !== entry.progress.state || entry.announcedAt === undefined || now - entry.announcedAt >= PROGRESS_NOTICE_MS;
+      entry.progress = { ...entry.progress, received, state };
+      if (due) {
+        entry.announcedAt = now;
+        this.changed();
+      }
+      // A write already dispatched to this sink may settle once during suspension.
+      // Cancellation and a new reader at the same offset must fence it out.
+      await this.delivery.written(key, offset, bytes.length, () =>
+        this.sinks.get(fileKeyString(key)) === entry && !!entry.progress && !sink.lifetime.signal.aborted);
     });
   }
   /** Emitted only after the shared Rust reader has verified the digest of every written byte. */
@@ -756,7 +978,7 @@ export class ChannelAttachments implements FileOwner {
       }).catch(sinkFailed);
     }).catch(sinkFailed);
   }
-  private async stopSink(entry: PendingSink, reason: Error | "clear" | "released"): Promise<void> {
+  private async stopSink(entry: PendingSink, reason: Error | "clear" | "released", notify = true): Promise<void> {
     const { key } = entry, id = fileKeyString(key);
     if (this.sinks.get(id) !== entry) return;
     const clearFile = reason === "clear";
@@ -764,11 +986,11 @@ export class ChannelAttachments implements FileOwner {
       entry.clearing = true;
       entry.progress = null;
     } else this.sinks.delete(id);
-    const authorized = this.rooms.some(room => room.id === key.roomId && can(room, "read"));
+    const authorized = !!readableRoom(this.rooms, key.roomId);
     if (authorized) this.changed(); // Room loss and reset publish the whole update.
     if (reason === "released") return;
     this.delivery.cancelDownload(key);
-    if (authorized) void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
+    if (authorized && notify) void this.command({ type: "file_receive", ...key, enabled: false }).catch(() => {});
     const disposals = this.sinkDisposals;
     const disposal = entry.ready.then(sink => this.disposeSink(sink, clearFile ? aborted() : reason, clearFile), () => {});
     disposals.add(disposal);
@@ -783,13 +1005,20 @@ export class ChannelAttachments implements FileOwner {
       if (clearFile && !(error instanceof DOMException && error.name === "NotFoundError")) throw error;
     }
   }
-  reset(): void {
+  /** Ends the session's work. A new session of the same person keeps the files this page was given: chosen or restored. */
+  reset(samePerson = false): void {
     this.lifetime.abort();
     this.delivery.setFiles([]);
     const downloads = [...this.downloads.values()];
     this.availability.disconnect();
     this.retainedClears.clear();
-    this.savedReceipts.clear(); this.sources.clear(); this.downloads.clear(); this.plans = []; this.rooms = []; this.sessionId = null; this.scope = null; this.store = null;
+    if (!samePerson) this.updatePictures([]);
+    this.savedReceipts.clear(); this.downloads.clear(); this.plans = []; this.rooms = []; this.sessionId = null; this.store = null;
+    if (!samePerson) this.scope = null;
+    for (const [id, source] of this.sources) {
+      if (samePerson && (source.selectedFile || source.storage === "restored")) { source.offer = undefined; source.status = idle; }
+      else this.sources.delete(id);
+    }
     // Abort handlers run synchronously and must not send cancellation for the retired session.
     for (const entry of this.sinks.values()) void this.stopSink(entry, aborted());
     for (const download of downloads) download.controller.abort();

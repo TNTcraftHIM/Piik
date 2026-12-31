@@ -3,20 +3,6 @@
   gap: 4px;
   min-width: 0;
 }
-/* In the expanded list, options belong beside the label for all joined rooms. */
-:is(.c3-voice-rooms-head, .c3-voice-room-row) { padding-inline: 4px; }
-.c3-voice-rooms-head {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  min-height: var(--control-dense-size);
-}
-.c3-voice-rooms-heading {
-  margin: 0;
-  color: var(--muted);
-  font-size: var(--type-caption-size); line-height: var(--type-caption-line);
-  font-weight: var(--type-weight-strong);
-}
 .c3-voice-rooms-summary {
   margin: 0 0 4px;
   padding-inline: 4px;
@@ -24,18 +10,15 @@
   font-size: var(--type-caption-size); line-height: var(--type-caption-line);
 }
 .c3-voice-rooms-popover > .c3-voice-rooms-summary { margin-block-end: 8px; }
-.c3-voice-tools-home { display: inline-flex; flex: none; }
-.c3-voice-tools-home:empty { display: none; }
 .c3-voice-room-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 2px 8px;
-  padding-block: 4px;
+  row-gap: 2px;
+  padding: 4px;
 }
-.c3-voice-room-info { min-width: 0; }
-.c3-voice-room-row:not([data-direct]) .c3-voice-room-actions { grid-column: 2; grid-row: 1; }
-.c3-voice-room-name { display: block; min-width: 0; max-width: 100%; }
+.c3-voice-room-info, .c3-voice-room-preparation { grid-column: 1 / -1; min-width: 0; }
+.c3-voice-room-name { display: block; flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .c3-voice-room-name > .lr-btn {
   --control-hover: transparent;
   --control-hover-transform: none;
@@ -60,42 +43,49 @@
 }
 .c3-voice-room-name > button:hover { text-decoration: underline; text-underline-offset: 3px; }
 .c3-voice-room-row .c3-voice-room-name > button[aria-current] { font-weight: var(--type-weight-strong); }
-.c3-voice-room-status { grid-column: 1 / -1; min-width: 0; }
-.c3-voice-room-status > .c3-voice-play { margin-block-start: 4px; }
-.c3-voice-room-status small {
+.c3-voice-room-status { min-width: 0; }
+.c3-voice-room-status small, .c3-voice-room-preparation {
   display: block;
   overflow-wrap: break-word;
   color: var(--live-ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line);
 }
 .c3-voice-room-row small[data-status="joining"] { color: var(--busy); }
-.c3-voice-room-row > .c3-settings-error { grid-column: 1 / -1; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; }
-.c3-voice-room-actions, .c3-voice-audio-controls, .c3-voice-shared-tools {
+.c3-voice-room-actions, .c3-voice-audio-controls {
   display: flex;
   align-items: center;
 }
 /* Call controls are round, as a phone's buttons are. */
 .c3-voice-room-actions { --button-radius: 999px; gap: 8px; }
-.c3-voice-shared-tools {
-  gap: 4px;
-}
-/* Keep the joint in place regardless of which control is active. */
+.c3-theater-call { min-width: 0; }
+.c3-theater-call-info { display: grid; min-width: 0; max-width: 22ch; font-size: var(--type-label-size); }
+.c3-theater-call-info > bdi { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.c3-theater-call-info > small { text-wrap: balance; color: var(--muted); font-size: var(--type-caption-size); }
+/* The parts overlap by one border, so a lit part keeps its whole outline and the joint is one line. */
 .c3-voice-audio-controls { gap: 0; --joined-edge: calc(-1 * var(--control-border-width)); }
-.c3-voice-audio-controls > .lr-audio-volume-menu + .lr-audio-volume-menu { margin-inline-start: var(--joined-edge); }
+.c3-voice-audio-controls > :not(:first-child) { margin-inline-start: var(--joined-edge); }
 .c3-voice-audio-controls > .lr-audio-volume-menu:has(> .is-on) { z-index: 1; }
-.c3-voice-audio-controls > .lr-audio-volume-menu:focus-within { z-index: 2; }
-.c3-voice-audio-controls:has(> .c3-voice-tools-home:empty:only-child) { display: none; }
+.c3-voice-audio-controls > :focus-within { z-index: 2; }
 .c3-voice-audio-controls .c3-voice-mic { border-start-end-radius: 0; border-end-end-radius: 0; }
-.c3-voice-audio-controls .c3-voice-listening { border-start-start-radius: 0; border-end-start-radius: 0; }
-.c3-voice-audio-controls:has(.c3-voice-options) .c3-voice-listening { border-radius: 0; }
-/* The split's chevron overlaps the listening edge as the pair's halves overlap each other, so a lit listening border
-   is the one line at the joint. */
-.c3-voice-audio-controls > .c3-voice-tools-home { margin-inline-start: var(--joined-edge); }
+.c3-voice-audio-controls .c3-voice-listening { border-radius: 0; }
+.c3-voice-audio-controls > :last-child > .lr-btn { border-inline-start-color: var(--line); border-start-start-radius: 0; border-end-start-radius: 0; }
+.c3-voice-audio-controls > :only-child > .lr-btn { border-color: transparent; border-radius: var(--button-radius); }
 .c3-voice-room-layout[data-density="rows"] {
-  .c3-voice-shared-tools { gap: 2px; }
-  :is(.c3-voice-room-actions, .c3-voice-shared-tools) .lr-btn {
+  .c3-voice-room-actions .c3-voice-audio-controls > * > .lr-btn {
     --button-size: var(--control-dense-size);
     width: var(--button-size);
     padding-inline: 0;
+  }
+  /* The bars' own box already keeps them apart; the state beside them needs the width for a whole word. */
+  .c3-voice-room-actions { gap: 0; }
+  .c3-voice-connection .lr-btn {
+    --button-size: 28px;
+    width: var(--button-size);
+    padding-inline: 0;
+  }
+}
+@media (pointer: coarse) {
+  .c3-voice-room-layout[data-density="rows"] .c3-voice-connection .lr-btn::after {
+    content: ""; position: absolute; inset: calc((28px - var(--control-compact-size)) / 2 - var(--control-border-width));
   }
 }
 .c3-voice-dock-rooms { min-width: 0; max-width: 100%; }
@@ -135,49 +125,33 @@
   text-align: center;
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] .c3-voice-room-name > button { text-align: center; }
-.c3-voice-room-row[data-direct] > .c3-voice-room-status { padding-inline: 4px; }
-.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: 100%; justify-self: center; padding-inline: 0; text-align: center; }
+.c3-voice-room-row[data-direct] > .c3-voice-room-info > .c3-voice-room-status { padding-inline: 4px; }
+/* The rail's inset is for its controls; a short status may use it rather than take a second line. */
+.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status { inline-size: calc(100% + 12px); margin-inline: -6px; justify-self: center; padding-inline: 0; text-align: center; }
 /* In the rail the lit controls already show a joined voice; the words stay for a screen reader. */
-.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status > small[data-status="joined"] { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.c3-voice-room-layout[data-density="rail"] .c3-voice-room-status > small:is([data-status="joined"], [data-status="connected"]) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-row[data-direct] {
-  .c3-voice-audio-controls, .c3-voice-shared-tools { flex-direction: column; }
-  .c3-voice-audio-controls > :is(.lr-audio-volume-menu + .lr-audio-volume-menu, .c3-voice-tools-home) { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
+  .c3-voice-audio-controls { flex-direction: column; }
+  .c3-voice-audio-controls > :not(:first-child) { margin-inline-start: 0; margin-block-start: var(--joined-edge); }
   .c3-voice-mic { border-radius: 999px 999px 0 0; }
-  .c3-voice-audio-controls .c3-voice-listening { border-radius: 0 0 999px 999px; }
-  .c3-voice-audio-controls:has(.c3-voice-options) .c3-voice-listening { border-radius: 0; }
-  .c3-voice-options { min-inline-size: var(--control-compact-size); }
+  .c3-voice-audio-controls > :last-child > .lr-btn { border-color: var(--line) transparent transparent; border-radius: 0 0 999px 999px; }
+  .c3-voice-audio-controls > :only-child > .lr-btn { border-color: transparent; border-radius: 999px; }
 }
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
-.c3-voice-room-layout[data-density="rail"] .c3-voice-play {
-  flex-direction: column;
-  gap: 2px;
-  width: 100%;
-  height: auto;
-  min-height: var(--control-compact-size);
-  padding: 5px 4px;
-  border-radius: var(--c3-inset-radius);
-  text-align: center;
-}
-.c3-voice-room-layout[data-density="rail"] .c3-voice-play .lr-cap {
-  white-space: normal;
-  overflow-wrap: anywhere;
-  font-size: var(--type-badge-size);
-  line-height: var(--type-badge-line);
-}
 .c3-voice-room-layout[data-density="rail"] .c3-voice-room-disclosure > span .lr-btn > svg { display: none; }
 .c3-voice-room-disclosure > span .lr-btn .lr-cap { font-variant-numeric: tabular-nums; }
 .c3-voice-rooms-popover { width: min(320px, calc(100vw - 16px)); overflow: auto; }
-.lr-anchored-card.c3-voice-talk-muted { width: max-content; padding: 6px 12px; border-radius: 999px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
-.c3-voice-talk-muted:is(:popover-open, .\:popover-open) { display: flex; align-items: center; gap: 6px; }
+.lr-anchored-card.c3-voice-notice { width: max-content; padding: 6px 12px; border-radius: 999px; font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
+.c3-voice-notice:popover-open { display: flex; align-items: center; gap: 6px; }
+.lr-anchored-card.c3-voice-notice.is-failure { padding: 6px 6px 6px 12px; border-radius: var(--c3-inset-radius); font-weight: var(--type-weight-regular); }
+.c3-voice-notice.is-failure:popover-open { gap: 4px; }
+.c3-voice-notice > .c3-settings-error { max-inline-size: 264px; margin: 0; overflow-wrap: anywhere; }
+/* A control's volume card opens in the same place and stands alone there. */
+:is(.c3-voice-room-row, .c3-voice-dock-rooms, .c3-theater-call):has(.lr-audio-volume-popover:popover-open) > .c3-voice-notice { visibility: hidden; }
 
-[data-sidebars="phone"] .c3-voice-audio-controls .c3-voice-options { min-inline-size: var(--control-compact-size); }
 .c3-voice-entry { display: flex; align-items: center; gap: 8px; padding: 12px; }
 .c3-voice-entry:empty { display: none; }
 .c3-voice-entry > div { flex: 1; min-width: 0; }
 .c3-voice-entry small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-bottom: 4px; }
 .c3-voice-entry strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
 .c3-voice-entry > .lr-comic-tip-wrap { flex: none; }
-/* A join failure takes its own line under the row it belongs to. */
-.c3-voice-entry:has(> .c3-settings-error) { flex-wrap: wrap; }
-.c3-voice-entry > .c3-settings-error { flex-basis: 100%; margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-voice-joined { display: inline-flex; align-items: center; gap: 7px; padding: 8px 4px; color: var(--live-ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: nowrap; }

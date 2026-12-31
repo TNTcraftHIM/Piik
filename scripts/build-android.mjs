@@ -10,7 +10,7 @@ import { buildWeb } from './build-web.mjs';
 import { CLOUDFLARED_VERSION, ANDROID_APP_PACKAGE_TARGET, androidVersionCode } from './app-package-targets.mjs';
 import { buildVersion } from './release-version.mjs';
 import { assertBuildInputRetained, assertCleanRevision } from './build-workspace.mjs';
-import { prepareCloudflared } from './cloudflared.mjs';
+import { prepareAndroidTunnel } from './cloudflared.mjs';
 import { sha256 } from './package-files.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -67,7 +67,7 @@ function hasAndroidLoadAlignment(elf) {
 }
 
 function archiveFrontend(frontend, archive) {
-  // AGP rewrites .gz assets; an opaque archive preserves the shared Web tree.
+  // One archive keeps the shared Web tree as built; the App unpacks it into files for its server.
   run('jar', ['--create', '--no-manifest', '--file', archive, '-C', frontend, '.']);
 }
 
@@ -86,7 +86,7 @@ function prepareSharedFrontend(input) {
 }
 
 const reusedFrontend = webInput === undefined ? undefined : prepareSharedFrontend(webInput);
-const { source, cache, overlay } = await prepareCloudflared(root, { android: true });
+const { source, cache, overlay } = await prepareAndroidTunnel(root);
 const host = { win32: 'windows-x86_64', linux: 'linux-x86_64', darwin: 'darwin-x86_64' }[process.platform];
 if (!host) throw new Error('Unsupported NDK build host.');
 const tools = join(process.env.ANDROID_NDK_HOME, 'toolchains', 'llvm', 'prebuilt', host, 'bin');

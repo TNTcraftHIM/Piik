@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
+import { brotliCompressSync, constants } from 'node:zlib';
 import { writeChannelWebLicenseNotices } from './package-licenses.mjs';
 import { buildVersion } from './release-version.mjs';
 import { recordChannelWeb, verifyChannelWeb } from './channel-web-artifact.mjs';
@@ -79,14 +79,23 @@ export function buildWeb(root, { version, revision, cargoTarget }) {
     if (result.status !== 0) throw new Error(`Shared frontend build failed with exit code ${result.status}`);
   }
   const manifest = writeAssetIntegrity(output, version);
+  // Vite omits some ?worker&url outputs. Include those hashed files in the
+  // cache list used by both the App and Server, without changing import edges.
+  const cacheList = join(output, 'vite-manifest.json');
+  const chunks = JSON.parse(readFileSync(cacheList, 'utf8'));
+  const listed = new Set(Object.values(chunks).flatMap(chunk => [chunk.file, ...(chunk.assets ?? [])]));
+  for (const path of Object.keys(manifest.integrity)) {
+    if (!/^\/assets\/[\w.-]+-worklet-[\w-]{8}\.js$/.test(path)) continue;
+    const file = path.slice(1);
+    if (!listed.has(file)) chunks[file] ??= { file };
+  }
+  writeFileSync(cacheList, JSON.stringify(chunks, null, 2) + '\n');
   for (const entry of readdirSync(output, { recursive: true, withFileTypes: true })) {
     if (!entry.isFile() || !/\.(js|css|wasm)$/.test(entry.name)) continue;
     const path = join(entry.parentPath, entry.name);
-    const bytes = readFileSync(path);
-    writeFileSync(`${path}.br`, brotliCompressSync(bytes, {
+    writeFileSync(`${path}.br`, brotliCompressSync(readFileSync(path), {
       params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY },
     }));
-    writeFileSync(`${path}.gz`, gzipSync(bytes, { level: 9 }));
   }
   writeExternalShell(output, manifest);
   if (reusable) {

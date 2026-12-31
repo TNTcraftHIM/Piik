@@ -167,7 +167,6 @@ pub async fn check_build(endpoint: &str) -> ReleaseResult {
         revision,
         endpoint,
         (endpoint == GITHUB_API).then_some(MIRROR_API),
-        &std::env::var("GITHUB_TOKEN").unwrap_or_default(),
     )
     .await
 }
@@ -271,7 +270,6 @@ async fn check(
     current_revision: &str,
     endpoint: &str,
     mirror: Option<&str>,
-    token: &str,
 ) -> ReleaseResult {
     let current = version(current_version);
     let mut result = ReleaseResult {
@@ -303,10 +301,10 @@ async fn check(
             webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
         ))
         .with_no_client_auth();
-    let latest = match latest(&tls, endpoint, token, false).await {
+    let latest = match latest(&tls, endpoint, false).await {
         Some(release) => Some(release),
         None => match mirror {
-            Some(mirror) => latest(&tls, mirror, "", true).await,
+            Some(mirror) => latest(&tls, mirror, true).await,
             None => None,
         },
     };
@@ -341,7 +339,6 @@ async fn check(
 async fn latest(
     tls: &rustls::ClientConfig,
     endpoint: &str,
-    token: &str,
     mirror: bool,
 ) -> Option<PublishedRelease> {
     let mut endpoint = Url::parse(endpoint).ok()?;
@@ -374,12 +371,6 @@ async fn latest(
         );
         if !mirror {
             request = request.header("X-GitHub-Api-Version", "2022-11-28");
-            if endpoint.scheme() == "https"
-                && endpoint.host_str() == Some("api.github.com")
-                && !token.trim().is_empty()
-            {
-                request = request.header("Authorization", format!("Bearer {}", token.trim()));
-            }
         }
         let remaining = deadline.checked_duration_since(Instant::now())?;
         let mut response = request.timeout(remaining).send().await.ok()?;

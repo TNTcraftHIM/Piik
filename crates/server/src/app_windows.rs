@@ -1,5 +1,7 @@
 //! Windows owns presentation; the existing HTTP App owns all room and capture work.
 mod activity;
+pub(crate) use activity::window_owner;
+mod control_notice;
 mod console;
 mod startup_error;
 mod caption;
@@ -26,7 +28,7 @@ use std::{
     rc::Rc,
     sync::{atomic::{AtomicBool, Ordering}, Arc},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 use tao::{
     dpi::{LogicalPosition, LogicalSize, PhysicalSize},
@@ -36,7 +38,7 @@ use tao::{
         run_return::EventLoopExtRunReturn,
         windows::{IconExtWindows, WindowBuilderExtWindows},
     },
-    window::{Fullscreen, Icon, Window, WindowBuilder, WindowId},
+    window::{Fullscreen, Icon, ResizeDirection, Window, WindowBuilder, WindowId},
 };
 use tokio::sync::oneshot;
 use webview2_com::{
@@ -53,7 +55,7 @@ use wry::{
     WebViewExtWindows,
 };
 
-const CONTROLS: &str = include_str!("../../../src/client/ui/window-controls.json");
+const CONTROLS: &str = app::WINDOW_CONTROLS;
 const CAPTION_TOUCH: &str = include_str!("../../../src/client/ui/caption-touch.js");
 const CAPTION: &str = include_str!("../../../src/client/ui/native-window-caption.html");
 const MODAL_BACKDROP: &str = include_str!("../../../src/client/ui/modal-backdrop.css");
@@ -61,13 +63,54 @@ const TYPOGRAPHY: &str = include_str!("../../../src/client/ui/typography.css");
 const PALETTE: &str = include_str!("../../../src/client/ui/palette.css");
 const CAPABILITY: &str =
     "Object.defineProperty(window, 'piikNativeWindow', { value: 'integrated' });";
+const TOP_RESIZE_SCRIPT: &str = r#"(() => {
+  let enabled = true;
+  let style;
+  const edgeHeight = 5;
+  const cornerWidth = 10;
+  const clear = () => { delete document.documentElement?.dataset.piikTopResize; };
+  const ensureStyle = () => {
+    if (style || !document.documentElement) return;
+    style = document.createElement('style');
+    style.id = 'piik-top-resize-style';
+    style.textContent =
+      'html[data-piik-top-resize="n"],html[data-piik-top-resize="n"] *{cursor:ns-resize!important}' +
+      'html[data-piik-top-resize="nw"],html[data-piik-top-resize="nw"] *{cursor:nwse-resize!important}' +
+      'html[data-piik-top-resize="ne"],html[data-piik-top-resize="ne"] *{cursor:nesw-resize!important}';
+    document.documentElement.append(style);
+  };
+  const edgeAt = event => {
+    if (!enabled || document.fullscreenElement || event.clientY < 0 || event.clientY >= edgeHeight) return null;
+    return event.clientX < cornerWidth ? 'nw' : event.clientX >= innerWidth - cornerWidth ? 'ne' : 'n';
+  };
+  Object.defineProperty(window, 'piikSetTopResize', {
+    value(value) { enabled = Boolean(value); if (!enabled) clear(); }
+  });
+  addEventListener('mousemove', event => {
+    const edge = edgeAt(event);
+    if (!edge) { clear(); return; }
+    ensureStyle();
+    document.documentElement.dataset.piikTopResize = edge;
+  }, true);
+  addEventListener('mousedown', event => {
+    if (event.button !== 0) return;
+    const edge = edgeAt(event);
+    if (!edge) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    window.ipc?.postMessage(JSON.stringify({ kind: 'resize', edge }));
+  }, true);
+  addEventListener('blur', clear);
+  document.addEventListener('mouseleave', clear);
+})();"#;
 const SYSTEM_PRESENTATION: &str =
     "Object.defineProperty(window, 'piikNativeWindow', { value: 'system' });\
      (() => {\
        window.addEventListener('message', event => {\
          if (event.source !== window.opener || event.data?.type !== 'piik-native-window-presentation') return;\
          const message = event.data.message;\
-         if (message?.kind === 'panel' || message?.kind === 'appearance') window.ipc.postMessage(JSON.stringify(message));\
+         if (message?.kind === 'panel') window.ipc.postMessage(JSON.stringify({...message, scale: window.devicePixelRatio}));\
+         else if (message?.kind === 'appearance') window.ipc.postMessage(JSON.stringify(message));\
        });\
        const ready = () => window.opener?.postMessage('piik-native-window-ready', '*');\
        if (document.readyState === 'loading') window.addEventListener('DOMContentLoaded', ready, { once: true });\
@@ -144,6 +187,33 @@ enum ModalMaterial {
     Image,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+enum TopResize {
+    #[serde(rename = "n")]
+    North,
+    #[serde(rename = "nw")]
+    NorthWest,
+    #[serde(rename = "ne")]
+    NorthEast,
+}
+impl TopResize {
+    fn direction(self) -> ResizeDirection {
+        match self {
+            Self::North => ResizeDirection::North,
+            Self::NorthWest => ResizeDirection::NorthWest,
+            Self::NorthEast => ResizeDirection::NorthEast,
+        }
+    }
+    fn from_ipc(body: &str) -> Option<Self> {
+        match body {
+            "resize:n" => Some(Self::North),
+            "resize:nw" => Some(Self::NorthWest),
+            "resize:ne" => Some(Self::NorthEast),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 enum ContentMessage {
@@ -157,12 +227,17 @@ enum ContentMessage {
     },
     /// A press on the page's top bar outside its controls.
     Drag,
+    /// A press on the borderless window's top resize strip.
+    Resize {
+        edge: TopResize,
+    },
     /// The second press of a double click there.
     Maximize,
     SystemMenu,
     Present,
     Launcher { #[serde(default)] settings: bool },
     Sharing { active: bool },
+    ControlNotice { request: Option<control_notice::Request> },
 }
 
 #[derive(Clone, Deserialize)]
@@ -177,6 +252,7 @@ enum WindowAction {
     SystemMenu,
     Minimize,
     Maximize,
+    Resize(TopResize),
     Close,
     /// Start the system's own move of the window from the pointer's position.
     Drag,
@@ -255,6 +331,23 @@ fn on_process_failure(
     Ok(())
 }
 
+fn on_fullscreen(view: &WebView, changed: impl Fn(bool) + 'static) -> Result<()> {
+    unsafe {
+        view.webview().add_ContainsFullScreenElementChanged(
+            &ContainsFullScreenElementChangedEventHandler::create(Box::new(move |sender, _| {
+                if let Some(sender) = sender {
+                    let mut active = Default::default();
+                    sender.ContainsFullScreenElement(&mut active)?;
+                    changed(active.as_bool());
+                }
+                Ok(())
+            })),
+            &mut Default::default(),
+        )?;
+    }
+    Ok(())
+}
+
 fn on_process_exit(view: &WebView, role: &'static str, ended: impl Fn() + 'static) -> Result<()> {
     on_process_failure(view, role, move |_| ended())
 }
@@ -291,11 +384,17 @@ fn process_failure_classification_separates_browser_render_and_other_kinds() {
 struct BrowserSwitch {
     notice: app::TerminalNotice,
     target: app::BrowserTarget,
-    open_browser: bool,
     pending_quit: Option<app::QuitImpact>,
 }
 
-/// Ensures at most one handoff from the embedded window to Browser + TUI mode,
+enum HandoffAction {
+    Manual { quit_active: bool },
+    Crash { notice: app::TerminalNotice, initial_entry_delivered: bool, quit_active: bool },
+    QuitPrompt { notice: app::TerminalNotice, initial_entry_delivered: bool, impact: app::QuitImpact },
+    FinishCheck(Option<app::QuitImpact>),
+}
+
+/// Ensures at most one handoff from the embedded window to the browser,
 /// rejects transitions once an intentional shutdown has started, and preserves
 /// any in-flight Quit request so a concurrent fallback cannot cancel it.
 #[derive(Default)]
@@ -329,118 +428,42 @@ impl BrowserHandoff {
         }
     }
 
-    fn request_manual(
+    fn request(
         &mut self,
         stopping: bool,
-        quit_active: bool,
-        notice: app::TerminalNotice,
-        target: app::BrowserTarget,
+        action: HandoffAction,
     ) -> Option<(oneshot::Sender<app::BrowserModeRequest>, BrowserSwitch)> {
         if stopping {
             self.disarm();
             return None;
         }
-        if quit_active {
-            return None;
-        }
-        self.deferred_crash = None;
-        self.sender.take().map(|sender| {
-            (
-                sender,
-                BrowserSwitch {
-                    notice,
-                    target,
-                    open_browser: true,
-                    pending_quit: None,
-                },
-            )
-        })
-    }
-
-    fn request_crash(
-        &mut self,
-        stopping: bool,
-        quit_active: bool,
-        notice: app::TerminalNotice,
-        initial_entry_delivered: bool,
-    ) -> Option<(oneshot::Sender<app::BrowserModeRequest>, BrowserSwitch)> {
-        if stopping {
-            self.disarm();
-            return None;
-        }
-        let target = Self::target_for_crash(initial_entry_delivered);
-        if quit_active {
-            if self.sender.is_some() && self.deferred_crash.is_none() {
-                self.deferred_crash = Some((notice, target));
+        self.sender.as_ref()?;
+        let (notice, target, pending_quit) = match action {
+            HandoffAction::Manual { quit_active: true } => return None,
+            HandoffAction::Manual { quit_active: false } =>
+                (app::TerminalNotice::BrowserMode, app::BrowserTarget::Launcher, None),
+            HandoffAction::Crash { notice, initial_entry_delivered, quit_active } => {
+                let target = Self::target_for_crash(initial_entry_delivered);
+                if quit_active {
+                    // Keep the first failure and the entry state at the time it failed.
+                    self.deferred_crash.get_or_insert((notice, target));
+                    return None;
+                }
+                (notice, target, None)
             }
-            return None;
-        }
+            HandoffAction::QuitPrompt { notice, initial_entry_delivered, impact } => {
+                // The unanswered question moves with the failed window immediately.
+                let (notice, target) = self.deferred_crash.take()
+                    .unwrap_or((notice, Self::target_for_crash(initial_entry_delivered)));
+                (notice, target, Some(impact))
+            }
+            HandoffAction::FinishCheck(impact) => {
+                let (notice, target) = self.deferred_crash.take()?;
+                (notice, target, impact)
+            }
+        };
         self.deferred_crash = None;
-        self.sender.take().map(|sender| {
-            (
-                sender,
-                BrowserSwitch {
-                    notice,
-                    target,
-                    open_browser: true,
-                    pending_quit: None,
-                },
-            )
-        })
-    }
-
-    /// Hands off an active Quit confirmation (whose WebView prompt crashed or failed to open)
-    /// directly to the fallback terminal without launching a browser.
-    fn request_quit_handoff(
-        &mut self,
-        stopping: bool,
-        notice: app::TerminalNotice,
-        initial_entry_delivered: bool,
-        impact: app::QuitImpact,
-    ) -> Option<(oneshot::Sender<app::BrowserModeRequest>, BrowserSwitch)> {
-        if stopping {
-            self.disarm();
-            return None;
-        }
-        let (notice, target) = self
-            .deferred_crash
-            .take()
-            .unwrap_or((notice, Self::target_for_crash(initial_entry_delivered)));
-        self.sender.take().map(|sender| {
-            (
-                sender,
-                BrowserSwitch {
-                    notice,
-                    target,
-                    open_browser: false,
-                    pending_quit: Some(impact),
-                },
-            )
-        })
-    }
-
-    fn take_deferred_crash(
-        &mut self,
-        stopping: bool,
-        open_browser: bool,
-        pending_quit: Option<app::QuitImpact>,
-    ) -> Option<(oneshot::Sender<app::BrowserModeRequest>, BrowserSwitch)> {
-        if stopping {
-            self.disarm();
-            return None;
-        }
-        let (notice, target) = self.deferred_crash.take()?;
-        self.sender.take().map(|sender| {
-            (
-                sender,
-                BrowserSwitch {
-                    notice,
-                    target,
-                    open_browser,
-                    pending_quit,
-                },
-            )
-        })
+        Some((self.sender.take()?, BrowserSwitch { notice, target, pending_quit }))
     }
 }
 
@@ -457,15 +480,8 @@ fn initial_entry_started(pending_entry: Option<&url::Url>, loaded: Option<&str>)
 }
 
 fn native_quit_message(language: Language, impact: app::QuitImpact) -> String {
-    let parsed: serde_json::Value = serde_json::from_str(CONTROLS).expect("window controls JSON");
-    let labels = &parsed["labels"][language.code()];
-    let title = labels["quitQuestion"].as_str().unwrap_or("Quit Piik?");
-    let body = match (impact.rooms, impact.sharing) {
-        (true, true) => labels["quitBoth"].as_str(),
-        (true, false) => labels["quitRooms"].as_str(),
-        _ => labels["quitSharing"].as_str(),
-    }
-    .unwrap_or("Quitting will end your current sharing.");
+    let (labels, body) = app::quit_copy(language.code(), impact);
+    let title = labels["quitQuestion"].as_str().expect("quit question");
     format!("{title}\n\n{body}")
 }
 
@@ -507,26 +523,72 @@ fn subscribe_shutdown_at_start(has_window: bool) -> bool {
     !has_window
 }
 
+fn open_tray_launcher(
+    port: u16,
+    open: impl FnOnce(&str) -> std::io::Result<()> + Send + 'static,
+    failed: impl FnOnce() + Send + 'static,
+) -> std::io::Result<thread::JoinHandle<()>> {
+    thread::Builder::new().name("piik-open-browser".into()).spawn(move || {
+        if open(&app::launcher_address(port)).is_err() {
+            failed();
+        }
+    })
+}
+
+#[cfg(test)]
+#[test]
+fn tray_launcher_opens_only_the_local_entry_and_reports_failure_once() {
+    for success in [true, false] {
+        let (send, receive) = std::sync::mpsc::channel();
+        open_tray_launcher(39721, move |url| {
+            assert_eq!(url, "http://127.0.0.1:39721/app");
+            if success { Ok(()) } else { Err(std::io::Error::other("private detail")) }
+        }, move || send.send(()).unwrap()).unwrap().join().unwrap();
+        assert_eq!(receive.iter().count(), usize::from(!success));
+    }
+}
+
+fn attach_browser_console(
+    notice: &app::TerminalNotice,
+    tray_available: impl FnOnce() -> bool,
+    attach: impl FnOnce() -> std::io::Result<()>,
+) -> std::io::Result<bool> {
+    // A manual switch can keep the existing shell. A failed WebView needs its terminal diagnostics.
+    if matches!(notice, app::TerminalNotice::BrowserMode) && tray_available() {
+        return Ok(false);
+    }
+    attach().map(|()| true)
+}
+
+#[cfg(test)]
+#[test]
+fn manual_browser_handoff_keeps_a_working_tray_and_its_quit_action() {
+    use app::TerminalNotice::{BrowserMode, WebViewUnavailable};
+    let attached = attach_browser_console(&BrowserMode, || true, || panic!("unexpected console")).unwrap();
+    assert!(!attached);
+    let mut quit = QuitRequest::browser_handoff(attached, None);
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+    assert!(quit.accept_impact(false));
+
+    assert!(attach_browser_console(&BrowserMode, || false, || Ok(())).unwrap());
+    assert!(attach_browser_console(&WebViewUnavailable("crash".into()), || true, || Ok(())).unwrap());
+    assert!(attach_browser_console(&BrowserMode, || false, || Err(std::io::Error::other("fixture"))).is_err());
+}
+
 #[cfg(test)]
 #[test]
 fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     let (tx, _rx) = oneshot::channel();
     let mut handoff = BrowserHandoff::new(tx);
-    let first = handoff.request_manual(
-        false,
-        false,
-        app::TerminalNotice::BrowserMode,
-        app::BrowserTarget::Launcher,
-    );
-    assert!(first.is_some());
+    let first = handoff.request(false, HandoffAction::Manual { quit_active: false });
+    let (_, first) = first.unwrap();
+    assert_eq!(first.notice, app::TerminalNotice::BrowserMode);
+    assert_eq!(first.target, app::BrowserTarget::Launcher);
+    assert_eq!(first.pending_quit, None);
     assert!(
         handoff
-            .request_manual(
-                false,
-                false,
-                app::TerminalNotice::BrowserMode,
-                app::BrowserTarget::Launcher,
-            )
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 
@@ -534,22 +596,16 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     let mut stopping = BrowserHandoff::new(tx);
     assert!(
         stopping
-            .request_crash(
-                true,
-                false,
-                app::TerminalNotice::WebViewUnavailable("exited".into()),
-                true,
-            )
+            .request(true, HandoffAction::Crash {
+                notice: app::TerminalNotice::WebViewUnavailable("exited".into()),
+                initial_entry_delivered: true,
+                quit_active: false,
+            })
             .is_none()
     );
     assert!(
         stopping
-            .request_manual(
-                false,
-                false,
-                app::TerminalNotice::BrowserMode,
-                app::BrowserTarget::Launcher,
-            )
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 
@@ -558,12 +614,7 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     disarmed.disarm();
     assert!(
         disarmed
-            .request_manual(
-                false,
-                false,
-                app::TerminalNotice::BrowserMode,
-                app::BrowserTarget::Launcher,
-            )
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 }
@@ -583,12 +634,7 @@ fn browser_handoff_preserves_pending_quit_and_initial_entry_target() {
     let mut handoff = BrowserHandoff::new(tx);
     assert!(
         handoff
-            .request_manual(
-                false,
-                true,
-                app::TerminalNotice::BrowserMode,
-                app::BrowserTarget::Launcher,
-            )
+            .request(false, HandoffAction::Manual { quit_active: true })
             .is_none()
     );
     assert!(navigation.available());
@@ -597,53 +643,54 @@ fn browser_handoff_preserves_pending_quit_and_initial_entry_target() {
     // Crash before initial Ready while quit is in flight is deferred with InitialEntry.
     assert!(
         handoff
-            .request_crash(
-                false,
-                quit.is_active(),
-                app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-                false,
-            )
+            .request(false, HandoffAction::Crash {
+                notice: app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
+                initial_entry_delivered: false,
+                quit_active: quit.is_active(),
+            })
             .is_none()
     );
     assert!(handoff.has_deferred_crash());
+    assert!(handoff.request(false, HandoffAction::Crash {
+        notice: app::TerminalNotice::WebViewUnavailable("later failure".into()),
+        initial_entry_delivered: true,
+        quit_active: true,
+    }).is_none());
     assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
     // When user keeps running instead of quitting, the deferred crash delivers InitialEntry once.
-    let (_, switch) = handoff.take_deferred_crash(false, true, None).unwrap();
+    let (_, switch) = handoff.request(false, HandoffAction::FinishCheck(None)).unwrap();
+    assert_eq!(switch.notice, app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()));
     assert_eq!(switch.target, app::BrowserTarget::InitialEntry);
-    assert!(switch.open_browser);
     assert_eq!(switch.pending_quit, None);
-    assert!(handoff.take_deferred_crash(false, true, None).is_none());
+    assert!(handoff.request(false, HandoffAction::FinishCheck(None)).is_none());
 
     // When the quit actually proceeds, disarm clears the deferred crash so browser never opens.
     let (tx, _rx) = oneshot::channel();
     let mut quitting = BrowserHandoff::new(tx);
     assert!(
         quitting
-            .request_crash(
-                false,
-                true,
-                app::TerminalNotice::WebViewUnavailable("WebView2 render process exited".into()),
-                true,
-            )
+            .request(false, HandoffAction::Crash {
+                notice: app::TerminalNotice::WebViewUnavailable("WebView2 render process exited".into()),
+                initial_entry_delivered: true,
+                quit_active: true,
+            })
             .is_none()
     );
     quitting.disarm();
     assert!(!quitting.has_deferred_crash());
-    assert!(quitting.take_deferred_crash(false, true, None).is_none());
+    assert!(quitting.request(false, HandoffAction::FinishCheck(None)).is_none());
 
     // After initial ContentLoading started, mid-session crash targets plain Launcher.
     let (tx, _rx) = oneshot::channel();
     let mut running = BrowserHandoff::new(tx);
     let (_, switch) = running
-        .request_crash(
-            false,
-            false,
-            app::TerminalNotice::WebViewUnavailable("WebView2 render process exited".into()),
-            true,
-        )
+        .request(false, HandoffAction::Crash {
+            notice: app::TerminalNotice::WebViewUnavailable("WebView2 render process exited".into()),
+            initial_entry_delivered: true,
+            quit_active: false,
+        })
         .unwrap();
     assert_eq!(switch.target, app::BrowserTarget::Launcher);
-    assert!(switch.open_browser);
     assert_eq!(switch.pending_quit, None);
 }
 
@@ -652,54 +699,55 @@ fn browser_handoff_preserves_pending_quit_and_initial_entry_target() {
 fn quit_prompt_and_main_crash_preserve_quit_impact_in_either_event_order() {
     let impact = app::QuitImpact { rooms: true, sharing: true };
 
-    // Order A: Quit confirmation prompt ProcessFailed arrives before MainProcessExited.
-    let (tx, _rx) = oneshot::channel();
-    let mut order_a = BrowserHandoff::new(tx);
-    let (_, switch) = order_a
-        .request_quit_handoff(
-            false,
-            app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-            false,
-            impact,
-        )
-        .unwrap();
-    assert!(!switch.open_browser);
-    assert_eq!(switch.pending_quit, Some(impact));
-    assert_eq!(switch.target, app::BrowserTarget::InitialEntry);
-    // Subsequent MainProcessExited is ignored and never opens a browser.
-    assert!(
-        order_a
-            .request_crash(
-                false,
-                false,
-                app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-                false,
-            )
-            .is_none()
-    );
+    // A failed prompt leaves the workspace in place while Windows asks the same question.
+    for crash in [false, true] {
+        let (tx, _rx) = oneshot::channel();
+        let mut handoff = BrowserHandoff::new(tx);
+        let mut quit = QuitRequest::Idle;
+        quit.confirm_native(impact, |asked| {
+            assert_eq!(asked, impact);
+            Ok(())
+        }).unwrap();
+        assert!(quit.is_active());
+        if crash {
+            assert!(handoff.request(false, HandoffAction::Crash {
+                notice: app::TerminalNotice::WebViewUnavailable("main".into()),
+                initial_entry_delivered: false,
+                quit_active: quit.is_active(),
+            }).is_none());
+        }
+        quit.cancel_native();
+        assert!(!quit.is_active());
+        let switch = handoff.request(false, HandoffAction::FinishCheck(None));
+        if crash {
+            let (_, switch) = switch.unwrap();
+            assert_eq!(switch.target, app::BrowserTarget::InitialEntry);
+            assert_eq!(switch.pending_quit, None);
+        } else {
+            assert!(switch.is_none());
+            assert!(handoff.sender.is_some());
+        }
+    }
 
     // Order B: MainProcessExited arrives while Quit prompt is open, then PermissionProcessExited arrives.
     let (tx, _rx) = oneshot::channel();
     let mut order_b = BrowserHandoff::new(tx);
     let (_, switch) = order_b
-        .request_quit_handoff(
-            false,
-            app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-            true,
+        .request(false, HandoffAction::QuitPrompt {
+            notice: app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
+            initial_entry_delivered: true,
             impact,
-        )
+        })
         .unwrap();
-    assert!(!switch.open_browser);
     assert_eq!(switch.pending_quit, Some(impact));
     assert_eq!(switch.target, app::BrowserTarget::Launcher);
     assert!(
         order_b
-            .request_quit_handoff(
-                false,
-                app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-                true,
+            .request(false, HandoffAction::QuitPrompt {
+                notice: app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
+                initial_entry_delivered: true,
                 impact,
-            )
+            })
             .is_none()
     );
 
@@ -708,18 +756,38 @@ fn quit_prompt_and_main_crash_preserve_quit_impact_in_either_event_order() {
     let mut order_c = BrowserHandoff::new(tx);
     assert!(
         order_c
-            .request_crash(
-                false,
-                true,
-                app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
-                false,
-            )
+            .request(false, HandoffAction::Crash {
+                notice: app::TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into()),
+                initial_entry_delivered: false,
+                quit_active: true,
+            })
             .is_none()
     );
-    let (_, switch) = order_c.take_deferred_crash(false, false, Some(impact)).unwrap();
-    assert!(!switch.open_browser);
+    let (_, switch) = order_c.request(false, HandoffAction::FinishCheck(Some(impact))).unwrap();
     assert_eq!(switch.pending_quit, Some(impact));
     assert_eq!(switch.target, app::BrowserTarget::InitialEntry);
+}
+
+#[test]
+fn failed_system_prompt_leaves_quit_available() {
+    let mut quit = QuitRequest::Idle;
+    let impact = app::QuitImpact { rooms: true, sharing: false };
+    assert!(quit.confirm_native(impact, |_| Err(std::io::Error::other("dialog unavailable"))).is_err());
+    assert!(!quit.is_active());
+    quit.request(false, QuitIntent::Exit);
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+}
+
+#[test]
+fn system_quit_occupies_the_same_prompt_slot_as_webview() {
+    let mut quit = QuitRequest::Idle;
+    assert!(quit.prompt_active(true));
+    assert!(!quit.prompt_active(false));
+    let impact = app::QuitImpact { rooms: false, sharing: true };
+    quit.confirm_native(impact, |_| Ok(())).unwrap();
+    assert!(quit.prompt_active(false));
+    quit.cancel_native();
+    assert!(!quit.prompt_active(false));
 }
 
 #[cfg(test)]
@@ -757,6 +825,31 @@ fn native_quit_confirmation_distinguishes_a_failed_dialog_from_declining() {
     }
 }
 
+// Cloning Tao's window target requires cloneable events. All copies of a
+// request share a single delivery, including ownership of its reply channel.
+struct WindowRequest<T>(Arc<std::sync::Mutex<Option<T>>>);
+
+impl<T> Clone for WindowRequest<T> {
+    fn clone(&self) -> Self { Self(self.0.clone()) }
+}
+
+impl<T> From<T> for WindowRequest<T> {
+    fn from(value: T) -> Self { Self(Arc::new(std::sync::Mutex::new(Some(value)))) }
+}
+
+impl<T> WindowRequest<T> {
+    fn take(self) -> Option<T> { self.0.lock().unwrap().take() }
+}
+
+#[test]
+fn cloned_window_event_delivers_its_reply_channel_once() {
+    let (send, mut receive) = oneshot::channel();
+    let request = WindowRequest::from(send);
+    request.clone().take().unwrap().send(7).unwrap();
+    assert!(request.take().is_none());
+    assert_eq!(receive.try_recv().unwrap(), 7);
+}
+
 #[derive(Clone)]
 enum ServiceEvent {
     #[cfg(test)]
@@ -764,14 +857,11 @@ enum ServiceEvent {
     NativeQuitDecision(Option<bool>),
     QuitImpact(app::QuitImpact, app::QuitPreference),
     PageSharing(bool, String, u64),
+    ControlNotice(Option<control_notice::Request>, String, u64),
     ReturnLauncher { source: String, generation: u64, settings: bool },
     WindowLoopProbe(Instant, Arc<AtomicBool>),
-    ResetWebsitePermissions(
-        std::sync::Arc<
-            std::sync::Mutex<Option<(String, oneshot::Sender<std::result::Result<(), String>>)>>,
-        >,
-    ),
-    PageCommand(std::sync::Arc<std::sync::Mutex<Option<crate::app::page::Command>>>),
+    ResetWebsitePermissions(WindowRequest<(String, oneshot::Sender<std::result::Result<(), String>>)>),
+    PageCommand(WindowRequest<crate::app::page::Command>),
     PageMessage(uuid::Uuid, String),
     PageNavigate(uuid::Uuid),
     PageProcessExited(uuid::Uuid),
@@ -780,21 +870,20 @@ enum ServiceEvent {
         entry: String,
         launcher: url::Url,
     },
-    Navigate(Arc<std::sync::Mutex<Option<(String, bool, app::NavigationReply)>>>),
+    Navigate(WindowRequest<(String, bool, app::NavigationReply)>),
     OverlayAvailable(String, u64),
     VoiceOverlay(popup::Overlay, String, u64),
     Activity(WindowId),
     ContentChanged(WindowId, Option<String>),
     MainProcessExited(WindowId, &'static str),
-    SwitchToBrowser {
-        notice: app::TerminalNotice,
-        target: app::BrowserTarget,
-    },
+    SwitchToBrowser,
+    BrowserOpenFailed(u16),
     Mount(watch_mount::Request, String, u64),
     Finished,
     PopupClosed(WindowId),
     RetirePopups,
     PopupLoaded(WindowId),
+    PopupRoom(uuid::Uuid, String),
     PopupPresentation(WindowId, popup::Message),
     PopupAppearance(WindowId, Theme, Language, Option<ModalMaterial>),
     Reveal(reveal::Request, String, u64),
@@ -804,6 +893,7 @@ enum ServiceEvent {
     PermissionDecision(WindowId, permission::Decision, bool),
     PermissionProcessExited(WindowId, &'static str),
     Fullscreen(bool),
+    PageFullscreen(uuid::Uuid, bool),
     Caption(WindowId, WindowAction),
     CaptionReady(WindowId),
     CaptionScale(WindowId),
@@ -834,6 +924,7 @@ enum QuitRequest {
     Idle,
     Pending(QuitIntent),
     Checking(QuitIntent),
+    ExitAfterCloseCheck,
     NativePrompt,
 }
 
@@ -842,12 +933,35 @@ impl QuitRequest {
         if !console_attached && pending_quit.is_some() { Self::NativePrompt } else { Self::Idle }
     }
 
+    // A second launch may arrive while we check the impact or wait for the native dialog.
+    // Coalesce those requests until the decision is known. Retirement always wins.
+    fn take_reopen(&self, pending: &mut bool, registered: bool) -> bool {
+        if !registered {
+            *pending = false;
+        }
+        !self.is_active() && std::mem::take(pending)
+    }
+
+    fn confirm_native(
+        &mut self,
+        impact: app::QuitImpact,
+        show: impl FnOnce(app::QuitImpact) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        show(impact)?;
+        *self = Self::NativePrompt;
+        Ok(())
+    }
+
     fn cancel_native(&mut self) {
         if *self == Self::NativePrompt { *self = Self::Idle; }
     }
 
     fn is_active(&self) -> bool {
         *self != Self::Idle
+    }
+
+    fn prompt_active(&self, webview: bool) -> bool {
+        webview || *self == Self::NativePrompt
     }
 
     // Record the intent in this event. A queued callback could arrive after a WebView crash.
@@ -859,8 +973,13 @@ impl QuitRequest {
     }
 
     fn request(&mut self, showing_quit: bool, intent: QuitIntent) {
-        if !showing_quit && *self == Self::Idle {
-            *self = Self::Pending(intent);
+        if showing_quit { return; }
+        match (&*self, intent) {
+            (Self::Idle, _) | (Self::Pending(QuitIntent::CloseWindow), QuitIntent::Exit) =>
+                *self = Self::Pending(intent),
+            (Self::Checking(QuitIntent::CloseWindow), QuitIntent::Exit) =>
+                *self = Self::ExitAfterCloseCheck,
+            _ => {}
         }
     }
 
@@ -872,6 +991,11 @@ impl QuitRequest {
     }
 
     fn accept_impact(&mut self, showing_prompt: bool) -> bool {
+        // The in-flight window check can return Background without collecting the quit impact.
+        if *self == Self::ExitAfterCloseCheck {
+            *self = Self::Pending(QuitIntent::Exit);
+            return false;
+        }
         let Self::Checking(intent) = *self else { return false };
         if showing_prompt {
             // The active prompt can outlive this activity snapshot.
@@ -929,6 +1053,58 @@ fn reopening_quit_confirmation_does_not_queue_another_check() {
     assert_eq!(quit.begin_check(false), None);
 }
 
+#[test]
+fn explicit_exit_supersedes_a_background_close_without_parallel_checks() {
+    for checking in [true, false] {
+        let mut quit = QuitRequest::default();
+        quit.request(false, QuitIntent::CloseWindow);
+        if checking {
+            assert_eq!(quit.begin_check(false), Some(QuitIntent::CloseWindow));
+        }
+        quit.request(false, QuitIntent::Exit);
+        quit.request(false, QuitIntent::CloseWindow);
+        let mut reopen = true;
+        if checking {
+            assert_eq!(quit.begin_check(false), None);
+            assert!(!quit.accept_impact(false));
+        }
+        assert!(!quit.take_reopen(&mut reopen, true));
+        assert_eq!(quit.begin_check(true), None);
+        assert_eq!(quit.begin_check(false), Some(QuitIntent::Exit));
+        assert!(quit.accept_impact(false));
+        assert!(quit.take_reopen(&mut reopen, true));
+        assert!(!quit.take_reopen(&mut reopen, true));
+    }
+}
+
+#[test]
+fn reopening_during_quit_waits_for_the_decision_and_runs_at_most_once() {
+    let mut quit = QuitRequest::default();
+    quit.request(false, QuitIntent::CloseWindow);
+    let mut pending = true;
+    assert!(!quit.take_reopen(&mut pending, true));
+    assert_eq!(quit.begin_check(false), Some(QuitIntent::CloseWindow));
+    assert!(!quit.take_reopen(&mut pending, true));
+    assert!(quit.accept_impact(false));
+    // Backgrounding the window keeps the registration alive.
+    assert!(quit.take_reopen(&mut pending, true));
+    assert!(!quit.take_reopen(&mut pending, true));
+
+    quit = QuitRequest::NativePrompt;
+    for _ in 0..2 {
+        pending = true;
+        assert!(!quit.take_reopen(&mut pending, true));
+    }
+    quit.cancel_native();
+    assert!(quit.take_reopen(&mut pending, true));
+    assert!(!quit.take_reopen(&mut pending, true));
+
+    // An accepted exit or a terminal handoff unregisters the window.
+    pending = true;
+    assert!(!quit.take_reopen(&mut pending, false));
+    assert!(!pending);
+}
+
 struct Core {
     quit: app::QuitCheck,
     stop: Option<oneshot::Sender<()>>,
@@ -978,9 +1154,9 @@ fn worker_finishes_after_headless_close() -> Result<()> {
 fn window_failure_keeps_checkpoint_after_service_exits_cleanly() -> Result<()> {
     let directory = tempfile::tempdir()?;
     let current = directory.path().join("diagnostics/current-session.json");
-    let result = with_session(directory.path(), |failure| {
+    let result = with_session(directory.path(), Duration::ZERO, |failure, _| {
         let running = std::fs::read(&current)?;
-        assert!(with_session(directory.path(), |_| panic!("duplicate profile admitted")).is_err());
+        assert!(with_session(directory.path(), Duration::ZERO, |_, _| panic!("duplicate profile admitted")).is_err());
         assert_eq!(std::fs::read(&current)?, running);
         let core = Core {
             quit: Default::default(),
@@ -1008,7 +1184,7 @@ fn service_panic_survives_clean_restart_in_export() -> Result<()> {
         (|| std::panic::panic_any(715u32), "App service thread panicked"),
     ] {
         let directory = tempfile::tempdir()?;
-        let error = with_session(directory.path(), |failure| {
+        let error = with_session(directory.path(), Duration::ZERO, |failure, _| {
             let core = Core {
                 quit: Default::default(), stop: None,
                 worker: Some(thread::spawn(move || catch_unwind(|| { panic_worker(); Ok(()) }))),
@@ -1016,7 +1192,7 @@ fn service_panic_survives_clean_restart_in_export() -> Result<()> {
             core.finish(Ok(()), failure)
         }).unwrap_err();
         assert_eq!(error.to_string(), expected);
-        with_session(directory.path(), |_| {
+        with_session(directory.path(), Duration::ZERO, |_, _| {
             let record = std::fs::read(directory.path().join("diagnostics/previous-session.json"))?;
             let mut output = Vec::new();
             piik_native::diagnostics::snapshot().with_previous_session(Some(record))
@@ -1161,6 +1337,16 @@ impl WorkspaceOrigins {
 
     // The launcher adds presentation and App affinity for a fresh document. Only
     // a room destination in the current verified workspace can keep that document.
+    fn popup_room(&self, current: &str, target: &str) -> Option<url::Url> {
+        let url = url::Url::parse(target).ok()?;
+        if !self.channel_document(current) || !matches!(url.scheme(), "http" | "https")
+            || !url.username().is_empty() || url.password().is_some()
+        {
+            return None;
+        }
+        self.room_navigation(current, target)
+    }
+
     fn room_navigation(&self, current: &str, target: &str) -> Option<url::Url> {
         let mut current = url::Url::parse(current).ok()?;
         let target = url::Url::parse(target).ok()?;
@@ -1208,6 +1394,13 @@ impl WorkspaceOrigins {
         url::Url::parse(address).is_ok_and(|url| {
             let origin = Some(url.origin());
             (origin == self.local_room || origin == self.launcher) && matches!(url.path(), "/" | "/index.html")
+        })
+    }
+    fn channel_document(&self, address: &str) -> bool {
+        url::Url::parse(address).is_ok_and(|url| {
+            let origin = Some(url.origin());
+            (origin == self.site || origin == self.local_room || origin == self.launcher)
+                && matches!(url.path(), "/" | "/index.html")
         })
     }
     fn is_docs_url(url: &url::Url) -> bool {
@@ -1276,6 +1469,27 @@ enum MainNewWindow {
 fn open_external_url(target: &str) {
     if let Err(error) = webbrowser::open(target) {
         eprintln!("Open link in browser: {error}");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn room_panel_only_follows_room_fragments_in_the_current_workspace() {
+    let current = "https://site.example/?piik-app-port=19883#room=two";
+    let origins = WorkspaceOrigins {
+        site: Some(url::Url::parse(current).unwrap().origin()),
+        ..WorkspaceOrigins::default()
+    };
+    let link = "https://site.example/#room=one&invite=key";
+    assert!(origins.handles_with(link, true, |_| panic!("external")));
+    assert_eq!(origins.popup_room(current, link).unwrap().as_str(),
+        "https://site.example/?piik-app-port=19883#room=one&invite=key");
+    for other in [
+        "about:blank", "blob:https://site.example/id", "https://site.example/docs#room=one",
+        "https://site.example/app?approve=token", "https://site.example/?new=1#room=one",
+        "https://user@site.example/#room=one", "https://other.example/#room=one",
+    ] {
+        assert!(origins.popup_room(current, other).is_none());
     }
 }
 
@@ -1354,6 +1568,54 @@ fn pending_site_keeps_current_local_overlay_until_commit() {
     assert!(origins.local_channel_document(local.as_str()));
     assert!(origins.commit_opening(Some(&next.origin())));
     assert!(!origins.local_channel_document(local.as_str()));
+}
+
+#[cfg(test)]
+#[test]
+fn verified_external_channel_enables_overlay_without_relaxing_local_reveal() {
+    let launcher = url::Url::parse("http://127.0.0.1:19883/app").unwrap();
+    let external = url::Url::parse("https://channel.example/").unwrap();
+    let pending = url::Url::parse("https://next.example/").unwrap();
+    let mut origins = WorkspaceOrigins {
+        launcher: Some(launcher.origin()),
+        site: Some(external.origin()),
+        opening: Some((pending.origin(), false)),
+        local_room: None,
+    };
+    assert!(origins.channel_document("https://channel.example/"));
+    assert!(origins.channel_document("https://channel.example/index.html"));
+    assert!(!origins.local_channel_document("https://channel.example/"));
+    assert!(!origins.local_channel_document("https://channel.example/index.html"));
+    assert!(!origins.channel_document("https://channel.example/docs"));
+    assert!(!origins.channel_document("http://127.0.0.1:19883/app"));
+    assert!(!origins.channel_document("https://other.example/"));
+    assert!(!origins.channel_document("https://next.example/"));
+    assert!(origins.commit_opening(Some(&pending.origin())));
+    assert!(!origins.channel_document("https://channel.example/"));
+    assert!(origins.channel_document("https://next.example/"));
+    assert!(!origins.local_channel_document("https://next.example/"));
+}
+
+#[cfg(test)]
+#[test]
+fn top_resize_messages_accept_only_top_edges() {
+    assert_eq!(TopResize::from_ipc("resize:n"), Some(TopResize::North));
+    assert_eq!(TopResize::from_ipc("resize:nw"), Some(TopResize::NorthWest));
+    assert_eq!(TopResize::from_ipc("resize:ne"), Some(TopResize::NorthEast));
+    for invalid in ["resize:s", "resize:e", "resize:w", "resize:", "drag"] {
+        assert_eq!(TopResize::from_ipc(invalid), None);
+    }
+    for (edge, expected) in [
+        ("n", TopResize::North),
+        ("nw", TopResize::NorthWest),
+        ("ne", TopResize::NorthEast),
+    ] {
+        let parsed: ContentMessage = serde_json::from_str(&format!(r#"{{"kind":"resize","edge":"{edge}"}}"#)).unwrap();
+        assert!(matches!(parsed, ContentMessage::Resize { edge: got } if got == expected));
+    }
+    for invalid in [r#"{"kind":"resize","edge":"s"}"#, r#"{"kind":"resize"}"#] {
+        assert!(serde_json::from_str::<ContentMessage>(invalid).is_err());
+    }
 }
 
 #[cfg(test)]
@@ -1594,10 +1856,7 @@ fn workspace_navigation(
                         {
                             // Wait for the event loop to accept the handoff before retiring
                             // WindowNavigation so a rejected switch during Quit leaves it intact.
-                            let _ = events.send_event(ServiceEvent::SwitchToBrowser {
-                                notice: app::TerminalNotice::BrowserMode,
-                                target: app::BrowserTarget::Launcher,
-                            });
+                            let _ = events.send_event(ServiceEvent::SwitchToBrowser);
                         }
                     }
                     return Ok(());
@@ -1645,8 +1904,11 @@ impl PopupWindow {
         let webview = builder.with_environment(environment)
             .with_new_window_req_handler({
                 let origins = origins.clone();
+                let room_events = events.clone();
                 move |url, _| {
-                    origins.borrow().handles(&url, true);
+                    if origins.borrow().handles(&url, true) && overlay_document.is_some() {
+                        let _ = room_events.send_event(ServiceEvent::PopupRoom(token, url.to_string()));
+                    }
                     NewWindowResponse::Deny
                 }
             })
@@ -1713,6 +1975,9 @@ impl PopupWindow {
         } else {
             self.caption.layout(&self.window, &self.content, controls);
         }
+    }
+    fn hide(&self) {
+        self.window.set_visible(false);
     }
 
     fn set_overlay_mode(&self, mode: popup::Mode, opacity: u8, controls: &WindowControls, opener: &MainWindow) {
@@ -1864,6 +2129,13 @@ struct MainWindow {
     window: Rc<Window>,
 }
 impl MainWindow {
+    fn current_document(&self, source: &str, generation: u64) -> bool {
+        if generation != self.document.get() || !self.navigation.available() { return false; }
+        let origin = url::Url::parse(source).ok().map(|url| url.origin());
+        origin.is_some() && origin == self.origins.borrow().site
+            && self.content.url().ok().and_then(|url| url::Url::parse(&url).ok()).map(|url| url.origin()) == origin
+    }
+
     fn open_workspace(&self, url: &str, local: bool) -> wry::Result<()> {
         self.origins.borrow_mut().opening = url::Url::parse(url).ok().map(|page| (page.origin(), local));
         let result = self.content.load_url(url);
@@ -1874,6 +2146,9 @@ impl MainWindow {
     fn background(&self, tray: Option<&tray::Tray>) {
         if tray.is_some_and(tray::Tray::can_hide) { self.window.set_visible(false); }
         else { self.window.set_visible(true); self.window.set_minimized(true); }
+    }
+    fn hide(&self) {
+        self.window.set_visible(false);
     }
 
     fn new(
@@ -1913,6 +2188,7 @@ impl MainWindow {
         let popup_trust = trust.clone();
         let content = WebViewBuilder::new_with_web_context(context).with_url("about:blank")
             .with_initialization_script(CAPABILITY)
+            .with_initialization_script_for_main_only(TOP_RESIZE_SCRIPT, true)
             .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikReturnToLauncher', { value: true });", true)
             .with_initialization_script(reveal::SCRIPT)
             .with_initialization_script_for_main_only(watch_mount::SCRIPT, true)
@@ -1947,6 +2223,8 @@ impl MainWindow {
                 if let Ok(message) = serde_json::from_str::<ContentMessage>(request.body()) {
                     let event = match message {
                         ContentMessage::Sharing { active } => ServiceEvent::PageSharing(active, request.uri().to_string(), ipc_document.get()),
+                        ContentMessage::ControlNotice { request: notice } =>
+                            ServiceEvent::ControlNotice(notice, request.uri().to_string(), ipc_document.get()),
                         ContentMessage::Launcher { settings } => ServiceEvent::ReturnLauncher {
                             settings,
                             source: request.uri().to_string(), generation: ipc_document.get(),
@@ -1970,10 +2248,13 @@ impl MainWindow {
                     let mut opener = windows_core::PWSTR::null();
                     unsafe { features.opener.webview.Source(&mut opener)?; }
                     let address = webview2_com::take_pwstr(opener);
-                    let overlay_document = (url == "about:blank" && popup_origins.borrow().local_channel_document(&address))
+                    let overlay_document = (url == "about:blank" && popup_origins.borrow().channel_document(&address))
                         .then(|| opener_generation.get());
                     let window = Rc::new(popup::builder(window_builder()?, features.size, features.position, &popup_controls)
                         .with_transparent(overlay_document.is_some())
+                        // WebView2 supplies the pixels. A redirected host with a frame shadow
+                        // can paint white behind transparent content even before pinning.
+                        .with_no_redirection_bitmap(overlay_document.is_some())
                         .with_focused(focused).with_decorations(false).with_undecorated_shadow(true).build(&popup_target)?);
                     let popup = PopupWindow::new(window, overlay_document, focused, features.opener.environment, popup_events.clone(),
                         popup_pending.clone(), popup_origins.clone(), &popup_controls)?;
@@ -2001,9 +2282,7 @@ impl MainWindow {
         let download_events = events.clone();
         let target = events.clone();
         let navigation = app::WindowNavigation::new(move |url, local, reply| {
-            target.send_event(ServiceEvent::Navigate(Arc::new(std::sync::Mutex::new(
-                Some((url, local, reply)),
-            )))).is_ok()
+            target.send_event(ServiceEvent::Navigate((url, local, reply).into())).is_ok()
         });
         workspace_menu(&content);
         workspace_navigation(&content, origins.clone(), Some(events.clone()))?;
@@ -2013,22 +2292,9 @@ impl MainWindow {
         })), Some(receipts.clone())).context("Register WebView2 download events")?;
         permissions(&content, id, document.clone(), pending, events.clone())?;
         let fullscreen_events = events.clone();
-        unsafe {
-            content.webview().add_ContainsFullScreenElementChanged(
-                &ContainsFullScreenElementChangedEventHandler::create(Box::new(
-                    move |sender, _| {
-                        if let Some(sender) = sender {
-                            let mut active = Default::default();
-                            sender.ContainsFullScreenElement(&mut active)?;
-                            let _ = fullscreen_events
-                                .send_event(ServiceEvent::Fullscreen(active.as_bool()));
-                        }
-                        Ok(())
-                    },
-                )),
-                &mut Default::default(),
-            )?;
-        }
+        on_fullscreen(&content, move |active| {
+            let _ = fullscreen_events.send_event(ServiceEvent::Fullscreen(active));
+        })?;
 
         activity::install(&window, events.clone(), true)?;
         let caption = caption::Caption::new(&window, &content, events, controls, false)
@@ -2055,15 +2321,46 @@ impl MainWindow {
         // Loading and the runtime's network-error page have no shared header.
         // Keep window controls reachable there without introducing another band.
         let [x, y] = slot.unwrap_or([size.width - controls.width, 0.0]);
+        let clamped_y = y.clamp(0.0, (size.height - controls.height).max(0.0));
         let _ = self.caption.view.set_bounds(wry::Rect {
             position: LogicalPosition::new(
                 x.clamp(0.0, (size.width - controls.width).max(0.0)),
-                y.clamp(0.0, (size.height - controls.height).max(0.0)),
+                clamped_y,
             )
             .to_physical::<i32>(scale).into(),
             size: controls.size().to_physical::<u32>(scale).into(),
         });
+        self.caption.set_top_edge(clamped_y < 1.0);
         let _ = self.caption.view.set_visible(self.window.fullscreen().is_none());
+    }
+
+    fn sync_top_resize(&self) {
+        let enabled = !self.window.is_maximized()
+            && self.window.fullscreen().is_none()
+            && self.window.is_resizable();
+        let _ = self.content.evaluate_script(&format!("window.piikSetTopResize?.({enabled});"));
+    }
+}
+
+fn hide_all_windows(
+    window: &Option<MainWindow>,
+    popups: &Popups,
+    retiring_popups: &[PopupWindow],
+    pages: &page::Pages,
+    prompt: &Option<Prompt>,
+) {
+    if let Some(main) = window {
+        main.hide();
+    }
+    for popup in popups.borrow().iter() {
+        popup.hide();
+    }
+    for popup in retiring_popups {
+        popup.hide();
+    }
+    pages.hide_all();
+    if let Some(prompt) = prompt {
+        prompt.hide();
     }
 }
 
@@ -2142,16 +2439,25 @@ pub fn report_error(error: &anyhow::Error, version: &str, revision: &str) {
 
 pub fn run(config: Config, port: Option<u16>) -> Result<()> {
     let profile = config.data_root.clone();
-    with_session(&profile, |failure| run_window(config, port, failure))
+    with_session(&profile, app::EXTERNAL_OPEN_TIMEOUT, |failure, owner| run_window(config, port, failure, owner))
 }
 
 // Lock before rotating the checkpoint; all window and service resources live inside run.
-fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -> Result<()>) -> Result<()> {
-    let _owner = app::lock_directory(profile)?;
+fn with_session(profile: &std::path::Path, wait: Duration, run: impl FnOnce(&mut &'static str, &std::fs::File) -> Result<()>) -> Result<()> {
+    let owner = match app::lock_directory(profile) {
+        Ok(owner) => owner,
+        Err(error) if !wait.is_zero() => {
+            let Some(owner) = tokio::runtime::Builder::new_current_thread().enable_all().build()?
+                .block_on(app::claim_busy(profile, error.downcast()?, wait, true))?
+                else { return Ok(()) };
+            owner
+        }
+        Err(error) => return Err(error),
+    };
     piik_native::diagnostics::install()?;
     let session = app::session_history::Session::for_profile(profile);
     let mut failure = "window_error";
-    let result = run(&mut failure);
+    let result = run(&mut failure, &owner);
     if let Err(error) = &result {
         log::error!(target: "piik.app", "App window runtime ended: {error:#}");
     }
@@ -2161,7 +2467,7 @@ fn with_session(profile: &std::path::Path, run: impl FnOnce(&mut &'static str) -
     result
 }
 
-fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str) -> Result<()> {
+fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str, owner: &std::fs::File) -> Result<()> {
     config.open_browser = false;
     let controls: WindowControls =
         serde_json::from_str(CONTROLS).context("Read window controls")?;
@@ -2198,6 +2504,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             None
         }
     };
+    let mut reopen = window.as_ref().and_then(|main| activity::Reopen::register(&main.window, owner));
     let mut permission_profile = window
         .as_ref()
         .and_then(|main| permission::profile(&main.content).ok());
@@ -2205,21 +2512,14 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     config.website_permission_reset = permission_profile.as_ref().map(|_| {
         std::sync::Arc::new(move |site, reply| {
             permission_reset_events
-                .send_event(ServiceEvent::ResetWebsitePermissions(std::sync::Arc::new(
-                    std::sync::Mutex::new(Some((site, reply))),
-                )))
-                .is_ok()
+                .send_event(ServiceEvent::ResetWebsitePermissions((site, reply).into())).is_ok()
         }) as app::WebsitePermissionReset
     });
     config.window_navigation = window.as_ref().map(|main| main.navigation.clone());
     let page_events = events.create_proxy();
     config.page_player = window.as_ref().map(|_| {
-        std::sync::Arc::new(move |command| {
-            page_events
-                .send_event(ServiceEvent::PageCommand(std::sync::Arc::new(
-                    std::sync::Mutex::new(Some(command)),
-                )))
-                .is_ok()
+        std::sync::Arc::new(move |command: app::page::Command| {
+            page_events.send_event(ServiceEvent::PageCommand(command.into())).is_ok()
         }) as crate::app::page::Dispatcher
     });
     let (mut browser_handoff, handoff_receiver) = if window.is_some() {
@@ -2245,7 +2545,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     let page_events = events.create_proxy();
     let mut samples = window_loop::Samples::default();
     let mut quit = QuitRequest::default();
+    let mut pending_reopen = false;
     let mut sharing_document = None;
+    let mut control_notice = control_notice::Notice::default();
     let mut pending_initial_entry: Option<url::Url> = None;
     let mut initial_entry_delivered = false;
     events.run_return(|event, target, flow| {
@@ -2260,16 +2562,26 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             event => event,
         };
         let present_permission = matches!(&event, Event::UserEvent(ServiceEvent::Permission));
-        let had_prompt = prompt.is_some();
+        let had_prompt = quit.prompt_active(prompt.is_some());
         let mut pending_handoff: Option<(oneshot::Sender<app::BrowserModeRequest>, BrowserSwitch)> = None;
+        let mut native_confirmation = None;
+        let mut launch_from_tray = false;
         match event {
+            // Exit hides the window before the service finishes. Ignore queued requests
+            // that could present it again, but keep processing cleanup and Finished.
+            Event::UserEvent(ServiceEvent::Ready { .. } | ServiceEvent::Tray(_)
+                | ServiceEvent::Content(ContentMessage::Present) | ServiceEvent::ShareWatchPage(_)
+                | ServiceEvent::OpenBookmarksAddress(_) | ServiceEvent::ReturnLauncher { .. }
+                | ServiceEvent::PopupRoom(..)) if core.stop.is_none() => {}
             Event::UserEvent(ServiceEvent::PageSharing(active, source, generation)) => {
-                if let Some(main) = &window {
-                    let origin = url::Url::parse(&source).ok().map(|u| u.origin());
-                    if generation == main.document.get() && origin.is_some() && origin == main.origins.borrow().site
-                        && main.content.url().ok().and_then(|u| url::Url::parse(&u).ok()).map(|u| u.origin()) == origin {
-                        sharing_document = active.then_some(generation);
-                    }
+                if window.as_ref().is_some_and(|main| main.current_document(&source, generation)) {
+                    sharing_document = active.then_some(generation);
+                }
+            }
+            Event::UserEvent(ServiceEvent::ControlNotice(request, source, generation)) => {
+                if let Some(main) = window.as_ref().filter(|main| main.current_document(&source, generation)
+                    && main.origins.borrow().channel_document(&source)) {
+                    control_notice.update(request, main, &core.quit, tray.as_ref(), language);
                 }
             }
             Event::UserEvent(ServiceEvent::QuitImpact(mut impact, choice)) => {
@@ -2278,17 +2590,16 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     impact.sharing |= sharing_document == Some(main.document.get()) || pages.sharing();
                     if choice == app::QuitPreference::Background {
                         if browser_handoff.has_deferred_crash() {
-                            pending_handoff = browser_handoff.take_deferred_crash(core.stop.is_none(), true, None);
+                            pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::FinishCheck(None));
                         } else {
                             main.background(tray.as_ref());
                         }
-                    } else if !needs_quit_confirmation(choice, impact) { core.stop(); }
+                    } else if !needs_quit_confirmation(choice, impact) {
+                        hide_all_windows(&window, &popups, &retiring_popups, &pages, &prompt);
+                        core.stop();
+                    }
                     else if browser_handoff.has_deferred_crash() {
-                        pending_handoff = browser_handoff.take_deferred_crash(
-                            core.stop.is_none(),
-                            false,
-                            Some(impact),
-                        );
+                        pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::FinishCheck(Some(impact)));
                     }
                     else {
                         match Prompt::new(target, permission_events.clone(), &mut context, permission::Action::Quit(impact),
@@ -2296,40 +2607,29 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                             Ok(next) => prompt = Some(next),
                             Err(error) => {
                                 log::warn!(target: "piik.app", "Open quit confirmation: {error:#}");
-                                // WebView could not open the quit confirmation window: hand off
-                                // QuitImpact directly to the fallback TUI without opening a browser.
-                                pending_handoff = browser_handoff.request_quit_handoff(
-                                    core.stop.is_none(),
-                                    app::TerminalNotice::WebViewUnavailable(format!("{error:#}")),
-                                    initial_entry_delivered,
-                                    impact,
-                                );
+                                native_confirmation = Some(impact);
                             }
                         }
                     }
                 } else if current && tray_host.is_some() {
                     if needs_quit_confirmation(choice, impact) {
-                        quit = QuitRequest::NativePrompt;
-                        let events = permission_events.clone();
-                        if let Err(error) = spawn_native_quit_confirm(language, impact, move |answer| {
-                            let _ = events.send_event(ServiceEvent::NativeQuitDecision(answer));
-                        }) {
-                            result = Err(error).context("Start Piik tray quit confirmation");
-                            core.stop();
-                        }
+                        native_confirmation = Some(impact);
                     } else {
                         core.stop();
                     }
                 }
             }
             Event::UserEvent(ServiceEvent::NativeQuitDecision(answer)) if quit == QuitRequest::NativePrompt => {
-                match answer {
-                    Some(false) => quit.cancel_native(),
-                    Some(true) => core.stop(),
-                    None => {
-                        result = Err(anyhow::anyhow!("Could not display Piik tray quit confirmation"));
-                        core.stop();
+                if answer == Some(true) {
+                    hide_all_windows(&window, &popups, &retiring_popups, &pages, &prompt);
+                    core.stop();
+                } else {
+                    quit.cancel_native();
+                    if answer.is_none() {
+                        if let Some(shell) = &tray { shell.quit_failed(language); }
                     }
+                    // A main-window failure during the native question was deferred.
+                    pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::FinishCheck(None));
                 }
             }
             Event::UserEvent(ServiceEvent::Reveal(request, source, generation)) => {
@@ -2337,7 +2637,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     if let Some(confirm) = reveal::Confirmation::prepare(main, request, &source, generation) {
                         let local = main.origins.borrow().local_channel_document(&source)
                             && main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url));
-                        if prompt.is_some() {
+                        if had_prompt {
                             confirm.answer(main, false);
                         } else if local {
                             confirm.answer(main, true);
@@ -2401,10 +2701,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 }
                 permission::retire_pending(&pending, |request| !request.is_current());
                 if let Some(main) = window.as_ref().filter(|main| main.window.id() == id) {
+                    control_notice.clear(tray.as_ref(), language);
                     if !initial_entry_delivered
                         && initial_entry_started(pending_initial_entry.as_ref(), url.as_deref())
                     {
                         initial_entry_delivered = true;
+                        if let Some(owner) = &reopen { owner.mark_ready(); }
                         pending_initial_entry = None;
                     }
                     pages.release_mounts();
@@ -2440,19 +2742,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 if window.as_ref().is_some_and(|main| main.window.id() == id) {
                     log::warn!(target: "piik.app", "{detail}; switching to browser");
                     if let Some(impact) = prompt.as_ref().and_then(Prompt::quit_impact) {
-                        pending_handoff = browser_handoff.request_quit_handoff(
-                            core.stop.is_none(),
-                            app::TerminalNotice::WebViewUnavailable(detail.into()),
+                        pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::QuitPrompt {
+                            notice: app::TerminalNotice::WebViewUnavailable(detail.into()),
                             initial_entry_delivered,
                             impact,
-                        );
+                        });
                     } else {
-                        pending_handoff = browser_handoff.request_crash(
-                            core.stop.is_none(),
-                            quit.is_active(),
-                            app::TerminalNotice::WebViewUnavailable(detail.into()),
+                        pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Crash {
+                            notice: app::TerminalNotice::WebViewUnavailable(detail.into()),
                             initial_entry_delivered,
-                        );
+                            quit_active: quit.is_active(),
+                        });
                     }
                 }
             }
@@ -2461,13 +2761,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     let current = prompt.take().unwrap();
                     let owner = current.owner();
                     if let Some(impact) = current.quit_impact() {
-                        log::warn!(target: "piik.app", "quit confirmation WebView exited ({detail}); handing off to terminal");
-                        pending_handoff = browser_handoff.request_quit_handoff(
-                            core.stop.is_none(),
-                            app::TerminalNotice::WebViewUnavailable(detail.into()),
-                            initial_entry_delivered,
-                            impact,
-                        );
+                        log::warn!(target: "piik.app", "quit confirmation WebView exited ({detail})");
+                        drop(current);
+                        native_confirmation = Some(impact);
                     } else {
                         current.answer(false, window.as_ref(), &pending);
                         if let Some(main) = window.as_ref().filter(|main| main.window.id() == owner) {
@@ -2482,38 +2778,28 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::SwitchToBrowser { notice, target }) => {
+            Event::UserEvent(ServiceEvent::SwitchToBrowser) => {
                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                pending_handoff = browser_handoff.request_manual(
-                    core.stop.is_none(),
-                    quit_active,
-                    notice,
-                    target,
-                );
+                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
             }
-            Event::UserEvent(ServiceEvent::ResetWebsitePermissions(command)) => {
-                if let Some((site, reply)) = command.lock().unwrap().take() {
-                    if let Some(profile) = &permission_profile {
-                        permission::reset(profile, &site, pending.clone(), permission_events.clone(), reply);
-                    } else {
-                        let _ = reply.send(Err("Website permission reset is unavailable".into()));
-                    }
+            Event::UserEvent(ServiceEvent::ResetWebsitePermissions(request)) => {
+                let Some((site, reply)) = request.take() else { return };
+                if let Some(profile) = &permission_profile {
+                    permission::reset(profile, &site, pending.clone(), permission_events.clone(), reply);
+                } else {
+                    let _ = reply.send(Err("Website permission reset is unavailable".into()));
                 }
             }
-            Event::UserEvent(ServiceEvent::PageCommand(command)) => {
-                if let Some(command) = command.lock().unwrap().take() {
-                    match command {
-                        app::page::Command::AudioProcess { target, reply } => {
-                            if !reply.is_closed() {
-                                let result = audio::selected_process(&target, window.as_ref(), &popups.borrow(), &pages, prompt.as_ref());
-                                let _ = reply.send(result.map_err(|error| error.to_string()));
-                            }
-                        }
-                        command if window.is_some() => pages.command(command, target, page_events.clone()),
-                        _ => {}
+            Event::UserEvent(ServiceEvent::PageCommand(request)) => match request.take() {
+                Some(app::page::Command::AudioProcess { target, reply }) => {
+                    if !reply.is_closed() {
+                        let result = audio::selected_process(&target, window.as_ref(), &popups.borrow(), &pages, prompt.as_ref());
+                        let _ = reply.send(result.map_err(|error| error.to_string()));
                     }
                 }
-            }
+                Some(command) if window.is_some() => pages.command(command, target, page_events.clone()),
+                _ => {}
+            },
             Event::UserEvent(ServiceEvent::PageMessage(id, body)) => pages.message(id, &body),
             Event::UserEvent(ServiceEvent::PageProcessExited(id)) => pages.process_exited(id),
             Event::UserEvent(ServiceEvent::PageNavigate(id)) => pages.navigate(id),
@@ -2523,8 +2809,19 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::Content(ContentMessage::Drag)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Drag); }
             }
+            Event::UserEvent(ServiceEvent::Content(ContentMessage::Resize { edge })) => {
+                if let Some(main) = &window { caption::apply(&main.window, &WindowAction::Resize(edge)); }
+            }
             Event::UserEvent(ServiceEvent::Content(ContentMessage::SystemMenu)) => {
                 if let Some(main) = &window { caption::apply(&main.window, &WindowAction::SystemMenu); }
+            }
+            Event::UserEvent(ServiceEvent::BrowserOpenFailed(port)) => {
+                if let Some(shell) = tray.as_ref().filter(|_| tray_host.is_some() && core.stop.is_some()) {
+                    shell.browser_failed(language, port);
+                }
+            }
+            Event::UserEvent(ServiceEvent::Tray(tray::Event::Reopen)) => {
+                pending_reopen = true;
             }
             Event::UserEvent(ServiceEvent::Tray(action)) => {
                 if let Some(main) = &window {
@@ -2537,16 +2834,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                             }
                         }
                         (tray::Event::Open, Some(_)) => main.present(),
+                        (tray::Event::ControlNotice, Some(_)) => control_notice.open(main, &core.quit),
                         (tray::Event::Menu, Some(shell)) => match shell.menu(language, true) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
                             Ok(Some(tray::Choice::OpenInBrowser)) => {
                                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                                pending_handoff = browser_handoff.request_manual(
-                                    core.stop.is_none(),
-                                    quit_active,
-                                    app::TerminalNotice::BrowserMode,
-                                    app::BrowserTarget::Launcher,
-                                );
+                                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
                             }
                             Ok(Some(tray::Choice::Exit)) => quit.request_from_window(prompt.as_ref(), QuitIntent::Exit),
                             Ok(None) => {}
@@ -2587,12 +2880,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                                 None
                             }
                         },
-                        tray::Event::Hide => None,
+                        tray::Event::Hide | tray::Event::ControlNotice | tray::Event::Reopen => None,
                     };
                     match choice {
                         Some(tray::Choice::Exit) => quit.request(false, QuitIntent::Exit),
                         Some(tray::Choice::OpenInBrowser) if !quit.is_active() => {
-                            if let Some(url) = &launcher_url { open_external_url(url.as_str()); }
+                            launch_from_tray = true;
                         }
                         _ => {}
                     }
@@ -2608,6 +2901,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 slot = next;
                 if let Some(main) = &window {
                     main.position_caption(&controls, slot);
+                    main.sync_top_resize();
                 }
             }
             Event::UserEvent(ServiceEvent::Caption(id, action)) => {
@@ -2643,7 +2937,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                 else if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
                     child.caption.ready(&theme, language);
                     child.layout(&controls);
-                } else { pages.caption_ready(id, &theme, language, &controls); }
+                } else { pages.caption_ready(id, &theme, language); }
             }
             Event::UserEvent(ServiceEvent::PopupTitle(id, title)) => {
                 if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
@@ -2673,6 +2967,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     size: owner.inner_size().into(),
                 });
                 main.position_caption(&controls, slot);
+                main.sync_top_resize();
                 let _ = main
                     .caption.view
                     .evaluate_script(&format!("window.updateMaximized({})", owner.is_maximized()));
@@ -2680,14 +2975,16 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::CaptionScale(window_id)) | Event::WindowEvent { event: WindowEvent::Resized(_), window_id, .. } => {
                 if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == window_id) {
                     child.layout(&controls);
-                } else { pages.resize(window_id, &controls); }
+                } else { pages.resize(window_id); }
             }
+            Event::UserEvent(ServiceEvent::PageFullscreen(key, active)) => pages.fullscreen(key, active),
             Event::UserEvent(ServiceEvent::Fullscreen(active)) => {
                 if let Some(main) = &window {
                     main.window.set_fullscreen(
                         active.then(|| Fullscreen::Borderless(main.window.current_monitor())),
                     );
                     main.position_caption(&controls, slot);
+                    main.sync_top_resize();
                 }
             }
             Event::UserEvent(ServiceEvent::PermissionReady(id)) => {
@@ -2712,9 +3009,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                     current.answer(allowed, window.as_ref(), &pending);
                     if quitting {
-                        if allowed { core.stop(); }
+                        if allowed {
+                            hide_all_windows(&window, &popups, &retiring_popups, &pages, &prompt);
+                            core.stop();
+                        }
                         else if browser_handoff.has_deferred_crash() {
-                            pending_handoff = browser_handoff.take_deferred_crash(core.stop.is_none(), true, None);
+                            pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::FinishCheck(None));
                         }
                         else if let Some(main) = window.as_ref().filter(|_| decision == permission::Decision::Background) {
                             main.background(tray.as_ref());
@@ -2775,10 +3075,10 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }
-            Event::UserEvent(ServiceEvent::Navigate(command)) => {
-                let Some((url, local, reply)) = command.lock().unwrap().take() else { return };
+            Event::UserEvent(ServiceEvent::Navigate(request)) => {
+                let Some((url, local, reply)) = request.take() else { return };
                 let Some(main) = &window else { return };
-                if !main.navigation.available() { return; }
+                if core.stop.is_none() || !main.navigation.available() { return; }
                 let current = main.content.url().ok();
                 let room = current.as_ref().and_then(|current| {
                     main.origins.borrow().room_navigation(current, &url)
@@ -2805,8 +3105,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             Event::UserEvent(ServiceEvent::OverlayAvailable(address, generation)) => {
                 if let Some(main) = &window {
                     activity::sync(&main.window, &main.content);
-                    if generation == main.document.get() && main.origins.borrow().local_channel_document(&address)
-                        && main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url))
+                    main.sync_top_resize();
+                    if generation == main.document.get() && main.origins.borrow().channel_document(&address)
+                        && main.content.url().ok().is_some_and(|url| main.origins.borrow().channel_document(&url))
                     {
                         let url = url::Url::parse(&address).expect("eligible room URL");
                         let origin = serde_json::json!(url.origin().ascii_serialization());
@@ -2817,25 +3118,39 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     }
                 }
             }
+            Event::UserEvent(ServiceEvent::PopupRoom(token, url)) => {
+                let Some(main) = window.as_ref().filter(|main| main.navigation.available()) else { return };
+                if !popups.borrow().iter().any(|child| child.overlay_token == token
+                    && child.overlay_document == Some(main.document.get())
+                    && child.content.url().ok().as_deref() == Some("about:blank"))
+                {
+                    return;
+                }
+                let Ok(current) = main.content.url() else { return };
+                let Some(room) = main.origins.borrow().popup_room(&current, &url) else { return };
+                if current == room.as_str() || main.content.load_url(room.as_str()).is_ok() {
+                    main.present();
+                }
+            }
             Event::UserEvent(ServiceEvent::VoiceOverlay(message, source, generation)) => {
                 let Some(main) = &window else { return };
                 let children = popups.borrow();
                 let Some(child) = children.iter().find(|child| child.overlay_token == message.token) else { return };
                 let mode = message.voice_overlay;
-                if generation != main.document.get() || !main.origins.borrow().local_channel_document(&source) { return; }
-                if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().local_channel_document(&url))
+                if generation != main.document.get() || !main.origins.borrow().channel_document(&source) { return; }
+                if child.overlay_document != Some(main.document.get()) || !main.content.url().ok().is_some_and(|url| main.origins.borrow().channel_document(&url))
                     || child.content.url().ok().as_deref() != Some("about:blank") { return; }
                 if message.opacity <= 100 {
                     child.set_overlay_mode(mode, message.opacity, &controls, main);
                 }
             }
             Event::UserEvent(ServiceEvent::PopupPresentation(id, message)) => {
-                if let Some(size) = message.panel_size() {
+                if let Some(size) = message.panel_size(&controls) {
                     if let Some(child) = popups.borrow().iter().find(|child| child.window.id() == id) {
                         child.caption.set_panel();
                         if !matches!(child.overlay_mode.get(), popup::Mode::Panel) { return; }
                         child.window.set_always_on_top(true);
-                        child.window.set_inner_size(caption::window_size(size, &controls));
+                        child.window.set_inner_size(size);
                     }
                 }
             }
@@ -2869,12 +3184,11 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
                     log::warn!(target: "piik.app", "initial window load failed: {error:#}");
                     pending_initial_entry = None;
                     let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                    pending_handoff = browser_handoff.request_crash(
-                        core.stop.is_none(),
+                    pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Crash {
+                        notice: app::TerminalNotice::WebViewUnavailable(format!("{error:#}")),
+                        initial_entry_delivered: false,
                         quit_active,
-                        app::TerminalNotice::WebViewUnavailable(format!("{error:#}")),
-                        false,
-                    );
+                    });
                 } else if let Some(main) = &window {
                     main.window.set_visible(true);
                     match tray::Tray::install(&main.window, language) {
@@ -2927,7 +3241,22 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             _ => {}
         }
+        if let Some(impact) = native_confirmation.filter(|_| core.stop.is_some()) {
+            let events = permission_events.clone();
+            if let Err(error) = quit.confirm_native(impact, |impact| {
+                spawn_native_quit_confirm(language, impact, move |answer| {
+                    let _ = events.send_event(ServiceEvent::NativeQuitDecision(answer));
+                })
+            }) {
+                log::warn!(target: "piik.app", "Start Piik quit confirmation: {error}");
+                if let Some(shell) = &tray { shell.quit_failed(language); }
+            }
+        }
         if let Some((sender, switch)) = pending_handoff {
+            let manual = matches!(&switch.notice, app::TerminalNotice::BrowserMode);
+            if !manual {
+                reopen.take();
+            }
             log::info!(target: "piik.app", "switching to browser mode");
             if let Some(main) = &window {
                 main.window.set_visible(false);
@@ -2940,59 +3269,90 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             popups.borrow_mut().clear();
             bookmarks_window = None;
             permission_profile = None;
+            control_notice.clear(tray.as_ref(), language);
             sharing_document = None;
             slot = None;
             let main = window.take().expect("browser handoff owns the main window");
-            let console_attached = match attach_console(true) {
-                Ok(()) => {
-                    tray.take();
-                    true
-                }
+            let mut ensure_tray = || match &tray {
+                Some(shell) => shell.restore(),
+                None => tray::Tray::install(&main.window, language).map(|shell| tray = Some(shell)),
+            };
+            let console_attached = match attach_browser_console(
+                &switch.notice,
+                || ensure_tray().is_ok(),
+                || attach_console(true),
+            ) {
+                Ok(attached) => attached,
                 Err(error) => {
                     log::warn!(target: "piik.app", "attach fallback App terminal: {error:#}");
-                    let restored = match &tray {
-                        Some(shell) => shell.restore(),
-                        None => tray::Tray::install(&main.window, language).map(|shell| tray = Some(shell)),
-                    };
-                    if let Err(tray_error) = restored {
+                    if let Err(tray_error) = ensure_tray() {
                         result = Err(tray_error).context(format!(
                             "Could not keep Piik in the tray after fallback terminal failed: {error}"
                         ));
+                        reopen.take();
                         tray.take();
                         core.stop();
                         return;
                     }
-                    tray_host = Some(main.window.clone());
                     false
                 }
             };
+            if console_attached {
+                reopen.take();
+                tray.take();
+            } else {
+                tray_host = Some(main.window.clone());
+            }
             drop(main);
             quit = QuitRequest::browser_handoff(console_attached, switch.pending_quit);
-            let confirm_quit_without_terminal = switch.pending_quit.map(|_| -> app::NativeQuitConfirm {
+            let confirm_quit_without_terminal = switch.pending_quit.map(|_| {
                 let events = permission_events.clone();
-                Box::new(move |impact| {
-                    let (send, receive) = oneshot::channel();
-                    // The service owns the transferred answer and browser target. A decline
-                    // also releases the tray's existing prompt so a later Exit can ask again.
-                    let _ = spawn_native_quit_confirm(language, impact, move |answer| {
-                        if let Some(answer) = answer {
-                            if !answer && !console_attached {
-                                let _ = events.send_event(ServiceEvent::NativeQuitDecision(Some(false)));
-                            }
-                            let _ = send.send(answer);
-                        }
-                    });
-                    receive
-                })
+                app::NativeQuitConfirm {
+                    start: Box::new(move |impact, send| {
+                        spawn_native_quit_confirm(language, impact, move |answer| {
+                            if let Some(answer) = answer { let _ = send.send(answer); }
+                        }).context("Start Piik quit confirmation")
+                    }),
+                    tray: if console_attached { None } else {
+                        Some(Box::new(move |answer| {
+                            let _ = events.send_event(ServiceEvent::NativeQuitDecision(answer));
+                        }))
+                    },
+                }
             });
-            let _ = sender.send(app::BrowserModeRequest {
+            // The tray owns both the first manual open and subsequent retries.
+            let open_here = manual && !console_attached && launcher_url.is_some();
+            let handed_off = sender.send(app::BrowserModeRequest {
                 notice: Some(switch.notice),
                 target: switch.target,
-                open_browser: switch.open_browser,
+                open_browser: switch.pending_quit.is_none() && !open_here,
                 console_attached,
                 pending_quit: switch.pending_quit,
                 confirm_quit_without_terminal,
-            });
+            }).is_ok();
+            launch_from_tray = handed_off && open_here;
+        }
+        if core.stop.is_none() || browser_handoff.has_deferred_crash() {
+            reopen.take();
+        }
+        if quit.take_reopen(&mut pending_reopen, reopen.is_some()) {
+            if let Some(dialog) = &prompt {
+                dialog.show();
+            } else if let Some(main) = &window {
+                main.present();
+            } else if tray_host.is_some() {
+                launch_from_tray = true;
+            }
+        }
+        if launch_from_tray && core.stop.is_some() {
+            if let Some(port) = launcher_url.as_ref().and_then(url::Url::port_or_known_default) {
+                let events = permission_events.clone();
+                if open_tray_launcher(port, webbrowser::open, move || {
+                    let _ = events.send_event(ServiceEvent::BrowserOpenFailed(port));
+                }).is_err() {
+                    if let Some(shell) = &tray { shell.browser_failed(language, port); }
+                }
+            }
         }
         if core.stop.is_none() {
             browser_handoff.disarm();
@@ -3007,7 +3367,8 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
             }
             if window.is_none() { return; }
             // Building a WebView during the previous decision can stall its controller creation.
-            if had_prompt && prompt.is_none() && !pending.borrow().is_empty() {
+            if quit.prompt_active(prompt.is_some()) { return; }
+            if had_prompt && !pending.borrow().is_empty() {
                 let _ = permission_events.send_event(ServiceEvent::Permission);
             }
             while present_permission && prompt.is_none() {
@@ -3065,6 +3426,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str)
     pending.borrow_mut().clear();
     retiring_popups.clear();
     popups.borrow_mut().clear();
+    drop(reopen);
     drop(window);
     core.finish(result, failure)
 }

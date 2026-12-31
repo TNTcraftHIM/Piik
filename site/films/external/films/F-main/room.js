@@ -27,7 +27,7 @@ import { catVideo } from './pics.js';
 import { PICS, glowK, KILL_EMBLEM, EMBLEM_OUT } from './games.js';
 import { SHARE_AT, MIN, SEATED } from './minimal.js';
 import { T, B, ARRIVE, BEAT, EIGHTH, SIXTEENTH } from './story.js';
-import { PAPER, BLUE, PINK, YEL, MIS, F, PAINTER, COUCH_C, SPARKS, boilFilter, frameSvg } from './look.js';
+import { PAPER, BLUE, PINK, YEL, MIS, F, PAINTER, COUCH_C, SPARKS, frameSvg } from './look.js';
 
 const f2 = v => (+v).toFixed(2);
 const FW = 1920, FH = 1080;
@@ -233,6 +233,14 @@ export function camAt(t) {
   return { fx, fy, z, ox: FW / 2, oy: FH / 2 };
 }
 export const toScreen = (c, x, y) => [(x - c.fx) * c.z + c.ox, (y - c.fy) * c.z + c.oy];
+/**
+ * Whether camera c sees any of a world box (its centre, half its width and height). What it does not see is not worked
+ * out and not drawn: a close-up leaves most of the room outside the frame. (EDGE: the shakes, a line's width.)
+ */
+const EDGE = 60;
+const sees = (c, x, y, w, h) => { const [sx, sy] = toScreen(c, x, y); return Math.abs(sx - FW / 2) < FW / 2 + w * c.z + EDGE && Math.abs(sy - FH / 2) < FH / 2 + h * c.z + EDGE; };
+/** A figure standing at p (its feet) as camera c sees it: its reach is its crown's flip and its raised hands. */
+const posed = (c, p) => (p.show === false || sees(c, p.x, p.y - 150, 240, 260) ? p : { show: false });
 /** The camera's shakes on the big hits: the opening's headshot, the burst, the fifth, her K.O., the tomato's splat. */
 const SHAKES = [[T.payoff, 0.3, 22, 3], [T.blast, 0.3, 24, 26], [T.fifth, 0.5, 26, 11], [T.ko2, 0.35, 12, 9], [T.splat, 0.3, 10, 7]];
 /** The world's CSS transform at t (a div in world px under it) and its shake (the room's and the opening's layers). */
@@ -307,7 +315,7 @@ function pauseMark(parent, w, hh) {
 }
 /**
  * A screen holding several pictures (opts: a picture's own options by its name); show(name, t, gt) draws one at its
- * own time gt (a hit stop) and hides the rest.
+ * own time gt (a hit stop) and hides the rest (null: all of them).
  */
 function screenOf(svg, w, hh, kinds, L, opts = {}) {
   const P = {};
@@ -467,7 +475,7 @@ export function roomScene(film, L) {
     const pageLow = h('div', { class: 'abs' }, cam);
     const winHost = h('div', { class: 'abs' }, cam);
     Object.assign(winHost.style, { left: '0px', top: '0px', width: UIW + 'px', height: UIH + 'px', transformOrigin: '0 0' });
-    const plate = box(winHost, 30, 34, UIW, UIH, { borderRadius: '30px', background: PINK, opacity: '0.9', mixBlendMode: 'multiply' });
+    const plate = box(winHost, 30, 34, UIW, UIH, { borderRadius: '30px', background: PINK, opacity: '0.9' });
     const pg = makePage(winHost, F, L, { live: PAGE.fly });
     out.page = pg;
     // the page's couch strip wears the voice as the couch does: each one's headset drops on as they join, its open
@@ -552,7 +560,6 @@ export function roomScene(film, L) {
     Pt.shape(kernel, 'circle', { cx: 0, cy: 0, r: 8 }, '#FFF6D8', { lineW: 2.4 });
     // ---------------------------------------------------------- doodles and effects in the world
     const fx = frameSvg(cam, 'pointer-events:none');
-    const boil = boilFilter(fx, 'fmBoilR', 6);
     // the tomato and its splat
     const tomato = s('g', {}, fx);
     s('circle', { r: 30, fill: '#FF4B3E' }, tomato); s('path', { d: 'M-12 -26l12 8 12-8-6 12h-12Z', fill: '#3CC47C' }, tomato);
@@ -1025,7 +1032,8 @@ export function roomScene(film, L) {
         } else winHost.style.clipPath = '';
         tapes.forEach(tp => { tp.style.display = pl.ok > 0.9 ? '' : 'none'; });
         plate.style.display = pl.ok > 0.6 ? '' : 'none';
-        pg.set(t);
+        const turn = pl.rot * Math.PI / 180, rx = pl.s * Math.cos(turn), ry = pl.s * Math.sin(turn);
+        pg.set(t, (x, y, w, h) => sees(c, pl.x + x * rx - y * ry, pl.y + x * ry + y * rx, w * pl.s, h * pl.s));
       }
       // --- the list: the room's ink fades as the camera pulls back, leaving the page brighter during the feature sweep
       const inkK = 1 - E.out2(prog(B.list, B.list + LIST.fade, t));
@@ -1035,8 +1043,8 @@ export function roomScene(film, L) {
       veil.style.opacity = f2(lerp(0.1, LIST.veil, veilRamp) * (1 - inkK));
       // --- 阿团 and his laptop
       const pt = actTuan(t);
-      tuan.set(pt);
-      lapScreen.show('shooter', t, t < T.blast ? held(t) : t);
+      tuan.set(posed(c, pt));
+      lapScreen.show(sees(c, ...LAPC, LAP.w / 2, LAP.h / 2) ? 'shooter' : null, t, t < T.blast ? held(t) : t);
       for (const bl of BLOWS) bl.els.forEach((e, k) => {
         const q = bl.sp.at(k, t - bl.t0), o = q ? q.o * (bl.until ? 1 - E.in2(prog(...bl.until, t)) : 1) : 0;
         if (o <= 0) { e.style.display = 'none'; return; }
@@ -1062,7 +1070,7 @@ export function roomScene(film, L) {
       const heads = {};
       for (const who of ARRIVE) {
         const pa = actFriend(who, t);
-        pawns[who].set(pa);
+        pawns[who].set(posed(c, pa));
         const dv = devs[who], i = ARRIVE.indexOf(who);
         const on = pa.show !== false;
         dv.g.style.display = on ? '' : 'none';
@@ -1071,7 +1079,7 @@ export function roomScene(film, L) {
         const landed = t >= T.seat[i] + 0.3, y = landed ? dv.y + 0.3 * (pa.y - SEAT_Y) : pa.y + (dv.y - SEAT_Y);
         // (his tablet down on his lap while his hands are up)
         dv.g.setAttribute('transform', `translate(${f2(pa.x)} ${f2(y)}) scale(${f2(pa.s ?? 1)})`);
-        dv.scr.show(screenAt(who, t), t);
+        dv.scr.show(sees(c, pa.x, y, dv.d.sw, dv.d.sw) ? screenAt(who, t) : null, t);
       }
       for (const sp of stripPhones) {
         const q = clamp((t - JOIN[sp.who]) / 0.16);
@@ -1081,7 +1089,7 @@ export function roomScene(film, L) {
         sp.tip.setAttribute('fill', talking(sp.who, t) ? UI.live : UI.ink);
       }
       const pl2 = actLate(t);
-      late.set(pl2);
+      late.set(posed(c, pl2));
       if (pl2.show !== false) heads.late = [LATE.x, SEAT_Y - 139 * (pl2.s ?? 1)];
       const cornOn = t >= B.together && t < CORN_T.home;
       for (const e of [corn, cornFront]) {
@@ -1106,7 +1114,6 @@ export function roomScene(film, L) {
         pkRing.setAttribute('r', f2((150 + 90 * E.out3(prq)) * pkp.s)); pkRing.setAttribute('stroke-width', f2(8 * (1 - prq))); pkRing.setAttribute('opacity', f2(1 - prq));
       }
       Pt.setBoil(t);
-      boil.step(t);
       // --- 大聪明's sweat, the speaking rings
       const swOn = t >= B.remote && t < T.letGo + 0.2;
       sweat.forEach((e, k) => {

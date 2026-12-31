@@ -369,7 +369,9 @@ impl Endpoint {
                 _ => {}
             }
         }
-        None
+        // An invalid Allocate response can consume the last transaction without
+        // emitting an event. With no timer left, let setup try the next address.
+        (self.relay.is_none() && self.deadline().is_none()).then_some(Change::Failed)
     }
     pub fn flush(&mut self, drops: &mut super::udp_diagnostics::TurnSendDrops) -> Result<()> {
         if let Io::Stream(stream) = &self.io {
@@ -455,7 +457,13 @@ mod tests {
         Ok(())
     }
 
-    async fn allocation(socket: &UdpSocket, relay: Option<SocketAddr>) -> Result<()> {
+    enum AllocationReply {
+        Denied,
+        MissingLifetime,
+        Granted(SocketAddr),
+    }
+
+    async fn allocation(socket: &UdpSocket, reply: AllocationReply) -> Result<()> {
         let mut buffer = [0; 2048];
         for authenticated in [false, true] {
             let (size, from) = socket.recv_from(&mut buffer).await?;
@@ -474,7 +482,14 @@ mod tests {
                     Box::new(TextAttribute::new(ATTR_REALM, REALM.into())),
                     Box::new(TextAttribute::new(ATTR_NONCE, "nonce".into())),
                 ])?;
-            } else if let Some(addr) = relay {
+            } else if matches!(reply, AllocationReply::MissingLifetime) {
+                response.build(&[
+                    Box::new(request.transaction_id),
+                    Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
+                    Box::new(RelayedAddress { ip: "127.0.0.2".parse()?, port: 55003 }),
+                ])?;
+                sign_response(&mut response)?;
+            } else if let AllocationReply::Granted(addr) = reply {
                 response.build(&[
                     Box::new(request.transaction_id),
                     Box::new(MessageType::new(METHOD_ALLOCATE, CLASS_SUCCESS_RESPONSE)),
@@ -663,7 +678,7 @@ mod tests {
         let relay = "127.0.0.2:55002".parse()?;
         tokio::time::timeout(Duration::from_secs(5), async {
             let serve = async {
-                allocation(&turn, Some(relay)).await?;
+                allocation(&turn, AllocationReply::Granted(relay)).await?;
                 while let Some(event) = events.recv().await {
                     if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
                         return Ok::<_, anyhow::Error>(());
@@ -767,7 +782,7 @@ mod tests {
         let relay = "127.0.0.2:55003".parse()?;
         tokio::time::timeout(Duration::from_secs(5), async {
             let serve = async {
-                allocation(&turn, Some(relay)).await?;
+                allocation(&turn, AllocationReply::Granted(relay)).await?;
                 while let Some(event) = events.recv().await {
                     if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
                         return Ok::<_, anyhow::Error>(());
@@ -789,7 +804,8 @@ mod tests {
     async fn same_family_alternative_requires_a_successful_allocate() -> Result<()> {
         let first = UdpSocket::bind("127.0.0.1:0").await?;
         let second = UdpSocket::bind(("127.0.0.2", first.local_addr()?.port())).await?;
-        let addresses = [first.local_addr()?, second.local_addr()?];
+        let incomplete = UdpSocket::bind(("127.0.0.3", first.local_addr()?.port())).await?;
+        let addresses = [first.local_addr()?, incomplete.local_addr()?, second.local_addr()?];
         let relay = "127.0.0.2:55001".parse()?;
         let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
         let (peer, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
@@ -812,8 +828,9 @@ mod tests {
         });
         tokio::time::timeout(Duration::from_secs(5), async {
             let serve = async {
-                allocation(&first, None).await?;
-                allocation(&second, Some(relay)).await?;
+                allocation(&first, AllocationReply::Denied).await?;
+                allocation(&incomplete, AllocationReply::MissingLifetime).await?;
+                allocation(&second, AllocationReply::Granted(relay)).await?;
                 while let Some(event) = events.recv().await {
                     if matches!(event, Event::Candidate(_, c, None) if c.addr() == relay && c.kind() == str0m::CandidateKind::Relayed) {
                         return Ok::<_, anyhow::Error>(());

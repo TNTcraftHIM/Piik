@@ -14,7 +14,7 @@ const section = (label, body) => `\n===== ${label} =====\n\n${body.trim()}\n`;
 // The packages the Vite bundle ships to the Browser. Nothing installs
 // node_modules at runtime any more, so this list is the notice contract rather
 // than package.json's dependencies field.
-const WEB_BUNDLE_PACKAGES = ["@oddbird/popover-polyfill", "@zip.js/zip.js", "hls.js", "markdown-it", "mp4box", "react", "react-dom", "qrcode.react", "sdp-transform", "semver", "shaka-player", "zod"];
+const WEB_BUNDLE_PACKAGES = ["@zip.js/zip.js", "hls.js", "markdown-it", "mp4box", "react", "react-dom", "qrcode.react", "sdp-transform", "semver", "shaka-player", "zod"];
 
 // Both binaries embed the Web bundle, which serves its own notice file.
 const WEB_NOTICE_LINE = "Web dependencies: served at /third-party-licenses.txt\n";
@@ -108,7 +108,12 @@ function rustNotices(repositoryRoot, manifest, targets, features = []) {
     ...(features.length ? ["--features", features.join(" ")] : []),
     "--config", join(repositoryRoot, "licenses", "rust-about.toml"),
     join(repositoryRoot, "licenses", "rust-about.hbs")], options);
-  return readFileSync(output, "utf8");
+  let notices = readFileSync(output, "utf8");
+  // dlopen2 omits its workspace LICENSE from the crate. cargo-about can emit a generic MIT template offline.
+  for (const [, version] of notices.matchAll(/^dlopen2 (\S+) — /gm)) {
+    notices += section(`dlopen2 ${version} (MIT)`, pinnedNotice(`dlopen2@${version}`));
+  }
+  return notices;
 }
 
 export function writeChannelWebLicenseNotices(repositoryRoot, outputFile, packages) {
@@ -138,7 +143,7 @@ export function writeAndroidLicenseNotices(repositoryRoot, outputFile) {
     webrtcMediaNotices(repositoryRoot) +
     section(`cloudflared@${CLOUDFLARED_VERSION}`, pinnedNotice(`cloudflared@${CLOUDFLARED_VERSION}`)) +
     section("Piik Android cloudflared changes (MIT)",
-      "Android system DNS adapter and exhausted-QUIC-dial fallback. Source and provenance: mobile/cloudflared/."));
+      "Android system DNS, Quick Tunnel rate-limit reporting and QUIC fallback. See mobile/cloudflared/."));
 }
 
 export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunnelVersion) {
@@ -146,9 +151,7 @@ export function writeAppLicenseNotices(repositoryRoot, packageRoot, target, tunn
   if (tunnelVersion) {
     mkdirSync(join(packageRoot, "runtime", "tunnel"), { recursive: true });
     writeFileSync(join(packageRoot, "runtime", "tunnel", "THIRD-PARTY-NOTICES.txt"),
-      pinnedNotice(`cloudflared@${tunnelVersion}`) +
-      section("Piik cloudflared changes (MIT)",
-        "Exhausted QUIC dial fallback. Source: mobile/cloudflared/edge-fallback.patch."));
+      pinnedNotice(`cloudflared@${tunnelVersion}`));
   }
   const notices = rustNotices(repositoryRoot, "crates/server/Cargo.toml", [target.rustTarget], ["capture"]);
   let text = "Piik App third-party software notices\n" +

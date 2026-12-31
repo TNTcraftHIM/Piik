@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { WatchMedia } from "../watch-media";
 import { Btn } from "../../components/living/primitives";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -6,8 +6,8 @@ import { ChannelSettingsActions, ChannelSettingsError } from "./ChannelSettingsD
 import "./channel-media.css";
 
 /** Keep the embedded player mounted until the stage takes its element. */
-export function WatchEmbedPreview({ media, busy, confirmLabel = "watch.selectVideo", onConfirm, onCancel, onOriginalPage }: {
-  media: WatchMedia; busy: boolean; confirmLabel?: CopyKey; onConfirm?(): void; onCancel(): void; onOriginalPage?: () => void;
+export function WatchEmbedPreview({ media, busy = false, committing = false, confirmLabel = "watch.selectVideo", lead, onConfirm, onCancel, onOriginalPage }: {
+  media: WatchMedia; busy?: boolean; committing?: boolean; confirmLabel?: CopyKey; lead?: ReactNode; onConfirm?(): void; onCancel(): void; onOriginalPage?: () => void;
 }) {
   const { t } = useCopy();
   const slot = useRef<HTMLDivElement>(null);
@@ -43,10 +43,10 @@ export function WatchEmbedPreview({ media, busy, confirmLabel = "watch.selectVid
     <p ref={instruction} tabIndex={-1}>{t(onConfirm ? "watch.embedHelp" : "watch.embedReceiveHelp")}</p>
     <div ref={slot} className="c3-watch-embed-preview" />
     <ChannelSettingsError error={error} />
-    <ChannelSettingsActions>
+    <ChannelSettingsActions lead={lead}>
       {onOriginalPage && <Btn icon="window" quiet title="watch.openPage" cap="watch.openPage" disabled={busy} onClick={onOriginalPage} />}
-      <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={busy} onClick={onCancel} />
-      {onConfirm && <Btn icon="check" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !ready || !!error} onClick={onConfirm} />}
+      <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={committing} onClick={onCancel} />
+      {onConfirm && <Btn icon="play" tone="primary" title={confirmLabel} cap={confirmLabel} busy={busy} disabled={busy || !ready || !!error} onClick={onConfirm} />}
     </ChannelSettingsActions>
   </div>;
 }

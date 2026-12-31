@@ -25,8 +25,13 @@ test("personal HLS choices follow local capability for both roles and use distin
   expect(english).toContain("English · 2 channels — Original"); expect(english).toContain("English · 2 channels — Commentary");
   expect(english).toContain("Chinese · 2 channels"); expect(english).not.toMatch(/groupId|https?:\/\/|grant=/);
   expect(render(true)).toContain("Audio track for me");
-  for (const owned of [false, true]) expect(render(owned, [])).not.toContain("Audio track for me");
-  expect(render(false, [tracks[0]])).toMatch(/aria-label="Audio track for me"[^>]*disabled/);
+  for (const owned of [false, true]) expect(render(owned, [tracks[0]])).not.toContain("Audio track for me");
+  for (const [lang, label] of [["en", "1 channel"], ["zh", "1 声道"], ["zh-Hant", "1 聲道"], ["ja", "1 チャンネル"], ["ko", "1채널"]] as const) {
+    setCopy({ lang });
+    const mono = render(false, [{ ...tracks[0], channels: "1" }, tracks[1]]);
+    expect(mono).toContain(" · " + label + "</option>");
+    expect(mono).not.toContain("1 channels");
+  }
   setCopy({ lang: "zh" }); const chinese = render(false);
   expect(chinese).toContain("英语 · 2 声道 — Original"); expect(chinese).toContain("中文 · 2 声道");
 });

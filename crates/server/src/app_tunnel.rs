@@ -1,12 +1,13 @@
 //! The App owns the registration, even when its channel is stopped. Only a
-//! connected session publishes an invitation or serves the channel router.
-use super::{hosted, invalid_request, launcher, operation_failure, ApiResult, App, SAVE_SETTINGS};
+//! connected session first publishes the invitation. A reconnect keeps that
+//! fixed address until its owner withdraws it or the session is rejected.
+use super::{hosted, invalid_request, launcher, operation_failure, App, SAVE_SETTINGS};
 use crate::{
     domain::{Domain, Invitation},
     tunnel_protocol::{self as protocol, TunnelError},
 };
 use anyhow::{ensure, Result};
-use axum::{extract::State, http::StatusCode, Json, Router};
+use axum::{extract::State, http::{header, StatusCode}, response::{IntoResponse, Response}, Json, Router};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,7 +15,7 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::{
     sync::{watch, Mutex},
     task::JoinHandle,
-    time::{sleep, Instant},
+    time::{sleep_until, Instant},
 };
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
@@ -40,8 +41,44 @@ fn jittered_delay(base: Duration) -> Duration {
 #[path = "app_tunnel_tests.rs"]
 mod tests;
 
+// Keep the old retiring flag on disk so an older App never republishes a pending replacement.
+// An existing retirement without a replacement marker must still end in Paused.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "SavedIntent", into = "SavedIntent")]
+pub(super) enum Intent {
+    Keep,
+    Retire,
+    Replace,
+}
+
+#[derive(Serialize, Deserialize)]
+struct SavedIntent {
+    retiring: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    replacing: bool,
+}
+
+impl TryFrom<SavedIntent> for Intent {
+    type Error = &'static str;
+
+    fn try_from(saved: SavedIntent) -> std::result::Result<Self, Self::Error> {
+        match (saved.retiring, saved.replacing) {
+            (false, false) => Ok(Self::Keep),
+            (true, false) => Ok(Self::Retire),
+            (true, true) => Ok(Self::Replace),
+            (false, true) => Err("replacement requires retirement"),
+        }
+    }
+}
+
+impl From<Intent> for SavedIntent {
+    fn from(intent: Intent) -> Self {
+        Self { retiring: intent != Intent::Keep, replacing: intent == Intent::Replace }
+    }
+}
+
 /// App-local durable tunnel registration record, decoupled from the v1 wire reply schema.
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Registration {
     // Remember the explicit stop across App restarts without retaining the key.
     Paused,
@@ -50,22 +87,26 @@ pub(super) enum Registration {
         key: String,
         #[serde(default)]
         origin: Option<String>,
-        retiring: bool,
+        #[serde(flatten)]
+        intent: Intent,
     },
 }
 
 impl Registration {
+    fn fresh(channel: Uuid) -> Result<Self> {
+        Ok(Self::Owned {
+            channel,
+            key: protocol::generate_channel_key()?,
+            origin: None,
+            intent: Intent::Keep,
+        })
+    }
+
     fn validate(&self, server: &str) -> Result<()> {
         protocol::validate_control_origin(server)?;
-        if let Self::Owned {
-            key,
-            origin,
-            retiring,
-            ..
-        } = self
-        {
+        if let Self::Owned { key, origin, .. } = self {
             protocol::decode_channel_key(key)?;
-            ensure!(!retiring || origin.is_some(), "missing tunnel address");
+            ensure!(!self.retiring() || origin.is_some(), "missing tunnel address");
             if let Some(origin) = origin {
                 protocol::validate_visitor_origin(origin, server)?;
             }
@@ -80,8 +121,14 @@ impl Registration {
         }
     }
 
-    fn retiring(&self) -> bool {
-        matches!(self, Self::Owned { retiring: true, .. })
+    pub(super) fn retiring(&self) -> bool {
+        matches!(self, Self::Owned { intent: Intent::Retire | Intent::Replace, .. })
+    }
+
+    // A saved registration alone is never proof that this Domain advertised it.
+    fn still_published(&self, domain: &Domain) -> bool {
+        matches!(self, Self::Owned { channel, origin: Some(origin), intent: Intent::Keep, .. }
+            if *channel == domain.identity().0 && domain.invitation_origin().as_ref() == Some(origin))
     }
 
     fn describe(&self, server: &str, state: &str, reason: Option<&str>) -> Value {
@@ -91,6 +138,9 @@ impl Registration {
         }
         if self.retiring() {
             status["retiring"] = json!(true);
+            if matches!(self, Self::Owned { intent: Intent::Replace, .. }) {
+                status["replacing"] = json!(true);
+            }
         }
         if let Some(reason) = reason {
             status["reason"] = json!(reason);
@@ -101,6 +151,7 @@ impl Registration {
 
 #[derive(Clone)]
 struct Site {
+    app: std::sync::Weak<App>,
     domain: Domain,
     router: Router,
     draining: CancellationToken,
@@ -122,6 +173,17 @@ struct Runtime {
 impl Runtime {
     // Only lifecycle changes take this lock. A network request never holds it.
     async fn stop(&mut self) {
+        self.stop_worker().await;
+        if let Some(site) = &self.site {
+            if let Some(app) = site.app.upgrade() {
+                if hosted::set_invitation(&app, &site.domain, Invitation::None).await.is_err() {
+                    log::error!(target: "piik.app", "Failed to withdraw the fixed address");
+                }
+            }
+        }
+    }
+
+    async fn stop_worker(&mut self) {
         if let Some(worker) = self.worker.take() {
             worker.stop.send_replace(true);
             if worker.task.await.is_err() {
@@ -142,40 +204,63 @@ impl Runtime {
         let app = app.clone();
         let target = server.clone();
         let task = tokio::spawn(async move {
-            let Registration::Owned {
-                ref key,
-                origin: Some(_),
-                retiring: true,
-                ..
-            } = record
-            else {
+            let Registration::Owned { channel, ref key, origin: Some(_), intent } = record else {
                 return;
             };
+            if intent == Intent::Keep {
+                return;
+            }
             let result = protocol::retire_channel(&target, key).await;
             let mut runtime = app.tunnel.runtime.lock().await;
             runtime.retirements.remove(&target);
-            // Both `204 No Content` and explicit `401 problem+json (type: credential)` end the
-            // local retiring state; generic 401/404/410, HTML error pages, or 5xx keep retiring.
+            // Only 204 and explicit 401 problem+json (credential) finish the DELETE.
+            // A failed write leaves the old intent intact, so repeating DELETE is safe.
+            let manual_at = result.as_ref().err().and_then(retry_after);
             let failure = match result {
                 Ok(()) | Err(TunnelError::CredentialInvalid) => {
-                    let key = target.clone();
-                    app.sites_io(move |sites| sites.set_tunnel(&key, &Registration::Paused))
-                        .await
-                        .err()
-                        .map(|_| "transport")
+                    let server = target.clone();
+                    let expected = record.clone();
+                    let commit = app.sites_io(move |sites| {
+                        let next = if intent == Intent::Replace {
+                            Registration::fresh(channel)?
+                        } else {
+                            Registration::Paused
+                        };
+                        sites.update_tunnel(&server, &expected, &next)
+                    }).await;
+                    match commit {
+                        Ok(false) => return,
+                        Ok(true) => None,
+                        Err(_) => Some("storage"),
+                    }
                 }
                 Err(error) => Some(reason(&error)),
             };
-            if runtime.server.as_ref() == Some(&target) {
-                let view = match failure {
-                    Some(reason) => Some(record.describe(&target, "unavailable", Some(reason))),
-                    None if runtime.site.is_some() => {
-                        Some(Registration::Paused.describe(&target, "offline", None))
-                    }
-                    None => None,
-                };
-                app.tunnel.view.send_replace(view);
+            if runtime.server.as_ref() != Some(&target) {
+                return;
             }
+            let view = if let Some(reason) = failure {
+                Some(record.describe(&target, "unavailable", Some(reason)))
+            } else if let Some(site) = &runtime.site {
+                if intent == Intent::Retire {
+                    Some(Registration::Paused.describe(&target, "offline", None))
+                } else if site.domain.identity().0 != channel {
+                    Some(Registration::Paused.describe(&target, "unavailable", Some("credential")))
+                } else if *app.closing.borrow() || site.draining.is_cancelled() {
+                    None
+                } else {
+                    // Never carry a join key across the DELETE or start a detached channel.
+                    if runtime.start(&app, None, false).await.is_ok() {
+                        return;
+                    }
+                    Some(Registration::Paused.describe(&target, "unavailable", Some("storage")))
+                }
+            } else {
+                None
+            };
+            // A DELETE is retried only on request. A server's minimum wait
+            // applies even if the channel has since been stopped.
+            app.tunnel.update(view.map(|status| Published { status, retry_at: None, manual_at }));
         });
         self.retirements.insert(server, task);
     }
@@ -185,7 +270,16 @@ impl Runtime {
             return Ok(());
         };
         let server_key = server.clone();
-        let mut saved = app.sites_io(move |sites| sites.tunnel(&server_key)).await?;
+        let saved = app.sites_io(move |sites| sites.tunnel(&server_key)).await?;
+        self.start_saved(app, join_key, retry, saved).await
+    }
+
+    // A successful change already owns the committed row. Do not re-read it after
+    // stopping the worker: a second disk error would leave the old view on screen.
+    async fn start_saved(
+        &mut self, app: &Arc<App>, join_key: Option<String>, retry: bool, mut saved: Option<Registration>,
+    ) -> Result<()> {
+        let Some(server) = &self.server else { return Ok(()) };
         if let Some(record) = &saved {
             record.validate(server)?;
         }
@@ -202,14 +296,21 @@ impl Runtime {
                 if let Some(site) = &self.site {
                     hosted::set_invitation(app, &site.domain, Invitation::None).await?;
                 }
-                app.tunnel
-                    .view
-                    .send_replace(Some(record.describe(server, "retiring", None)));
+                // Reattaching the channel is not permission to repeat a rejected DELETE.
+                if app.tunnel.view.borrow().as_ref().is_some_and(|view| {
+                    view.status["server"] == server.as_str()
+                        && view.status["url"].as_str() == record.origin()
+                        && view.status["retiring"] == true
+                        && view.manual_at.is_some_and(|at| at > Instant::now())
+                }) {
+                    return Ok(());
+                }
+                app.tunnel.publish(Some(record.describe(server, "retiring", None)));
                 self.retire(app, server.clone(), record);
                 return Ok(());
             }
             (None, saved) => {
-                app.tunnel.view.send_replace(
+                app.tunnel.publish(
                     saved
                         .filter(|s| s.origin().is_some())
                         .map(|s| s.describe(server, "offline", None)),
@@ -220,18 +321,11 @@ impl Runtime {
             // Only an explicit renew replaces Paused with a fresh registration.
             (Some(site), Some(Registration::Paused)) => {
                 hosted::set_invitation(app, &site.domain, Invitation::None).await?;
-                app.tunnel
-                    .view
-                    .send_replace(Some(Registration::Paused.describe(server, "offline", None)));
+                app.tunnel.publish(Some(Registration::Paused.describe(server, "offline", None)));
                 return Ok(());
             }
             (Some(site), None) => {
-                let record = Registration::Owned {
-                    channel: site.domain.identity().0,
-                    key: protocol::generate_channel_key()?,
-                    origin: None,
-                    retiring: false,
-                };
+                let record = Registration::fresh(site.domain.identity().0)?;
                 // A lost registration response must recover the same address with the same key.
                 let server_key = server.clone();
                 let to_save = record.clone();
@@ -239,13 +333,22 @@ impl Runtime {
                     .await?;
                 record
             }
+            (Some(site), Some(record @ Registration::Owned { channel, origin: Some(_), .. }))
+                if site.domain.identity().0 != channel =>
+            {
+                // Do not advertise the previous channel's URL while starting a worker
+                // that would reject the identity. Its owner can still revoke it locally.
+                hosted::set_invitation(app, &site.domain, Invitation::Unavailable).await?;
+                app.tunnel.publish(Some(record.describe(server, "offline", Some("different_channel"))));
+                return Ok(());
+            }
             (Some(_), Some(record)) => record,
         };
         let site = self.site.clone().expect("running tunnel");
-        hosted::set_invitation(app, &site.domain, Invitation::Preparing).await?;
-        app.tunnel
-            .view
-            .send_replace(Some(record.describe(server, "connecting", None)));
+        if !retry || !record.still_published(&site.domain) {
+            hosted::set_invitation(app, &site.domain, Invitation::Preparing).await?;
+        }
+        app.tunnel.publish(Some(record.describe(server, "connecting", None)));
         let (stop, stopped) = watch::channel(false);
         let mut session = Session {
             app: app.clone(),
@@ -257,7 +360,7 @@ impl Runtime {
         let task = tokio::spawn(async move {
             if session.run(join_key).await.is_err() {
                 log::error!(target: "piik.app", "Failed to update local tunnel state");
-                session.show("unavailable", Some("transport"));
+                session.show("unavailable", Some("storage"));
             }
         });
         self.worker = Some(Worker { stop, task });
@@ -265,9 +368,44 @@ impl Runtime {
     }
 }
 
+// Keep monotonic deadlines in the owning process. The launcher and every
+// linked page can read the same observation at different times.
+#[derive(Clone)]
+pub(super) struct Published {
+    status: Value,
+    retry_at: Option<Instant>,
+    manual_at: Option<Instant>,
+}
+
+impl Published {
+    pub(super) fn snapshot(&self) -> Value {
+        let mut view = self.status.clone();
+        let now = Instant::now();
+        if let Some(at) = self.retry_at {
+            view["retryAfterMs"] = json!(remaining_ms(at, now));
+        }
+        if self.retry_at.is_some() || self.manual_at.is_some() {
+            view["manualRetryAfterMs"] = json!(self.manual_at.map_or(0, |at| remaining_ms(at, now)));
+        }
+        view
+    }
+}
+
+fn remaining_ms(at: Instant, now: Instant) -> u64 {
+    at.saturating_duration_since(now).as_nanos().div_ceil(1_000_000) as u64
+}
+
+fn retry_after(error: &TunnelError) -> Option<Instant> {
+    match error {
+        TunnelError::RateLimited(Some(delay)) | TunnelError::CapacityFull(Some(delay)) =>
+            Some(Instant::now() + *delay),
+        _ => None,
+    }
+}
+
 pub(super) struct Control {
     runtime: Mutex<Runtime>,
-    view: watch::Sender<Option<Value>>,
+    view: watch::Sender<Option<Published>>,
     #[cfg(test)]
     before_permanent_pause: std::sync::Mutex<
         Option<(
@@ -288,13 +426,48 @@ impl Default for Control {
     }
 }
 
+// Registration data and URLs never enter the diagnostic history.
+pub(super) fn diagnostic(view: &Value) -> Value {
+    // Before an address exists the worker is registering, not connecting.
+    let mut fact = if view["state"] == "connecting" && !view["url"].is_string() {
+        json!({"state":"registering"})
+    } else {
+        json!({"state":view["state"]})
+    };
+    for key in ["reason", "check"] {
+        if let Some(code) = view[key].as_str() {
+            fact[key] = json!(code);
+        }
+    }
+    fact
+}
+
 impl Control {
-    pub(super) fn subscribe(&self) -> watch::Receiver<Option<Value>> {
+    fn publish(&self, view: Option<Value>) {
+        self.update(view.map(|status| Published { status, retry_at: None, manual_at: None }));
+    }
+
+    fn update(&self, view: Option<Published>) {
+        let fact = view.as_ref().map(|v| diagnostic(&v.status));
+        let previous = self.view.send_replace(view);
+        if let Some(fact) = fact.filter(|fact| {
+            (fact["state"] != "offline" || fact["reason"].is_string())
+                && previous.as_ref().map(|v| diagnostic(&v.status)).as_ref() != Some(fact)
+        }) {
+            let failed = fact["reason"].is_string() || fact["check"] == "different_channel";
+            piik_native::diagnostics::public_address_fact(
+                if failed { log::Level::Warn } else { log::Level::Info },
+                json!({"event":"tunnel_address","tunnel":fact}),
+            );
+        }
+    }
+
+    pub(super) fn subscribe(&self) -> watch::Receiver<Option<Published>> {
         self.view.subscribe()
     }
 
     pub(super) fn snapshot(&self) -> Option<Value> {
-        self.view.borrow().clone()
+        self.view.borrow().as_ref().map(Published::snapshot)
     }
 
     pub(super) async fn resume(&self, app: &Arc<App>) -> Result<()> {
@@ -339,7 +512,7 @@ impl Control {
                 Ok(next.run(request).await)
             }
         }));
-        runtime.site = Some(Site { domain, router, draining });
+        runtime.site = Some(Site { app: Arc::downgrade(app), domain, router, draining });
         runtime.start(app, join_key, false).await
     }
 
@@ -356,11 +529,14 @@ impl Control {
         runtime.stop().await;
         runtime.site = None;
         self.view.send_modify(|view| {
-            if let Some(current) = view.as_mut().and_then(Value::as_object_mut) {
-                if current.contains_key("retiring") {
+            if let Some(snapshot) = view {
+                let Some(current) = snapshot.status.as_object_mut() else { return; };
+                if current.contains_key("retiring") || current.get("reason").and_then(Value::as_str) == Some("different_channel") {
                     return;
                 }
                 if current.contains_key("url") {
+                    snapshot.retry_at = None;
+                    snapshot.manual_at = None;
                     current.insert("state".into(), json!("offline"));
                     current.remove("reason");
                     current.remove("check");
@@ -396,6 +572,10 @@ impl Request {
     pub(super) fn is_unknown(&self) -> bool {
         self.action == Action::Unknown
     }
+
+    pub(super) fn launcher_only(&self) -> bool {
+        self.action == Action::Replace
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -404,13 +584,23 @@ enum Action {
     Retry,
     Retire,
     Renew,
+    Replace,
     #[serde(other)]
     Unknown,
 }
 
-pub(super) async fn change(State(app): State<Arc<App>>, Json(request): Json<Request>) -> ApiResult {
-    submit(app.clone(), request, None).await?;
-    launcher(State(app)).await
+pub(super) async fn change(State(app): State<Arc<App>>, Json(request): Json<Request>) -> Response {
+    match submit(app.clone(), request, None).await {
+        Ok(()) => launcher(State(app)).await.into_response(),
+        Err((status, body)) => {
+            let wait = body["retryAfterMs"].as_u64();
+            let mut response = (status, body).into_response();
+            if let Some(ms) = wait {
+                response.headers_mut().insert(header::RETRY_AFTER, ms.div_ceil(1_000).into());
+            }
+            response
+        }
+    }
 }
 
 pub(super) async fn from_channel(
@@ -419,7 +609,7 @@ pub(super) async fn from_channel(
     channel: Uuid,
     request: Request,
 ) -> Result<Value> {
-    if request.is_unknown() {
+    if request.is_unknown() || request.launcher_only() {
         anyhow::bail!("unsupported");
     }
     submit(app, request, Some((permission, channel)))
@@ -458,7 +648,7 @@ async fn apply(
     request: Request,
     caller: Option<(Arc<super::Permission>, Uuid)>,
 ) -> Result<(), (StatusCode, Json<Value>)> {
-    if request.is_unknown() {
+    if request.is_unknown() || (caller.is_some() && request.launcher_only()) {
         return Err(invalid_request("unsupported"));
     }
     let mut runtime = app.tunnel.runtime.lock().await;
@@ -469,6 +659,7 @@ async fn apply(
         return Err(invalid_request("closing"));
     }
     let registry = app.registry.lock().await;
+    let caller_channel = caller.as_ref().map(|(_, channel)| *channel);
     if let Some((permission, channel)) = caller {
         if !registry.local.as_ref().is_some_and(|site| {
             matches!(site.mode, hosted::Mode::Tunnel)
@@ -495,22 +686,62 @@ async fn apply(
             Json(json!({"reason":"tunnel_changed"})),
         ));
     }
-    match (request.action, record) {
-        (Action::Retire, Some(mut record))
+    if request.action == Action::Retry || (request.action == Action::Retire && record.as_ref().is_some_and(Registration::retiring)) {
+        let wait = app.tunnel.view.borrow().as_ref()
+            .and_then(|published| published.manual_at)
+            .map_or(0, |at| remaining_ms(at, Instant::now()));
+        if wait > 0 {
+            return Err((StatusCode::TOO_MANY_REQUESTS, Json(json!({"reason":"rate_limited","retryAfterMs":wait}))));
+        }
+    }
+    let committed = match (request.action, record) {
+        (action @ (Action::Retire | Action::Replace), Some(mut record))
             if request.tunnel_join_key.is_none() && record.origin().is_some() =>
         {
-            if let Registration::Owned { retiring, .. } = &mut record {
-                *retiring = true;
+            let previous = record.clone();
+            let Registration::Owned { channel, intent, .. } = &mut record else {
+                return Err(invalid_request("tunnel_action_unavailable"));
+            };
+            // The launcher owns offline registrations. A linked channel can retire only its own.
+            if caller_channel.is_some_and(|id| id != *channel) {
+                return Err((StatusCode::FORBIDDEN, Json(json!({"reason":"forbidden"}))));
+            }
+            if action == Action::Replace {
+                let Some(site) = &runtime.site else {
+                    return Err(invalid_request("tunnel_action_unavailable"));
+                };
+                if *intent != Intent::Keep || *channel != site.domain.identity().0 || site.draining.is_cancelled() {
+                    return Err((StatusCode::CONFLICT, Json(json!({"reason":"tunnel_changed"}))));
+                }
+                *intent = Intent::Replace;
+            } else if *intent == Intent::Keep {
+                // Retrying an unconfirmed DELETE preserves its original purpose.
+                *intent = Intent::Retire;
             }
             // Persist intent before taking down the tunnel. Never republish on restart.
             let server_key = server.clone();
-            app.sites_io(move |sites| sites.set_tunnel(&server_key, &record))
+            let next = record.clone();
+            if !app.sites_io(move |sites| sites.update_tunnel(&server_key, &previous, &next))
                 .await
-                .map_err(operation_failure(SAVE_SETTINGS))?;
+                .map_err(operation_failure(SAVE_SETTINGS))?
+            {
+                return Err((StatusCode::CONFLICT, Json(json!({"reason":"tunnel_changed"}))));
+            }
             runtime.stop().await;
+            Some(record)
         }
         (Action::Retry, Some(record)) if runtime.site.is_some() && !record.retiring() => {
-            runtime.stop().await;
+            // Another window or automatic recovery may have brought this address
+            // back while Retry was in flight. Preserve its connected visitors.
+            if runtime.site.as_ref().is_some_and(|site| record.still_published(&site.domain))
+                && runtime.worker.as_ref().is_some_and(|worker| !worker.task.is_finished())
+                && app.tunnel.view.borrow().as_ref().is_some_and(|view| view.status["state"] == "active")
+            {
+                return Ok(());
+            }
+            runtime.stop_worker().await;
+            // A concurrent session may have recorded a registration or permanent rejection.
+            None
         }
         (Action::Renew, record)
             if runtime.site.is_some() && !record.as_ref().is_some_and(Registration::retiring) =>
@@ -534,24 +765,51 @@ async fn apply(
             }
             // Stop any running worker BEFORE replacing the stored key so an in-flight
             // registration cannot overwrite the fresh credential.
+            let fresh = Registration::fresh(channel).map_err(operation_failure(SAVE_SETTINGS))?;
             runtime.stop().await;
-            let fresh = Registration::Owned {
-                channel,
-                key: protocol::generate_channel_key().map_err(operation_failure(SAVE_SETTINGS))?,
-                origin: None,
-                retiring: false,
-            };
             let server_key = server.clone();
-            app.sites_io(move |sites| sites.set_tunnel(&server_key, &fresh))
-                .await
-                .map_err(operation_failure(SAVE_SETTINGS))?;
+            let next = fresh.clone();
+            if let Err(error) = app.sites_io(move |sites| sites.set_tunnel(&server_key, &next)).await {
+                // The old worker is gone. Neither active nor its automatic retry is still true.
+                // Preserve offline and terminal rejections, especially a hidden foreign URL.
+                if let Some(old @ Registration::Owned { channel: owner, .. }) = record.as_ref() {
+                    let stopped = app.tunnel.view.borrow().as_ref().is_some_and(|view| {
+                        matches!(view.status["state"].as_str(), Some("connecting" | "active"))
+                            || view.retry_at.is_some()
+                    });
+                    if *owner == channel && stopped {
+                        app.tunnel.publish(Some(old.describe(&server, "unavailable", Some("storage"))));
+                    }
+                }
+                return Err(operation_failure(SAVE_SETTINGS)(error));
+            }
+            Some(fresh)
         }
         _ => return Err(invalid_request("tunnel_action_unavailable")),
+    };
+    let started = match &committed {
+        Some(saved) => runtime.start_saved(app, request.tunnel_join_key, true, Some(saved.clone())).await,
+        None => runtime.start(app, request.tunnel_join_key, true).await,
+    };
+    if let Err(error) = started {
+        runtime.stop().await;
+        if let Some(saved) = committed {
+            app.tunnel.publish(Some(saved.describe(&server, "unavailable", Some("storage"))));
+        } else {
+            // The worker is stopped under the runtime lock. Publish the same
+            // redacted transition as a failure after a committed change.
+            let mut current = app.tunnel.view.borrow().clone();
+            if let Some(view) = &mut current {
+                view.status["state"] = json!("unavailable");
+                view.status["reason"] = json!("storage");
+                if let Some(status) = view.status.as_object_mut() { status.remove("check"); }
+                view.retry_at = None;
+                view.manual_at = None;
+            }
+            app.tunnel.update(current);
+        }
+        return Err(operation_failure(SAVE_SETTINGS)(error));
     }
-    runtime
-        .start(app, request.tunnel_join_key, true)
-        .await
-        .map_err(operation_failure(SAVE_SETTINGS))?;
     Ok(())
 }
 
@@ -563,12 +821,38 @@ struct Session {
     stopped: watch::Receiver<bool>,
 }
 
+async fn check_fixed_address<F: std::future::Future<Output = Option<hosted::AddressCheck>>>(
+    mut stopped: watch::Receiver<bool>,
+    draining: &CancellationToken,
+    mut probe: impl FnMut() -> F,
+    mut publish: impl FnMut(hosted::AddressCheck),
+) {
+    use hosted::AddressCheck::Unverified;
+    let check = async {
+        let first = probe().await;
+        publish(first.unwrap_or(Unverified));
+        if first.is_some() {
+            return;
+        }
+        // Only a connection that stays up for the stability window merits one more check.
+        tokio::time::sleep(STABLE_CONNECTION).await;
+        if let Ok(Some(result)) = tokio::time::timeout(super::EXTERNAL_OPEN_TIMEOUT, probe()).await {
+            if result != Unverified {
+                publish(result);
+            }
+        }
+    };
+    tokio::select! {
+        biased;
+        _ = crate::web::wait_flag(&mut stopped) => {}
+        _ = draining.cancelled() => {}
+        _ = check => {}
+    }
+}
+
 impl Session {
     fn show(&self, state: &str, reason: Option<&str>) {
-        self.app
-            .tunnel
-            .view
-            .send_replace(Some(self.record.describe(&self.server, state, reason)));
+        self.app.tunnel.publish(Some(self.record.describe(&self.server, state, reason)));
     }
 
     async fn save(&self, record: &Registration) -> Result<()> {
@@ -606,7 +890,7 @@ impl Session {
                     Some(Registration::Owned {
                         channel: saved_channel,
                         key: ref saved_key,
-                        retiring: false,
+                        intent: Intent::Keep,
                         ..
                     }) if saved_channel == channel && saved_key == &expected_key
                 );
@@ -660,20 +944,21 @@ impl Session {
                         tokio::select! {
                             biased;
                             result = &mut tunnel => result,
-                            check = hosted::check_channel(&origin, site.domain.address_check) => {
-                                let mut active = self.record.describe(&self.server, "active", None);
-                                active["check"] = json!(check);
-                                self.app.tunnel.view.send_replace(Some(active));
-                                tunnel.await
-                            }
+                            _ = check_fixed_address(
+                                self.stopped.clone(),
+                                &site.draining,
+                                || hosted::channel_response(&origin, site.domain.address_check),
+                                |check| {
+                                    let mut active = self.record.describe(&self.server, "active", None);
+                                    active["check"] = json!(check);
+                                    self.app.tunnel.publish(Some(active));
+                                },
+                            ) => tunnel.await,
                         }
                     }
                 };
                 match outcome {
-                    Ok(()) => {
-                        hosted::set_invitation(&self.app, &site.domain, Invitation::None).await?;
-                        break;
-                    }
+                    Ok(()) => break, // Runtime owns withdrawal across worker replacements.
                     Err(error) => error,
                 }
             } else {
@@ -689,7 +974,7 @@ impl Session {
                             channel,
                             key: key.clone(),
                             origin: Some(registered.origin),
-                            retiring: false,
+                            intent: Intent::Keep,
                         };
                         self.save(&saved).await?;
                         self.record = saved;
@@ -704,8 +989,12 @@ impl Session {
                 // a conditional `sites_io` update before honoring `stopped`: a racing `detach()`
                 // must never revive the dead address, while a racing `Action::Retire` that wrote
                 // `retiring: true` must never be overwritten with `Paused`.
-                if !self.pause_if_current(channel, &key).await? {
-                    return Ok(());
+                match self.pause_if_current(channel, &key).await {
+                    Ok(false) => return Ok(()),
+                    Ok(true) => {}
+                    // A local write error cannot turn a confirmed rejection into a
+                    // transport failure with a copyable URL.
+                    Err(_) => log::error!(target: "piik.app", "Failed to save the tunnel rejection"),
                 }
                 self.record = Registration::Paused;
                 self.show("unavailable", Some(reason(&error)));
@@ -724,30 +1013,24 @@ impl Session {
                     | TunnelError::CapacityFull(_)
                     | TunnelError::RateLimited(_)
             );
-            self.show("unavailable", Some(reason(&error)));
-            hosted::set_invitation(
-                &self.app,
-                &site.domain,
-                if transient {
-                    Invitation::Retrying
-                } else {
-                    Invitation::Unavailable
-                },
-            )
-            .await?;
-            if !transient {
-                return Ok(());
+            let manual_at = retry_after(&error);
+            let retry_at = transient.then(|| {
+                let local_at = Instant::now() + jittered_delay(delay);
+                manual_at.map_or(local_at, |at| at.max(local_at))
+            });
+            self.app.tunnel.update(Some(Published {
+                status: self.record.describe(&self.server, "unavailable", Some(reason(&error))),
+                retry_at, manual_at,
+            }));
+            if !transient || !self.record.still_published(&site.domain) {
+                let state = if transient { Invitation::Retrying } else { Invitation::Unavailable };
+                hosted::set_invitation(&self.app, &site.domain, state).await?;
             }
-            let local_wait = jittered_delay(delay);
-            let wait = match &error {
-                TunnelError::RateLimited(retry_after) | TunnelError::CapacityFull(retry_after) => {
-                    local_wait.max(retry_after.unwrap_or(Duration::ZERO))
-                }
-                _ => local_wait,
-            };
+            let Some(retry_at) = retry_at else { return Ok(()); };
             tokio::select! {
                 _ = self.stopped.changed() => break,
-                _ = sleep(wait) => {}
+                _ = site.draining.cancelled() => break,
+                _ = sleep_until(retry_at) => {}
             }
             delay = delay.saturating_mul(2).min(RECONNECT_MAX);
             self.show("connecting", None);
@@ -766,6 +1049,7 @@ fn reason(error: &TunnelError) -> &'static str {
         TunnelError::RateLimited(_) => "rate_limited",
         TunnelError::CapacityFull(_) => "capacity",
         TunnelError::InvalidOrigin(_) => "invalid_origin",
-        TunnelError::ProtocolRejected(_) | TunnelError::Transport(_) => "transport",
+        TunnelError::ProtocolRejected(_) => "rejected",
+        TunnelError::Transport(_) => "transport",
     }
 }

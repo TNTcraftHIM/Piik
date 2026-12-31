@@ -4,7 +4,7 @@ import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelCommandRejected, canRetryRoomRequest } from "./channel-requests";
 import { loadRoomHosting } from "./hosting";
 import { roomAddress } from "./navigation";
-import { can, createRoomCommand, type ChannelCommand, type ChannelReply, type ChannelSnapshot, type RoomSettings, type RoomSummary } from "./protocol";
+import { createRoomCommand, refusesReading, type ChannelCommand, type ChannelRequest, type ChannelRoom, type RoomSettings, type RoomSummary } from "./protocol";
 import { RoomCreationInterrupted } from "./room-creation";
 import type { RoomRecovery } from "./room-recovery";
 import type { ChannelView } from "./types";
@@ -22,13 +22,15 @@ export interface RoomAdmissionPort {
   credentialStored(): boolean;
   recovery(): Pick<RoomRecovery, "waiting">;
   hosting(): Pick<BrowserHosting, "register">;
-  action<T>(key: string, work: () => Promise<T>, reportError?: boolean | (() => boolean)): Promise<T>;
+  action<T>(key: string, work: () => Promise<T>): Promise<T>;
+  /** Hands the page a failure nobody waits for. The next start of the same work takes the notice away. */
+  background(key: string, work: Promise<unknown>, stillWanted?: () => boolean): void;
   /** Whether the action with this key is still running. */
   pending(key: string): boolean;
   /** Settles once ready() holds, and fails when the session closes or the wait runs out. */
   until(ready: () => boolean): Promise<void>;
   /** begin runs as the command is sent, from when the room may act on it. */
-  request(command: ChannelCommand, result?: (event: ChannelReply) => void, begin?: () => void): Promise<void>;
+  request: ChannelRequest;
   write(command: ChannelCommand): void;
   /** A check that throws once the connection, session, identity or domain it started with changes. */
   context(): () => void;
@@ -41,7 +43,7 @@ export interface RoomAdmissionPort {
 
 /**
  * Entering rooms by invitation and creating rooms. It owns the invitation this identity was admitted with, until the
- * room's access is lost or revoked or another identity is admitted, and the refusal of the address's invitation,
+ * room refuses the person or ends or another identity is admitted, and the refusal of the address's invitation,
  * which outlives the connection until the page tries another invitation.
  */
 export class RoomAdmission {
@@ -58,20 +60,26 @@ export class RoomAdmission {
 
   /** Another identity was admitted, so the invitation the previous one entered with no longer holds. */
   identityChanged(): void {
+    const admitted = this.admittedInvite;
     this.admittedInvite = undefined;
+    if (!admitted) return;
+    // A link still in the address is offered to the new identity on Welcome.
+    const current = roomAddress(location.hash);
+    if (current.room !== admitted.roomId || current.invite !== admitted.key)
+      this.session.refused(admitted.roomId, admitted.key);
   }
 
-  /** Follows an authority snapshot: once its room is no longer awaited, an admission whose room is no longer readable retires. */
-  update(state: ChannelSnapshot, previousRooms: ChannelSnapshot["channel"]["rooms"] | undefined,
-    recoveringRooms: ReadonlyMap<string, string> | undefined, sameChannel: boolean, restoring: boolean): void {
+  /** Only a refusal or removal ends the admission. Retry a waiting invitation on the same channel. */
+  update(rooms: readonly ChannelRoom[], previousRooms: readonly ChannelRoom[] | undefined, sameChannel: boolean, restoring: boolean): void {
     const admitted = this.admittedInvite;
-    if (admitted && !recoveringRooms?.has(admitted.roomId)) {
-      const room = state.channel.rooms.find(value => value.id === admitted.roomId);
-      const lostAccess = can(previousRooms?.find(value => value.id === admitted.roomId), "read");
-      // A writer can explicitly refuse access even after the recovery wait ended.
-      if ((!sameChannel || !can(room, "read")) && (restoring || room?.available || lostAccess))
-        this.retire(admitted);
+    if (admitted) {
+      const own = ({ id }: ChannelRoom) => id === admitted.roomId, room = rooms.find(own);
+      if (!sameChannel || (room ? refusesReading(room) : previousRooms?.some(own))) this.retire(admitted);
     }
+    // An invitation refused while its host was away enters once the room is back. A Welcome offers the address by itself.
+    const retry = restoring || !sameChannel ? undefined : this.session.view().retryInvitation;
+    if (retry?.reason === "room_host_offline" && rooms.some(room => room.available && retry.current(room.id)
+      && !previousRooms?.find(value => value.id === room.id)?.available)) retry.retry();
   }
 
   private removeInvitationKey(current: URLSearchParams) {
@@ -117,7 +125,7 @@ export class RoomAdmission {
       checkSession();
     }
     const current = currentInvitation();
-    if (!current) return null;
+    if (!current || this.session.pending(entry)) return null;
     const retire = (address: URLSearchParams | null) => {
       if (!currentSession()) return;
       this.session.refused(roomId, key);
@@ -128,11 +136,13 @@ export class RoomAdmission {
     };
     if (wasRefused()) { retire(current); return roomId; }
     this.refusedInvite = undefined;
-    if (this.session.view().refusedInvitation !== undefined) this.session.patch({ refusedInvitation: undefined });
-    await this.session.action(entry, async () => {
+    // The previous attempt may have offered a retry while this one waited for its reply.
+    if (this.session.view().refusedInvitation !== undefined || this.session.view().retryInvitation)
+      this.session.patch({ refusedInvitation: undefined, retryInvitation: undefined });
+    const entering = this.session.action(entry, async () => {
       try { await this.session.request({ type: "enter_room", roomId, inviteKey: key }); }
       catch (error) {
-        if (error instanceof ChannelCommandRejected && (error.message === "room_access_required" || error.message === "room_forbidden"))
+        if (error instanceof ChannelCommandRejected && error.message === "room_access_required")
           retire(currentInvitation());
         else if (currentInvitation() && canRetryRoomRequest(error)) {
           const retry = () => {
@@ -140,7 +150,7 @@ export class RoomAdmission {
               || this.session.view().connection !== "connected" || !currentInvitation()) return;
             void this.accept().catch(() => {});
           };
-          this.session.patch({ retryInvitation: { current: id => id === roomId && !!currentInvitation(), retry } });
+          this.session.patch({ retryInvitation: { current: id => id === roomId && !!currentInvitation(), reason: error.message, retry } });
         }
         throw error;
       }
@@ -149,7 +159,12 @@ export class RoomAdmission {
         this.admittedInvite = { roomId, key };
         if (this.session.credentialStored()) this.removeInvitationKey(current);
       }
-    }, () => !!currentInvitation() && !wasRefused());
+    });
+    // The link itself asked, so the page says what came of it, and the next link takes that away. The room's entry
+    // gives the reason beside its retry.
+    this.session.background("invitation", entering, () => !this.session.pending(entry) && !!currentInvitation() && !wasRefused()
+      && !this.session.view().retryInvitation?.current(roomId));
+    await entering;
     return roomId;
   };
 
@@ -157,13 +172,11 @@ export class RoomAdmission {
   async allocate(settings: RoomSettings) {
     const current = this.session.context(), socket = this.session.socket();
     const hostingMode = this.session.view().state!.channel.hostingMode, serverHosted = hostingMode === "hosted";
-    let room: RoomSummary | undefined;
+    let room: RoomSummary;
     let dispatched = false;
     try {
       // A switch in flight refuses the request instead of storing the room the other way.
-      await this.session.request({ ...createRoomCommand(settings, serverHosted), hostingMode }, event => {
-        if (event.type === "room_created") room = event.room;
-      }, () => { dispatched = true; });
+      ({ room } = await this.session.request({ ...createRoomCommand(settings, serverHosted), hostingMode }, { begin: () => { dispatched = true; } }));
     } catch (error) {
       if (error instanceof Error && error.message === "room_created_connection_failed") throw new RoomCreationInterrupted(undefined, true);
       if (error instanceof Error && (error.message === "unknown_outcome" || error.message === "room_creation_unconfirmed")
@@ -171,10 +184,9 @@ export class RoomAdmission {
       throw error;
     }
     try { current(); } catch (error) {
-      if (room && serverHosted) throw new RoomCreationInterrupted(room.id, true);
+      if (serverHosted) throw new RoomCreationInterrupted(room.id, true);
       throw error;
     }
-    if (!room) throw new Error("invalid_response");
     const roomId = room.id;
     return { room, cancel: () => {
       if (this.session.socket() === socket) this.session.write({ type: "cancel_room_creation", roomId });
@@ -226,5 +238,5 @@ export class RoomAdmission {
       if (creation === "reserved" || (creation === "dispatched" && error instanceof RoomSettingsRejected)) { cancel(); throw error; }
       throw new RoomCreationInterrupted(room.id, creation === "committed");
     }
-  }, false);
+  });
 }

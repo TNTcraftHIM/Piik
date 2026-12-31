@@ -19,28 +19,18 @@ function button(node: ReactNode): ComponentProps<"button"> | undefined {
 
 const controls = {
   button: (activate: () => void) => Btn({ icon: "play", title: "playback.play", hint: "hint-route-p2p", onClick: activate }),
-  chip: (activate: () => void) => Chip({ selected: false, title: "720p", hint: "hint-route-p2p", onClick: activate, children: "720p" }),
-  "locked switch": (activate: () => void) => SwitchItem({ checked: false, label: "Setting", locked: true, note: "Fixed by room", hint: "hint-route-p2p", onChange: activate }),
+  chip: (activate: () => void) => Chip({ selected: false, title: "720p", textTooltip: true, onClick: activate, children: "720p" }),
+  switch: (activate: () => void) => SwitchItem({ checked: false, label: "Setting", note: "Fixed by room", onChange: activate }),
 };
 
 describe("Hinted control activation", () => {
-  it("keeps a dialog invoker focused so native modal dismissal can return to it", () => {
-    const activate = vi.fn(), blur = vi.fn();
-    const control = button(Btn({ icon: "sliders", title: "host.settings.button", textTooltip: true,
-      hasPopup: "dialog", onClick: activate }))!;
-    control.onClick!({ detail: 1, currentTarget: { blur } } as unknown as MouseEvent<HTMLButtonElement>);
-    expect(activate).toHaveBeenCalledOnce();
-    expect(blur).not.toHaveBeenCalled();
-  });
-
-  it("does not wrap enabled SwitchItem in a tooltip or blur on click", () => {
-    const activate = vi.fn(), blur = vi.fn();
-    const node = SwitchItem({ checked: false, label: "Setting", hint: "hint-route-p2p", onChange: activate });
+  it("does not wrap enabled SwitchItem in a tooltip", () => {
+    const activate = vi.fn();
+    const node = SwitchItem({ checked: false, label: "Setting", onChange: activate });
     const control = button(node)!;
     expect(control["aria-disabled"]).toBeUndefined();
-    control.onClick!({ detail: 1, currentTarget: { blur } } as unknown as MouseEvent<HTMLButtonElement>);
+    control.onClick!({ detail: 1 } as MouseEvent<HTMLButtonElement>);
     expect(activate).toHaveBeenCalledWith(true);
-    expect(blur).not.toHaveBeenCalled();
   });
 
   it.each([{ note: "Unavailable" }, { description: "Unavailable" }])("soft-disables a disabled SwitchItem that explains itself (%o) so the explanation remains reachable", explanation => {
@@ -52,22 +42,9 @@ describe("Hinted control activation", () => {
     expect(activate).not.toHaveBeenCalled();
   });
 
-  it.each(Object.entries(controls))("%s applies the chosen action before focus-leave commits a draft", (_name, render) => {
-    const changes: string[] = [];
-    let pendingDraft = true;
-    const control = button(render(() => { pendingDraft = false; changes.push("chosen action"); }))!;
-    const blur = vi.fn(() => { if (pendingDraft) changes.push("unconfirmed draft"); });
-
-    control.onClick!({ detail: 1, currentTarget: { blur } } as unknown as MouseEvent<HTMLButtonElement>);
-
-    expect(changes).toEqual(["chosen action"]);
-    expect(blur).toHaveBeenCalledOnce();
-  });
-
-  it.each(Object.entries(controls))("%s keeps keyboard focus when activated", (_name, render) => {
-    const activate = vi.fn();
-    const blur = vi.fn();
-    button(render(activate))!.onClick!({ detail: 0, currentTarget: { blur } } as unknown as MouseEvent<HTMLButtonElement>);
+  it.each(Object.entries(controls))("%s keeps its focus after a mouse press, so its panel still hears the next key", (_name, render) => {
+    const activate = vi.fn(), blur = vi.fn();
+    button(render(activate))!.onClick!({ detail: 1, currentTarget: { blur } } as unknown as MouseEvent<HTMLButtonElement>);
     expect(activate).toHaveBeenCalledOnce();
     expect(blur).not.toHaveBeenCalled();
   });

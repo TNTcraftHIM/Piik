@@ -1,6 +1,7 @@
 import type shaka from "shaka-player";
 import { attachWatchDashReader } from "./watch-dash-loader";
-import { watchReaderFailures, type WatchByteReader } from "./watch-resource";
+import type { WatchTrack } from "./watch-media";
+import { FORWARD_BUFFER_SECONDS, watchReaderFailures, type WatchByteReader } from "./watch-resource";
 
 function dashFailure(error: unknown, fromReader: boolean): Error {
   // Never expose Shaka's data array, which can contain resource URLs or platform diagnostics.
@@ -45,7 +46,8 @@ export class WatchDashMedia {
     private signal: AbortSignal,
     private failed: (error: Error) => void,
   ) {}
-  async open(): Promise<void> {
+  /** Shaka loads from the start position, read when the player is ready to load. */
+  async open(startPosition?: () => number | undefined): Promise<void> {
     try {
       const library = (await import("shaka-player")).default;
       this.signal.throwIfAborted();
@@ -53,6 +55,7 @@ export class WatchDashMedia {
       if (!library.Player.isBrowserSupported())
         throw new Error("watch_media_unsupported");
       const player = (this.player = new library.Player());
+      player.configure({ streaming: { bufferingGoal: FORWARD_BUFFER_SECONDS } });
       let url: string;
       if (typeof this.source === "string") {
         player.configure({ manifest: {
@@ -74,11 +77,14 @@ export class WatchDashMedia {
         if (!this.signal.aborted && !this.closed)
           this.failed(dashFailure((event as unknown as { detail: unknown }).detail, !!this.bridge));
       });
+      // Shaka reports the tracks once they are known and again when the one in use changes.
+      for (const event of ["audiotrackschanged", "trackschanged", "textchanged"])
+        player.addEventListener(event, () => this.video.dispatchEvent(new Event("tracks")));
       await player.attach(this.video);
       this.signal.throwIfAborted();
       await player.load(
         url,
-        undefined,
+        startPosition?.(),
         "application/dash+xml",
       );
     } catch (error) {
@@ -90,6 +96,21 @@ export class WatchDashMedia {
   audioAvailable(): boolean | undefined {
     const track = this.player?.getVariantTracks().find(track => track.active);
     return track ? track.audioId !== null || !!track.audioCodec : undefined;
+  }
+  audioTracks(): readonly WatchTrack[] {
+    return this.player?.getAudioTracks().map((track, id) => ({ id, language: track.language, selected: track.active,
+      name: track.label || track.roles.join(", ") || track.codecs || "", channels: track.channelsCount?.toString() })) ?? [];
+  }
+  selectAudioTrack(id: number): void {
+    const track = this.player?.getAudioTracks()[id];
+    if (track) this.player!.selectAudioTrack(track);
+  }
+  subtitleTracks(): readonly WatchTrack[] {
+    return this.player?.getTextTracks().map(track => ({ id: track.id, language: track.language, selected: track.active,
+      name: track.label || track.roles.join(", ") || track.codecs || "" })) ?? [];
+  }
+  selectSubtitleTrack(id: number | null): void {
+    this.player?.selectTextTrack(this.player.getTextTracks().find(track => track.id === id));
   }
   close(): void {
     if (this.closed) return;

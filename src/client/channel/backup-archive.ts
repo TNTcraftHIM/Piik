@@ -22,6 +22,8 @@ export interface BackupVisitor {
   row(value: BackupHistoryRow): void | Promise<void>;
   content(digest: string, file: File): void | Promise<void>;
 }
+/** What room creation can take from a file: a copy fills a new room's draft, a backup restores its own room. */
+export type RoomArchiveInspection = { kind: "room" } | { kind: "room_copy"; settings: Partial<RoomCopyInfo>; retainedFileCount: number };
 type HostedArchiveTarget =
   | { kind: "room"; domainId: string; roomId?: string }
   | { kind: "room_copy"; settings: Extract<ChannelCommand, { type: "create_room" }> };
@@ -32,9 +34,12 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 const manifest = "manifest.json", history = "history.ndjson", users = "users.ndjson";
 const zipOptions = { useWebWorkers: false, compressionMethod: 0, level: 0 } as const;
 
-function backupFailure(error: unknown): never {
+/** `unreadable` names the file that was moved, changed or removed before it was read. */
+const backupFailure = (unreadable: "backup_file_unreadable" | "attachment_unavailable") => (error: unknown): never => {
+  if (error instanceof DOMException && (error.name === "NotReadableError" || error.name === "NotFoundError"))
+    throw new Error(unreadable, { cause: error });
   throw error instanceof Error ? error : new Error(typeof error === "string" ? error : "operation_failed");
-}
+};
 
 async function runtime(): Promise<Runtime> {
   const module = await loadRoomHosting();
@@ -49,7 +54,14 @@ function inventory(metadata: BackupMetadata): Map<string, RetainedBackupFile> {
 
 /** Inspect metadata; domain records are preflighted before restore, room visitors validate history and content. */
 export function readBackup(blob: Blob, visitor?: BackupVisitor): Promise<BackupMetadata> {
-  return readArchive(blob, visitor).then(({ metadata }) => metadata).catch(backupFailure);
+  return readArchive(blob, visitor).then(({ metadata }) => metadata).catch(backupFailure("backup_file_unreadable"));
+}
+
+export async function inspectRoomArchive(blob: Blob): Promise<RoomArchiveInspection> {
+  const metadata = await readBackup(blob);
+  if (metadata.kind === "domain") throw new Error("expected_room_archive");
+  return metadata.kind === "room" ? { kind: "room" }
+    : { kind: "room_copy", settings: metadata.roomInfo ?? {}, retainedFileCount: metadata.retainedFiles.length };
 }
 
 export async function prepareHostedRoomArchive(blob: Blob, target: HostedArchiveTarget, current: () => void) {
@@ -68,7 +80,7 @@ export async function prepareHostedRoomArchive(blob: Blob, target: HostedArchive
       if (target.kind === "room" && !validBackupSequence(row.seq)) throw new Error("invalid_backup_history");
     },
     content(digest, file) { current(); contents.set(digest, file); },
-  }, target).catch(backupFailure);
+  }, target).catch(backupFailure("backup_file_unreadable"));
   current();
   if (metadata.kind === "domain" || !archive) throw new Error("invalid_backup");
   return { metadata, archive, contents };
@@ -203,7 +215,7 @@ function verifiedContent(module: Runtime, descriptor: ChannelAttachment) {
 
 /** The caller supplies a stable snapshot; no live storage or file authority is changed here. */
 export function writeBackup(metadata: Exclude<BackupMetadata, { kind: "domain" }>, rows: AsyncIterable<BackupHistoryRow>, open?: (file: RetainedBackupFile) => Promise<Blob>, signal?: AbortSignal): Promise<Blob> {
-  return writeArchive(metadata, rows, open, signal).catch(backupFailure);
+  return writeArchive(metadata, rows, open, signal).catch(backupFailure("attachment_unavailable"));
 }
 
 async function writeArchive(metadata: Exclude<BackupMetadata, { kind: "domain" }>, rows: AsyncIterable<BackupHistoryRow>, open?: (file: RetainedBackupFile) => Promise<Blob>, signal?: AbortSignal): Promise<Blob> {

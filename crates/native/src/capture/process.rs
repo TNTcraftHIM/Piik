@@ -210,6 +210,7 @@ impl Encoding {
         latest: Option<RawFrame>,
         capture_metrics: Option<Arc<crate::diagnostics::CaptureFrames>>,
     ) -> Result<Self> {
+        super::output::windows_encoder(codec, execution)?;
         let (stop, stopped) = watch::channel(None);
         let shared = Arc::new(Shared {
             state: Mutex::new(State {
@@ -310,6 +311,19 @@ enum Work {
     Frame(RawFrame, bool),
     Wait,
 }
+fn can_retry_in_software(
+    codec: VideoCodec,
+    execution: EncodingExecution,
+    error: &anyhow::Error,
+) -> bool {
+    matches!(
+        execution,
+        EncodingExecution::Auto | EncodingExecution::Hardware
+    ) && matches!(codec, VideoCodec::H264 | VideoCodec::Av1)
+        && error.is::<super::mf_common::HardwareEncoderFailed>()
+        && gpu::device_lost(error).is_none()
+}
+
 async fn supervise(
     shared: Arc<Shared>,
     stopped: watch::Receiver<Option<Result<(), String>>>,
@@ -357,12 +371,7 @@ async fn supervise(
                     s.latest = None;
                 }
             }
-            Err(error)
-                if matches!(codec, VideoCodec::H264 | VideoCodec::Av1)
-                    && resolved_execution != EncodingExecution::Software
-                    && error.is::<super::mf_common::HardwareEncoderFailed>()
-                    && gpu::device_lost(&error).is_none() =>
-            {
+            Err(error) if can_retry_in_software(codec, resolved_execution, &error) => {
                 // child() has joined the failed implementation. Keep this one
                 // encoder's clock/settings and require its next independent AU.
                 resolved_execution = EncodingExecution::Software;
@@ -642,11 +651,27 @@ mod tests {
         }
     }
     impl EncodingControl {
+        pub(crate) fn fail_test_worker(&self) {
+            self.0.finish(&Err(anyhow!("test worker ended after startup")));
+        }
+
+        pub(crate) fn take_test_keyframe_request(&self) -> bool {
+            std::mem::take(&mut self.0.state.lock().unwrap().keyframe)
+        }
         pub(crate) fn test_output(&self, qpc: i64, frame: EncodedFrame) {
             self.0.output(qpc, frame, &mut None);
         }
     }
     impl Encoding {
+        pub(crate) fn with_test_exit_gate(release: std::sync::mpsc::Receiver<()>) -> Self {
+            let mut encoding = proxy();
+            encoding.thread = Some(thread::spawn(move || {
+                release.recv_timeout(Duration::from_secs(5))?;
+                Ok(())
+            }));
+            encoding
+        }
+
         pub(crate) fn with_test_frame(frame: EncodedFrame) -> Self {
             let mut encoding = proxy();
             encoding.shared.state.lock().unwrap().frame = Some(frame);
@@ -665,6 +690,81 @@ mod tests {
             encoding
         }
     }
+    #[test]
+    fn windows_worker_preserves_execution_and_limits_software_retry() -> Result<()> {
+        use super::super::{
+            mf_common::HardwareEncoderFailed, output::windows_encoder, ActualEncoderExecution,
+        };
+        use EncodingExecution::{Auto, Hardware, HardwareOnly, Software};
+
+        let failure = super::super::mf_common::encode_failure(windows::Win32::Foundation::E_FAIL.into());
+        let lost = anyhow::Error::from(windows::core::Error::from_hresult(
+            windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED,
+        ))
+        .context(HardwareEncoderFailed);
+        assert!(!can_retry_in_software(VideoCodec::H264, Auto, &lost));
+        for execution in [Auto, Hardware, HardwareOnly, Software] {
+            let start = Command::Start {
+                settings: Settings {
+                    width: 640,
+                    height: 360,
+                    fps: 30,
+                    bitrate: 500_000,
+                    degradation_preference: crate::capture::DegradationPreference::Balanced,
+                },
+                timing: FrameTiming::Capture,
+                codec: VideoCodec::H264,
+                execution,
+            };
+            let wire = serde_json::to_value(&start)?;
+            if execution == HardwareOnly {
+                assert_eq!(wire["execution"], "hardwareOnly");
+            }
+            let Command::Start {
+                execution: received,
+                ..
+            } = serde_json::from_value(wire)?
+            else {
+                panic!("expected worker start")
+            };
+            assert_eq!(received, execution);
+            let expected = if execution == Software {
+                ActualEncoderExecution::Software
+            } else {
+                ActualEncoderExecution::Hardware
+            };
+            for codec in [VideoCodec::H264, VideoCodec::Av1] {
+                assert_eq!(windows_encoder(codec, received)?, expected);
+                assert_eq!(
+                    can_retry_in_software(codec, received, &failure),
+                    matches!(execution, Auto | Hardware)
+                );
+            }
+            let hevc = VideoCodec::Hevc {
+                main_tier_ceiling: 30,
+            };
+            assert!(!can_retry_in_software(hevc, received, &failure));
+            if execution == HardwareOnly {
+                assert_eq!(
+                    windows_encoder(hevc, received)?,
+                    ActualEncoderExecution::Hardware
+                );
+                assert_eq!(
+                    windows_encoder(VideoCodec::Vp8, received)
+                        .unwrap_err()
+                        .to_string(),
+                    "unsupported_encoding_execution"
+                );
+            } else {
+                assert_eq!(
+                    windows_encoder(VideoCodec::Vp8, received)?,
+                    ActualEncoderExecution::Software
+                );
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn child_completion_keeps_device_loss_before_codec_failure_before_broken_pipe() {
         use super::super::mf_common::HardwareEncoderFailed;
