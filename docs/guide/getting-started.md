@@ -52,7 +52,7 @@ When a public room is online, **Invite** on the **Rooms** overview shares the ch
 
 Open the invitation beside the room title. When the channel does not have a reachable address yet, the invitation card shows the address status instead of a room code or QR code.
 
-- **Send a room link.** Select **Copy** beside the link and send it to your friends. In a private room, the first copy creates the invitation. Once the link is ready, phones with system sharing also offer **Send invitation**. Select it to choose an app.
+- **Send a room link.** Select **Copy** beside the link and send it to your friends. Phones with system sharing also offer **Send invitation**. Select it to choose an app.
 - **Invite someone next to you.** Expand **More ways to invite** and ask them to scan the QR code shown above **Room code**.
 - **Share the room code.** Expand **More ways to invite**. At the bottom, select **Show** beside **Room code**, then select **Copy** and send the six-digit code to friends on the same channel. In a room with a password, they also enter the password. Use the link with older versions.
 - **Forward a received link.** On the page you joined from, open the invitation and select **Copy** beside the link while the invitation is valid.

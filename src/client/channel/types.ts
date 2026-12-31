@@ -7,7 +7,7 @@ import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { ViewSource, WatchPlayback, WatchMode } from "./protocol";
 import type { MissingSource } from "./source-following";
-import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, HostingMode, RoomCreationPolicy, RoomInvitationState, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate, RemovableRoomPage } from "./protocol";
+import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, HostingMode, RoomCreationPolicy, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate, RemovableRoomPage } from "./protocol";
 export type { ChatOptions } from "./protocol";
 import type { ChannelAttachments, DraftFile } from "./attachments";
 import type { FeedbackCue } from "./feedback-audio";
@@ -366,7 +366,7 @@ export interface ChannelActions {
   enterRoomCode(code: string, password?: string): Promise<string>;
   enterRoom(roomId: string, password: string): Promise<void>;
   createRoomInvite(roomId: string): Promise<string | null>;
-  getRoomInvite(roomId: string): Promise<RoomInvitationState>;
+  getRoomInvite(roomId: string): Promise<string | null>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;
   startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
   cameraPreviews: typeof loadCameraPreviews;

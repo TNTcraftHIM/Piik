@@ -313,7 +313,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       setHistoryChangesByRoom(previous => ({ ...previous, [roomId]: { clearedThrough: nextMessage.current - 1, deleted: new Set() } }));
     },
     interactionsByRoom: new Map(interaction ? [["friday", interaction]] : []), sourceReactions, roomBackupAvailable, nativeRoomOpenFailure: async () => undefined,
-    getRoomInvite: async (roomId: string) => ({ state: "available" as const, url: invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample` }),
+    getRoomInvite: async (roomId: string) => invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample`,
     issueRoomCode: async (_roomId: string, requirePassword: boolean) => requirePassword ? "482913" : "318604",
     createRoomInvite: async (roomId: string) => {
       const next = `${invites[roomId] ?? `https://friends.example/#room=${roomId}&invite=sample`}-new`;

@@ -16,7 +16,7 @@ import { ChannelConversation } from "./conversation";
 import { roomHash, selectedRoom } from "./navigation";
 import { historyProfileIds } from "./message-history";
 import { otherViewerCounts, userProfile } from "./presentation";
-import { type ProfileUpdate, type RemovableRoomPage, type ChannelCommand, type ChannelEvent, type ChannelPublication, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomInvitationState, type RoomSettings, type WatchActivity } from "./protocol";
+import { type ProfileUpdate, type RemovableRoomPage, type ChannelCommand, type ChannelEvent, type ChannelPublication, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomSettings, type WatchActivity } from "./protocol";
 import { ChannelAttachments } from "./attachments";
 import { type SourceTarget, messageRemoved, type ChannelAccount, type CaptureOptions, type ChannelView, type OwnerBootstrap } from "./types";
 import { BrowserHosting } from "./browser-hosting";
@@ -1267,7 +1267,8 @@ export class ChannelSession {
     url.hash = roomHash(roomId, key);
     return url.href;
   }
-  getRoomInvite = async (roomId: string): Promise<RoomInvitationState> => {
+  /** The room's current invitation, made here for a room that has none yet. */
+  getRoomInvite = async (roomId: string): Promise<string | null> => {
     const localWriter = () => {
       const { state, sessionId, self } = this.view;
       const room = state?.channel.rooms.find(room => room.id === roomId);
@@ -1284,17 +1285,17 @@ export class ChannelSession {
       current();
       const active = localWriter();
       if (active?.host !== writer.host || active.bindingId !== writer.bindingId) throw new Error("stale_room_host");
-      return key ? { state: "available", url: this.roomInvitationURL(roomId, key) } : { state: "missing" };
+      return key ? this.roomInvitationURL(roomId, key) : this.makeRoomInvite(roomId);
     }
     const { invitation } = await this.request({ type: "get_room_invite", roomId });
-    return invitation.state === "available"
-      ? { state: "available", url: this.roomInvitationURL(roomId, invitation.key) } : invitation;
+    return invitation.state === "available" ? this.roomInvitationURL(roomId, invitation.key) : this.makeRoomInvite(roomId);
   };
-  createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, async () => {
+  private async makeRoomInvite(roomId: string): Promise<string | null> {
     const { key } = await this.request({ type: "room_invite", roomId });
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
-  });
+  }
+  createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, () => this.makeRoomInvite(roomId));
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, async () => {
     const admitted = this.roomAdmission.admitted();
     await this.request({ type: "revoke_room_access", roomId, userId });

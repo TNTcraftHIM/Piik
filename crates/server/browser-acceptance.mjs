@@ -1852,15 +1852,6 @@ async function roomsAndFiles() {
   await until("returning to visible chat reads the new message", readPosition, seq => seq === readBeforeSettings + 1);
   await until("unadmitted user loses hidden directory entry", () => view(2), value => !value.state.channel.rooms.some(value => value.id === room.id));
   await roomInvitation(0, room.id);
-  const invitationState = await until("room invitation controls finish loading", () => evaluate(0, `(() => {
-    const panel = document.querySelector('.c3-room-invitation:popover-open');
-    const generate = panel?.querySelector('.c3-invitation-link button[aria-label="Copy invitation"]');
-    return { url: panel?.querySelector('.c3-invitation-link input')?.value,
-      canGenerate: !!generate?.checkVisibility() && !generate.disabled && generate.getAttribute('aria-disabled') !== 'true' };
-  })()`), value => value.url || value.canGenerate);
-  if (!invitationState.url) {
-    await browser(0, "find", "role", "button", "click", "--name", "Copy invitation", "--exact");
-  }
   const previousInvite = await until("current room invitation is loaded", () => evaluate(0,
     "document.querySelector('.c3-room-invitation:popover-open .c3-invitation-link input')?.value"), Boolean);
   await browser(0, "click", ".c3-room-invitation:popover-open .c3-invitation-link .c3-inline-confirm button");
