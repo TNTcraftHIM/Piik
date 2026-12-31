@@ -154,7 +154,10 @@ describe("encoding choices follow the source", () => {
     const render = (sources: ShareState["sources"]) => renderToStaticMarkup(createElement(ShareSettings, { id: "settings",
       share: { ...share, sources, target: { kind: "screen", id: "share" },
         selectedNative: { ...share.selectedNative!, target: { kind: "display", sourceId: "1", title: "Screen" } },
-        channel: { ...share.channel, sourceAudio: () => ({ hasAudio: false }) } as ChannelController },
+        channel: { ...share.channel, sourceAudio: () => ({
+          hasAudio: false, sourceAudioAvailable: false, available: false, audible: false,
+          level: 1, muted: false, canMute: false, busy: false, bitrate: 0,
+        }) } },
     }));
     const missing = say("channel.error.captureWorkerExecutableMissing");
     expect(render({ kind: "failed", error: "capture_worker_executable_missing" })).toContain(missing);
