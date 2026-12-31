@@ -183,10 +183,6 @@ function ChannelVideoInput({ input, sourcePaused, backgroundPaused, localSource,
     }} />;
 }
 
-function readStickPositions() {
-  return readRoomPreferences("stickPositions");
-}
-
 /** A failed picture operation stays with its picture until its owner clears it or it is dismissed. The help names its
  *  guide only where the picture is shown whole. */
 export function PictureFailure({ error, help = true, reveal, onDismiss }: { error: ChannelErrorInput; help?: boolean; reveal?: boolean; onDismiss?(): void }) {
@@ -570,10 +566,8 @@ export function ChannelVideo({ stream, returning, waitingStatus, owned, localSou
         <RemoteControl channel={input ?? null} videoRef={playbackRef} available={interactive && ready && !sourcePaused &&
           !!selected && shown(selected) && (!input?.route || input.route.flowId === selected.flowId)}
         pictureFit={pictureFit} pictureRotation={pictureRotation} touchMode={remoteTouchMode}
-        onAvailableChange={setRemoteControlEnabled}
-        readStickPositions={readStickPositions} onStickPositionChange={(side, position) => {
-          saveRoomPreferences({ stickPositions: { ...readStickPositions(), [side]: position } });
-        }} />
+        immersive={theaterMode || fullscreen.active} onToggleImmersive={onToggleTheater}
+        onAvailableChange={setRemoteControlEnabled} />
       </PlaybackControlsAttention.Provider>}
       <span ref={pictureTrigger} className="lr-playback-more"><Btn icon={owned ? "tv" : "settings"} quiet title={pictureSettings} textTooltip
         popoverTarget={pictureId} controls={pictureId} expanded={pictureOpen} /></span>

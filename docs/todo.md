@@ -693,9 +693,6 @@ recovery and shutdown.
 
 ### Non-blocking interface refinement
 
-- [ ] **Gamepad buttons on touch screens.** Let the virtual joystick send
-  button presses alongside its axes through the existing gamepad report.
-  Check simultaneous presses, cancelled touches and release on loss of control.
 - [ ] **Remote control discovery, data-channel status and approval alerts.**
   Verify first-time consent on macOS and Windows and the Linux portal flow.
   Check pending requests while switching rooms or sources, including withdrawal

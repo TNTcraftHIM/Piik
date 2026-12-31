@@ -3,8 +3,7 @@ import { expect, it, vi } from "vitest";
 import { RemoteKeyboard } from "../src/client/components/living/RemoteKeyboard";
 import { say, setCopy } from "../src/client/ui/copy";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
-import { RemoteKeyboardPresses } from "../src/client/remote-control/keyboard";
-import { RemoteTouchpad } from "../src/client/remote-control/touchpad";
+import { RemoteDirectionKeys, RemoteKeyboardPresses } from "../src/client/remote-control/keyboard";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 function mountKeyboard() {
@@ -63,9 +62,7 @@ it("offers the key that ends control only where there are keys", async () => {
   const show = async (key: string) => {
     await act(() => root.render(createElement(RemoteKeyboard, {
       key, platform: "windows", input() {}, touch: true, close() {}, releaseKey: 10, onReleaseKeyChange() {},
-      virtualSticks: { checked: true, onChange() {} },
     })));
-    expect(container.textContent).toContain(say("remote.virtualSticks"));
     return container.textContent?.includes(say("remote.releaseKey"));
   };
   try {
@@ -102,7 +99,7 @@ function setup() {
   };
   renew();
   const input: RemoteInputSession["input"] = event => session.input(event);
-  const stick = new RemoteTouchpad(() => null, input, () => {}, () => {}, { scale: 1, transform: () => {} });
+  const stick = new RemoteDirectionKeys(event => session.input(event), { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD" });
   return { channel, session, keyboard: new RemoteKeyboardPresses(input), stick, renew };
 }
 const key = (code: string, down: boolean) => ({ type: "key", code, down, grant });
@@ -221,7 +218,7 @@ it.each(["reset", "revoke", "release"] as const)("clears old holds on %s and wai
     channel.sent.length = 0;
     vi.advanceTimersByTime(450);
     session.input({ type: "key", code: "KeyW", down: true, repeat: true });
-    stick.reset();
+    stick.direction(0, 0);
     expect(channel.sent).toEqual([]);
     keyboard.down(2, ["KeyW"], false);
     keyboard.up(1);

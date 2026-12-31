@@ -150,7 +150,8 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const samplePictureId = "sample-screen-0";
   const remoteRequestCount = Number(query.get("remote-request") ?? 0);
   const remoteRequestFailMac = query.get("remote-request-fail") === "mac";
-  const remoteViewerMode = query.get("remote-viewer") === "off" ? "off" : query.get("remote-viewer") === "ask" ? "ask" : query.get("remote-viewer") === "route" ? "route" : null;
+  // `control` grants a request at once, on a computer that takes a gamepad; `keys` on one that does not.
+  const remoteViewerMode = (["off", "ask", "route", "control", "keys"] as const).find(mode => mode === query.get("remote-viewer"));
   const previewInputChannels = useMemo(() => {
     const channels = new Map<string, InputTransport>();
     if (!remoteViewerMode) return channels;
@@ -166,10 +167,15 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
           const sent = JSON.parse(data);
           if (remoteViewerMode === "route" && sent.type === "request")
             queueMicrotask(() => target.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ state: "suspended", mode: "ask", platform: "windows", intent: sent.intent, reason: "route" }) })));
+          const controls = remoteViewerMode === "control" || remoteViewerMode === "keys"
+            ? { mode: "ask", platform: "windows", capabilities: ["remoteControl", "text", ...remoteViewerMode === "control" ? ["gamepad"] : []] } : null;
+          if (controls && sent.type === "request")
+            queueMicrotask(() => target.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ ...controls, state: "active", intent: sent.intent, grant: "0".repeat(64) }) })));
+          else if (controls && sent.type !== "sync") window.dispatchEvent(new CustomEvent("piik-preview-input", { detail: sent }));
           if (sent.type !== "sync") return;
           const reply = remoteViewerMode === "off"
             ? { state: "unavailable", mode: "off", platform: "windows", capabilities: ["remoteControl"] }
-            : { state: "ready", mode: "ask", platform: "windows" };
+            : { state: "ready", mode: "ask", platform: "windows", ...controls };
           queueMicrotask(() => target.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(reply) })));
         } catch { /* ignore invalid preview message */ }
       },

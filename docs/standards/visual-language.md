@@ -1246,14 +1246,19 @@ in one target. Expanded buttons, scrolling and pointer movement share
 the existing input grant and pointer geometry; the keyboard keeps its separate
 docked surface.
 
-Virtual joysticks sit inside the picture with separate left and right handles.
-When the player controls' idle delay expires, each handle parks at its picture
-edge as a dark bezel pull with a 44 px touch target. The joystick stays at its
-chosen position; dragging the handle or its arrow keys move it. The handles stay
-clear of the playback bar. In touch-only mode, the base stays transparent,
-the ring marks the touch area while the handle is active, and the thumb appears
-during contact. The remote keyboard groups the joystick controls under Local
-controls and shows mode and visibility settings when joysticks are enabled.
+The virtual gamepad lies over the picture on touch devices, opened and closed by
+its button after the remote keyboard's. Its controls act as a game controller or
+as keys and mouse buttons, and replace the mini mouse while they show. They use
+the dark translucent face of the picture's tools in both themes and invert while
+held. Places and sizes count in units of about a fingertip from the edges of the
+control's own side, so a layout keeps its reach on every screen; landscape and
+portrait have their own. Movement and the main actions rest under the thumbs,
+menus and shoulders stand above them, and the middle of the picture stays clear,
+following [Microsoft's touch-control guide](https://learn.microsoft.com/en-us/gaming/gdk/docs/features/common/game-streaming/building-touch-layouts/game-streaming-tak-designers-guide).
+A picture too small for a whole pad fills the page first. Between the controls,
+a swipe moves the mouse and a tap clicks in place. Button settings edits the
+layout on the picture itself and sends no input meanwhile. Each finger owns what
+it holds; ending the touch, leaving the page or losing control releases it.
 
 Visual source choices (windows, screens and cameras) share named thumbnail cards,
 including their focus, hover and refresh treatment. Thumbnails fit the whole frame

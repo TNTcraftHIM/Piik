@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { U32_MAX } from "../../shared/core-limits";
 import { remoteShortcutKeySchema } from "../remote-control/protocol";
+import { REMOTE_PAD_DEFAULTS, remotePadSchema } from "../remote-control/pad-layout";
 import { feedbackClipSchema } from "../channel/feedback-clip";
 import { voiceShortcutBindingSchema } from "../channel/voice-shortcut-binding";
 import { voiceProcessingModes } from "../media/audio-capture";
@@ -15,8 +16,6 @@ const roomLayoutSchema = z.enum(["full", "minimal"]);
 export type RoomLayout = z.infer<typeof roomLayoutSchema>;
 /** The layout of a site with no saved choice. */
 export const DEFAULT_ROOM_LAYOUT: RoomLayout = "minimal";
-const unitCoordinate = z.number().min(0).max(1);
-const stickPosition = z.object({ x: unitCoordinate, y: unitCoordinate });
 
 const storedVoiceShortcut = voiceShortcutBindingSchema.nullable().catch(null).optional();
 
@@ -80,9 +79,7 @@ const roomPreferencesSchema = z.object({
   combineKeys: z.boolean().default(false),
   remoteReleaseKey: remoteShortcutKeySchema.default(10),
   remoteStopKey: remoteShortcutKeySchema.default(10),
-  virtualSticksEnabled: z.boolean().default(true),
-  stickPositions: z.object({ left: stickPosition.optional(), right: stickPosition.optional() }).default({}),
-  touchOnlySticks: z.boolean().default(false),
+  remotePad: remotePadSchema.default(REMOTE_PAD_DEFAULTS),
   remoteTouchMode: z.enum(["direct", "trackpad"]).default("direct"),
   couchJumpBest: z.number().int().min(0).default(0),
 });

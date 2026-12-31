@@ -102,23 +102,23 @@ it.each(["workspace", "quick"])("retires the %s layout while retaining independe
   expect(written).not.toHaveProperty("sharingView");
 });
 
-it("adds stick defaults to existing preferences and persists only normalized positions", () => {
+it("keeps a person's on-screen gamepad and leaves a damaged one to its defaults", () => {
   const values = storage();
   const previous = { roomLayout: "minimal", pictureFit: "cover", remoteTouchMode: "trackpad" };
   values.set("piik:room-preferences:v1", JSON.stringify(previous));
   expect(readRoomPreferences()).toMatchObject({
-    ...previous, virtualSticksEnabled: true, stickPositions: {}, touchOnlySticks: false,
+    ...previous, remotePad: { shown: false, mode: "gamepad", layouts: {} },
   });
 
-  const sticks = {
-    virtualSticksEnabled: false,
-    stickPositions: { left: { x: 0, y: .25 }, right: { x: 1, y: .75 } },
-    touchOnlySticks: true,
-  };
-  expect(saveRoomPreferences(sticks)).toBe(true);
-  expect(saveRoomPreferences({ stickPositions: { left: { x: 1.1, y: 0 } } })).toBe(false);
-  expect(saveRoomPreferences({ stickPositions: { right: { x: 1, y: -.1 } } })).toBe(false);
-  expect(readRoomPreferences()).toMatchObject({ ...previous, ...sticks });
+  const control = { id: "KeyE", side: "right" as const, x: 1.2, y: 3, size: 1.2 };
+  const remotePad = { shown: true, mode: "keyboard" as const, opacity: .5, layouts: { "keyboard-wide": [control] } };
+  expect(saveRoomPreferences({ remotePad })).toBe(true);
+  expect(saveRoomPreferences({ remotePad: { ...remotePad, opacity: 0 } })).toBe(false);
+  expect(saveRoomPreferences({ remotePad: { ...remotePad, layouts: { "keyboard-wide": [control, control] } } })).toBe(false);
+  expect(readRoomPreferences()).toMatchObject({ ...previous, remotePad });
+
+  values.set("piik:room-preferences:v1", JSON.stringify({ ...previous, remotePad: { shown: "yes" } }));
+  expect(readRoomPreferences()).toMatchObject({ ...previous, remotePad: { shown: false } });
 });
 
 it("rejects malformed saved data and invalid patches while retaining useful defaults", () => {

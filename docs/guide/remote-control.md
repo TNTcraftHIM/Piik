@@ -101,15 +101,26 @@ On a phone or tablet, use these gestures:
 
 For a movable pointer, choose **Playback settings → Default touch mode → Trackpad**.
 
-To open a virtual stick, tap its **L** or **R** handle at the picture's edge. Drag the handle to reposition it. In **Keys + mouse**, the left stick presses WASD and the right stick moves the mouse; lifting your finger releases its input.
+### Use the virtual gamepad
 
-In **Remote keyboard → Local controls**, do one of the following:
+Once you have control, tap **Virtual gamepad** on the playback bar to show its buttons over the picture. If the picture is too small, it fills the page. Tap again to hide them.
 
-- **Use analog controller sticks:** Choose **Stick mode → Gamepad**. This option appears when the shared App supports gamepads and no physical controller is connected on your viewing device.
-- **Show the stick thumb only during touch:** Turn on **Show only while touching**.
-- **Remove the virtual sticks and their handles:** Turn off **Virtual joysticks**.
+Tap **Button settings** at the top of the picture. If the shared computer supports gamepads, you can switch between two layouts. Otherwise, you’ll see **Keys + mouse** only.
 
-**Note:** Keys + mouse maps to keyboard keys and mouse movement. Gamepad maps to a controller's analog sticks; it needs gamepad support on the shared computer.
+- **Gamepad** sends input to a [virtual Xbox 360 controller](#use-a-gamepad) on the shared Windows computer.
+- **Keys + mouse:** Each button presses a key, a key combination or a mouse button. No gamepad driver is needed.
+
+In **Button settings**, you can also:
+
+- **Move a button:** Drag it. If the settings card covers it, drag the card away by its title.
+- **Resize, change or remove a button:** Tap it, then choose an action.
+- **Add a button:** Select **Add button**. In **Keys + mouse**, choose 2 to 4 keys to add them as one combination.
+- **Change the opacity:** Drag the slider.
+- **Return to the original layout:** Select **Reset**.
+
+Landscape and portrait layouts are saved separately in this browser.
+
+While the virtual gamepad is open, swiping the picture between its buttons moves the mouse, which turns the camera in many games. A tap still clicks at that position.
 
 ### Use the virtual mouse and keyboard
 

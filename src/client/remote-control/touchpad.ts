@@ -5,7 +5,9 @@ import { rotatePictureDelta, rotatePicturePoint, type VideoRotation } from "../m
 export const REMOTE_TOUCH_HOLD_MS = 500;
 
 type Point = { x: number; y: number };
-type PointerMode = "direct" | "trackpad" | "mouse";
+type PointerMode = "direct" | "trackpad" | "mouse" | "look";
+/** A look across the whole picture turns as far as a mouse crossing a Full HD screen. */
+const LOOK_WIDTH = 1920;
 type Contact = Point & { start: Point };
 
 // Gesture lifetime belongs to the current input grant. One source target drives
@@ -24,6 +26,7 @@ export class RemoteTouchpad {
   private pair: { center: Point; distance: number } | null = null;
   private gesture: "pending" | "scroll" | "view" = "pending";
   private frame: number | null = null;
+  private lookRest: Point = { x: 0, y: 0 };
 
   constructor(
     private readonly picture: () => { left: number; top: number; width: number; height: number; rotation: VideoRotation } | null,
@@ -37,34 +40,12 @@ export class RemoteTouchpad {
     if (this.mode === mode && (mode === "direct" || !position)) return;
     this.cancelGesture();
     this.mode = mode;
-    if (mode !== "direct") {
+    if (mode === "trackpad" || mode === "mouse") {
       const next = position ?? this.position;
       this.position = { x: Math.max(0, Math.min(1, next.x)), y: Math.max(0, Math.min(1, next.y)) };
       this.input({ type: "move", ...this.position });
       this.changed(this.position);
     }
-  }
-
-  private directionKeys = new Set<string>();
-  private readonly directionSource = Symbol();
-
-  direction(x: number, y: number): void {
-    const keys = new Set<string>();
-    // Ignore small thumb movements within the central quarter of the radius.
-    const deadZoneRadius = 0.25;
-    if (Math.hypot(x, y) > deadZoneRadius) {
-      // Eight equal sectors overlap adjacent keys in the diagonal directions.
-      const threshold = Math.max(Math.abs(x), Math.abs(y)) * Math.tan(Math.PI / 8);
-      if (Math.abs(x) > threshold) keys.add(x < 0 ? "KeyA" : "KeyD");
-      if (Math.abs(y) > threshold) keys.add(y < 0 ? "KeyW" : "KeyS");
-    }
-    for (const code of this.directionKeys) {
-      if (!keys.has(code)) this.input({ type: "key", code, down: false, source: this.directionSource });
-    }
-    for (const code of keys) {
-      if (!this.directionKeys.has(code)) this.input({ type: "key", code, down: true, source: this.directionSource });
-    }
-    this.directionKeys = keys;
   }
 
   refresh(): void {
@@ -84,7 +65,7 @@ export class RemoteTouchpad {
   down(id: number, x: number, y: number, pointAt: ((x: number, y: number) => Point | null) | null): void {
     const contact = { x, y, start: { x, y } };
     if (!this.contacts.size) {
-      if (this.mode === "direct") {
+      if (this.mode === "direct" || this.mode === "look") {
         if (!pointAt) return;
         this.directTarget = () => pointAt(contact.x, contact.y);
         if (!this.aimAtContact()) { this.directTarget = null; return; }
@@ -92,11 +73,14 @@ export class RemoteTouchpad {
       this.started = performance.now();
       this.fingers = 0;
       this.moved = this.held.size > 0;
+      this.lookRest = { x: 0, y: 0 };
       this.gesture = "pending";
     }
     this.contacts.set(id, contact);
     this.fingers = Math.max(this.fingers, this.contacts.size);
     this.clearHold();
+    // A thumb that rests while looking around is no press; the pad has its own mouse buttons.
+    if (this.fingers === 1 && this.mode === "look") return;
     if (this.fingers === 1 && !this.moved) {
       this.hold = setTimeout(() => {
         this.hold = null;
@@ -126,7 +110,11 @@ export class RemoteTouchpad {
       this.moved = true;
       this.clearHold();
     }
-    if (this.directTarget) {
+    if (this.mode === "look") {
+      if (!this.moved) return;
+      contact.x = x; contact.y = y;
+      this.look(dx, dy);
+    } else if (this.directTarget) {
       contact.x = x; contact.y = y;
       if ((this.moved || this.dragging) && this.aimAtContact()) this.input({ type: "move", ...this.position });
     } else if (this.moved || this.dragging) {
@@ -134,6 +122,19 @@ export class RemoteTouchpad {
       contact.x = x; contact.y = y;
       this.moveBy(dx, dy);
     }
+  }
+
+  /** Games that hold the pointer read its movement, so looking around never names a place on the screen. */
+  private look(dx: number, dy: number): void {
+    const picture = this.picture();
+    if (!picture?.width) return;
+    const scale = LOOK_WIDTH / Math.max(picture.width, picture.height);
+    const delta = rotatePictureDelta({ x: dx * scale, y: dy * scale }, picture.rotation, true);
+    // A mouse counts in whole steps. What a slow finger leaves over joins its next movement.
+    const x = delta.x + this.lookRest.x, y = delta.y + this.lookRest.y;
+    const whole = { dx: Math.trunc(x), dy: Math.trunc(y) };
+    this.lookRest = { x: x - whole.dx, y: y - whole.dy };
+    if (whole.dx || whole.dy) this.input({ type: "relative", ...whole });
   }
 
   moveBy(dx: number, dy: number): void {
@@ -251,7 +252,6 @@ export class RemoteTouchpad {
 
   reset(): void {
     this.cancelGesture();
-    this.direction(0, 0);
     for (const button of [...this.held]) this.button(button, false);
   }
 }

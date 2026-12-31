@@ -485,17 +485,16 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     // Polling also notices a device removed without a Browser event.
     pads = []; tick(858);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.25, -0.5); tick(875);
+    controller.setTouch(true); controller.setStick(0, 0.25, -0.5); tick(875);
     expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", gamepad: { leftX: 8192, leftY: -16384, buttons: 0 } });
-    controller.setLeftStick(0, 0);
-    expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
-    controller.setLeftStick(-0.75, 0.5);
-    pads = [pad]; tick(892);
-    controller.setLeftStick(0, 0);
-    expect(channel.sent.at(-1)).toEqual(report);
-    pads = []; tick(909);
+    controller.setTouch(false);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.5, 0); tick(926);
+    pads = [pad]; tick(892);
+    expect(channel.sent.at(-1)).toEqual(report);
+    controller.setTouch(true); controller.setStick(0, 0.5, 0);
+    const beforeUnplug = channel.sent.length;
+    pads = []; tick(909);
+    expect(channel.sent.slice(beforeUnplug)).toMatchObject([{ type: "gamepad", gamepad: { leftX: 16384, buttons: 0 } }]);
     page.hidden = true; page.dispatchEvent(new Event("visibilitychange"));
     expect(frames.size).toBe(0);
     channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });

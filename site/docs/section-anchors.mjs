@@ -61,6 +61,7 @@ export const sectionAnchors = {
     ["gamepads","使用手柄",["use-a-gamepad","使用手柄"]],
     ["mouse-touch-and-permissions","使用鼠标和触摸控制",["use-mouse-and-touch-controls","使用鼠标和触摸控制"]],
     ["direct-touch","直接触摸画面",["control-the-picture-by-touch","直接触摸画面"]],
+    ["use-the-virtual-gamepad", "使用虚拟手柄"],
     ["virtual-mouse-and-keyboard","使用虚拟鼠标和键盘",["use-the-virtual-mouse-and-keyboard","使用虚拟鼠标和键盘"]],
     ["who-can-control","选择谁可以控制",["choose-who-can-control","选择谁可以控制"]]
   ],

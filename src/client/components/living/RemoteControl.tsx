@@ -10,11 +10,13 @@ import { RemoteInputSession, type RemoteInputState, type RemoteInputEvent } from
 import { RemoteTouchpad } from "../../remote-control/touchpad";
 import { RemoteViewport } from "../../remote-control/viewport";
 import { RemoteGamepad } from "../../remote-control/gamepad";
-import { StickMouse } from "../../remote-control/stick-mouse";
+import { PadOutput } from "../../remote-control/pad-output";
+import { padFits, type PadView, type RemotePadPreferences } from "../../remote-control/pad-layout";
 import { controlPasswordFits, matchesRemoteShortcut, remoteControlSupported, remoteTextAvailable, remoteGamepadAvailable } from "../../remote-control/protocol";
 import { readRoomPreferences, saveRoomPreferences, type RoomPreferences } from "../../lib/room-preferences";
 import { RemoteKeyboard } from "./RemoteKeyboard";
 import { RemoteMouse, placeRemotePointer, remotePointerRoom } from "./RemoteMouse";
+import { RemotePad } from "./RemotePad";
 import { Btn, Pill } from "./primitives";
 import { isPictureInPicture } from "./use-picture-in-picture";
 import { videoFullscreenState } from "./video-fullscreen";
@@ -80,14 +82,14 @@ function useRemoteSession(channel: InputTransport | null) {
 
 // The video keeps its existing media owner. This temporary surface handles
 // input only while its current routed endpoint holds a local App grant.
-export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", readStickPositions, onStickPositionChange, onAvailableChange }: {
+export function RemoteControl({ channel, videoRef, available, pictureFit, pictureRotation = 0, touchMode = "direct", immersive = false, onToggleImmersive, onAvailableChange }: {
   channel: InputTransport | null; videoRef: RefObject<HTMLVideoElement | null>;
   available: boolean;
   pictureFit?: VideoFit;
   pictureRotation?: VideoRotation;
   touchMode?: RoomPreferences["remoteTouchMode"];
-  readStickPositions?(): RoomPreferences["stickPositions"];
-  onStickPositionChange?(side: "left" | "right", position: { x: number; y: number }): void;
+  /** The picture fills the page or the screen, which gives an on-screen gamepad its room on a phone. */
+  immersive?: boolean; onToggleImmersive?(): void;
   onAvailableChange?(enabled: boolean): void;
 }) {
   const { t } = useCopy();
@@ -99,14 +101,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const passwordForm = useRef<HTMLFormElement>(null);
   const requestButton = useRef<HTMLButtonElement>(null);
   const gamepad = useRef<RemoteGamepad | null>(null);
-  const leftStick = useCallback((x: number, y: number) => gamepad.current?.setLeftStick(x, y), []);
-  const rightStick = useCallback((x: number, y: number) => gamepad.current?.setRightStick(x, y), []);
-  const stickMouse = useRef<StickMouse | null>(null);
-  const moveStickMouse = useCallback((x: number, y: number) => stickMouse.current?.set(x, y), []);
-  const [virtualSticksEnabled, setVirtualSticksEnabled] = useState(() => readRoomPreferences("virtualSticksEnabled"));
-  const [touchOnlySticks, setTouchOnlySticks] = useState(() => readRoomPreferences("touchOnlySticks"));
-  const [stickMode, setStickMode] = useState<"keyboard" | "gamepad">("keyboard");
-  const [gamepadConnected, setGamepadConnected] = useState(false);
+  const [pad, setPad] = useState(() => readRoomPreferences("remotePad"));
+  const [padView, setPadView] = useState<PadView | null>(null);
+  const [padOutput] = useState(() => new PadOutput(event => session.current?.input(event), () => gamepad.current, (dx, dy) => {
+    const video = videoRef.current;
+    if (!video) return;
+    const delta = rotatePictureDelta({ x: dx, y: dy }, videoRotation(video), true);
+    session.current?.input({ type: "relative", dx: delta.x, dy: delta.y });
+  }));
   const [keyboardOpen, setKeyboardOpen] = useState(false);
   const [keyboardDocument, setKeyboardDocument] = useState<Document | null>(null);
   const keyboardDetached = Boolean(keyboardDocument && keyboardDocument !== document);
@@ -127,21 +129,20 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   const restoring = state?.state === "suspended" && state.reason === "route";
   const controlled = !restoring && (state?.state === "active" || state?.state === "suspended") && canControl && channel?.readyState === "open";
   const gamepadAvailable = state !== null && remoteGamepadAvailable(state);
+  const touchscreen = globalThis.matchMedia?.("(any-pointer: coarse)").matches === true;
+  // It stays plugged in while control is suspended or the keyboard takes its place, so the game keeps its player.
+  const padOn = controlled && touchscreen && pad.shown && padView !== null && (immersive || padFits(padView));
+  const padShown = padOn && active && pointer !== null && !keyboardOpen;
+  const padGamepad = padOn && gamepadAvailable && pad.mode === "gamepad";
   const input = useCallback((event: RemoteInputEvent) => session.current?.input(event), [session]);
   const reset = useCallback(() => {
-    gamepad.current?.clearVirtualSticks();
-    stickMouse.current?.stop();
+    padOutput.reset();
     mouseButtons.current.clear(); touchpad.current?.reset(); session.current?.input({ type: "reset" });
-  }, [session]);
-  useEffect(() => {
-    if (!active || !touchPointer || !virtualSticksEnabled) return;
-    const current = new StickMouse((dx, dy) => {
-      const delta = rotatePictureDelta({ x: dx, y: dy }, pictureRotation, true);
-      input({ type: "relative", dx: delta.x, dy: delta.y });
-    });
-    stickMouse.current = current;
-    return () => { stickMouse.current = null; current.stop(); };
-  }, [active, touchPointer, virtualSticksEnabled, channel, state?.grant, pictureRotation, input]);
+  }, [session, padOutput]);
+  const changePad = (change: Partial<RemotePadPreferences>) => {
+    const next = { ...pad, ...change };
+    setPad(next); saveRoomPreferences({ remotePad: next });
+  };
   const closeKeyboard = () => {
     reset(); setKeyboardOpen(false); setKeyboardDocument(null); surface.current?.focus({ preventScroll: true });
   };
@@ -181,12 +182,10 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     }
   }, [active]);
   useEffect(() => {
-    setGamepadConnected(false);
     if (!controlled || !gamepadAvailable) return;
     // Leaving the page or opening the keyboard disconnects it for a while, which is no news when it returns.
     let announced = false;
     const current = new RemoteGamepad(input, connected => {
-      setGamepadConnected(connected);
       if (!connected) retireNotice("gamepad-connected");
       else if (!announced) { announced = true; setNotice("gamepad-connected"); }
     });
@@ -196,10 +195,13 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
   useEffect(() => {
     gamepad.current?.setCapture(active, !keyboardOpen);
   }, [active, keyboardOpen, controlled, gamepadAvailable, state?.grant, channel, input]);
+  useEffect(() => {
+    gamepad.current?.setTouch(padGamepad);
+  }, [padGamepad, controlled, gamepadAvailable, state?.grant, channel, input]);
   useLayoutEffect(() => {
     const video = videoRef.current;
     const element = surface.current;
-    setPointer(null);
+    setPointer(null); setPadView(null);
     if (!controlled || !video || !element) return;
     const updateCursor = () => {
       const picture = pictureRect(video);
@@ -230,9 +232,13 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
     touchpad.current = current;
     setPointer(current);
     // Layout changes and decoded aspect-ratio changes share the input geometry.
-    const refresh = () => { view.refresh(); current.refresh(); };
+    const refresh = () => {
+      view.refresh(); current.refresh();
+      setPadView({ width: element.clientWidth, height: element.clientHeight });
+    };
     const observer = new ResizeObserver(refresh);
     observer.observe(video);
+    observer.observe(element);
     video.addEventListener("resize", refresh);
     return () => {
       observer.disconnect(); video.removeEventListener("resize", refresh);
@@ -375,6 +381,14 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           else if (keyboardOpen) closeKeyboard();
           else { reset(); setKeyboardOpen(true); }
         }} />
+      {touchscreen && <Btn icon="gamepad" title="remote.pad" textTooltip hintText={active ? undefined : "remote.padRequiresControl"}
+        pressed={padShown} disabled={!active}
+        onClick={() => {
+          if (padShown) { changePad({ shown: false }); return; }
+          if (keyboardOpen) closeKeyboard();
+          changePad({ shown: true });
+          if (padView && !padFits(padView) && !immersive) onToggleImmersive?.();
+        }} />}
       {globalThis.matchMedia?.("(any-pointer: fine)").matches && "requestPointerLock" in HTMLElement.prototype && <Btn icon="mouseLock"
         title={locked ? "remote.releaseMouse" : "remote.gameMouse"} pressed={locked} disabled={!active}
         textTooltip hintText={locked ? "remote.unlockMouse" : "remote.gameMouseHelp"}
@@ -435,7 +449,7 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
             event.preventDefault(); event.stopPropagation();
             surface.current?.focus({ preventScroll: true });
             // The tools this touch shows set the same mode; changing it then would end the gesture.
-            if (!touchControls) touchpad.current?.setMode(touchMode);
+            if (!touchControls && !padShown) touchpad.current?.setMode(touchMode);
             setTouchSeen(true);
             touchpad.current?.down(event.pointerId, event.clientX, event.clientY, point);
           }
@@ -473,20 +487,11 @@ export function RemoteControl({ channel, videoRef, available, pictureFit, pictur
           if (!event.nativeEvent.isComposing) input({ type: "key", code: event.code, down: true, repeat: event.repeat });
         }}
         onKeyUp={event => { event.preventDefault(); event.stopPropagation(); input({ type: "key", code: event.code, down: false }); }}>
-        {active && touchPointer && <RemoteMouse key={state.grant} pointer={touchPointer} positionRef={cursor}
-          readStickPositions={readStickPositions} onStickPositionChange={onStickPositionChange}
-          pointAt={point} touchMode={touchMode} virtualSticksEnabled={virtualSticksEnabled}
-          touchOnlySticks={touchOnlySticks} mapping={gamepadAvailable && !gamepadConnected ? stickMode : "keyboard"} onLeftStick={gamepadAvailable && !gamepadConnected ? leftStick : undefined}
-          onRightStick={gamepadAvailable && !gamepadConnected ? rightStick : undefined} onStickMouse={moveStickMouse} />}
+        {active && (padShown ? <RemotePad key={state.grant} pointer={pointer} output={padOutput} gamepad={gamepadAvailable}
+          platform={state.platform} view={padView} pad={pad} onChange={changePad} />
+          : touchPointer && <RemoteMouse key={state.grant} pointer={touchPointer} positionRef={cursor} pointAt={point} touchMode={touchMode} />)}
       </div>}
       {active && keyboardOpen && <RemoteKeyboard input={input} inputSurface={surface} touch={touchControls} platform={state.platform}
-        virtualSticks={touchControls ? { checked: virtualSticksEnabled, onChange: checked => {
-          setVirtualSticksEnabled(checked); saveRoomPreferences({ virtualSticksEnabled: checked });
-        } } : undefined}
-        stickVisibility={touchControls ? { checked: touchOnlySticks, onChange: checked => {
-          setTouchOnlySticks(checked); saveRoomPreferences({ touchOnlySticks: checked });
-        } } : undefined}
-        stickMode={touchControls && gamepadAvailable && !gamepadConnected ? { value: stickMode, onChange: setStickMode } : undefined}
         allowText={remoteTextAvailable(state)}
         releaseKey={releaseKey} onReleaseKeyChange={key => { setReleaseKey(key); saveRoomPreferences({ remoteReleaseKey: key }); }}
         onSurfaceChange={keyboardSurfaceChanged}

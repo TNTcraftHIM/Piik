@@ -12,7 +12,7 @@ export class StickMouse {
   private remainderY = 0;
 
   constructor(private readonly move: (dx: number, dy: number) => void,
-    private readonly clock: Pick<Window, "requestAnimationFrame" | "cancelAnimationFrame"> = window) {}
+    private readonly clock: Pick<Window, "requestAnimationFrame" | "cancelAnimationFrame"> = globalThis) {}
 
   set(x: number, y: number): void {
     const distance = Math.hypot(x, y);

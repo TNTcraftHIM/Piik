@@ -6,40 +6,23 @@ import { remoteTextFits, type RemoteInputState } from "../../remote-control/prot
 import { RemoteKeyboardPresses } from "../../remote-control/keyboard";
 import { readRoomPreferences, saveRoomPreferences, REMOTE_KEYBOARD_PAGES, type RoomPreferences } from "../../lib/room-preferences";
 import { onDocumentInactive } from "../../ui/document-active";
-import { isCopyKey, joinItems, useCopy } from "../../ui/copy";
+import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { useLayer } from "../../ui/layer-history";
 import { isDismissKey } from "../../ui/shortcut-key";
 import { panelWindowAPI, SurfaceDocument, usePanelWindow } from "../../ui/panel-window";
 import { navigateTabs } from "../../ui/tab-navigation";
-import { DisclosureSummary, Btn, Chip, FieldCap, SegmentedChoice, SwitchItem } from "./primitives";
+import { DisclosureSummary, Btn, Chip, SwitchItem } from "./primitives";
+import { ARROW_KEYS, NAVIGATION_KEYS, useRemoteKeys, type RemoteKey } from "./remote-keys";
 import { RemoteShortcutSelect } from "./RemoteShortcutSelect";
 import "./floating-panel.css";
 
-type Key = readonly [label: string, code: string, shifted?: string];
-const letters = (row: string): Key[] => [...row].map(letter => [letter, `Key${letter}`]);
-const functions = (start: number): Key[] => Array.from({ length: 6 }, (_, i) => [`F${start + i}`, `F${start + i}`]);
-const ROWS = {
-  letters: [letters("QWERTYUIOP"), letters("ASDFGHJKL"), letters("ZXCVBNM")],
-  symbols: [
-    [..."1234567890"].map((digit, i): Key => [digit, `Digit${digit}`, "!@#$%^&*()"[i]]),
-    [["`", "Backquote", "~"], ["-", "Minus", "_"], ["=", "Equal", "+"], ["[", "BracketLeft", "{"], ["]", "BracketRight", "}"], ["\\", "Backslash", "|"]],
-    [[";", "Semicolon", ":"], ["'", "Quote", '"'], [",", "Comma", "<"], [".", "Period", ">"], ["/", "Slash", "?"]],
-  ],
-  functions: [functions(1), functions(7), [["Caps", "CapsLock"], ["PrtSc", "PrintScreen"], ["ScrLk", "ScrollLock"], ["NumLk", "NumLock"]]],
-} satisfies Record<string, Key[][]>;
-const NAVIGATION: Key[] = [["Esc", "Escape"], ["Tab", "Tab"]];
-const EDITING: Key[] = [["Ins", "Insert"], ["Home", "Home"], ["PgUp", "PageUp"], ["Del", "Delete"], ["End", "End"], ["PgDn", "PageDown"]];
-const ARROWS: Key[] = [["↑", "ArrowUp"], ["←", "ArrowLeft"], ["↓", "ArrowDown"], ["→", "ArrowRight"]];
 type Page = RoomPreferences["keyboardPage"];
 const PAGES = REMOTE_KEYBOARD_PAGES;
 
 // The local input owns IME composition. Committed text and physical keys use
 // their existing input operations, without clipboard access or another channel.
-export function RemoteKeyboard({ input, close, inputSurface, touch, platform, onSurfaceChange, releaseKey, onReleaseKeyChange, allowText = true, virtualSticks, stickMode, stickVisibility }: {
-  virtualSticks?: { checked: boolean; onChange(checked: boolean): void };
-  stickVisibility?: { checked: boolean; onChange(checked: boolean): void };
-  stickMode?: { value: "keyboard" | "gamepad"; onChange(value: "keyboard" | "gamepad"): void };
+export function RemoteKeyboard({ input, close, inputSurface, touch, platform, onSurfaceChange, releaseKey, onReleaseKeyChange, allowText = true }: {
   input: (event: RemoteInputEvent) => void; close: () => void;
   touch: boolean;
   inputSurface?: RefObject<HTMLElement | null>;
@@ -48,14 +31,12 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
   releaseKey: number; onReleaseKeyChange: (key: number) => void;
   allowText?: boolean;
 }) {
-  const { lang, t } = useCopy();
+  const { t } = useCopy();
   const id = useId();
   const touchOnly = useTouchOnly();
   const mac = platform === "darwin";
-  const metaKeyTitle = t(mac ? "remote.key.Command" : platform === "windows" ? "remote.key.Windows" : "remote.key.Super");
   const command = mac ? "MetaLeft" : "ControlLeft";
-  const modifiersKeys: Key[] = [["Ctrl", "ControlLeft"],
-    [mac ? "Cmd" : platform === "windows" ? "Win" : "Super", "MetaLeft"], [mac ? "Opt" : "Alt", "AltLeft"], ["⇧", "ShiftLeft"]];
+  const { modifiers: modifiersKeys, rows: keyRows, editing, named, keyName } = useRemoteKeys(platform);
   const shortcuts = [
     [`${mac ? "Cmd" : "Ctrl"}+A`, "ControlA", [command, "KeyA"]],
     [`${mac ? "Cmd" : "Ctrl"}+C`, "ControlC", [command, "KeyC"]],
@@ -95,24 +76,14 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
   useEffect(() => {
     if (owner !== document) owner.title = t("remote.keyboard");
   }, [owner, t]);
-  const rows = page === "text" ? [] : mac && page === "functions"
-    ? ROWS.functions.slice(0, 2)
-    : ROWS[page];
+  const rows = page === "text" ? [] : keyRows[page];
 
   const releaseModifiers = () => {
     modifiersKeys.forEach((_, index) => presses.up(-2 - index));
     setModifiers([]);
   };
 
-  // Keep the printed key in its spoken name. Symbols such as ↑ already have a localized name.
-  const named = (caption: string, meaning: string) =>
-    meaning.includes(caption) ? meaning : joinItems(lang, [caption, meaning]);
-  const keyName = (caption: string, code: string) => {
-    const name = `remote.key.${code}`;
-    const meaning = code === "MetaLeft" ? metaKeyTitle : mac && code === "AltLeft" ? "Option" : isCopyKey(name) ? t(name) : caption;
-    return /[a-z]/i.test(caption) ? named(caption, meaning) : meaning;
-  };
-  const key = ([label, code, shifted]: Key) => {
+  const key = ([label, code, shifted]: RemoteKey) => {
     const caption = shifted && modifiers.includes("ShiftLeft") ? shifted : label;
     return <button key={code} type="button" className="lr-chip"
       data-key={code} aria-label={keyName(caption, code)}
@@ -131,7 +102,7 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
     </button>;
   };
 
-  const modifier = ([label, code]: Key, index: number) => <span className="lr-remote-modifier-key" key={code}>
+  const modifier = ([label, code]: RemoteKey, index: number) => <span className="lr-remote-modifier-key" key={code}>
     {combineKeys ? <Chip title={keyName(label, code)} selected={modifiers.includes(code)} onClick={() => {
       const selected = modifiers.includes(code);
       if (selected) presses.up(-2 - index);
@@ -142,10 +113,10 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
 
   const navigation = <div className="lr-remote-navigation">
     <div className={`lr-remote-key-row lr-remote-navigation-actions${page === "functions" ? " is-editing" : page === "text" ? " is-text" : ""}`}>
-      {(page === "functions" ? EDITING.filter(([, code]) => !mac || code !== "Insert")
-        : [...NAVIGATION, ...(page === "text" ? [["⌫", "Backspace"], ["↵", "Enter"]] : [])]).map(item => key(item as Key))}
+      {(page === "functions" ? editing
+        : [...NAVIGATION_KEYS, ...(page === "text" ? [["⌫", "Backspace"], ["↵", "Enter"]] : [])]).map(item => key(item as RemoteKey))}
     </div>
-    <div className="lr-remote-key-row lr-remote-arrows">{ARROWS.map(key)}</div>
+    <div className="lr-remote-key-row lr-remote-arrows">{ARROW_KEYS.map(key)}</div>
   </div>;
 
   const keyboard = <SurfaceDocument.Provider value={owner}><section ref={panel} tabIndex={-1} className="lr-remote-keyboard" aria-label={t("remote.keyboard")}
@@ -189,7 +160,7 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
           {index === 2 && page !== "functions" && modifier(modifiersKeys[3], 3)}{row.map(key)}{index === 2 && page !== "functions" && key(["⌫", "Backspace"])}
         </div>)}
       </div>
-      {page === "functions" && <div className="lr-remote-key-row">{NAVIGATION.map(key)}{mac && key(["Caps", "CapsLock"])}{modifier(modifiersKeys[3], 3)}{key(["⌫", "Backspace"])}</div>}
+      {page === "functions" && <div className="lr-remote-key-row">{NAVIGATION_KEYS.map(key)}{mac && key(["Caps", "CapsLock"])}{modifier(modifiersKeys[3], 3)}{key(["⌫", "Backspace"])}</div>}
       <div className="lr-remote-key-row lr-remote-bottom-row">
         {modifiersKeys.slice(0, 3).map(modifier)}{key(["␣", "Space"])}{key(["↵", "Enter"])}
       </div>
@@ -227,25 +198,14 @@ export function RemoteKeyboard({ input, close, inputSurface, touch, platform, on
       </div>
     </>}
     </div>
-    <details className="lr-remote-keyboard-settings" onFocusCapture={reset}>
+    {!touchOnly && <details className="lr-remote-keyboard-settings" onFocusCapture={reset}>
       <DisclosureSummary aria-label={t("remote.localSettings")}>
         {t("remote.localSettings")}
       </DisclosureSummary>
       <div className="lr-remote-settings-fields">
-        {!touchOnly && <RemoteShortcutSelect value={releaseKey} onChange={onReleaseKeyChange} mac={navigator.platform.startsWith("Mac")} />}
-        {virtualSticks && <SwitchItem label={t("remote.virtualSticks")}
-          checked={virtualSticks.checked} onChange={virtualSticks.onChange} />}
-        {virtualSticks?.checked && stickMode && <div className="lr-remote-stick-mode">
-          <FieldCap k="remote.stickMode" />
-          <SegmentedChoice label={t("remote.stickMode")} value={stickMode.value} onChange={stickMode.onChange} options={[
-            { value: "keyboard", label: t("remote.keyboardMouseMode"), icon: "keyboard" },
-            { value: "gamepad", label: t("remote.gamepadMode"), icon: "gamepad" },
-          ]} />
-        </div>}
-        {virtualSticks?.checked && stickVisibility && <SwitchItem label={t("remote.stickShowOnTouch")}
-          checked={stickVisibility.checked} onChange={stickVisibility.onChange} />}
+        <RemoteShortcutSelect value={releaseKey} onChange={onReleaseKeyChange} mac={navigator.platform.startsWith("Mac")} />
       </div>
-    </details>
+    </details>}
     {touch && <p>{t("remote.touchHelp")}</p>}
   </section></SurfaceDocument.Provider>;
   return <span ref={panelWindow.slot} style={{ display: "contents" }}>
