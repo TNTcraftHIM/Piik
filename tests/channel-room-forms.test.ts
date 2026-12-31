@@ -1146,6 +1146,36 @@ test.each(["room", "permission", "binding", "session", "escape"] as const)("a pu
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+test.each(["room_host_offline", "room_unavailable", "room_not_found"])("password entry keeps an unlisted room's status private and allows retry (%s)", async code => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const enterRoom = vi.fn().mockRejectedValueOnce(new Error(code)).mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error(code));
+  const channel = { connection: "connected", sessionId: "one", pending: new Set(), enterRoom } as unknown as ChannelController;
+  const room = { id: "room", hasPassword: true, available: true, can: [] } as unknown as ChannelRoom;
+  const fill = () => act(() => dispatch("change", Object.assign(container.getElementsByTagName("input")[0],
+    { type: "password", value: "example" })));
+  const submit = () => act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+  const detail = say(code === "room_host_offline" ? "channel.error.roomHostOffline" : "channel.error.roomUnavailable");
+  try {
+    await act(() => root.render(createElement(ChannelUnlistedRoomEntry, { channel, roomId: room.id, onBack() {} })));
+    await fill(); await submit();
+    expect(container.textContent).toContain(say("room.entry.joinFailed"));
+    expect(container.textContent).not.toContain(detail);
+    expect(container.textContent).toContain(say("diagnosis.guide.room"));
+    expect(container.textContent).not.toContain(say("diagnosis.guide.offline"));
+    expect(container.textContent).not.toContain(say("room.entry.passwordRejected"));
+    expect(enterRoom).toHaveBeenCalledTimes(1);
+    await submit();
+    expect(enterRoom).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain(say("room.entry.joinFailed"));
+
+    await act(() => root.render(createElement(ChannelRoomEntry, { channel, room })));
+    await fill(); await submit();
+    expect(container.textContent).toContain(detail);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 test.each(["listed", "unlisted", "code"] as const)("room password retry stays editable and never replays (%s)", async mode => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
