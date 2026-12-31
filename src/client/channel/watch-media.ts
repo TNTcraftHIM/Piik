@@ -320,9 +320,11 @@ export class HTMLVideoMedia implements WatchMedia {
   async patch(value: WatchMediaPatch): Promise<void> {
     await this.setup;
     this.lifetime.signal.throwIfAborted();
-    if (value.position !== undefined)
-      this.video.currentTime = this.directFile ? watchSeekPosition(value.position, this.seekableRanges(), value.position - this.video.currentTime)
+    if (value.position !== undefined) {
+      if (this.mp4) this.mp4.seekTo(value.position);
+      else this.video.currentTime = this.directFile ? watchSeekPosition(value.position, this.seekableRanges(), value.position - this.video.currentTime)
         : this.hlsTimeline?.localPosition(value.position) ?? value.position;
+    }
     if (value.rate !== undefined) this.video.playbackRate = value.rate;
     if (value.paused !== undefined) {
       this.pendingOutputPlay = !value.paused;

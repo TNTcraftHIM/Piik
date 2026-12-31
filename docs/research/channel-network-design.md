@@ -502,7 +502,11 @@ replacing the source or closing the page retires its reads. Reloading requires
 a new selection. Older viewers can use the existing file route if supported.
 WebM reception needs the secure service worker path. For fragmented MP4 or
 an unrecognized audio track, the player prefers that path and keeps MSE as
-an option if worker registration fails. A parser or MSE compatibility failure
+an option if worker registration fails. On that fallback, a compatible
+[fragmented recording](https://www.w3.org/TR/mse-byte-stream-format-isobmff/)
+keeps its original bytes and per-track decode times. The player indexes
+independent fragment starts as it reads. Seeking beyond this index can
+require reading the intervening media. A parser or MSE compatibility failure
 can also select the native player during opening. Byte read failures, resource
 limits and known truncation do not trigger that switch. A successful local
 preview proves playback only on the selecting device.
