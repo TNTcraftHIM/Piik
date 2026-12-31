@@ -829,6 +829,7 @@ export const ja = {
   "channel.error.captureEncoderConfigurationFailed": "エンコーダーを起動できません。画質を「軽量」にしてもう一度お試しください。",
   "channel.error.captureRollbackFailed": "以前の画質設定に戻せませんでした。共有を停止してから、もう一度開始してください。",
   "channel.error.captureEditNotApplied": "新しい設定を適用できませんでした。元の映像の共有を続けます。",
+  "channel.error.captureWorkerExecutableMissing": "Piik のプログラムファイルが見つかりません。ファイルが元の場所にあることを確認し、Piik アプリを開き直してからもう一度お試しください。",
   "channel.error.captureFailed": "共有中に問題が発生しました。ウィンドウまたは画面を選び直してください。",
   "channel.error.captureAudioFailed": "音声を共有できませんでした。画面の共有は続いています。",
   "channel.error.captureCodecUnsupported": "App がこの映像コーデックに対応していません。「自動」を試すか別のソースを選んでください。",

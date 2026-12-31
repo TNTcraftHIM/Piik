@@ -256,6 +256,7 @@ fn install_lower(
             encodings.supplied(codec, encoding, low.clone());
         }
         Err(error) => {
+            encodings.allocation_error(&error);
             layers.remove("q");
             log::warn!(target: "piik.encoder", "Lower source encoding unavailable: {error:#}");
         }
@@ -310,7 +311,8 @@ pub(super) async fn run(
         let prepared = initial(&capture, &control.video, settings, codec, execution,
             fallback.then_some(Duration::from_secs(4)), &mut cancelled).await;
         let (prepared, rtp) = match prepared {
-            Err(error) if fallback && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
+            Err(error) if fallback && !error.is::<crate::capture::WorkerExecutableMissing>()
+                    && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
                 log::warn!(target: "piik.encoder", "H264 startup proof failed: {error:#}; trying VP8");
                 codec = VideoCodec::Vp8;
                 initial(&capture, &control.video, settings, codec, execution, None, &mut cancelled).await?
@@ -384,7 +386,8 @@ pub(super) async fn run(
                                 let candidate = encode_layer(capture, next_settings, next_codec, next_execution);
                                 let deadline = edit_deadline();
                                 let high = match prepare(candidate, &target, &video, next_codec, &mut request, deadline).await {
-                                    Err(error) if !error.is::<tokio::time::error::Elapsed>()
+                                    Err(error) if !error.is::<crate::capture::WorkerExecutableMissing>()
+                                        && !error.is::<tokio::time::error::Elapsed>()
                                         && codec.is_picture_candidate() && can_retry_vp8(next_mode, next_execution)
                                         && !request.result.is_closed() && !video.is_stopped() => {
                                         next_codec = VideoCodec::Vp8;
@@ -435,7 +438,11 @@ pub(super) async fn run(
                             let _ = request.result.send(Ok(codec));
                             continue;
                         }
-                        Err(error) => { let _ = request.result.send(Err(error)); continue; },
+                        Err(error) => {
+                            encodings.allocation_error(&error);
+                            let _ = request.result.send(Err(error));
+                            continue;
+                        },
                     };
                     if request.result.is_closed() || control.video.is_stopped() {
                         discard_prepared(prepared, prepared_low).await;

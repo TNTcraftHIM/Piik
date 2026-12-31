@@ -835,6 +835,7 @@ export const zh = {
   "channel.error.captureEncoderConfigurationFailed": "编码器启动失败。请将画质改为“轻量”后重试。",
   "channel.error.captureRollbackFailed": "无法恢复之前的画质。请停止分享后重新开始。",
   "channel.error.captureEditNotApplied": "无法应用新设置，继续分享原画面。",
+  "channel.error.captureWorkerExecutableMissing": "找不到 Piik 程序文件。请确认文件仍在原位置，重新打开 Piik App 后再试。",
   "channel.error.captureFailed": "分享出错，请重新选择窗口或屏幕。",
   "channel.error.captureAudioFailed": "声音分享失败，画面仍在分享。",
   "channel.error.captureCodecUnsupported": "App 不支持所选的视频编码。请选择“自动”，或更换来源。",

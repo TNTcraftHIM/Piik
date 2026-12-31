@@ -829,6 +829,7 @@ export const ko = {
   "channel.error.captureEncoderConfigurationFailed": "인코더를 시작할 수 없어요. 화질을 ‘가볍게’로 바꾼 후 다시 시도하세요.",
   "channel.error.captureRollbackFailed": "이전 화질 설정을 복원하지 못했어요. 공유를 중지한 후 다시 시작하세요.",
   "channel.error.captureEditNotApplied": "새 설정을 적용하지 못했어요. 기존 화면을 계속 공유해요.",
+  "channel.error.captureWorkerExecutableMissing": "Piik 실행 파일을 찾을 수 없어요. 파일이 원래 위치에 있는지 확인하고 Piik 앱을 다시 연 다음 다시 시도하세요.",
   "channel.error.captureFailed": "공유 중 문제가 생겼어요. 창이나 화면을 다시 선택하세요.",
   "channel.error.captureAudioFailed": "소리를 공유하지 못했어요. 화면 공유는 계속돼요.",
   "channel.error.captureCodecUnsupported": "App이 이 영상 코덱을 지원하지 않아요. ‘자동’을 쓰거나 다른 소스를 고르세요.",

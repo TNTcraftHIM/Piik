@@ -654,6 +654,18 @@ impl VideoCodecMode {
     }
 }
 
+/// Starting a different codec would need the same missing App executable.
+#[derive(Debug)]
+pub struct WorkerExecutableMissing;
+
+impl std::fmt::Display for WorkerExecutableMissing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("capture_worker_executable_missing")
+    }
+}
+
+impl std::error::Error for WorkerExecutableMissing {}
+
 /// A provider could not start with the selected video settings. Only the
 /// stable code crosses the App bridge. The underlying cause stays local.
 #[derive(Debug)]

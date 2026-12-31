@@ -57,11 +57,28 @@ impl State {
         self.restart = None;
     }
 }
+#[derive(Debug, PartialEq)]
+enum Failure {
+    MissingExecutable,
+    Other(String),
+}
+
+impl Failure {
+    fn error(&self) -> anyhow::Error {
+        match self {
+            Self::MissingExecutable => super::WorkerExecutableMissing.into(),
+            Self::Other(message) => anyhow!(message.clone()),
+        }
+    }
+}
+
+type Terminal = Option<Result<(), Failure>>;
+
 pub(super) struct Shared {
     state: Mutex<State>,
     changed: Notify,
     available: Notify,
-    stop: watch::Sender<Option<Result<(), String>>>,
+    stop: watch::Sender<Terminal>,
     capture_metrics: Option<Arc<crate::diagnostics::CaptureFrames>>,
 }
 impl Shared {
@@ -84,10 +101,13 @@ impl Shared {
         true
     }
     pub fn stop(&self, error: Option<&str>) {
+        self.terminate(error.map(|message| Failure::Other(message.to_owned())));
+    }
+    fn terminate(&self, error: Option<Failure>) {
         let mut s = self.state.lock().unwrap();
         self.stop.send_if_modified(|terminal| {
             if terminal.is_none() || (matches!(terminal, Some(Ok(()))) && error.is_some()) {
-                *terminal = Some(error.map_or(Ok(()), |e| Err(e.to_owned())));
+                *terminal = Some(error.map_or(Ok(()), Err));
                 true
             } else {
                 false
@@ -103,7 +123,13 @@ impl Shared {
         if let Err(error) = result {
             log::warn!(target: "piik.encoder", "Encoding process ended: {error:#}");
         }
-        self.stop(result.as_ref().err().map(|e| format!("{e:#}")).as_deref());
+        self.terminate(result.as_ref().err().map(|error| {
+            if error.is::<super::WorkerExecutableMissing>() {
+                Failure::MissingExecutable
+            } else {
+                Failure::Other(format!("{error:#}"))
+            }
+        }));
         self.state.lock().unwrap().done = true;
         self.available.notify_waiters();
     }
@@ -271,7 +297,7 @@ impl Encoding {
                     }
                     self.error_reported = true;
                     return match &*self.shared.stop.borrow() {
-                        Some(Err(e)) => Some(Err(anyhow!(e.clone()))),
+                        Some(Err(e)) => Some(Err(e.error())),
                         _ => None,
                     };
                 }
@@ -326,7 +352,7 @@ fn can_retry_in_software(
 
 async fn supervise(
     shared: Arc<Shared>,
-    stopped: watch::Receiver<Option<Result<(), String>>>,
+    stopped: watch::Receiver<Terminal>,
     clock: CaptureClock,
     timing: FrameTiming,
     settings: Settings,
@@ -404,7 +430,7 @@ async fn supervise(
 
 async fn child(
     shared: Arc<Shared>,
-    mut stopped: watch::Receiver<Option<Result<(), String>>>,
+    mut stopped: watch::Receiver<Terminal>,
     clock: CaptureClock,
     timing: FrameTiming,
     mut settings: Settings,
@@ -614,7 +640,7 @@ async fn child(
     result.with_context(|| format!("encoding process exited {status}"))?;
     ensure!(status.success(), "encoding process exited {status}");
     if let Some(Err(error)) = &*shared.stop.borrow() {
-        return Err(anyhow!(error.clone()));
+        return Err(error.error());
     }
     Ok(())
 }
@@ -935,8 +961,22 @@ mod tests {
         encoding.shared.stop(None);
         assert_eq!(
             *encoding.shared.stop.borrow(),
-            Some(Err("child failed".into()))
+            Some(Err(Failure::Other("child failed".into())))
         );
+    }
+    #[tokio::test]
+    async fn missing_executable_survives_recv_without_classifying_error_text() {
+        use super::super::WorkerExecutableMissing;
+        let mut encoding = proxy();
+        encoding.control().stop();
+        let failure = anyhow::Error::new(WorkerExecutableMissing).context("attempted worker replacement");
+        encoding.shared.finish(&Err(failure));
+        assert!(encoding.recv().await.unwrap().unwrap_err().is::<WorkerExecutableMissing>());
+        assert!(encoding.recv().await.is_none());
+
+        let mut encoding = proxy();
+        encoding.shared.finish(&Err(anyhow!("capture_worker_executable_missing")));
+        assert!(!encoding.recv().await.unwrap().unwrap_err().is::<WorkerExecutableMissing>());
     }
     #[tokio::test]
     async fn terminal_wait_preserves_unread_failure_without_frame_credit() {

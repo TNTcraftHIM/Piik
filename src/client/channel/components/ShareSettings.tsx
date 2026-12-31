@@ -88,8 +88,10 @@ export function ShareSettings({ share, id, tab, source, connection }: {
   const canChooseExecution = sources.kind === "ready" && sources.codecs.length > 0 && (!!sharing || sources.sources.length > 0);
   const showExecution = native && source?.native !== false && codecMode !== "auto" && (canChooseExecution || encodingExecution !== "auto");
   // Without the App's list, nothing can be said about what it supports.
+  const listFailure = sources.kind === "failed" && sources.error === "capture_worker_executable_missing"
+    ? "channel.error.captureWorkerExecutableMissing" : "host.sourcePicker.failed";
   const unlisted = !appConnected ? "channel.error.appDisconnected" : sources.kind === "loading" ? "host.sourcePicker.loading"
-    : sources.kind === "failed" ? "host.sourcePicker.failed" : undefined;
+    : sources.kind === "failed" ? listFailure : undefined;
   const executionUnavailable = canChooseExecution ? undefined : t(unlisted ?? "channel.error.captureEncodingUnsupported");
   const strictUnavailable = !native ? undefined : sources.kind !== "ready" ? executionUnavailable
     : !sources.strictEncoding ? t("channel.error.strictEncodingUnsupported") : undefined;
@@ -145,11 +147,12 @@ export function ShareSettings({ share, id, tab, source, connection }: {
           : <small>{t(sourceAudio.hasAudio ? "host.shareVolume.unavailable" : "playback.noAudio")}</small>}
       </div>
       {target && computerSound && sources.kind === "failed" && <div className="lr-door-group lr-source-audio-settings">
-        <p className="c3-settings-error" role="alert">{t("host.sourcePicker.failed")}</p>
+        <p className="c3-settings-error" role="alert">{t(listFailure)}</p>
         <div className="c3-form-actions"><Btn icon="refresh" quiet size="compact" title="common.retry" cap="common.retry" onClick={refreshSources} /></div>
       </div>}
       {target && selectedNative && computerSound && sources.kind === "ready" &&
         <div className="lr-door-group lr-source-audio-settings">
+          {sources.refresh === "workerMissing" && <p className="c3-settings-error" role="alert">{t("channel.error.captureWorkerExecutableMissing")}</p>}
           {computerCarrier ? <p role="status">{t("screen.computerSoundInUse", { title: computerCarrier })}</p> : <>
           <SwitchItem checked={systemAudioActive} label={t("host.sourcePicker.shareComputerSound")}
             disabled={disabled || busy || qualityPending || microphonePending || sharing.paused}

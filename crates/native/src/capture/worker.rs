@@ -1,7 +1,7 @@
 //! Same-build child processes for encoding and the Windows source picker.
 use super::{
     gpu, output, CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings,
-    VideoCodec,
+    VideoCodec, WorkerExecutableMissing,
 };
 use anyhow::{anyhow, bail, ensure, Context, Result};
 use futures_util::FutureExt;
@@ -86,19 +86,30 @@ pub(super) fn read_command<T: serde::de::DeserializeOwned>(reader: &mut impl Rea
     Ok(serde_json::from_slice(&header)?)
 }
 
+fn launch_error(error: std::io::Error) -> anyhow::Error {
+    // Only the current executable lookup and process creation own this classification.
+    // A missing pipe, a device error or unrelated NotFound must not stop future attempts.
+    match error.raw_os_error() {
+        Some(2 | 3) => WorkerExecutableMissing.into(), // ERROR_FILE_NOT_FOUND | ERROR_PATH_NOT_FOUND
+        _ => error.into(),
+    }
+}
+
 /// Attach the job before writing a request. Closing the last job handle
 /// also retires a worker when the request owner disappears without a reply.
 pub(super) async fn spawn(arg: &str) -> Result<(crate::windows_job::Job, tokio::process::Child, impl AsyncRead + Unpin)> {
     use std::process::Stdio;
     let job = crate::windows_job::Job::new()?;
-    let mut child = tokio::process::Command::new(std::env::current_exe()?)
+    let executable = std::env::current_exe().map_err(launch_error)?;
+    let mut child = tokio::process::Command::new(executable)
         .arg(arg)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::inherit())
         .creation_flags(0x08000000)
         .kill_on_drop(true)
-        .spawn()?;
+        .spawn()
+        .map_err(launch_error)?;
     let setup = (|| -> Result<_> {
         job.assign(child.raw_handle().context("missing capture process handle")?)?;
         Ok(crate::child_output::stdout(&mut child)?)
@@ -299,6 +310,24 @@ fn joined_result(result: Result<()>, joined: Result<()>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_worker_executable_is_distinct_from_other_launch_failures() {
+        use std::io::{Error, ErrorKind};
+
+        for code in [2, 3] {
+            let error = launch_error(Error::from_raw_os_error(code));
+            assert_eq!(error.to_string(), "capture_worker_executable_missing");
+            assert!(error.context("encoding replacement").is::<WorkerExecutableMissing>());
+        }
+        // Access denied, invalid executable format, and a missing module are different failures.
+        for code in [5, 193, 126] {
+            let error = launch_error(Error::from_raw_os_error(code));
+            assert!(!error.is::<WorkerExecutableMissing>());
+            assert_eq!(error.downcast_ref::<Error>().unwrap().raw_os_error(), Some(code));
+        }
+        assert!(!launch_error(ErrorKind::NotFound.into()).is::<WorkerExecutableMissing>());
+    }
 
     #[tokio::test]
     async fn ready_worker_replies_preserve_wire_order_through_backpressure() -> Result<()> {

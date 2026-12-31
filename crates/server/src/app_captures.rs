@@ -1069,6 +1069,8 @@ pub(super) fn capture_end_event(
 fn capture_start_error(error: anyhow::Error) -> anyhow::Error {
     if error.is::<Aborted>() {
         anyhow!("capture_cancelled")
+    } else if error.is::<piik_native::capture::WorkerExecutableMissing>() {
+        anyhow!("{}", piik_native::capture::WorkerExecutableMissing)
     } else if error.is::<piik_native::capture::EncoderConfigurationFailed>() {
         anyhow!("{}", piik_native::capture::EncoderConfigurationFailed)
     } else {
@@ -1180,6 +1182,9 @@ mod tests {
 
     #[test]
     fn capture_start_reports_only_the_actionable_failure_code() {
+        let missing = anyhow::Error::new(piik_native::capture::WorkerExecutableMissing).context("private detail");
+        assert_eq!(capture_start_error(missing).to_string(), "capture_worker_executable_missing");
+        assert_eq!(capture_start_error(anyhow!("capture_worker_executable_missing")).to_string(), "capture_failed");
         let failure = anyhow!("private provider detail").context(piik_native::capture::EncoderConfigurationFailed);
         assert_eq!(capture_start_error(failure).to_string(), "capture_encoder_configuration_failed");
         assert_eq!(capture_start_error(anyhow!("capture_encoder_configuration_failed")).to_string(), "capture_failed");

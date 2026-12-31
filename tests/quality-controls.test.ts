@@ -145,8 +145,22 @@ describe("encoding choices follow the source", () => {
     const html = renderToStaticMarkup(createElement(ShareSettings, { share, id: "settings",
       source: live ? undefined : { picture: null, sound: null, native } }));
     const chip = (value: string) => html.match(/<button\b[^>]*>/g)?.find(button => button.includes(`value="${value}"`));
-    return { chip, encoding };
+    return { chip, encoding, share };
   }
+
+  it("identifies a missing App executable while listing or refreshing computer sound sources", () => {
+    const { share } = menu("live-app", "auto");
+    if (share.sources.kind !== "ready" || !share.selectedNative) throw new Error("Expected a running App share");
+    const render = (sources: ShareState["sources"]) => renderToStaticMarkup(createElement(ShareSettings, { id: "settings",
+      share: { ...share, sources, target: { kind: "screen", id: "share" },
+        selectedNative: { ...share.selectedNative!, target: { kind: "display", sourceId: "1", title: "Screen" } },
+        channel: { ...share.channel, sourceAudio: () => ({ hasAudio: false }) } as ChannelController },
+    }));
+    const missing = say("channel.error.captureWorkerExecutableMissing");
+    expect(render({ kind: "failed", error: "capture_worker_executable_missing" })).toContain(missing);
+    expect(render({ ...share.sources, systemAudio: true, refresh: "workerMissing" })).toContain(missing);
+    expect(render({ kind: "failed", error: "capture_targets_failed" })).toContain(say("host.sourcePicker.failed"));
+  });
 
   it("hides execution for Auto and non-App sources even with a retained software choice", () => {
     const auto = menu("app", "auto", true);

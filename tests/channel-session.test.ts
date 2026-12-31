@@ -9213,7 +9213,7 @@ test("Native capture previews before its snapshot, keeps picture on audio failur
     expect(session.sourceMicrophone(publicationId)).toMatchObject({ browser: false, available: true, ...microphone });
     expect(session.sourceAudio(publicationId)).toMatchObject({ hasAudio: true, available: true });
     app.receive({ type: "capture_audio_failed", publicationId });
-    const rejectedStarts = ["capture_cancelled", "capture_failed", "capture_encoder_configuration_failed"];
+    const rejectedStarts = ["capture_cancelled", "capture_failed", "capture_worker_executable_missing", "capture_encoder_configuration_failed"];
     for (const error of rejectedStarts) {
       const previousRequest = app.sent.at(-1)?.id;
       const replacement = session.startNativeScreen("first", fixtureScreen, { target, audio: false, showCaptureBorder: false, showCursor: true }).catch(error => error);

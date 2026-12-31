@@ -808,6 +808,11 @@ it("keeps source enumeration failures distinct from access denial and App recove
   const outdated = render({ kind: "failed", error: "app-update" });
   expect(outdated).toContain(t("en", "client.connect.appUpdateRequired"));
   expect(outdated).toContain("#app-and-page-versions-are-incompatible");
+  const missing = t("en", "channel.error.captureWorkerExecutableMissing");
+  expect(render({ kind: "failed", error: "capture_worker_executable_missing" })).toContain(missing);
+  expect(renderToStaticMarkup(createElement(FailedShareRow, {
+    id: "new", title: "Screen", error: "capture_worker_executable_missing", onDismiss() {},
+  }))).toContain(missing);
   const failed = render({ kind: "failed", error: "capture_targets_failed" });
   expect(failed).toContain(t("en", "host.sourcePicker.failed"));
   expect(failed).toContain("#app-windows-or-screens-are-missing");

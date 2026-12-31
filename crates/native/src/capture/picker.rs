@@ -59,6 +59,14 @@ fn source_failure(stage: &str, timed_out: bool, exited: Option<i32>) -> bool {
         && exited.is_none_or(|code| code == 1)
 }
 
+fn launch_failure(request: &Request, error: anyhow::Error) -> anyhow::Error {
+    if matches!(request, Request::Catalog) && error.is::<super::WorkerExecutableMissing>() {
+        return super::WorkerExecutableMissing.into();
+    }
+    // The preview batch retires on this code, including when the App file disappeared.
+    anyhow::anyhow!("capture_picker_unavailable")
+}
+
 async fn request(
     request: Request,
     cancelled: impl std::future::Future,
@@ -70,7 +78,7 @@ async fn request(
     };
     let (job, mut child, mut stdout) = worker::spawn(ARG).await.map_err(|error| {
         log::warn!(target: "piik.capture", "Picker {operation} could not start: {error}");
-        anyhow::anyhow!("capture_picker_unavailable")
+        launch_failure(&request, error)
     })?;
     let mut last = "starting";
     let exchange = async {
@@ -128,8 +136,10 @@ async fn request(
 pub async fn catalog() -> Result<Catalog> {
     let bytes = request(Request::Catalog, std::future::pending::<()>(), |stage| {
         if stage.ends_with("_failed") { crate::diagnostics::capture_catalog_failed(stage); }
-    }).await.map_err(|_| anyhow::anyhow!("capture_targets_failed"))?
-        .ok_or_else(|| anyhow::anyhow!("capture_targets_failed"))?;
+    }).await.map_err(|error| {
+        if error.is::<super::WorkerExecutableMissing>() { return error; }
+        anyhow::anyhow!("capture_targets_failed")
+    })?.ok_or_else(|| anyhow::anyhow!("capture_targets_failed"))?;
     serde_json::from_slice(&bytes).map_err(|_| anyhow::anyhow!("capture_targets_failed"))
 }
 
@@ -147,6 +157,19 @@ pub(super) async fn preview(mut target: Target, mut cancelled: oneshot::Receiver
     let image = request(Request::Preview(target), cancelled, &mut progress).await?;
     if image.is_some() { progress("completed"); }
     Ok(image)
+}
+
+#[test]
+fn missing_executable_reports_catalog_failure_and_stops_preview_batch() {
+    use super::{TargetKind, WorkerExecutableMissing};
+    let preview = Request::Preview(Target {
+        kind: TargetKind::Window, source_id: "1".into(), title: String::new(), pid: 0, creation_time: None,
+    });
+    let error = launch_failure(&Request::Catalog, WorkerExecutableMissing.into());
+    assert!(error.is::<WorkerExecutableMissing>());
+    assert_eq!(launch_failure(&preview, WorkerExecutableMissing.into()).to_string(), "capture_picker_unavailable");
+    let other = launch_failure(&Request::Catalog, anyhow::anyhow!("private capture detail"));
+    assert_eq!(other.to_string(), "capture_picker_unavailable");
 }
 
 #[test]

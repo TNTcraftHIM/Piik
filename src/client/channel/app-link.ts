@@ -1051,7 +1051,7 @@ export class ChannelApp {
     } catch (error) {
       // OS errors and schema exceptions can contain local source descriptions.
       const code = error instanceof z.ZodError ? "invalid_response" : error instanceof Error ? error.message : "";
-      const known = ["invalid_response", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
+      const known = ["invalid_response", "app_disconnected", "request_cancelled", "capture_targets_failed", "capture_worker_executable_missing", "permission_denied"];
       complete(known.includes(code) ? code : "native_error");
       throw error;
     }

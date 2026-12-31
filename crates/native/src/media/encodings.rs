@@ -289,6 +289,8 @@ pub(crate) struct Encodings {
     baseline: Option<Entry>,
     supplied: Option<Entry>,
     derived: Vec<Entry>,
+    // A changed grant cannot restore the executable. A proved replacement starts a new pool.
+    worker_missing: bool,
     inputs: HashMap<(Uuid, String), Weak<Input>>,
     pub pumps: FuturesUnordered<Pump>,
     // A replaced capture can reuse the same Video. Its completed pumps
@@ -303,6 +305,7 @@ impl Encodings {
             baseline: None,
             supplied: None,
             derived: Vec::new(),
+            worker_missing: false,
             inputs: HashMap::new(),
             pumps: FuturesUnordered::new(),
             previous: FuturesUnordered::new(),
@@ -310,6 +313,10 @@ impl Encodings {
             changed,
         }
     }
+    pub(super) fn allocation_error(&mut self, error: &anyhow::Error) {
+        self.worker_missing |= error.is::<crate::capture::WorkerExecutableMissing>();
+    }
+
     fn entry(
         &mut self,
         encoding: Encoding,
@@ -468,12 +475,21 @@ impl Encodings {
                     continue;
                 }
                 let provider = if key.software { EncodingExecution::Software } else { execution };
-                match encode(key.codec, key.rate.get(), provider) {
+                // Keep existing feeds and in-place rate changes. Only a new worker needs the executable.
+                let allocation = if self.worker_missing {
+                    Err(crate::capture::WorkerExecutableMissing.into())
+                } else {
+                    encode(key.codec, key.rate.get(), provider)
+                };
+                match allocation {
                     Ok(encoding) => {
                         let entry = self.entry(encoding, video, Some(key), key.codec, requests, external);
                         self.derived.push(entry);
                     }
-                    Err(error) => failed.push((video, Err(error.context(EncoderStartup(key.codec))))),
+                    Err(error) => {
+                        self.allocation_error(&error);
+                        failed.push((video, Err(error.context(EncoderStartup(key.codec)))));
+                    }
                 }
             }
         }
@@ -511,6 +527,9 @@ impl Encodings {
                 .is_some()
         };
         if let Err(error) = &result {
+            if owned {
+                self.allocation_error(error);
+            }
             log::warn!(
                 "Native {} encoding ended: {error:#}",
                 if owned { "active" } else { "retired" }
@@ -1174,6 +1193,54 @@ mod tests {
         assert_eq!(allocated, [100_000]);
         assert!(!control.is_stopped());
         assert!(second.needs(&original) && !first.needs(&original));
+        pool.stop().await;
+        Ok(())
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn missing_executable_blocks_new_workers_but_keeps_live_supply() -> Result<()> {
+        use crate::capture::WorkerExecutableMissing;
+        let now = Instant::now();
+        let time = SourceTime::local(now, SystemInstant::now(now));
+        let mut pool = Encodings::new(time.clone(), Default::default());
+        let live = Input::new(time.clone(), pool.changed.clone());
+        let waiting = Input::new(time.clone(), pool.changed.clone());
+        let demand = |reader: &Arc<Input>, bps| VideoDemand {
+            output: Uuid::new_v4(), rid: String::new(), input: Arc::downgrade(reader),
+            source: None, codecs: Default::default(), can_receive_large_h264: false,
+            allocation: VideoAllocation { forwarding: EncodingDemand::Limited(bps), encoder_bps: bps },
+            encoding: EncodingRequest::Encode(VideoCodec::Vp8, std::num::NonZeroU32::new(bps).unwrap()),
+        };
+        let frame = || Encoding::with_test_frame(EncodedFrame {
+            bytes: vec![0x30, 0, 0, 0x9d, 1, 0x2a, 16, 0, 16, 0, 1],
+            presentation_time: now, keyframe: true, vp8: None,
+        });
+        let old = demand(&live, 100_000);
+        let next = [old.clone(), demand(&waiting, 300_000)];
+        let failures = pool.reconcile(&next, None, |_, rate| {
+            if rate == 100_000 { Ok(frame()) } else { Err(anyhow::anyhow!("busy")) }
+        }).await;
+        assert_eq!(failures.len(), 1);
+        let incumbent = pool.derived[0].video.clone();
+        // A transient failure may retry. A supervisor returning a missing executable through
+        // the pump must stop new allocations even if the grant or reader subsequently changes.
+        assert!(pool.reconcile(&next, None, |_, _| Ok(frame())).await.is_empty());
+        let lost = pool.derived[1].video.clone();
+        pool.derived[1].control.stop();
+        let failure = Err(anyhow::Error::new(WorkerExecutableMissing).context(EncoderStartup(VideoCodec::Vp8)));
+        assert!(pool.retired_or_failed(&lost, failure).unwrap().is_err());
+        assert!(waiting.failed(&lost));
+        let newcomer = Input::new(time.clone(), pool.changed.clone());
+        for rate in [200_000, 400_000] {
+            let pending = demand(&newcomer, rate);
+            let failures = pool.reconcile(&[old.clone(), pending], None, |_, _| panic!("retried worker")).await;
+            assert_eq!(failures.len(), 1);
+            assert_eq!(startup_codec(&failures[0].1), Some(VideoCodec::Vp8));
+            assert!(failures[0].1.as_ref().unwrap_err().is::<WorkerExecutableMissing>());
+            assert!(live.needs(&incumbent));
+            assert!(!pool.derived[0].control.is_stopped());
+        }
         pool.stop().await;
         Ok(())
     }

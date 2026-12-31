@@ -829,6 +829,7 @@ export const zhHant = {
   "channel.error.captureEncoderConfigurationFailed": "編碼器啟動失敗。請將畫質改為「輕量」後重試。",
   "channel.error.captureRollbackFailed": "無法還原先前的畫質設定。請停止分享後重新開始。",
   "channel.error.captureEditNotApplied": "無法套用新設定，繼續分享原本的畫面。",
+  "channel.error.captureWorkerExecutableMissing": "找不到 Piik 程式檔案。請確認檔案仍在原來的位置，重新開啟 Piik App 後再試。",
   "channel.error.captureFailed": "分享遇到問題，請重新選擇視窗或螢幕。",
   "channel.error.captureAudioFailed": "聲音分享失敗，畫面仍在分享。",
   "channel.error.captureCodecUnsupported": "App 不支援所選的視訊編碼。請選擇「自動」，或更換來源。",

@@ -837,6 +837,7 @@ export const en: Record<CopyKey, string> = {
   "channel.error.captureEncoderConfigurationFailed": "The encoder couldn’t start. Try the Light video preset.",
   "channel.error.captureRollbackFailed": "Couldn’t restore the previous video settings. Stop sharing and start again.",
   "channel.error.captureEditNotApplied": "Couldn’t apply the new settings. The current stream will continue.",
+  "channel.error.captureWorkerExecutableMissing": "Piik couldn’t find its program file. Check that the file is still in its original location, reopen the Piik App and try again.",
   "channel.error.captureFailed": "Sharing encountered a problem. Choose a window or screen again.",
   "channel.error.captureAudioFailed": "Couldn’t share sound. Screen sharing continues.",
   "channel.error.captureCodecUnsupported": "The App doesn’t support this video codec. Try Auto or choose another source.",
