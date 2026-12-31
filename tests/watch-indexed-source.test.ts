@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { WATCH_MEDIA_FRAGMENT_BYTES } from "../src/shared/core-limits";
-import { BoxParser, createFile, DataStream, MP4BoxBuffer, type Box, type ISOFile } from "mp4box";
+import { Box, BoxParser, createFile, DataStream, MP4BoxBuffer, type ISOFile } from "mp4box";
 import { expect, test, vi } from "vitest";
 import { inspectIndexedTrack, indexedMediaSelection, type IndexedMetadataRead } from "../src/client/channel/watch-indexed-source";
 import { nativePageIndexedTrackRecipeSchema } from "../src/client/native/wire";
@@ -33,6 +33,11 @@ function edits(parser: ISOFile, delay: number): void {
     { segment_duration: delay, media_time: -1, media_rate_integer: 1, media_rate_fraction: 0 },
     { segment_duration: 0, media_time: 0, media_rate_integer: 1, media_rate_fraction: 0 },
   ];
+}
+/** The place a phone writes beside its recording: QuickTime's `©xyz`, whose name is not ASCII. */
+function placeTag(parser: ISOFile): void {
+  const tag = Object.assign(new Box(0), { type: "\u00a9xyz", data: new TextEncoder().encode("+00.0000+000.0000/") });
+  parser.moov.addBox(new BoxParser.box.udta()).addBox(tag);
 }
 function sampleDescription(parser: ISOFile): Uint8Array {
   const stream = new DataStream(), box: Box = parser.moov.traks[0].mdia.minf.stbl.stsd;
@@ -75,6 +80,14 @@ test("separate files with track ID 1 remain explicit independent video and audio
   expect(indexedMediaSelection(video, audio)).toEqual({ video: video.recipe, audio: audio.recipe });
   expect(indexedMediaSelection(video)).toEqual({ video: video.recipe });
   expect(() => indexedMediaSelection(audio, video)).toThrow("watch_indexed_unsupported");
+});
+
+test("a recording with a phone's place tag reads like the same recording without it", async () => {
+  const plain = await selected(fixture("av1")).inspect(), bytes = fixture("av1", placeTag);
+  expect(Buffer.from(bytes).includes(Buffer.from([0xa9, 0x78, 0x79, 0x7a]))).toBe(true);
+  const tagged = await selected(bytes).inspect();
+  expect(tagged.metadata).toEqual(plain.metadata);
+  expect(tagged.recipe.segments).toEqual(plain.recipe.segments);
 });
 
 test("SIDX keeps its own time units without changing media time or byte ranges", async () => {

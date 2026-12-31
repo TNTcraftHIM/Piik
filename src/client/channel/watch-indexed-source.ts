@@ -3,6 +3,7 @@ import type { DataStream, ISOFile, Movie } from "mp4box";
 import { NATIVE_PAGE_METADATA_PREFIX_BYTES, NATIVE_PAGE_READ_BYTES, nativePageIndexedTrackRecipeSchema,
   type NativePageIndexedCandidate, type NativePageIndexedTrackRecipe,
   type NativePageIndexedSelection } from "../native/wire";
+import { createWatchMp4Parser } from "./watch-mp4-parser";
 
 export interface IndexedMetadataRead {
   (choiceId: string, offset: number, length: number, signal: AbortSignal): Promise<{ bytes: Uint8Array; totalSize: number | null; mimeType: string }>;
@@ -38,12 +39,12 @@ function normalizedIndexedInit(parser: ISOFile, stream: DataStream): Uint8Array 
 /** Each candidate has its own GPAC namespace; track ID 1 in two files is valid. */
 export async function inspectIndexedTrack(candidate: NativePageIndexedCandidate, read: IndexedMetadataRead,
   signal: AbortSignal): Promise<IndexedTrackInspection> {
-  const { createFile, DataStream, FullBox, MP4BoxBuffer } = await import("mp4box").catch(error => {
+  const mp4box = await import("mp4box").catch(error => {
     signal.throwIfAborted();
     throw new Error("watch_indexed_unsupported", { cause: error });
   });
   signal.throwIfAborted();
-  const parser = createFile(false);
+  const { DataStream, FullBox, MP4BoxBuffer } = mp4box, parser = createWatchMp4Parser(mp4box);
   let info: Movie | undefined, parseError = false;
   parser.onReady = value => { info = value; };
   parser.onError = () => { parseError = true; };

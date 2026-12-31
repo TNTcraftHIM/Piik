@@ -1,6 +1,7 @@
 import { anySignal } from "../lib/abort-signal";
 import type { ISOFile, Movie, Track } from "mp4box";
 import { RANGE_BYTES, READ_WINDOW } from "../../shared/core-limits";
+import { createWatchMp4Parser } from "./watch-mp4-parser";
 import { readWatchWindows } from "./watch-read-windows";
 import { BACK_BUFFER_SECONDS, FORWARD_BUFFER_SECONDS, hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";
@@ -82,7 +83,7 @@ export class WatchMp4Media {
     this.url = URL.createObjectURL(mediaSource);
     await waitEvent(mediaSource, "sourceopen", this.signal, () => { this.video.src = this.url!; });
     this.signal.throwIfAborted();
-    this.parser = this.mp4box.createFile(false);
+    this.parser = createWatchMp4Parser(this.mp4box);
     this.parser.onError = (module, message) => this.fail(new Error("watch_mp4_parse_failed", { cause: new Error(`${module}: ${message}`) }));
     this.parser.onReady = info => this.metadata(info);
     this.parser.onSegment = (trackId, _user, bytes, sampleNumber) => {
