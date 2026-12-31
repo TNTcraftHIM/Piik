@@ -666,6 +666,7 @@ describe("Option A UI polish", () => {
       cancelAnimationFrame: vi.fn(),
       ResizeObserver: class { observe() {} disconnect() {} },
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ direction: "ltr", getPropertyValue: () => "" }),
     });
     Object.assign(document, {
       defaultView: window,

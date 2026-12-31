@@ -1537,6 +1537,7 @@ describe("diagnosis using the current operation", () => {
     const view = Object.assign(new EventTarget(), {
       innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
       requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
+      getComputedStyle: () => ({ direction: "ltr", getPropertyValue: () => "" }),
     });
     Object.assign(page, { body: container, defaultView: view, querySelector: () => null, querySelectorAll: () => [] });
     Object.assign(page.documentElement!, { dataset: {} });

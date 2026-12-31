@@ -62,12 +62,13 @@
         guide.textContent = copy[5];
         guide.href = "https://piik.tv/docs/" + (copy[0].indexOf("zh") === 0 ? "zh/" : "") + "troubleshooting.html#" +
           (launcher ? "app-startup-fails-or-no-page-opens" : "the-page-opens-but-the-site-will-not-connect");
-        if (window.top === window && launcher && (window.piikNativeWindow === "integrated" || window.piikAndroidPickerHandoff)) {
+        if (window.top === window && (window.piikOpenInBrowser || launcher && (window.piikNativeWindow === "integrated" || window.piikAndroidPickerHandoff))) {
           var browser = panel.querySelector("#entry-browser");
           browser.href = "piik://open-browser";
           browser.textContent = copy[4];
           browser.hidden = false;
-        } else if (window.top === window && !launcher && (window.piikAndroidLauncher || (window.piikReturnToLauncher && window.ipc))) {
+        }
+        if (window.top === window && !launcher && (window.piikAndroidLauncher || (window.piikReturnToLauncher && window.ipc))) {
           var home = panel.querySelector("#entry-home");
           home.textContent = copy[3];
           home.onclick = function () {

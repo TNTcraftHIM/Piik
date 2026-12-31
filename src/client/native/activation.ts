@@ -7,6 +7,8 @@ declare global {
     piikAndroidLauncherSettings?: object;
     piikAndroidAppearance?: { setTheme(theme: Theme): void };
     piikReturnToLauncher?: boolean;
+    /** The App's window can open the page it shows in the person's browser. */
+    piikOpenInBrowser?: boolean;
   }
 }
 
@@ -23,6 +25,12 @@ export function launcherReturn(panel?: "settings"): (() => void) | undefined {
   }
   const ipc = window.ipc;
   if (window.piikReturnToLauncher && ipc) return () => ipc.postMessage(JSON.stringify({ kind: "launcher", settings: panel === "settings" || undefined }));
+}
+
+/** The App's own way out of its window: the person presses it, and the App opens the address it is showing in their browser. */
+export function browserOpening(): string | undefined {
+  if (typeof window === "undefined" || window.top !== window) return;
+  return window.piikOpenInBrowser ? "piik://open-browser" : undefined;
 }
 
 // Android intents only foreground Piik. App-owned pending requests still own

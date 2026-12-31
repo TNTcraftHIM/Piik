@@ -44,6 +44,9 @@ describe("startup failure fallback and diagnostics", () => {
         expect(channel.browser.hidden).toBe(true);
         expect(channel.home).toMatchObject({ hidden: false, textContent: copy["client.bookmarks.returnLauncher"] });
         channel.home.onclick!();
+        const opening = show(lang, { ...host, piikOpenInBrowser: true }, "channel.example");
+        expect(opening.browser).toMatchObject({ hidden: false, href: "piik://open-browser" });
+        expect(opening.home.hidden).toBe(false);
       }
     }
     expect(postMessage).toHaveBeenCalledWith(JSON.stringify({ kind: "launcher" }));
@@ -240,6 +243,12 @@ describe("startup failure fallback and diagnostics", () => {
     expect(missingHtml).not.toContain('href="piik://open-browser"');
     expect(missingHtml).toContain("打开频道");
     expect(missingHtml).toContain("返回启动页");
+
+    // An App that says it can open any page there offers it beside the way home.
+    Object.assign(win, { piikOpenInBrowser: true });
+    const openingHtml = renderToStaticMarkup(createElement(StartupFailure, { detail: "TypeError: chunk failed" }));
+    expect(openingHtml).toContain('href="piik://open-browser"');
+    expect(openingHtml).toContain("返回启动页");
 
     const action = launcherReturn();
     expect(action).toBeTypeOf("function");
