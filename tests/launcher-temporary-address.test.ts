@@ -1025,6 +1025,20 @@ test.each(["address", "address warning", "private invitation", "code without add
       await renderGuest(link, room.id);
       expect(input()).toBeUndefined();
       expect(readInvite).not.toHaveBeenCalled();
+      // A legacy server offers links without room codes. Leaving a panel retires its unfinished read.
+      const legacy = { ...channel, state: { ...channel.state!, channel: { ...channel.state!.channel, roomInviteCodes: false } } };
+      const pending = vi.fn(async (_id: string, _signal?: AbortSignal) => link);
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+        channel: { ...legacy, getRoomInvite: pending }, room: { ...room, hasPassword: false },
+      })));
+      expect(values()).toEqual([link]);
+      const signal = pending.mock.calls[0][1];
+      await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
+        channel: { ...legacy, getRoomInvite: pending }, room: { ...room, id: "second", access: "public", hasPassword: false },
+      })));
+      expect(signal?.aborted).toBe(true);
+      expect(pending).toHaveBeenCalledOnce();
+      expect(values()).toEqual([origin + "/#room=second"]);
       return;
     }
     const retryTemporaryAddress = vi.fn(async () => {});

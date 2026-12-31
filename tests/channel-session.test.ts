@@ -22841,6 +22841,37 @@ test("only the active Browser writer reads an invitation locally and a rebind re
   } finally { session.close(); }
 });
 
+test("a dismissed invitation read cannot replace a private link on reopen", async () => {
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  state.channel.rooms[0].access = "private";
+  socket.receive({ type: "state", state });
+  const writes = () => socket.sent.filter(command => command.type === "room_invite");
+  const missing = (requestId: unknown) => socket.receive({ type: "reply", roomId: "first", requestId,
+    result: { type: "invite_state", invitation: { state: "missing" } } });
+  try {
+    const panel = new AbortController();
+    const dismissed = session.getRoomInvite("first", panel.signal).catch(error => error);
+    const old = socket.sent.at(-1)!.requestId;
+    panel.abort();
+    const reopened = session.getRoomInvite("first").catch(error => error);
+    const current = socket.sent.at(-1)!.requestId;
+    missing(old);
+    missing(current);
+    await vi.waitFor(() => expect(writes().length).toBeGreaterThan(0));
+    expect(writes()).toHaveLength(1);
+    const again = session.getRoomInvite("first").catch(error => error);
+    expect(socket.sent.at(-1)?.type).toBe("room_invite");
+    socket.receive({ type: "reply", roomId: "first", requestId: writes()[0].requestId, result: { type: "invite", key: "first-key" } });
+    expect(await reopened).toBe("https://channel.test/#room=first&invite=first-key");
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("get_room_invite"));
+    socket.receive({ type: "reply", roomId: "first", requestId: socket.sent.at(-1)!.requestId,
+      result: { type: "invite_state", invitation: { state: "available", key: "first-key" } } });
+    expect(await again).toBe(await reopened);
+    expect(await dismissed).toMatchObject({ name: "AbortError" });
+  } finally { session.close(); }
+});
+
 test("reopening the room invitation can read while the dismissed panel's read is pending", async () => {
   const { session, socket } = await setup();
   try {

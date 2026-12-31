@@ -153,13 +153,14 @@ function RoomInvitation({ channel, room, incomingURL, onClose, onManageAccess }:
   const { getRoomInvite } = channel;
   useLayoutEffect(() => {
     if (waiting) return;
-    let current = true;
+    const controller = new AbortController();
+    const { signal } = controller;
     setInvitation({ state: "loading" });
     if (room.access === "private" && manage && available && channel.siteURL) {
-      void getRoomInvite(room.id).then(url => { if (current) setInvitation({ state: "available", url }); },
-        () => { if (current) setInvitation({ state: "failed" }); });
+      void getRoomInvite(room.id, signal).then(url => { if (!signal.aborted) setInvitation({ state: "available", url }); },
+        () => { if (!signal.aborted) setInvitation({ state: "failed" }); });
     }
-    return () => { current = false; };
+    return () => controller.abort();
   }, [owner, waiting, getRoomInvite, retry]);
   const roomURL = channel.siteURL ? new URL(channel.siteURL) : null;
   if (roomURL) roomURL.hash = roomHash(room.id);

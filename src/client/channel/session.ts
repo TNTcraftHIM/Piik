@@ -1267,8 +1267,21 @@ export class ChannelSession {
     url.hash = roomHash(roomId, key);
     return url.href;
   }
+  // A room_invite rotates the key. A reopened card must wait for a submitted creation before reading again.
+  private readonly makingInvitations = new Map<string, Promise<string | null>>();
   /** The room's current invitation, made here for a room that has none yet. */
-  getRoomInvite = async (roomId: string): Promise<string | null> => {
+  getRoomInvite = async (roomId: string, signal?: AbortSignal): Promise<string | null> => {
+    const making = this.makingInvitations.get(roomId);
+    if (making) await making.catch(() => {});
+    signal?.throwIfAborted();
+    const create = () => {
+      signal?.throwIfAborted();
+      const pending = this.makingInvitations.get(roomId);
+      if (pending) return pending;
+      const write = this.makeRoomInvite(roomId).finally(() => this.makingInvitations.delete(roomId));
+      this.makingInvitations.set(roomId, write);
+      return write;
+    };
     const localWriter = () => {
       const { state, sessionId, self } = this.view;
       const room = state?.channel.rooms.find(room => room.id === roomId);
@@ -1285,10 +1298,10 @@ export class ChannelSession {
       current();
       const active = localWriter();
       if (active?.host !== writer.host || active.bindingId !== writer.bindingId) throw new Error("stale_room_host");
-      return key ? this.roomInvitationURL(roomId, key) : this.makeRoomInvite(roomId);
+      return key ? this.roomInvitationURL(roomId, key) : create();
     }
-    const { invitation } = await this.request({ type: "get_room_invite", roomId });
-    return invitation.state === "available" ? this.roomInvitationURL(roomId, invitation.key) : this.makeRoomInvite(roomId);
+    const { invitation } = await this.request({ type: "get_room_invite", roomId }, { signal });
+    return invitation.state === "available" ? this.roomInvitationURL(roomId, invitation.key) : create();
   };
   private async makeRoomInvite(roomId: string): Promise<string | null> {
     const { key } = await this.request({ type: "room_invite", roomId });
