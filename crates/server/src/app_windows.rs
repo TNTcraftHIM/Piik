@@ -388,7 +388,7 @@ struct BrowserSwitch {
 }
 
 enum HandoffAction {
-    Manual { quit_active: bool },
+    Manual { quit_active: bool, target: Option<app::BrowserTarget> },
     Crash { notice: app::TerminalNotice, initial_entry_delivered: bool, quit_active: bool },
     QuitPrompt { notice: app::TerminalNotice, initial_entry_delivered: bool, impact: app::QuitImpact },
     FinishCheck(Option<app::QuitImpact>),
@@ -439,9 +439,9 @@ impl BrowserHandoff {
         }
         self.sender.as_ref()?;
         let (notice, target, pending_quit) = match action {
-            HandoffAction::Manual { quit_active: true } => return None,
-            HandoffAction::Manual { quit_active: false } =>
-                (app::TerminalNotice::BrowserMode, app::BrowserTarget::Launcher, None),
+            HandoffAction::Manual { quit_active: true, .. } => return None,
+            HandoffAction::Manual { quit_active: false, target } =>
+                (app::TerminalNotice::BrowserMode, target.unwrap_or(app::BrowserTarget::Launcher), None),
             HandoffAction::Crash { notice, initial_entry_delivered, quit_active } => {
                 let target = Self::target_for_crash(initial_entry_delivered);
                 if quit_active {
@@ -581,14 +581,14 @@ fn manual_browser_handoff_keeps_a_working_tray_and_its_quit_action() {
 fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     let (tx, _rx) = oneshot::channel();
     let mut handoff = BrowserHandoff::new(tx);
-    let first = handoff.request(false, HandoffAction::Manual { quit_active: false });
+    let first = handoff.request(false, HandoffAction::Manual { quit_active: false, target: None });
     let (_, first) = first.unwrap();
     assert_eq!(first.notice, app::TerminalNotice::BrowserMode);
     assert_eq!(first.target, app::BrowserTarget::Launcher);
     assert_eq!(first.pending_quit, None);
     assert!(
         handoff
-            .request(false, HandoffAction::Manual { quit_active: false })
+            .request(false, HandoffAction::Manual { quit_active: false, target: None })
             .is_none()
     );
 
@@ -605,7 +605,7 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     );
     assert!(
         stopping
-            .request(false, HandoffAction::Manual { quit_active: false })
+            .request(false, HandoffAction::Manual { quit_active: false, target: None })
             .is_none()
     );
 
@@ -614,7 +614,7 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     disarmed.disarm();
     assert!(
         disarmed
-            .request(false, HandoffAction::Manual { quit_active: false })
+            .request(false, HandoffAction::Manual { quit_active: false, target: None })
             .is_none()
     );
 }
@@ -634,7 +634,7 @@ fn browser_handoff_preserves_pending_quit_and_initial_entry_target() {
     let mut handoff = BrowserHandoff::new(tx);
     assert!(
         handoff
-            .request(false, HandoffAction::Manual { quit_active: true })
+            .request(false, HandoffAction::Manual { quit_active: true, .. })
             .is_none()
     );
     assert!(navigation.available());
@@ -876,7 +876,7 @@ enum ServiceEvent {
     Activity(WindowId),
     ContentChanged(WindowId, Option<String>),
     MainProcessExited(WindowId, &'static str),
-    SwitchToBrowser,
+    SwitchToBrowser(app::BrowserTarget),
     BrowserOpenFailed(u16),
     Mount(watch_mount::Request, String, u64),
     Finished,
@@ -1848,9 +1848,10 @@ fn workspace_navigation(
                     if let (Some(sender), Some(events)) = (sender, &browser_switch) {
                         let mut current = windows_core::PWSTR::null();
                         sender.Source(&mut current)?;
+                        let current = webview2_com::take_pwstr(current);
                         if open_browser_handoff_target(
                             &origins.borrow(),
-                            &webview2_com::take_pwstr(current),
+                            &current,
                             user_initiated.as_bool(),
                             redirected.as_bool(),
                         )
@@ -1858,7 +1859,10 @@ fn workspace_navigation(
                         {
                             // Wait for the event loop to accept the handoff before retiring
                             // WindowNavigation so a rejected switch during Quit leaves it intact.
-                            let _ = events.send_event(ServiceEvent::SwitchToBrowser);
+                            let _ = events.send_event(ServiceEvent::SwitchToBrowser(
+                                browser_handoff_target(&origins.borrow(), &current, true, false)
+                                    .expect("validated browser target"),
+                            ));
                         }
                     }
                     return Ok(());
@@ -2782,9 +2786,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::SwitchToBrowser) => {
+            Event::UserEvent(ServiceEvent::SwitchToBrowser(target)) => {
                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
+                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active, target: Some(target) });
             }
             Event::UserEvent(ServiceEvent::ResetWebsitePermissions(request)) => {
                 let Some((site, reply)) = request.take() else { return };
@@ -2843,7 +2847,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                             Ok(Some(tray::Choice::Open)) => main.present(),
                             Ok(Some(tray::Choice::OpenInBrowser)) => {
                                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
+                                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active, target: None });
                             }
                             Ok(Some(tray::Choice::Exit)) => quit.request_from_window(prompt.as_ref(), QuitIntent::Exit),
                             Ok(None) => {}
