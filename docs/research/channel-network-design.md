@@ -369,6 +369,10 @@ its confirmed local viewing intent matches the previous kind, ID, room and
 author. A confirmed handoff for that viewer takes precedence. Pending recovery
 uses the existing waiting card and can be closed; declining a successor, leaving
 the room, losing permission or changing identity retires that intent.
+If a screen's publishing session disappears and its author starts a separate
+screen in that room, the old card shows that the share ended. The viewer
+chooses which new screen to watch. A new session or matching title alone
+cannot transfer viewing or input control.
 Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.

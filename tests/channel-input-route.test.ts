@@ -162,3 +162,17 @@ it("reset retires registration retries while the room runtime is pending", async
     expect(input.diagnosticState().endpoints).toEqual([]);
   } finally { input.reset(); vi.useRealTimers(); vi.restoreAllMocks(); }
 });
+
+it("watching a new share of the same person cannot resume the old control", () => {
+  const { state, input, closed, first, register } = fixture();
+  try {
+    state.publications[0].id = "another";
+    state.publications[0].sessionId = "new-page";
+    state.subscriptions = ["another"];
+    state.pairs[0].incoming[0].publicationId = "another";
+    input.update();
+    expect(closed).toEqual([false]);
+    expect(first.readyState).toBe("closed");
+    expect(register).toHaveBeenCalledTimes(2);
+  } finally { input.reset(); }
+});

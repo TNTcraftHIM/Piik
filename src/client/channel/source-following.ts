@@ -14,8 +14,8 @@ export interface SourceSound { level: number; muted: boolean }
  */
 interface SourceIntent {
   roomId: string;
-  /** Only the last confirmed name and title group outlive the source. */
-  confirmed?: { kind: ViewSource["kind"]; userId: string; seen: ShareGroup; mode?: WatchMode; successor?: ViewSource; recovery?: "session" | "source"; sourceDue?: number };
+  /** The last confirmed source session and title group outlive the source. */
+  confirmed?: { kind: ViewSource["kind"]; userId: string; sessionId: string; seen: ShareGroup; mode?: WatchMode; successor?: ViewSource; recovery?: "session" | "source"; sourceDue?: number };
   /** The route this page's person chose by a switch that succeeded. A named successor starts with its predecessor's. */
   preference?: WatchMode;
   /** The routes this page took by itself for the source. While it has any, the page chooses, not the person. */
@@ -247,13 +247,13 @@ export class SourceFollowing {
   }
   private confirmViewIntents(state: ChannelSnapshot): void {
     let groups: Map<string, ShareGroup> | undefined;
-    const remember = (source: { id: string; roomId: string; userId: string }, kind: "screen" | "watch", mode?: WatchMode) => {
+    const remember = (source: { id: string; roomId: string; userId: string; sessionId: string }, kind: "screen" | "watch", mode?: WatchMode) => {
       const intent = this.intents.get(source.id) ?? { roomId: source.roomId, state: "followed" as const };
       if (intent.state === "left") return;
       for (const [id, prior] of this.intents) if (prior.confirmed?.successor?.id === source.id) this.intents.delete(id);
       groups ??= shareGroups(state);
       const seen = groups.get(shareTitleKey(kind, source.id))!;
-      intent.confirmed = { kind, userId: source.userId, seen, mode };
+      intent.confirmed = { kind, userId: source.userId, sessionId: source.sessionId, seen, mode };
       if (!this.intents.has(source.id)) this.intents.set(source.id, intent);
     };
     for (const publication of state.publications) if (publication.kind === "screen" && this.isWatching(publication.id)
@@ -271,8 +271,19 @@ export class SourceFollowing {
       const sources = anchor.kind === "screen" ? state.publications : state.watchActivities;
       const subscribed = anchor.kind === "screen" ? state.subscriptions.includes(id) : state.watchSubscriptions.some(value => value.id === id);
       const named = [...state.publications, ...state.watchActivities].some(source => matchingAnchor(source, id, intent));
-      if (anchor.recovery || subscribed || named) continue;
+      if (subscribed || named) continue;
       const present = sources.some(source => source.id === id);
+      if (anchor.recovery) {
+        // End the wait for a departed sender when a new screen appears. Leave the choice to the viewer.
+        if (anchor.recovery === "session" && anchor.kind === "screen" && !present
+          && state.publications.some(p => p.kind === "screen" && !p.predecessor && p.roomId === intent.roomId
+            && p.userId === anchor.userId && !anchor.seen.titles.some(t => t.key === shareTitleKey("screen", p.id)))
+          && !state.sessions.some(s => s.id === anchor.sessionId)) {
+          anchor.recovery = "source";
+          delete anchor.sourceDue;
+        }
+        continue;
+      }
       if (!present && (anchor.successor || (anchor.kind === "screen" ? this.isWatching(id) : this.hasPlayer(id) || this.waitingFor(id)))) {
         // A waiting tile keeps this choice without keeping the room open or claiming the producer is reconnecting.
         anchor.recovery = "source";

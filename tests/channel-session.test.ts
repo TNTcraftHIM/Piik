@@ -33414,6 +33414,53 @@ test.each(["expires", "first returns", "close"] as const)("each returned room gi
   } finally { session.close(); vi.restoreAllMocks(); vi.useRealTimers(); }
 });
 
+test.each(["choose", "dismiss", "denied"] as const)("unrelated new screens remain manual after a writer change (%s)", async action => {
+  const { session, socket } = await setup(1000, false);
+  const base = session.getSnapshot().state!;
+  const screen = (id: string, sessionId: string) => ({ id, userId: "friend", sessionId, roomId: "first", kind: "screen" as const,
+    paused: false, audience: [], source: { kind: "screen" as const, name: "Display" }, title: null });
+  const old = screen("old", "original"), sibling = screen("sibling", "still"), one = screen("one", "new"), two = screen("two", "other");
+  let bindingId = "before";
+  const show = (publications: typeof old[], subscriptions: string[], sessions: string[]) => socket.receive({ type: "state", state: {
+    ...base, publications, subscriptions, sessions: [...base.sessions, ...sessions.map(id => ({ ...base.sessions[0], id, userId: "friend" }))],
+    channel: { ...base.channel, rooms: base.channel.rooms.map(room => room.id === "first"
+      ? { ...room, delivery: { ...room.delivery!, bindingId, hostSessionId: "writer" } } : room) },
+  } });
+  const requests = () => socket.sent.filter(c => c.type === "subscribe" && c.enabled);
+  const answer = (ok = true) => socket.receive({ type: "reply", requestId: requests().at(-1)!.requestId,
+    result: ok ? { type: "done" } : { type: "error", code: "room_busy" } });
+  const missing = () => session.getSnapshot().missingSources!.map(s => [s.id, s.returning]);
+  try {
+    show([old, sibling], [], ["original", "still"]);
+    const watching = session.watch(old.id);
+    answer();
+    await watching;
+    show([old, sibling], [old.id], ["original", "still"]);
+    bindingId = "after";
+    show([sibling], [], ["still"]);
+    expect(missing()).toEqual([["old", true]]);
+    if (action === "dismiss") await session.unwatch(old.id);
+    show([sibling, one], [], ["still", "new"]);
+    expect(missing()).toEqual(action === "dismiss" ? [] : [["old", false]]);
+    show([two, sibling, one], [], ["still", "new", "other"]);
+    expect(requests().map(c => c.publicationId)).toEqual(["old"]);
+    if (action === "dismiss") return;
+    const choosing = session.watch(two.id);
+    expect(requests().map(c => c.publicationId)).toEqual(["old", "two"]);
+    if (action === "denied") {
+      answer(false);
+      await expect(choosing).rejects.toThrow("room_busy");
+      expect(missing()).toEqual([["old", false]]);
+      return;
+    }
+    show([two, sibling, one], [two.id], ["still", "new", "other"]);
+    answer();
+    await choosing;
+    expect(missing()).toEqual([]);
+    expect(session.getSnapshot().state!.subscriptions).toEqual([two.id]);
+  } finally { session.close(); }
+});
+
 test("fresh same-author screen publications retain separate predecessors when projected in reverse order", async () => {
   const { session, socket } = await setup(1000, false);
   const base = session.getSnapshot().state!;
