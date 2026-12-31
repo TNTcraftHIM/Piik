@@ -3,7 +3,7 @@ import type { ISOFile, Movie, Track } from "mp4box";
 import { RANGE_BYTES, READ_WINDOW } from "../../shared/core-limits";
 import { createWatchMp4Parser } from "./watch-mp4-parser";
 import { readWatchWindows } from "./watch-read-windows";
-import { BACK_BUFFER_SECONDS, FORWARD_BUFFER_SECONDS, hasWatchMediaSource, type WatchByteReader, type WatchByteResult } from "./watch-resource";
+import { BACK_BUFFER_SECONDS, FORWARD_BUFFER_SECONDS, hasWatchMediaSource, watchResourceUnavailable, type WatchByteReader, type WatchByteResult } from "./watch-resource";
 import { watchElementFailure } from "./watch-media-failure";
 
 // Bounds what the parser and its append queue hold. The browser bounds the media buffer itself.
@@ -37,6 +37,11 @@ function waitEvent(target: EventTarget, type: string, signal: AbortSignal, start
 
 interface Append { trackId: number; sampleNumber: number; bytes: ArrayBuffer }
 
+function truncatedMediaData(parser: ISOFile, size: number): boolean {
+  const box = parser.parsingMdat;
+  return box?.start !== undefined && box.start + box.size > size;
+}
+
 /** GPAC owns MP4 indexing/fragmentation; this player owns its single MSE buffer. */
 export class WatchMp4Media {
   private lifetime = new AbortController();
@@ -68,7 +73,7 @@ export class WatchMp4Media {
     this.signal.addEventListener("abort", this.retire, { once: true });
   }
 
-  async open(): Promise<void> {
+  async open(allowPartial = false): Promise<void> {
     this.signal.throwIfAborted();
     if (!hasWatchMediaSource()) throw new Error("watch_mp4_mse_unavailable");
     if (this.first.totalSize === null || !Number.isSafeInteger(this.first.totalSize) || this.first.totalSize < this.first.bytes.length)
@@ -85,7 +90,7 @@ export class WatchMp4Media {
     this.signal.throwIfAborted();
     this.parser = createWatchMp4Parser(this.mp4box);
     this.parser.onError = (module, message) => this.fail(new Error("watch_mp4_parse_failed", { cause: new Error(`${module}: ${message}`) }));
-    this.parser.onReady = info => this.metadata(info);
+    this.parser.onReady = info => this.metadata(info, allowPartial);
     this.parser.onSegment = (trackId, _user, bytes, sampleNumber) => {
       this.appends.push({ trackId, sampleNumber, bytes }); this.appendBytes += bytes.byteLength;
     };
@@ -94,14 +99,24 @@ export class WatchMp4Media {
     await new Promise<void>((resolve, reject) => { this.opening = { resolve, reject }; this.start(); });
   }
 
-  private metadata(info: Movie): void {
+  private metadata(info: Movie, allowPartial: boolean): void {
     if (this.lifetime.signal.aborted || !this.parser || !this.mediaSource) return;
     this.tracks = [info.videoTracks[0], info.audioTracks[0]].filter((track): track is Track => !!track);
     const mime = `video/mp4; codecs="${this.tracks.map(track => track.codec).join(",")}"`;
-    if (!this.tracks.length || !MediaSource.isTypeSupported(mime)) { this.fail(new Error("watch_mp4_mse_unavailable")); return; }
     if (this.tracks.some(track => this.parser!.getTrackSamplesInfo(track.id).some(sample => sample.size > MAX_BUFFER_BYTES))) {
       this.fail(new Error("watch_resource_limit")); return;
     }
+    // A short file is a source failure even when the native player supports the format.
+    if (truncatedMediaData(this.parser, this.first.totalSize!)
+      || info.isFragmented && this.first.bytes.length === this.first.totalSize && this.tracks.length
+        && this.tracks.every(track => !this.parser!.getTrackSamplesInfo(track.id).length)) {
+      this.fail(new Error("watch_media_truncated")); return;
+    }
+    if (!this.tracks.length || !MediaSource.isTypeSupported(mime)) { this.fail(new Error("watch_mp4_mse_unavailable")); return; }
+    // A browser can seek unindexed fragments and recognize sound tracks that mp4box cannot name.
+    const partial = info.isFragmented || info.tracks.some(track => track.type !== "audio"
+      && this.parser!.getTrackById(track.id).mdia.hdlr.handler === "soun");
+    if (partial && !allowPartial && !watchResourceUnavailable()) { this.fail(new Error("watch_mp4_native_preferred")); return; }
     try {
       this.buffer = this.mediaSource.addSourceBuffer(mime);
       this.buffer.addEventListener("error", this.mediaError);
@@ -142,9 +157,17 @@ export class WatchMp4Media {
   private async pump(offset: number, signal: AbortSignal, initial: boolean): Promise<void> {
     const parser = this.parser!, size = this.first.totalSize!;
     const { MP4BoxBuffer } = this.mp4box!;
+    const append = (bytes: Uint8Array, start: number) => {
+      try {
+        const next = parser.appendBuffer(MP4BoxBuffer.fromArrayBuffer(Uint8Array.from(bytes).buffer, start));
+        // Before moov, GPAC can skip an incomplete mdat but must merge other boxes contiguously.
+        const end = start + bytes.length;
+        return !this.buffer && next > end && !parser.hasIncompleteMdat() ? end : next;
+      } catch (cause) { throw new Error("watch_mp4_parse_failed", { cause }); }
+    };
     let parseBytes = 0;
     if (initial) {
-      offset = parser.appendBuffer(MP4BoxBuffer.fromArrayBuffer(this.first.bytes.slice().buffer, 0));
+      offset = append(this.first.bytes, 0);
       parseBytes = this.first.bytes.length;
       if (parser.getAllocatedSampleDataSize() + this.appendBytes > MAX_BUFFER_BYTES) throw new Error("watch_resource_limit");
       await this.drain(signal);
@@ -153,7 +176,7 @@ export class WatchMp4Media {
       let next = offset;
       for await (const window of readWatchWindows(this.read, this.resourceId, { start: offset, end: size, size }, signal)) {
         await this.backpressure(signal);
-        next = parser.appendBuffer(MP4BoxBuffer.fromArrayBuffer(window.bytes.slice().buffer, window.offset));
+        next = append(window.bytes, window.offset);
         if (!this.buffer) parseBytes += window.bytes.length;
         if (parseBytes > MAX_BUFFER_BYTES || parser.getAllocatedSampleDataSize() + this.appendBytes > MAX_BUFFER_BYTES)
           throw new Error("watch_resource_limit");
@@ -165,7 +188,15 @@ export class WatchMp4Media {
       }
       signal.throwIfAborted(); offset = next;
     }
-    parser.flush(); await this.drain(signal);
+    if (parser.moovStartFound && !parser.moov || truncatedMediaData(parser, size))
+      throw new Error("watch_media_truncated");
+    try { parser.flush(); } catch (cause) { throw new Error("watch_mp4_parse_failed", { cause }); }
+    await this.drain(signal);
+    // An init segment alone cannot bring a video element to HAVE_CURRENT_DATA.
+    if (initial && this.buffer && (!this.released.size || this.tracks.some(track => {
+      const last = parser.getTrackSamplesInfo(track.id).at(-1);
+      return last && last.offset + last.size > size;
+    }))) throw new Error("watch_media_truncated");
     if (this.mediaSource?.readyState === "open") this.mediaSource.endOfStream();
     if (this.opening) throw new Error("watch_mp4_parse_failed");
     // Input EOF does not end buffer ownership: playback can still leave old media behind.
@@ -199,7 +230,7 @@ export class WatchMp4Media {
       this.appends.shift(); this.appendBytes -= append.bytes.byteLength;
       if (append.trackId) this.release(append.trackId, append.sampleNumber);
     }
-    this.opening?.resolve(); this.opening = null;
+    if (this.released.size) { this.opening?.resolve(); this.opening = null; }
   }
 
   private bufferedAhead(): number {

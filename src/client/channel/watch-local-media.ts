@@ -50,7 +50,8 @@ async function readHeader(file: File, signal: AbortSignal, retry = true): Promis
 
 export async function watchVideoFile(file: File, signal: AbortSignal): Promise<File> {
   signal.throwIfAborted();
-  const declared = file.type === "video/x-m4v" ? "video/mp4" : file.type;
+  // QuickTime files with an ISO media header still have to pass the local playback check.
+  const declared = file.type === "video/x-m4v" || file.type === "video/quicktime" ? "video/mp4" : file.type;
   if (!file.size || declared && declared !== "video/mp4" && declared !== "video/webm")
     throw new Error("watch_file_unsupported");
   const bytes = new Uint8Array(await readHeader(file, signal));
@@ -61,7 +62,7 @@ export async function watchVideoFile(file: File, signal: AbortSignal): Promise<F
     const size = header.getUint32(0);
     if (size >= 16 && size <= bytes.length && size % 4 === 0) {
       for (let i = 8; i < size; i += 4) {
-        if (i !== 12 && /^(?:isom|iso[2-9]|mp4[12]|avc1|av01|M4V |dash|cmfc)$/.test(String.fromCharCode(...bytes.subarray(i, i + 4))))
+        if (i !== 12 && /^(?:isom|iso[2-9]|mp4[12]|avc1|av01|M4V |dash|cmfc|qt  )$/.test(String.fromCharCode(...bytes.subarray(i, i + 4))))
           type = "video/mp4";
       }
     }

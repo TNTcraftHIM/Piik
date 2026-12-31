@@ -318,7 +318,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
       <p>{t("watch.urlHelp")}</p>
       <CaptureSourceCard title={t("watch.file.choose")} description={t("watch.file.help")} action={t("watch.file.choose")}
         icon="arrowUp" disabled={busy} onSelect={() => fileInput.current?.click()} />
-      <input ref={fileInput} type="file" accept="video/mp4,video/x-m4v,video/webm,.mp4,.m4v,.webm" hidden onChange={event => {
+      <input ref={fileInput} type="file" accept="video/mp4,video/x-m4v,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm" hidden onChange={event => {
         chooseFile(event.currentTarget.files?.[0]);
         event.currentTarget.value = "";
       }} />

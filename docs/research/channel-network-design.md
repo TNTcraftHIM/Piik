@@ -489,14 +489,18 @@ existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
 
-For a local MP4 or WebM file, the selecting page owns the private preview.
+For a local MP4, MOV or WebM file, the selecting page owns the private preview.
 Only after confirmation and room admission does that page serve ranges of
 the original file through the existing Watch byte route. Reads require the
 current room, activity, provider session and selected resource. The filename,
 path and local preview URL stay out of the room announcement. Stopping or
 replacing the source or closing the page retires its reads. Reloading requires
 a new selection. Older viewers can use the existing file route if supported.
-WebM reception needs the secure service worker path. A successful local
+WebM reception needs the secure service worker path. For fragmented MP4 or
+an unrecognized audio track, the player prefers that path and keeps MSE as
+an option if worker registration fails. A parser or MSE compatibility failure
+can also select the native player during opening. Byte read failures, resource
+limits and known truncation do not trigger that switch. A successful local
 preview proves playback only on the selecting device.
 
 The sharer submits a video or webpage address. A directly entered playable media

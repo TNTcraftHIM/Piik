@@ -3,6 +3,7 @@ import { exportBrowserDebug } from "../src/client/lib/debug";
 import { prepareWatchFile } from "../src/client/channel/watch-media";
 
 const mp4 = Uint8Array.of(0, 0, 0, 16, 102, 116, 121, 112, 105, 115, 111, 109, 0, 0, 0, 0);
+const mov = Uint8Array.from([...mp4.slice(0, 8), 113, 116, 32, 32, 0, 0, 0, 0]);
 function ebml(type: string) {
   return Uint8Array.of(0x1a, 0x45, 0xdf, 0xa3, 0x83 + type.length, 0x42, 0x82, 0x80 + type.length,
     ...new TextEncoder().encode(type));
@@ -46,6 +47,13 @@ test.each([["video/mp4", mp4], ["video/webm", ebml("webm")]] as const)(
     expect(media.localFile).toBeUndefined();
     expect(URL.revokeObjectURL).toHaveBeenCalledExactlyOnceWith("blob:local");
   });
+
+test("an iPhone's MOV recording is served as the MP4 every viewer's player already reads", async () => {
+  player();
+  const media = await prepareWatchFile(new File([mov], "IMG_0001.MOV", { type: "video/quicktime" }), new AbortController().signal);
+  expect(media.localFile?.type).toBe("video/mp4");
+  media.close();
+});
 
 test("a renamed Matroska file, mismatched MIME, invalid header and empty file never acquire a URL", async () => {
   player();
