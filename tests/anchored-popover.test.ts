@@ -44,7 +44,10 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
     ownerDocument: owner, style, classList: { toggle: vi.fn() }, scrollHeight: 700, offsetWidth: 300,
     closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 49 }) }) }),
     contains: (element: unknown) => element === field, toggleAttribute: vi.fn(),
-    matches: (selector: string) => selector !== ":dir(rtl)" && open, hidePopover,
+    matches: (selector: string) => {
+      if (selector === ":dir(rtl)") throw new DOMException("unsupported selector", "SyntaxError");
+      return open;
+    }, hidePopover,
   });
   Object.defineProperty(menu, "offsetHeight", { get: () => Math.min(700, parseFloat(style.maxHeight) || 700) });
   useAnchoredPopover({ current: anchor as unknown as HTMLElement }, { current: menu as unknown as HTMLElement }, {
