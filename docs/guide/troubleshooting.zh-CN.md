@@ -283,14 +283,20 @@ Chrome 的首选显卡设置用于浏览器采集，Piik App 会单独选择原�
 
 ### 如果 Piik App 无法启动
 
-Windows 启动页提示更新 WebView2 时，选择**在浏览器中打开**，保持 Piik 运行。如果终端提示 WebView2 不可用，按 **O** 用浏览器打开启动页。更新或修复 [Microsoft Edge WebView2 运行时](https://developer.microsoft.com/microsoft-edge/webview2/) 后，重新打开 Piik。若窗口和整个屏幕都采集失败，可在浏览器打开频道，在分享来源中选择**浏览器**。
+如果 Piik 的 App 窗口提示更新浏览器，可在失败页点**在浏览器中打开**。如果能进入频道，但菜单显示异常，可试试右上角的**更多选项 → 在浏览器中打开**。请保持 Piik 运行。
 
-Piik 3.3 需要浏览器支持[原生弹出层](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/showPopover)。
-请使用 Chrome 或 Edge 114、Firefox 125、Safari 17 或更新版本。iPhone 和 iPad 请升级到 iOS 或 iPadOS 17 及以上版本，再用 Safari 重新打开邀请。
-如果设备无法升级到支持的版本，请换一台设备打开邀请。
+- 在启动页操作时，浏览器会显示本机启动页。在外部频道操作时，浏览器会打开当前频道地址，App 窗口仍保留。请在浏览器中重新进入房间。如果没有带上邀请或邀请已失效，请向朋友索取新邀请。
+- 旧版 App 可能只有启动页提供这个入口。找不到时，可直接用浏览器打开频道地址或邀请链接。
+- Windows 系统托盘里的**切换到浏览器模式**会结束 App 窗口里的通话和分享。如果终端提示 WebView2 不可用，按 **O** 用浏览器打开启动页。
 
-如果安卓通知显示 Piik 已就绪，启动页却提示更新浏览器，请更新 **Android 系统 WebView** 后重新打开 Piik。
-也可以点击**在浏览器中打开**，保持 App 运行。分享时如果没有出现系统录屏确认，在页面上点**在 App 中确认分享**。
+**想继续用 App 窗口**，请更新内置网页组件，再重新打开 Piik。
+
+- **Windows** — 完全退出 Piik 后再打开，让自动更新生效。如果缺少 WebView2，请从 [微软 WebView2 下载页](https://developer.microsoft.com/microsoft-edge/webview2/) 获取并运行 **Evergreen Bootstrapper**。
+- **安卓** — 在 Google Play 中打开 [Android 系统 WebView](https://play.google.com/store/apps/details?id=com.google.android.webview)，如果有**更新**按钮就点一下。使用其他应用商店的设备，请检查应用和系统更新。
+
+如果使用普通浏览器，请更新浏览器本身。iPhone 或 iPad 请更新 iOS 或 iPadOS，再用 Safari 打开邀请。Piik 需要浏览器支持[原生弹出层](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/showPopover)。如果仍有提示，请换用其他已更新的浏览器或设备。
+
+若窗口和整个屏幕都采集失败，可在浏览器打开频道，在分享来源中选择**浏览器**。安卓分享时如果没有出现系统录屏确认，请点**在 App 中确认分享**。
 
 1. 查看启动页面和终端中的原因。App 仍在运行时，可复制显示的地址，在浏览器中打开。
 2. 本地模式列出多个地址时，选择朋友能访问的网卡和 IP，见[本地邀请排查](#如果本地邀请打不开)。

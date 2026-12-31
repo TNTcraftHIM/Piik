@@ -388,7 +388,7 @@ struct BrowserSwitch {
 }
 
 enum HandoffAction {
-    Manual { quit_active: bool, target: Option<app::BrowserTarget> },
+    Manual { quit_active: bool },
     Crash { notice: app::TerminalNotice, initial_entry_delivered: bool, quit_active: bool },
     QuitPrompt { notice: app::TerminalNotice, initial_entry_delivered: bool, impact: app::QuitImpact },
     FinishCheck(Option<app::QuitImpact>),
@@ -439,9 +439,9 @@ impl BrowserHandoff {
         }
         self.sender.as_ref()?;
         let (notice, target, pending_quit) = match action {
-            HandoffAction::Manual { quit_active: true, .. } => return None,
-            HandoffAction::Manual { quit_active: false, target } =>
-                (app::TerminalNotice::BrowserMode, target.unwrap_or(app::BrowserTarget::Launcher), None),
+            HandoffAction::Manual { quit_active: true } => return None,
+            HandoffAction::Manual { quit_active: false } =>
+                (app::TerminalNotice::BrowserMode, app::BrowserTarget::Launcher, None),
             HandoffAction::Crash { notice, initial_entry_delivered, quit_active } => {
                 let target = Self::target_for_crash(initial_entry_delivered);
                 if quit_active {
@@ -581,14 +581,14 @@ fn manual_browser_handoff_keeps_a_working_tray_and_its_quit_action() {
 fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     let (tx, _rx) = oneshot::channel();
     let mut handoff = BrowserHandoff::new(tx);
-    let first = handoff.request(false, HandoffAction::Manual { quit_active: false, target: None });
+    let first = handoff.request(false, HandoffAction::Manual { quit_active: false });
     let (_, first) = first.unwrap();
     assert_eq!(first.notice, app::TerminalNotice::BrowserMode);
     assert_eq!(first.target, app::BrowserTarget::Launcher);
     assert_eq!(first.pending_quit, None);
     assert!(
         handoff
-            .request(false, HandoffAction::Manual { quit_active: false, target: None })
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 
@@ -605,7 +605,7 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     );
     assert!(
         stopping
-            .request(false, HandoffAction::Manual { quit_active: false, target: None })
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 
@@ -614,7 +614,7 @@ fn browser_handoff_runs_at_most_once_and_ignores_shutdown() {
     disarmed.disarm();
     assert!(
         disarmed
-            .request(false, HandoffAction::Manual { quit_active: false, target: None })
+            .request(false, HandoffAction::Manual { quit_active: false })
             .is_none()
     );
 }
@@ -634,7 +634,7 @@ fn browser_handoff_preserves_pending_quit_and_initial_entry_target() {
     let mut handoff = BrowserHandoff::new(tx);
     assert!(
         handoff
-            .request(false, HandoffAction::Manual { quit_active: true, .. })
+            .request(false, HandoffAction::Manual { quit_active: true })
             .is_none()
     );
     assert!(navigation.available());
@@ -876,7 +876,7 @@ enum ServiceEvent {
     Activity(WindowId),
     ContentChanged(WindowId, Option<String>),
     MainProcessExited(WindowId, &'static str),
-    SwitchToBrowser(app::BrowserTarget),
+    SwitchToBrowser,
     BrowserOpenFailed(u16),
     Mount(watch_mount::Request, String, u64),
     Finished,
@@ -1714,60 +1714,57 @@ fn docs_paths_open_in_system_browser_from_main_and_popup_windows() {
     }
 }
 
-fn browser_handoff_target(origins: &WorkspaceOrigins, current: &str) -> Option<app::BrowserTarget> {
-    let page = url::Url::parse(current).ok()?;
-    let origin = origins.launcher.as_ref()?;
-    if &page.origin() == origin && matches!(page.path(), "/app" | "/app/") {
-        return Some(app::BrowserTarget::Launcher);
-    }
-    if origins.channel_document(current) && page.username().is_empty() && page.password().is_none() {
-        return Some(app::BrowserTarget::Current(current.to_owned()));
-    }
-    None
+#[derive(Debug, PartialEq, Eq)]
+enum BrowserAction {
+    SwitchLauncher,
+    Open(url::Url),
 }
 
 fn open_browser_handoff_target(
     origins: &WorkspaceOrigins,
     current: &str,
-    user_initiated: bool,
-    redirected: bool,
-) -> Option<app::BrowserTarget> {
-    if !user_initiated || redirected {
+    user_action: bool,
+) -> Option<BrowserAction> {
+    if !user_action || origins.opening.is_some() {
         return None;
     }
-    browser_handoff_target(origins, current)
+    let launcher = origins.launcher.as_ref()?;
+    let page = app::browser_page(&launcher.ascii_serialization(), current)?;
+    let origin = page.origin();
+    if &origin == launcher && page.path() == "/app" {
+        return Some(BrowserAction::SwitchLauncher);
+    }
+    (origins.site.as_ref() == Some(&origin) || origins.local_room.as_ref() == Some(&origin))
+        .then_some(BrowserAction::Open(page))
 }
 
 #[cfg(test)]
 #[test]
-fn browser_handoff_opens_only_the_plain_local_launcher() {
+fn browser_handoff_opens_the_current_channel_without_switching_modes() {
     let launcher = "http://127.0.0.1:19883/app";
-    let origins = WorkspaceOrigins {
-        launcher: Some(url::Url::parse(launcher).unwrap().origin()),
-        ..Default::default()
-    };
-    assert_eq!(browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo")), Some(app::BrowserTarget::Launcher));
-    assert_eq!(
-        open_browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo"), true, false),
-        Some(app::BrowserTarget::Launcher)
-    );
-    assert!(open_browser_handoff_target(&origins, launcher, false, false).is_none());
-    assert!(open_browser_handoff_target(&origins, launcher, true, true).is_none());
-    for page in ["http://127.0.0.1:19884/app", "https://site.example/app", "http://127.0.0.1:19883/"] {
-        assert!(browser_handoff_target(&origins, page).is_none());
-        assert!(open_browser_handoff_target(&origins, page, true, false).is_none());
-    }
-
-    let channel = "https://site.example/#r=room&i=invite";
-    let channel_origins = WorkspaceOrigins {
+    let channel = "https://site.example/view?lang=en#r=room&i=invite";
+    let mut origins = WorkspaceOrigins {
         launcher: Some(url::Url::parse(launcher).unwrap().origin()),
         site: Some(url::Url::parse(channel).unwrap().origin()),
         ..Default::default()
     };
-    assert_eq!(
-        browser_handoff_target(&channel_origins, channel),
-        Some(app::BrowserTarget::Current(channel.to_owned())),
-    );
+    assert_eq!(open_browser_handoff_target(&origins, &format!("{launcher}/?start=1#open=demo"), true),
+        Some(BrowserAction::SwitchLauncher));
+    assert_eq!(open_browser_handoff_target(&origins, channel, true),
+        Some(BrowserAction::Open(url::Url::parse(channel).unwrap())));
+    for page in [launcher, channel] {
+        assert!(open_browser_handoff_target(&origins, page, false).is_none());
+    }
+    for page in ["http://127.0.0.1:19884/app", "https://other.example/", "http://127.0.0.1:19883/",
+        "https://user:pass@site.example/", "blob:https://site.example/id"] {
+        assert!(open_browser_handoff_target(&origins, page, true).is_none());
+    }
+    origins.opening = Some((origins.launcher.clone().unwrap(), false));
+    assert!(open_browser_handoff_target(&origins, channel, true).is_none());
+    origins.commit_opening(origins.launcher.clone().as_ref());
+    assert!(open_browser_handoff_target(&origins, channel, true).is_none());
+    assert!(matches!(open_browser_handoff_target(&origins, "http://127.0.0.1:19883/#r=room", true),
+        Some(BrowserAction::Open(_))));
 }
 
 // Block cross-document history before routing a URL, including the initial
@@ -1856,24 +1853,19 @@ fn workspace_navigation(
                 let external = user_initiated.as_bool() && !redirected.as_bool();
                 if address == "piik://open-browser" {
                     args.SetCancel(true)?;
-                    if let (Some(sender), Some(events)) = (sender, &browser_switch) {
+                    if let Some(sender) = sender {
                         let mut current = windows_core::PWSTR::null();
                         sender.Source(&mut current)?;
-                        let current = webview2_com::take_pwstr(current);
-                        if open_browser_handoff_target(
-                            &origins.borrow(),
-                            &current,
-                            user_initiated.as_bool(),
-                            redirected.as_bool(),
-                        )
-                        .is_some()
-                        {
-                            // Wait for the event loop to accept the handoff before retiring
-                            // WindowNavigation so a rejected switch during Quit leaves it intact.
-                            let _ = events.send_event(ServiceEvent::SwitchToBrowser(
-                                browser_handoff_target(&origins.borrow(), &current, true, false)
-                                    .expect("validated browser target"),
-                            ));
+                        let action = open_browser_handoff_target(&origins.borrow(), &webview2_com::take_pwstr(current), external);
+                        match action {
+                            // Opening a channel must leave the window and its calls running.
+                            Some(BrowserAction::Open(page)) => open_external_url(page.as_str()),
+                            Some(BrowserAction::SwitchLauncher) => {
+                                if let Some(events) = &browser_switch {
+                                    let _ = events.send_event(ServiceEvent::SwitchToBrowser);
+                                }
+                            }
+                            None => {}
                         }
                     }
                     return Ok(());
@@ -1930,7 +1922,6 @@ impl PopupWindow {
                 }
             })
             .with_initialization_script(SYSTEM_PRESENTATION)
-            .with_initialization_script_for_main_only("Object.defineProperty(window, 'piikOpenInBrowser', { value: true });", true)
             .with_initialization_script_for_main_only("window.piikNativeActive = false;", true)
             .with_initialization_script(download::SCRIPT)
             .with_document_title_changed_handler(move |title| { let _ = title_events.send_event(ServiceEvent::PopupTitle(id, title)); })
@@ -2797,9 +2788,9 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                     }
                 }
             }
-            Event::UserEvent(ServiceEvent::SwitchToBrowser(target)) => {
+            Event::UserEvent(ServiceEvent::SwitchToBrowser) => {
                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active, target: Some(target) });
+                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
             }
             Event::UserEvent(ServiceEvent::ResetWebsitePermissions(request)) => {
                 let Some((site, reply)) = request.take() else { return };
@@ -2858,7 +2849,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                             Ok(Some(tray::Choice::Open)) => main.present(),
                             Ok(Some(tray::Choice::OpenInBrowser)) => {
                                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
-                                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active, target: None });
+                                pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
                             }
                             Ok(Some(tray::Choice::Exit)) => quit.request_from_window(prompt.as_ref(), QuitIntent::Exit),
                             Ok(None) => {}

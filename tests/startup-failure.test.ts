@@ -13,6 +13,41 @@ import { setCopy } from "../src/client/ui/copy";
 describe("startup failure fallback and diagnostics", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("routes a throwing WebView 114 popover to the update page and lets a working WebView enter", async () => {
+    vi.resetModules();
+    const mount = vi.fn<typeof mountApp>();
+    const AppLauncherPage = () => null;
+    vi.doMock("../src/client/mount", () => ({ mountApp: mount }));
+    vi.doMock("../src/client/pages/AppLauncherPage", () => ({ AppLauncherPage }));
+    const location = new URL("http://127.0.0.1/app");
+    const win = Object.assign(new EventTarget(), { location, piikAndroidPickerHandoff: {} });
+    vi.stubGlobal("window", Object.assign(win, { top: win }));
+    vi.stubGlobal("location", location);
+    vi.stubGlobal("getComputedStyle", () => ({ getPropertyValue: () => "" }));
+    const hidePopover = vi.fn().mockImplementationOnce(() => { throw new DOMException("Not showing", "InvalidStateError"); });
+    class Probe {
+      showPopover() {}
+      hidePopover() { hidePopover(); }
+    }
+    vi.stubGlobal("HTMLElement", Probe);
+    vi.stubGlobal("document", Object.assign(new EventTarget(), {
+      documentElement: { dataset: { theme: "light" } },
+      querySelector: () => null, querySelectorAll: () => [],
+      createElement: () => new Probe(),
+    }));
+    try {
+      await import("../src/client/main");
+      const [loadPage] = mount.mock.calls[0]!;
+      expect(loadPage()).toBe("updateAndroidWebView");
+      await expect(loadPage()).resolves.toBe(AppLauncherPage);
+      expect(hidePopover).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.doUnmock("../src/client/pages/AppLauncherPage");
+      vi.doUnmock("../src/client/mount");
+      vi.resetModules();
+    }
+  });
+
   it("keeps the module-free entry's actions aligned with the launcher and channel across languages", () => {
     const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
     const fallback = html.split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;

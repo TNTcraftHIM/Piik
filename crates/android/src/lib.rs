@@ -245,6 +245,25 @@ pub fn nativeMatchesSiteCertificate<'local>(
 }
 
 #[jni_mangle("tv.piik.android.NativeRuntime")]
+pub fn nativeBrowserPage<'local>(
+    mut unowned: EnvUnowned<'local>,
+    _: JClass<'local>,
+    launcher: JString<'local>,
+    current: JString<'local>,
+) -> JString<'local> {
+    unowned
+        .with_env(|env| {
+            let launcher = launcher.mutf8_chars(env)?.to_string();
+            let current = current.mutf8_chars(env)?.to_string();
+            match app::browser_page(&launcher, &current) {
+                Some(page) => JString::from_str(env, page.as_str()),
+                None => Ok(JString::null()),
+            }
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+#[jni_mangle("tv.piik.android.NativeRuntime")]
 pub fn nativeEntryURL<'local>(
     mut unowned: EnvUnowned<'local>,
     _: JClass<'local>,

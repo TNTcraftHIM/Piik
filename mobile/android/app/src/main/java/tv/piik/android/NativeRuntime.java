@@ -84,6 +84,10 @@ final class NativeRuntime implements AutoCloseable {
 
   String entryURL() { return entry; }
 
+  String browserPage(String current) {
+    return current == null ? null : nativeBrowserPage(entry, current);
+  }
+
   // Subsequent launcher and notification entries return to the running App.
   void startupHandled() {
     int query = entry.indexOf('?');
@@ -109,6 +113,7 @@ final class NativeRuntime implements AutoCloseable {
   private native long nativeStart(Context application, String data, String cache, String frontend,
       String helper, String manufacturer, String model, String release, int sdk);
   private static native String nativeEntryURL(long handle);
+  private static native String nativeBrowserPage(String launcher, String current);
   private static native boolean nativeMatchesSiteCertificate(long handle, String url, byte[] leaf);
   private static native void nativeStop(long handle);
   static native void nativeWebViewExited(String role, String kind);

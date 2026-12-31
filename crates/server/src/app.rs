@@ -197,16 +197,62 @@ pub(crate) fn launcher_address(port: u16) -> String {
     format!("http://127.0.0.1:{port}/app")
 }
 
+/// The native window supplies its current document. Never forward App activation or owner credentials.
+pub fn browser_page(launcher: &str, current: &str) -> Option<url::Url> {
+    fn public_fields(raw: &str) -> Option<String> {
+        // Preserve the site's query order and encoding, including signed invitation routes.
+        let kept = raw.split('&').filter(|field| {
+            !url::form_urlencoded::parse(field.as_bytes()).next().is_some_and(|(key, _)| {
+                matches!(key.as_ref(), "owner" | "launch" | "piik-app-port" | "piik-preferences"
+                    | "piik-app" | "piik-lang" | "piik-theme" | "piik-layout")
+            })
+        }).collect::<Vec<_>>().join("&");
+        (!kept.is_empty()).then_some(kept)
+    }
+
+    let mut page = url::Url::parse(current).ok()?;
+    if !matches!(page.scheme(), "http" | "https") || !page.username().is_empty() || page.password().is_some() {
+        return None;
+    }
+    if page.origin() == url::Url::parse(launcher).ok()?.origin() {
+        match page.path() {
+            "/app" | "/app/" => return page.join("/app").ok(),
+            "/" | "/index.html" => {}
+            _ => return None,
+        }
+    }
+    page.set_query(page.query().and_then(public_fields).as_deref());
+    page.set_fragment(page.fragment().and_then(public_fields).as_deref());
+    Some(page)
+}
+
+#[test]
+fn browser_page_keeps_invites_and_drops_app_state() {
+    let entry = "http://127.0.0.1:19883/app?start=1";
+    let browser = |current| browser_page(entry, current).map(String::from);
+    for path in [entry, "http://127.0.0.1:19883/app/?settings=1#open=example"] {
+        assert_eq!(browser(path).as_deref(), Some("http://127.0.0.1:19883/app"));
+    }
+    assert_eq!(browser("http://127.0.0.1:19883/?piik-app-port=19883#launch=test&piik-app=1").as_deref(),
+        Some("http://127.0.0.1:19883/"));
+    assert_eq!(browser("https://site.example/view?label=a%20b&piik-preferences=theme&label=2#r=x&%6Fwner=test&i=a%2Fb%3D&launch=test&piik-lang=en&l=m").as_deref(),
+        Some("https://site.example/view?label=a%20b&label=2#r=x&i=a%2Fb%3D&l=m"));
+    let full = "https://[::1]:8787/index.html#room=one&invite=two";
+    assert_eq!(browser(full).as_deref(), Some(full));
+    for page in ["http://127.0.0.1:19883/api/app-launcher", "https://user:pass@site.example/",
+        "file:///test", "blob:https://site.example/id", "about:blank", "piik://open-browser"] {
+        assert_eq!(browser(page), None);
+    }
+}
+
 /// Which URL the browser fallback opens when handing off from a native window.
 #[cfg_attr(not(any(all(windows, feature = "capture"), test)), allow(dead_code))]
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum BrowserTarget {
     /// Open the App's plain launcher (`/app`), dropping startup auto-open parameters.
     Launcher,
     /// Open the App's initial startup entry (including `?start=1` when configured).
     InitialEntry,
-    /// Open the currently displayed, already validated channel document.
-    Current(String),
 }
 
 /// Native confirmation fallback when a pending Quit handoff cannot start an interactive TUI.
@@ -1443,7 +1489,6 @@ async fn serve_owned_with_hooks(
                     let target = match request.target {
                         BrowserTarget::Launcher => app.launcher_url(),
                         BrowserTarget::InitialEntry => entry.clone(),
-                        BrowserTarget::Current(url) => url,
                     };
                     if request.console_attached {
                         #[cfg(all(feature = "capture", any(windows, target_os = "linux")))]
@@ -7920,7 +7965,7 @@ async fn browser_handoff_preserves_initial_entry_and_supports_tui_only_handoff()
         handoff_tx
             .send(BrowserModeRequest {
                 notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
-                target: target.clone(),
+                target,
                 open_browser,
                 console_attached,
                 pending_quit: None,
@@ -8181,7 +8226,7 @@ async fn browser_handoff_pending_quit_without_terminal_requires_an_explicit_answ
         handoff_tx
             .send(BrowserModeRequest {
                 notice: Some(TerminalNotice::WebViewUnavailable("WebView2 browser process exited".into())),
-                target: target.clone(),
+                target,
                 open_browser: false,
                 console_attached: false,
                 pending_quit: Some(impact),
@@ -8211,7 +8256,6 @@ async fn browser_handoff_pending_quit_without_terminal_requires_an_explicit_answ
                 let expected = match target {
                     BrowserTarget::Launcher => expected_launcher,
                     BrowserTarget::InitialEntry => expected_entry,
-                    BrowserTarget::Current(url) => url,
                 };
                 assert_eq!(*opened_urls.lock().unwrap(), vec![expected]);
                 let client = reqwest::Client::builder().no_proxy().build().unwrap();

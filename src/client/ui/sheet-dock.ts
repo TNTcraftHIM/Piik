@@ -53,10 +53,7 @@ export function placeSurface(element: HTMLElement, slot: Element | null) {
   if (!view) return;
   const frame = slot?.closest("[data-app-shell]");
   const bounds = surfaceViewport(document);
-  // Older Android WebViews throw for the CSS :dir() selector in Element.matches().
-  // Use the document direction and the computed style instead of making page startup depend on selector support.
-  const direction = document.documentElement.dir || view.getComputedStyle(element).direction;
-  const rtl = direction === "rtl";
+  const rtl = view.getComputedStyle(element).direction === "rtl";
   const docked = slot && frame && view.innerWidth > PHONE_WIDTH ? dock(view, slot, frame, bounds, rtl) : null;
   const top = docked?.top ?? bounds.top, bottom = docked?.bottom ?? bounds.bottom;
   element.style.setProperty("--dialog-available-height", `${bottom - top}px`);

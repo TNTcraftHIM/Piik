@@ -303,15 +303,23 @@ with the codec comparison. If both codecs fail, also check
 
 ### If Piik App won’t start
 
-On Windows, if the launcher asks you to update WebView2, choose **Open in browser** and keep Piik running.
-If a terminal says WebView2 is unavailable, press **O** to open the launcher in your browser.
-Update or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Piik.
-If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
+If the Piik App window asks you to update your browser, try **Open in browser** on the error page.
+If the channel opens but menus don’t work properly, try **More options → Open in browser** at the top right.
+Keep Piik running.
 
-Piik 3.3 uses [native popovers](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/showPopover).
-Use Chrome or Edge 114+, Firefox 125+ or Safari 17+. On iPhone and iPad, update
-to iOS or iPadOS 17 or later and reopen the invitation in Safari.
-If your device can’t run a supported browser, open the invitation on another device.
+- From the launcher, the browser opens the local launcher. From an external channel, it opens the current channel address and leaves the App window open. Rejoin the room in your browser. If the invitation is missing or no longer works, ask for a new one.
+- Older Apps may only offer this on the launcher. If the option is missing, open the channel address or invitation directly in your browser.
+- On Windows, **Switch to browser mode** in the system tray ends calls and shares in the App window. If a terminal says WebView2 is unavailable, press **O** to open the launcher in your browser.
+
+**To use the App window again**, update its web component and reopen Piik.
+
+- **Windows** — Fully quit Piik and reopen it to pick up automatic updates. If the runtime is missing, run the **Evergreen Bootstrapper** from [Microsoft’s WebView2 download page](https://developer.microsoft.com/microsoft-edge/webview2/).
+- **Android** — In Google Play, open [Android System WebView](https://play.google.com/store/apps/details?id=com.google.android.webview) and tap **Update** if available. If your device uses a different store, check its app and system updates.
+
+In a regular browser, update the browser itself. On iPhone or iPad, update iOS or iPadOS and reopen the invitation in Safari. Piik needs [native popovers](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/showPopover). If the prompt persists, try another current browser or device.
+
+If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
+On Android, select **Confirm in App** if the system capture prompt does not open.
 
 1. Read the reason on the launch page and in the terminal. If the App is still
    running, copy its displayed address into your browser.
@@ -319,11 +327,6 @@ If your device can’t run a supported browser, open the invitation on another d
    can reach. See [Local invitation checks](#if-a-local-invitation-wont-open).
 3. If startup still fails, save the complete error and download the diagnostic report
    from **More options → Report a problem** on the local launcher.
-
-If the Android notification says Piik is ready but the launcher asks you to
-update your browser, update **Android System WebView** and reopen Piik.
-You can also select **Open in browser** and leave the App running. When
-sharing, select **Confirm sharing in App** if the system capture prompt does not open.
 
 In Piik App on Windows or Android, open the channel menu at the top left
 and choose **Return to launcher**. On a phone, open the room list first.

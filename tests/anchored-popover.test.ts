@@ -44,7 +44,7 @@ function surface({ native = false, anchorTop = 600, startsOpen = true, centered 
     ownerDocument: owner, style, classList: { toggle: vi.fn() }, scrollHeight: 700, offsetWidth: 300,
     closest: () => ({ querySelector: () => ({ getBoundingClientRect: () => ({ top: 0, bottom: 49 }) }) }),
     contains: (element: unknown) => element === field, toggleAttribute: vi.fn(),
-    // The oldest browsers at the door know no newer pseudo-class, and throw for one.
+    // Older WebViews throw for unsupported selectors such as :dir().
     matches: (selector: string) => {
       if (selector !== ":popover-open") throw new SyntaxError(selector);
       return open;
