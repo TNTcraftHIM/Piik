@@ -560,24 +560,23 @@ impl Authority {
                 }
                 return effects;
             }
-            Command::Profiles { ids, after, query } => {
-                match request
-                    .request_id
-                    .clone()
-                    .ok_or("invalid_request_id")
-                    .and_then(|request_id| {
-                        let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
-                        self.channel
-                            .identity
-                            .profiles(ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users), store)
-                            .map(|(profiles, total, next_cursor)| Event::Reply {
-                                request_id,
-                                room_id: None,
-                                result: ReplyResult::Profiles { profiles, total, next_cursor },
-                            })
-                    }) {
-                    Ok(event) => effects.events.push((connection, event)),
-                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+            Command::Profiles { ids, after, query, omit_avatars } => {
+                let Some(request_id) = request.request_id else {
+                    Self::error(connection, None, "invalid_request_id", &mut effects);
+                    return effects;
+                };
+                let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
+                let mut omitted_avatars = Vec::new();
+                match self.channel.identity.profiles(
+                    ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users),
+                    store, omit_avatars.then_some(&mut omitted_avatars),
+                ) {
+                    Ok((profiles, total, next_cursor)) => effects.events.push((connection, Event::Reply {
+                        request_id,
+                        room_id: None,
+                        result: ReplyResult::Profiles { profiles, total, next_cursor, omitted_avatars },
+                    })),
+                    Err(code) => Self::error(connection, Some(request_id), code, &mut effects),
                 }
                 return effects;
             }

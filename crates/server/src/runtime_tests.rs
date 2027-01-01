@@ -3459,7 +3459,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         loop {
             match event(&mut owner).await {
                 Event::Reply {
-                    result: ReplyResult::Profiles { mut profiles, total: 1, next_cursor: None },
+                    result: ReplyResult::Profiles { mut profiles, total: 1, next_cursor: None, .. },
                     ..
                 } => break profiles.pop().unwrap(),
                 Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } => panic!("profile read failed: {code}"),
@@ -4831,6 +4831,9 @@ fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
     pending.receive(wake.into(), &output);
     assert!(pending.frames.is_empty());
     assert_eq!(queue.try_recv().unwrap().frames.len(), 1);
+    pending.receive(r#"{"type":"profiles","ids":[],"requestId":"probe","omitAvatars":true}"#.into(), &output);
+    assert!(pending.frames.is_empty());
+    assert_eq!(queue.try_recv().unwrap().frames.len(), 1);
     for ordered in [
         json!({"type":"profiles","ids":[]}),
         json!({"type":"profiles","requestId":"all"}),
@@ -4838,6 +4841,8 @@ fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
         json!({"type":"profiles","requestId":"search","ids":[],"query":""}),
         json!({"type":"profiles","requestId":"page","ids":[],"after":Uuid::new_v4()}),
         json!({"type":"profiles","requestId":"named","ids":[Uuid::new_v4()]}),
+        json!({"type":"profiles","requestId":"names","omitAvatars":true}),
+        json!({"type":"profiles","requestId":"some","ids":[Uuid::new_v4()],"omitAvatars":true}),
     ] {
         let text = ordered.to_string();
         pending.receive(text.clone().into(), &output);
@@ -4915,8 +4920,8 @@ async fn probe_during_room_work<S: tokio::io::AsyncRead + tokio::io::AsyncWrite 
             if let Event::Reply { request_id, room_id, result } = event(socket).await {
                 assert_eq!(request_id, "wake", "only the liveness check may bypass room work");
                 assert!(room_id.is_none());
-                assert!(matches!(result, ReplyResult::Profiles { profiles, total: 0, next_cursor: None }
-                    if profiles.is_empty()));
+                assert!(matches!(result, ReplyResult::Profiles { profiles, total: 0, next_cursor: None, omitted_avatars }
+                    if profiles.is_empty() && omitted_avatars.is_empty()));
                 break;
             }
         }

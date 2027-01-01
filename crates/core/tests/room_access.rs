@@ -2953,7 +2953,7 @@ fn presence_follows_current_read_access_across_devices_and_directory_queries() {
         query["type"] = json!("profiles");
         query["requestId"] = json!("lookup");
         site.command(writer, query).events.into_iter().find_map(|(_, event)| match event {
-            Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor }, .. } =>
+            Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor, .. }, .. } =>
                 Some((profiles.len(), total, next_cursor)),
             _ => None,
         }).unwrap()

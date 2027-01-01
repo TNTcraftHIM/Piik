@@ -111,7 +111,7 @@ impl SocketOutput {
         let Ok(slot) = self.probes.clone().try_acquire_owned() else { return false };
         let request_id = request_id.to_owned();
         let event = Event::Reply { request_id, room_id: None, result: ReplyResult::Profiles {
-            profiles: Vec::new(), total: 0, next_cursor: None,
+            profiles: Vec::new(), total: 0, next_cursor: None, omitted_avatars: Vec::new(),
         }};
         // Request::parse bounds the ID. A reply without a snapshot never uses
         // the socket's patch or picture baseline.
@@ -966,7 +966,7 @@ const PROBE_BYTES: usize = 1024;
 fn probe_id(request: &Request, bytes: usize) -> Option<&str> {
     if bytes > PROBE_BYTES { return None; }
     match &request.command {
-        Command::Profiles { ids: Some(ids), after: None, query: None } if ids.is_empty() =>
+        Command::Profiles { ids: Some(ids), after: None, query: None, .. } if ids.is_empty() =>
             request.request_id.as_deref(),
         _ => None,
     }

@@ -2,6 +2,7 @@ use crate::{access::digest, wire::SnapshotForm};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound::{Excluded, Unbounded};
 use unicode_normalization::UnicodeNormalization;
@@ -65,10 +66,13 @@ impl User {
         }
     }
     pub fn profile(&self) -> crate::wire::UserInfo {
+        self.profile_with(self.avatar.clone())
+    }
+    fn profile_with(&self, avatar: Option<String>) -> crate::wire::UserInfo {
         crate::wire::UserInfo {
             id: self.id,
             name: self.name.clone(),
-            avatar: self.avatar.clone(),
+            avatar,
             version: self.version.clone(),
         }
     }
@@ -323,13 +327,14 @@ impl Identity {
         query: Option<&str>,
         visible: Option<&BTreeSet<Uuid>>,
         store: Option<&dyn crate::Directory>,
+        omitted_avatars: Option<&mut Vec<Uuid>>,
     ) -> Result<ProfilePage, &'static str> {
         // History, mentions and grants can name people outside today's directory.
         if let Some(ids) = ids {
             if ids.len() > PROFILE_PAGE_SIZE || after.is_some() || query.is_some() {
                 return Err("invalid_profile_query");
             }
-            let profiles = self.lookup(ids.iter().copied().collect::<BTreeSet<_>>(), store)?;
+            let profiles = self.lookup(ids.iter().copied().collect::<BTreeSet<_>>(), store, omitted_avatars)?;
             let total = profiles.len();
             return Ok((profiles, total, None));
         }
@@ -357,20 +362,32 @@ impl Identity {
             }
         }
         let next = page.ids.last().copied().filter(|_| page.more);
-        let profiles = self.lookup(page.ids, store)?;
+        let profiles = self.lookup(page.ids, store, omitted_avatars)?;
         Ok((profiles, page.known_total.unwrap_or(page.total), next))
     }
 
     fn lookup(
         &self, ids: impl IntoIterator<Item = Uuid>, store: Option<&dyn crate::Directory>,
+        mut omitted_avatars: Option<&mut Vec<Uuid>>,
     ) -> Result<Vec<crate::wire::UserInfo>, &'static str> {
         let mut profiles = Vec::new();
         for id in ids {
-            if let Some(user) = self.users.get(&id) {
-                profiles.push(user.profile());
+            // Cold rows still need their full validation and version. Avoid
+            // cloning the picture of a resident member just to discard it.
+            let user = if let Some(user) = self.users.get(&id) {
+                Cow::Borrowed(user)
             } else if let Some(store) = store {
-                if let Some(user) = store.member(id)? { profiles.push(user.into_profile()); }
-            }
+                let Some(user) = store.member(id)? else { continue };
+                Cow::Owned(user)
+            } else { continue };
+            profiles.push(match (user, &mut omitted_avatars) {
+                (user, Some(omitted)) => {
+                    if user.avatar.is_some() { omitted.push(user.id); }
+                    user.profile_with(None)
+                }
+                (Cow::Borrowed(user), None) => user.profile(),
+                (Cow::Owned(user), None) => user.into_profile(),
+            });
         }
         Ok(profiles)
     }
@@ -1095,7 +1112,7 @@ mod tests {
         }).collect();
         identity.restore_users(identity.owner_id, users).unwrap();
         let visible = (0..last).map(Uuid::from_u128).collect();
-        let page = |after| identity.profiles(None, after, Some(" CAF\u{c9} "), Some(&visible), None).unwrap();
+        let page = |after| identity.profiles(None, after, Some(" CAF\u{c9} "), Some(&visible), None, None).unwrap();
         let (profiles, total, next) = page(None);
         assert_eq!(total, PROFILE_PAGE_SIZE + 1);
         assert_eq!(profiles.len(), PROFILE_PAGE_SIZE);
