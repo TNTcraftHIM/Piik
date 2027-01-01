@@ -610,7 +610,7 @@ impl TransportBook {
         true
     }
 
-    fn retain_path(&mut self, prefix: &BTreeSet<PairKey>) {
+    pub(crate) fn retain_path(&mut self, prefix: &BTreeSet<PairKey>) {
         for key in prefix {
             if let Some(pair) = self.pairs.get_mut(key) {
                 pair.interest = pair.interest.max(Interest::Activity);

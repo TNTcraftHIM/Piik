@@ -103,6 +103,11 @@ configured STUN servers. The adapter schedules preparation against its local
 resources. Each attempt keeps its current signaling sockets and recovery
 evidence in TransportBook. In-flight completions retain their confirmed
 prefixes together. Withdrawing one use preserves another activity's path.
+In channel standby, a linked viewer waiting for both its App and its
+picture may still have an eligible last hop to its Browser under check.
+After ordinary admission and repairs, the pool retains at most one such
+pending check per source and display with a confirmed upstream path.
+The room still decides delivery after the check succeeds.
 Required retries can start at their deadline alongside newly requested pairs.
 ICE check scheduling remains with the transport library.
 [RFC 8445 scheduling](https://www.rfc-editor.org/rfc/rfc8445.html#section-6.1.4.2)

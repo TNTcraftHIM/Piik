@@ -135,6 +135,8 @@ struct DiscoveryPlan {
     advised: BTreeSet<(String, DiscoveryEdge)>,
     spare: Vec<(DiscoveryEdge, DiscoveryEdge, BTreeSet<Pair>)>,
     temporary: BTreeSet<Pair>,
+    waiting_displays: BTreeMap<(Uuid, Uuid), Uuid>,
+    display_checks: BTreeMap<(Uuid, Uuid), (CrossingRank, DiscoveryEdge)>,
 }
 
 impl DiscoveryPlan {
@@ -446,8 +448,9 @@ impl Discovery<'_> {
         projection: &RoomProjection,
         scope: &BTreeSet<Uuid>,
         requested: &BTreeMap<Pair, PairDemand>,
-        plan: &DiscoveryPlan,
+        plan: &mut DiscoveryPlan,
     ) -> BTreeMap<Pair, (DiscoveryEdge, BTreeSet<Pair>)> {
+        let displays = std::mem::take(&mut plan.waiting_displays);
         let mut chosen = BTreeMap::<Pair, Offer>::new();
         for (index, frontier) in projection.delivery_frontiers.iter().enumerate() {
             let source = frontier.source;
@@ -470,6 +473,17 @@ impl Discovery<'_> {
             // Keep one extra option because a receiver's direct pair has its own request.
             let mut entering = BTreeMap::<(Uuid, bool), Vec<_>>::new();
             for (rank, edge, prefix, to, terminal) in self.crossings(frontier, scope) {
+                // A linked display can finish through a confirmed prefix even
+                // before its helper connects. Never request an extra crossing.
+                if !prefix.is_empty() && displays.get(&(source, to)).is_some_and(|helper| {
+                    scope.contains(helper) && frontier.waiting.contains(helper)
+                }) && self.transports.pending(&edge)
+                {
+                    let key = (source, to);
+                    if plan.display_checks.get(&key).is_none_or(|(best, _)| rank < *best) {
+                        plan.display_checks.insert(key, (rank, edge.clone()));
+                    }
+                }
                 let edges = entering.entry((to, terminal)).or_default();
                 let pos = edges.partition_point(|(r, _, _)| *r <= rank);
                 if pos < 2 {
@@ -914,7 +928,13 @@ impl Channel {
                 continue;
             };
             let selected_service = service.filter(|_| projection.allow_service_relay).map(|s| s.session_id);
-            let requested = projection.requested_pairs(self.transit_policy, selected_service);
+            let requested = projection.requested_pairs_with_displays(
+                self.transit_policy, selected_service, |source, helper, display| {
+                    if channel_standby {
+                        plan.waiting_displays.insert((source, display), helper);
+                    }
+                },
+            );
             let mut demand: BTreeSet<_> = requested.keys().copied().collect();
             let mut scope = RemoteRoom::projected_sessions(binding, projection, service, None);
             if let Some(link) = recovery.as_deref_mut() {
@@ -1030,6 +1050,11 @@ impl Channel {
             }
         }
         if let Some(components) = components {
+            // Only protect work still pending after regular admission and repairs.
+            let keep = plan.display_checks.values().filter_map(|(_, edge)| {
+                (self.transports.pending_interest(edge) == Some(Interest::Idle)).then_some(edge.endpoints)
+            }).collect();
+            self.transports.retain_path(&keep);
             self.transports.grow_idle(&standby, &components, &self.identity, &mut changed);
         }
         changed
@@ -1093,7 +1118,7 @@ mod tests {
         let mut plan = DiscoveryPlan::default();
         configure(&mut identity, &mut projection, &mut plan, peers);
         let discovery = Discovery { identity: &identity, transports: &book, confirmed };
-        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &plan);
+        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &mut plan);
         after.iter().map(|&t| {
             let (from, to) = offers[&pair(source, t)].0.endpoints;
             (peers.binary_search(&from).unwrap(), after.binary_search(&to).unwrap())
@@ -1147,7 +1172,7 @@ mod tests {
                 let projection = room.projection(&endpoints, member(source).user_id);
                 let discovery = Discovery { identity: &identity, transports: &book, confirmed: links.clone() };
                 let offers = discovery.room_suggestions(&projection, &peers.into(),
-                    &projection.requested_pairs(Default::default(), None), &DiscoveryPlan::default());
+                    &projection.requested_pairs(Default::default(), None), &mut DiscoveryPlan::default());
                 assert_eq!(offers.len(), 1);
                 offers.values().next().unwrap().0.endpoints
             };
@@ -1227,7 +1252,7 @@ mod tests {
         let book = TransportBook::default();
         let discovery = Discovery { identity: &identity, transports: &book, confirmed: links.clone() };
         let offers = discovery.room_suggestions(&projection, &peers.into(),
-            &projection.requested_pairs(Default::default(), None), &DiscoveryPlan::default());
+            &projection.requested_pairs(Default::default(), None), &mut DiscoveryPlan::default());
         assert_eq!(offers.len(), 4);
         links.extend(offers.values().map(|(edge, _)| edge.endpoints));
         room.reconcile_with_pairs(&endpoints, crate::publication::SCREEN_PREPARE_MS + 1, &links);
@@ -1285,7 +1310,7 @@ mod tests {
         let requested = after.iter().map(|&t| (pair(source, t), PairDemand::routed(true))).collect();
         let book = TransportBook::default();
         let discovery = Discovery { identity: &identity, transports: &book, confirmed };
-        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &DiscoveryPlan::default());
+        let offers = discovery.room_suggestions(&projection, &peers.into(), &requested, &mut DiscoveryPlan::default());
         let parents: Vec<_> = after.iter().map(|&t| offers[&pair(source, t)].0.endpoints.0).collect();
         assert_eq!(parents, [a, b, a, c, c, b]);
     }
@@ -1398,6 +1423,86 @@ mod tests {
         assert!(!repair.retain_frontiers(id(1), id(4), &linked, edge));
         assert!(repair.joined);
         assert_eq!(repair.segments.len(), 2);
+    }
+
+    #[test]
+    fn a_check_to_a_waiting_display_survives_another_viewer() {
+        use crate::{access::RoomState, room::RoomRuntime, wire::{FlowState, HostingMode, RoomAccess}};
+        let mut ch = Channel::new(String::new(), vec![]);
+        let mut peers = join(&mut ch.identity, ["a", "b", "c", "d", "e", "f"]);
+        peers.sort();
+        // The extra viewer separates the two pages in the channel ring, but
+        // only separates them in the room ring after joining the audience.
+        let [preview, extra, display, source, idle, helper] = peers;
+        for (page, app) in [(preview, source), (display, helper)] {
+            let user = ch.identity.sessions[&page].user_id;
+            ch.identity.sessions.get_mut(&app).unwrap().user_id = user;
+            ch.identity.sessions.get_mut(&page).unwrap().helper_session_id = Some(app);
+        }
+        let ep = ch.identity.endpoints();
+        let mut room = RoomRuntime::new(RoomState::new("r".into(), "Room".into(), Default::default(),
+            ep[&preview].member.user_id, RoomAccess::Public, false, None).unwrap());
+        room.set_writer(preview, HostingMode::Lightweight);
+        let screen = publish_screen(&mut room, &ep, source);
+        for page in [preview, display] {
+            room.subscribe(ep[&page].member, page, screen, true).unwrap();
+        }
+        ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(
+            crate::remote::Binding::for_test(Uuid::new_v4(), preview, ch.identity.sessions[&preview].connection.unwrap(), 1, 1),
+            room.projection(&ep, Uuid::nil())));
+        let turn = |ch: &mut Channel, room: &mut RoomRuntime, now| {
+            room.reconcile_with_pairs(&ep, now, &ch.transports.confirmed_pairs(&ch.identity).collect());
+            ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep, Uuid::nil()));
+            ch.reconcile_transports(&ep, now);
+        };
+        let confirm = |ch: &mut Channel, a, b| {
+            let id = ch.transports.pair_id(a, b).unwrap();
+            let socket = |p| ch.identity.sessions[&p].connection.unwrap();
+            ch.transports.connected(a, socket(a), Some(socket(b)), id);
+            assert!(ch.transports.connected(b, socket(b), Some(socket(a)), id));
+        };
+        turn(&mut ch, &mut room, 1);
+        confirm(&mut ch, source, preview);
+        turn(&mut ch, &mut room, 2);
+        let flow = room.flows().find(|f| f.selected && f.receiver == preview).unwrap().id;
+        room.flow_state(flow, preview, source, FlowState::Decoded, 3, &BTreeSet::new()).unwrap();
+        turn(&mut ch, &mut room, 3);
+        let pages = ch.transports.pair_id(preview, display).expect("room neighbor");
+        let direct = ch.transports.pair_id(source, helper).unwrap();
+        let display_edge = DiscoveryEdge::current(pair(preview, display), &ch.identity).unwrap();
+        assert!(ch.transports.pending(&display_edge));
+        let deliver = |mut ch: Channel, mut room: RoomRuntime| {
+            confirm(&mut ch, preview, display);
+            turn(&mut ch, &mut room, 5);
+            assert!(room.flows().any(|f| f.selected && f.sender == preview && f.receiver == display));
+        };
+        // Establish that this very check alone closes the gap before the audience changes.
+        deliver(ch.clone(), room.clone());
+
+        // Give the same preview endpoint an unrelated pending check to a nonviewer.
+        let edge = DiscoveryEdge::current(pair(preview, idle), &ch.identity).unwrap();
+        assert!(ch.transports.try_completion(&edge, &BTreeSet::new(), Interest::Idle, 3, &mut BTreeSet::new()));
+        assert!(ch.transports.pending_interest(&edge) == Some(Interest::Idle));
+        room.subscribe(ep[&extra].member, extra, screen, true).unwrap();
+        let mut unsub = room.clone();
+        unsub.subscribe(ep[&display].member, display, screen, false).unwrap();
+        let mut retired = ch.clone();
+        turn(&mut retired, &mut unsub, 4);
+        assert!(!retired.transports.pending(&display_edge), "withdrawal no longer needs this room neighbor");
+        let mut broken = ch.clone();
+        let mut disconnected = room.clone();
+        let local = broken.transports.pair_id(preview, source).unwrap();
+        broken.transports.retire(local, &broken.identity, 4);
+        turn(&mut broken, &mut disconnected, 4);
+        assert!(!broken.transports.pending(&display_edge), "no confirmed prefix");
+        turn(&mut ch, &mut room, 4);
+        assert!(ch.transports.has_pair(pair(source, extra)));
+        assert!(!room.flows().any(|f| f.receiver == display));
+        assert!(!ch.transports.has_pair(edge.endpoints), "a mere idle check must yield");
+        assert_eq!(ch.transports.pair_id(source, helper), Some(direct));
+        assert_eq!(ch.transports.pair_id(preview, display), Some(pages), "checking display retired");
+        assert!(ch.transports.pending(&display_edge));
+        deliver(ch, room);
     }
 
     #[test]
@@ -2155,7 +2260,7 @@ mod tests {
             &projection,
             &peers.into(),
             &projection.requested_pairs(Default::default(), None),
-            &DiscoveryPlan::default(),
+            &mut DiscoveryPlan::default(),
         );
         // Both relays offer a pair never tried. The shallower one is asked.
         assert_ne!(pair(far, viewer), pair(near, viewer));
@@ -2247,7 +2352,7 @@ mod tests {
         };
         let suggestions =
             discovery.room_suggestions(&projection, &peers.into(), &projection.requested_pairs(Default::default(), None),
-                &DiscoveryPlan::default());
+                &mut DiscoveryPlan::default());
         assert_eq!(
             suggestions.keys().copied().collect::<BTreeSet<_>>(),
             [key, pair(source, fresh)].into()
