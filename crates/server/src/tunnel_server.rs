@@ -1049,6 +1049,7 @@ impl Shared {
 #[derive(Clone, Default)]
 struct TestHooks {
     visitor_permits: Option<Arc<std::sync::OnceLock<Arc<Semaphore>>>>,
+    before_visitor_body: Option<Arc<AsyncTestBarrier>>,
     before_publish: Option<Arc<AsyncTestBarrier>>,
     in_blocking: Option<Arc<SyncTestBarrier>>,
     in_publish_blocking: Option<Arc<StdMutex<Option<Arc<SyncTestBarrier>>>>>,
@@ -2550,6 +2551,14 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         return reply
             .body(Body::empty())
             .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
+    }
+
+    #[cfg(test)]
+    if upstream_resp.headers().contains_key("x-test-hold-body") {
+        // Stop before polling the H2 body, independent of visitor TCP buffers.
+        if let Some(pause) = &state.test_hooks.before_visitor_body {
+            pause.wait().await;
+        }
     }
 
     if let Some(kind) = tunnel_kind {
