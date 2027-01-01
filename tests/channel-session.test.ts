@@ -7217,16 +7217,19 @@ test.each(["av1", "h265"] as const)("unsupported Browser %s fails before request
   } finally { session.close(); }
 });
 
+function browserSenderFormats(...formats: string[]): void {
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: formats.map(family => ({
+    mimeType: "video/" + family.toUpperCase(), clockRate: 90000,
+  })) }) });
+}
+
 test.each(["av1", "h265"] as const)("a live Browser codec edit verifies %s without negotiating a fallback", async mode => {
   const { session, socket } = await setup();
   const track = remoteTrack("video");
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("display", [track]) } });
   const probe = vi.spyOn(codecPreflight, "preferredVideoCodecForTrack").mockResolvedValue("vp8");
-  const formats = vi.spyOn(videoCodec, "sendableBetterVideoCodecs").mockReturnValue([]);
   try {
-    vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: ["vp8", mode].map(family => ({
-      mimeType: "video/" + family.toUpperCase(), clockRate: 90000,
-    })) }) });
+    browserSenderFormats("vp8");
     const local = vi.spyOn(ChannelMedia.prototype, "setLocal");
     const starting = session.startScreen("first", fixtureAdd);
     const publish = await nextSocketCommand(socket, "publish");
@@ -7243,7 +7246,7 @@ test.each(["av1", "h265"] as const)("a live Browser codec edit verifies %s witho
 
     const verify = vi.mocked(codecPreflight.verifyManualVideoCodec);
     expect(verify).not.toHaveBeenCalled();
-    formats.mockReturnValue([mode]);
+    browserSenderFormats("vp8", mode);
     verify.mockRejectedValueOnce(new Error("video_codec_unsupported"));
     await expect(session.setScreenCodec(fixtureAdd.id, mode)).rejects.toThrow("video_codec_unsupported");
     expect(configure).not.toHaveBeenCalled();
@@ -7268,7 +7271,7 @@ test.each(["av1", "h265"] as const)("a live Browser codec edit verifies %s witho
 
 test("codec selection cancellation releases capture without publishing or stopping a replacement", async () => {
   const { session, socket } = await setup();
-  vi.spyOn(videoCodec, "sendableBetterVideoCodecs").mockReturnValue(["av1"]);
+  browserSenderFormats("vp8", "av1");
   session.setVideoCodecMode("av1");
   const video = remoteTrack("video");
   vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia: async () => remoteStream("codec-source", [video]) } });
@@ -8621,7 +8624,7 @@ test.each(["live", "prepare-rejected", "metadata-rejected", "native-stop-rejecte
   try {
     await app.onopen?.(); appReply();
     await vi.waitFor(() => expect(session.getSnapshot().appConnected).toBe(true));
-    vi.spyOn(videoCodec, "sendableBetterVideoCodecs").mockReturnValue(["av1"]);
+    browserSenderFormats("vp8", "av1");
     session.setVideoCodecMode("av1");
     const initial = session.startScreen("first", fixtureAdd);
     await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("publish"));
@@ -8838,7 +8841,7 @@ test.each(["live", "prepare-rejected", "metadata-rejected", "native-stop-rejecte
       const choosing = session.setScreenCodec(publication.id, "av1");
       expect(await appCommand("capture_encoding")).toMatchObject({ codecMode: "strictAv1" });
       appReply({ codec: "av1" }); await choosing;
-      vi.mocked(videoCodec.sendableBetterVideoCodecs).mockReturnValue([]);
+      browserSenderFormats("vp8");
       await expect(session.startScreen("first", fixtureScreen)).rejects.toThrow("video_codec_unsupported");
       expect(session.screenCodec(publication.id)).toMatchObject({ mode: "av1", primary: "av1" });
       expect(app.sent.some(command => command.type === "transfer_source")).toBe(false);
