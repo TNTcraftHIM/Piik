@@ -1,3 +1,4 @@
+import type {} from "../ui/document-active";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import type { CopyKey } from "../ui/copy";
