@@ -216,7 +216,7 @@ impl Runtime {
             // Only 204 and explicit 401 problem+json (credential) finish the DELETE.
             // A failed write leaves the old intent intact, so repeating DELETE is safe.
             let manual_at = result.as_ref().err().and_then(retry_after);
-            let failure = match result {
+            let committed = match result {
                 Ok(()) | Err(TunnelError::CredentialInvalid) => {
                     let server = target.clone();
                     let expected = record.clone();
@@ -226,37 +226,33 @@ impl Runtime {
                         } else {
                             Registration::Paused
                         };
-                        sites.update_tunnel(&server, &expected, &next)
+                        Ok(sites.update_tunnel(&server, &expected, &next)?.then_some(next))
                     }).await;
                     match commit {
-                        Ok(false) => return,
-                        Ok(true) => None,
-                        Err(_) => Some("storage"),
+                        Ok(None) => return,
+                        Ok(Some(next)) => Ok(next),
+                        Err(_) => Err("storage"),
                     }
                 }
-                Err(error) => Some(reason(&error)),
+                Err(error) => Err(reason(&error)),
             };
             if runtime.server.as_ref() != Some(&target) {
                 return;
             }
-            let view = if let Some(reason) = failure {
-                Some(record.describe(&target, "unavailable", Some(reason)))
-            } else if let Some(site) = &runtime.site {
-                if intent == Intent::Retire {
-                    Some(Registration::Paused.describe(&target, "offline", None))
-                } else if site.domain.identity().0 != channel {
-                    Some(Registration::Paused.describe(&target, "unavailable", Some("credential")))
-                } else if *app.closing.borrow() || site.draining.is_cancelled() {
-                    None
-                } else {
+            let view = match (committed, &runtime.site) {
+                (Err(reason), _) => Some(record.describe(&target, "unavailable", Some(reason))),
+                (Ok(_), None) => None,
+                (Ok(Registration::Paused), _) => Some(Registration::Paused.describe(&target, "offline", None)),
+                (Ok(_), Some(site)) if site.domain.identity().0 != channel =>
+                    Some(Registration::Paused.describe(&target, "unavailable", Some("credential"))),
+                (Ok(_), Some(site)) if *app.closing.borrow() || site.draining.is_cancelled() => None,
+                (Ok(saved), Some(_)) => {
                     // Never carry a join key across the DELETE or start a detached channel.
-                    if runtime.start(&app, None, false).await.is_ok() {
+                    if runtime.start_saved(&app, None, false, Some(saved)).await.is_ok() {
                         return;
                     }
                     Some(Registration::Paused.describe(&target, "unavailable", Some("storage")))
                 }
-            } else {
-                None
             };
             // A DELETE is retried only on request. A server's minimum wait
             // applies even if the channel has since been stopped.
@@ -916,13 +912,13 @@ impl Session {
             return Ok(());
         }
         let mut delay = RECONNECT_INITIAL;
+        let mut registered_attempt = None;
         while !*self.stopped.borrow() && !site.draining.is_cancelled() {
             let mut connected_at: Option<Instant> = None;
             let error = if let Some(origin) = self.record.origin().map(ToOwned::to_owned) {
                 let (connected, ready) = tokio::sync::oneshot::channel();
-                let tunnel = protocol::run_tunnel_session(
-                    &self.server,
-                    &key,
+                let attempt = registered_attempt.take().unwrap_or_else(|| protocol::TunnelAttempt::new(&self.server, &key));
+                let tunnel = attempt.run(
                     &origin,
                     site.router.clone(),
                     move || {
@@ -962,13 +958,14 @@ impl Session {
                     Err(error) => error,
                 }
             } else {
+                let attempt = protocol::TunnelAttempt::new(&self.server, &key);
                 let registration = tokio::select! {
                     _ = self.stopped.changed() => return Ok(()),
                     _ = site.draining.cancelled() => return Ok(()),
-                    result = protocol::register_channel(&self.server, &key, join_key.as_deref()) => result,
+                    result = attempt.register(join_key.as_deref()) => result,
                 };
                 match registration {
-                    Ok(registered) => {
+                    Ok((registered, attempt)) => {
                         join_key = None;
                         let saved = Registration::Owned {
                             channel,
@@ -978,6 +975,7 @@ impl Session {
                         };
                         self.save(&saved).await?;
                         self.record = saved;
+                        registered_attempt = Some(attempt);
                         self.show("connecting", None);
                         continue;
                     }

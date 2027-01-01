@@ -442,11 +442,44 @@ pub async fn register_channel(
     channel_key: &str,
     join_key: Option<&str>,
 ) -> Result<RegisteredChannel, TunnelError> {
+    register(server, channel_key, join_key, false).await.map(|(registered, _)| registered)
+}
+
+// Only the immediate upgrade may reuse this registration's HTTP/1.1 pool.
+// Bind both destinations and credentials to the same attempt, never to the App.
+pub(crate) struct TunnelAttempt<'a> {
+    server: &'a str,
+    channel_key: &'a str,
+    client: Option<reqwest::Client>,
+}
+
+impl<'a> TunnelAttempt<'a> {
+    pub(crate) fn new(server: &'a str, channel_key: &'a str) -> Self {
+        Self { server, channel_key, client: None }
+    }
+
+    pub(crate) async fn register(mut self, join_key: Option<&str>) -> Result<(RegisteredChannel, Self), TunnelError> {
+        let (registered, client) = register(self.server, self.channel_key, join_key, true).await?;
+        self.client = Some(client);
+        Ok((registered, self))
+    }
+
+    pub(crate) async fn run(
+        self, visitor_origin: &str, router: Router,
+        on_connected: impl FnOnce() + Send + 'static, shutdown: watch::Receiver<bool>,
+    ) -> Result<(), TunnelError> {
+        run_attempt(self, visitor_origin, router, on_connected, shutdown, PING_INTERVAL, PONG_TIMEOUT, CONTROL_HTTP_TIMEOUT).await
+    }
+}
+
+async fn register(
+    server: &str, channel_key: &str, join_key: Option<&str>, upgrading: bool,
+) -> Result<(RegisteredChannel, reqwest::Client), TunnelError> {
     let base = validate_control_origin(server)?;
     let auth = bearer_header(channel_key)?;
     let url = url::Url::parse(&format!("{base}/v1/channel"))
         .map_err(|error| TunnelError::InvalidOrigin(error.to_string()))?;
-    let client = control_client(&url, false)?;
+    let client = control_client(&url, upgrading)?;
     let payload = RegisterRequest {
         join_key: join_key
             .filter(|value| !value.is_empty())
@@ -456,6 +489,7 @@ pub async fn register_channel(
         .map_err(|error| TunnelError::Transport(anyhow!("serialize register request: {error}")))?;
     let response = client
         .post(url)
+        .timeout(CONTROL_HTTP_TIMEOUT)
         .header(header::AUTHORIZATION, auth)
         .header(header::CONTENT_TYPE, "application/json")
         .body(encoded)
@@ -476,7 +510,7 @@ pub async fn register_channel(
     let registered: RegisteredChannel = serde_json::from_slice(&body)
         .map_err(|error| TunnelError::Transport(anyhow!("invalid register reply: {error}")))?;
     let origin = validate_visitor_origin(&registered.origin, &base)?;
-    Ok(RegisteredChannel { origin })
+    Ok((RegisteredChannel { origin }, client))
 }
 
 /// Permanently retire the channel owned by `channel_key` and disconnect any active tunnel.
@@ -777,24 +811,29 @@ pub async fn run_tunnel_session(
     on_connected: impl FnOnce() + Send + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), TunnelError> {
-    run_tunnel_session_with_timings(
-        server,
-        channel_key,
-        visitor_origin,
-        channel_router,
-        on_connected,
-        shutdown,
-        PING_INTERVAL,
-        PONG_TIMEOUT,
-        CONTROL_HTTP_TIMEOUT,
-    )
-    .await
+    TunnelAttempt::new(server, channel_key).run(visitor_origin, channel_router, on_connected, shutdown).await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_tunnel_session_with_timings(
     server: &str,
     channel_key: &str,
+    visitor_origin: &str,
+    channel_router: Router,
+    on_connected: impl FnOnce() + Send + 'static,
+    shutdown: watch::Receiver<bool>,
+    ping_interval: Duration,
+    pong_timeout: Duration,
+    control_timeout: Duration,
+) -> Result<(), TunnelError> {
+    run_attempt(TunnelAttempt::new(server, channel_key), visitor_origin, channel_router, on_connected,
+        shutdown, ping_interval, pong_timeout, control_timeout).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_attempt(
+    attempt: TunnelAttempt<'_>,
     visitor_origin: &str,
     channel_router: Router,
     on_connected: impl FnOnce() + Send + 'static,
@@ -803,6 +842,7 @@ pub(crate) async fn run_tunnel_session_with_timings(
     pong_timeout: Duration,
     control_timeout: Duration,
 ) -> Result<(), TunnelError> {
+    let TunnelAttempt { server, channel_key, client } = attempt;
     let (base, control_scheme, control_host, control_port) = parse_control_origin(server)?;
     let auth = bearer_header(channel_key)?;
     let (canonical_origin, expected_host, expected_port) =
@@ -837,7 +877,10 @@ pub(crate) async fn run_tunnel_session_with_timings(
     // One shared deadline across connect, WebSocket upgrade, and post-publish confirmation so
     // stalled hops cannot multiply the advertised setup timeout across sequential stages.
     let setup_deadline = Instant::now() + control_timeout;
-    let client = control_client(&url, true)?;
+    let client = match client {
+        Some(client) => client,
+        None => control_client(&url, true)?,
+    };
     let ws_key = generate_ws_key()?;
     let request = client
         .get(url)
