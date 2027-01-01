@@ -32,6 +32,7 @@ export interface ChannelConnectionPort {
   media(): Pick<ChannelMedia, "currentLocalCandidate" | "resync" | "replayIce">;
   /** The session's one entry for requests, which the liveness read goes through like every other owner's. */
   request: ChannelRequest;
+  waitingForDomain(): boolean;
   canReplaceAttempt(): boolean;
   /** Starts the next attempt through the session's page-lifetime entry. */
   connect(): void;
@@ -124,7 +125,6 @@ export class ChannelConnection {
         return;
       }
       if (!event) return;
-      this.clearQueueWait();
       if (event.type === "welcome") {
         this.answersEveryRequest = event.answersEveryRequest === true;
         debugEvent("channel", "connection-welcomed", { waitedMs: this.diagnosticState()?.waitedMs });
@@ -132,6 +132,8 @@ export class ChannelConnection {
       }
       try {
         if (join.receive(event, wireBytes) && this.socket === socket) this.welcomedAt = performance.now();
+        // Broadcasts prove the downlink works. They cannot settle a request stuck on the uplink.
+        if (this.socket === socket && this.queued && !this.session.waitingForDomain()) this.clearQueueWait();
       } catch (error) {
         if (this.socket !== socket) return;
         debugError("channel", "message-receive-failed", error, { type: event.type });
@@ -323,8 +325,8 @@ export class ChannelConnection {
     document.removeEventListener("visibilitychange", this.clearQueueWait);
   };
 
-  /** A visible page probes an empty queue. For a backed-up socket, allow the same
-   *  reply window for either a received event or bytes leaving the browser queue.
+  /** A visible page probes an empty queue. While a Domain request waits on a
+   *  backed-up socket, count progress only when bytes leave the browser queue.
    *  Once a probe goes out, only its own reply can satisfy it. */
   checkLiveness = (): void => {
     const socket = this.socket;

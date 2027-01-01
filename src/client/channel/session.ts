@@ -176,6 +176,7 @@ export class ChannelSession {
     closed: () => this.closed,
     media: () => this.media,
     request: this.request,
+    waitingForDomain: () => this.requests.waitingForDomain(),
     canReplaceAttempt: () => this.canReplaceAttempt(),
     connect: () => this.connect(),
     lost: () => {

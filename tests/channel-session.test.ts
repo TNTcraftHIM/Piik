@@ -669,6 +669,65 @@ test("a visible connection with a stuck send queue cannot leave a Domain read wa
   } finally { session.close(); vi.useRealTimers(); }
 });
 
+test("steady downlink cannot strand a queued hosted creation or replay it on recovery", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup(1000, false, "");
+  const state = structuredClone(session.getSnapshot().state!);
+  const hosted = { ...state, channel: { ...state.channel, hostingMode: "hosted" } };
+  socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", answersEveryRequest: true, state: hosted });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+  try {
+    socket.queueSends = true;
+    socket.autoProfiles = false;
+    const settings = { name: "Once", icon: "couch", access: "public", hidden: false } as const;
+    const creating = session.createRoom(settings).catch(error => error);
+    expect(socket.bufferedAmount).toBeGreaterThan(0);
+    await expect(session.createRoom(settings)).rejects.toThrow("operation_pending");
+    session.checkLiveness();
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout - 1);
+    socket.receive({ type: "state_patch", patch: [{ op: "replace", path: "/channel/name", value: "Live" }] });
+    expect(session.getSnapshot().state!.channel.name).toBe("Live");
+    session.checkLiveness();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    await vi.advanceTimersByTimeAsync(1);
+    session.checkLiveness();
+    expect(socket.readyState).toBe(3);
+    const failure = await creating;
+    expect(failure).toBeInstanceOf(RoomCreationInterrupted);
+    expect(failure.committed).toBe(false);
+    expect(session.getSnapshot().pending.has("create-room")).toBe(false);
+    session.wake();
+    const next = ChannelSocket.current;
+    expect(next).not.toBe(socket);
+    await next.onopen?.();
+    next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", answersEveryRequest: true, state: hosted });
+    expect(session.getSnapshot().connection).toBe("connected");
+    expect([...socket.sent, ...next.sent].filter(c => c.type === "create_room")).toHaveLength(1);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test("the last requested reply renews a backed-up socket even if other bytes remain queued", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup(1000, false, "");
+  socket.autoProfiles = false;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    const loading = session.loadProfiles(["late"]);
+    const request = socket.sent.findLast(command => command.type === "profiles")!;
+    socket.bufferedAmount = 1024;
+    session.checkLiveness();
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout - 1);
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "profiles", profiles: [], total: 0, nextCursor: null } });
+    await loading;
+    await vi.advanceTimersByTimeAsync(1);
+    session.checkLiveness();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+    session.checkLiveness();
+    expect(socket.readyState).toBe(3);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
 test("a liveness read left unanswered under steady broadcasts loses its socket once, and that socket's late frames change nothing", async () => {
   vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
   const { session, socket } = await setup();
