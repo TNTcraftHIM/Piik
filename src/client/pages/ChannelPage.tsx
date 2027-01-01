@@ -74,7 +74,7 @@ import { OtherActivities } from "./room-workspace/OtherActivities";
 import { useSourceActions } from "./room-workspace/use-source-actions";
 import { useRemoteDecisions } from "./room-workspace/use-remote-decisions";
 import { sourceActionKey, type ChannelController } from "../channel/types";
-import { late, loadLateSurfaces } from "../ui/late";
+import { late, lateModule, loadLateSurfaces } from "../ui/late";
 import { LateStatus } from "../components/living/LateStatus";
 import { LoadingStatus } from "../components/living/WaitingStatus";
 import { loadRoomHosting } from "../channel/hosting";
@@ -90,9 +90,10 @@ const ChannelPersonalSettings = late(() => import("../channel/components/Channel
       if (!left) restoreSettingsFocus(owner, entry.trigger);
     }} />;
   });
-const ChannelRoomCreateDialog = late(() => import("../channel/components/ChannelRoomControls").then(module => module.ChannelRoomCreateDialog),
+const roomTools = lateModule(() => import("../channel/components/ChannelRoomControls"));
+const ChannelRoomCreateDialog = roomTools.view(module => module.ChannelRoomCreateDialog,
   ({ failed, onClose }) => <LateStatus title="room.action.create" failed={failed} onClose={onClose} />);
-const ChannelRoomSettingsDialog = late(() => import("../channel/components/ChannelRoomControls").then(module => module.ChannelRoomSettingsDialog),
+const ChannelRoomSettingsDialog = roomTools.view(module => module.ChannelRoomSettingsDialog,
   ({ failed, onClose }) => <LateStatus title="room.settings.title" sheet failed={failed} onClose={onClose} />);
 const WatchSourceDialog = late(() => import("../channel/components/WatchSourceDialog").then(module => module.WatchSourceDialog),
   props => <LateStatus title={props.target.kind === "add" ? "watch.start" : "watch.switchVideo"} failed={props.failed}
@@ -101,8 +102,7 @@ const ChannelConnections = late(() => import("../channel/components/ChannelConne
   ({ failed }) => failed ? <ChannelSettingsError error="deferred_module_load_failed" /> : <LoadingStatus label="connection.loading" />);
 
 export function prepareChannelTools(signal?: AbortSignal) {
-  return loadLateSurfaces([ChannelPersonalSettings, ChannelRoomCreateDialog, ChannelRoomSettingsDialog,
-    WatchSourceDialog, ChannelConnections], signal);
+  return loadLateSurfaces([ChannelPersonalSettings, roomTools, WatchSourceDialog, ChannelConnections], signal);
 }
 
 /** Page state lasts for one of three lifetimes. The person in this channel: what they chose survives a reconnection.

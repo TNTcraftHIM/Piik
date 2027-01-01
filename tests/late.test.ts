@@ -1,6 +1,6 @@
 import { act, createElement, type ComponentType } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { late, loadLateSurfaces } from "../src/client/ui/late";
+import { late, lateModule, loadLateSurfaces } from "../src/client/ui/late";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 const Ready = ({ name }: { name: string }) => createElement("p", null, `ready ${name}`);
@@ -80,6 +80,22 @@ describe("a surface that arrives late", () => {
     await open(Surface);
     expect(shown()).toBe("failed");
     await act(async () => { retry(); retry(); });
+    expect(shown()).toBe("ready a");
+    expect(load).toHaveBeenCalledTimes(2);
+  });
+
+  it("shares success and failure across the two views of one room module", async () => {
+    const load = vi.fn(async () => ({ create: Ready, edit: Ready })).mockRejectedValueOnce(new Error("unavailable"));
+    const tools = lateModule(load);
+    const Create = tools.view(module => module.create, Waiting);
+    const Edit = tools.view(module => module.edit, Waiting);
+    await open(Create);
+    expect(shown()).toBe("failed");
+    expect(load).toHaveBeenCalledOnce();
+    await close();
+    await open(Edit);
+    expect(shown()).toBe("ready a");
+    await open(Create);
     expect(shown()).toBe("ready a");
     expect(load).toHaveBeenCalledTimes(2);
   });

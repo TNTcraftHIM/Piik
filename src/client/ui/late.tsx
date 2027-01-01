@@ -1,13 +1,12 @@
 import { useEffect, useSyncExternalStore, type ComponentType } from "react";
 import { debugError } from "../lib/debug";
 
-/** What stands in for a surface whose code has not arrived. */
-export interface LateState { failed: boolean; retry(): void }
+interface LateState { failed: boolean; retry(): void }
 
-/** One in-flight import serves both a background load and an explicit open.
- *  A surface can finish between render and subscription, or after dismissal. */
-export function late<P extends object>(load: () => Promise<ComponentType<P>>, Waiting: ComponentType<P & LateState>) {
-  let value: ComponentType<P> | "failed" | undefined;
+/** Own the import once per module. Its views can open during a background
+ *  download, between render and subscription, or after another view closed. */
+export function lateModule<T extends object>(load: () => Promise<T>) {
+  let value: T | "failed" | undefined;
   let pending: Promise<void> | undefined;
   const listeners = new Set<() => void>();
   const subscribe = (notify: () => void) => {
@@ -29,14 +28,21 @@ export function late<P extends object>(load: () => Promise<ComponentType<P>>, Wa
     if (value === "failed") publish(undefined);
     return pending;
   };
-  function Late(props: P) {
-    const Surface = useSyncExternalStore(subscribe, read, read);
-    useEffect(() => { void preload(); }, []);
-    return Surface && Surface !== "failed"
-      ? <Surface {...props} />
-      : <Waiting {...props} failed={Surface === "failed"} retry={preload} />;
+  function view<P extends object>(select: (module: T) => ComponentType<P>, Waiting: ComponentType<P & LateState>) {
+    return function Late(props: P) {
+      const module = useSyncExternalStore(subscribe, read, read);
+      useEffect(() => { void preload(); }, []);
+      if (!module || module === "failed") return <Waiting {...props} failed={module === "failed"} retry={preload} />;
+      const Surface = select(module);
+      return <Surface {...props} />;
+    };
   }
-  return Object.assign(Late, { preload });
+  return { view, preload };
+}
+
+export function late<P extends object>(load: () => Promise<ComponentType<P>>, Waiting: ComponentType<P & LateState>) {
+  const module = lateModule(load);
+  return Object.assign(module.view(surface => surface, Waiting), { preload: module.preload });
 }
 
 /** Stop scheduling new work when the page loses its session. */
