@@ -512,6 +512,57 @@ test.each([false, true])("an MP4 reader that cannot load leaves the file to the 
   } finally { vi.doUnmock("mp4box"); vi.resetModules(); }
 });
 
+test.each(["padded", "truncated"] as const)("an AAC recording reaches a %s final mdat without looping", async scenario => {
+  vi.resetModules();
+  vi.doUnmock("mp4box");
+  try {
+    const { WatchMp4Media } = await import("../src/client/channel/watch-mp4-media");
+    const { readFileSync } = await import("node:fs");
+    const original = readFileSync(new URL("./fixtures/indexed-aac.mp4", import.meta.url));
+    // Replace the optional trailing index with an empty mdat spanning several reads, or cut the last sample short.
+    const range = first.bytes.length, end = original.lastIndexOf("mfra") - 4;
+    const size = scenario === "padded" ? end + 8 * range : end - 1;
+    const bytes = new Uint8Array(size);
+    bytes.set(original.subarray(0, Math.min(size, end)));
+    if (scenario === "padded") {
+      new DataView(bytes.buffer).setUint32(end, size - end);
+      bytes.set(new TextEncoder().encode("mdat"), end + 4);
+    }
+    const video = setup(), failed = vi.fn();
+    const reads = new Set<number>();
+    const read: WatchByteReader<number> = async (_, offset, length) => {
+      if (reads.has(offset)) throw new Error(`repeated range at ${offset}`);
+      reads.add(offset);
+      return { ...first, bytes: bytes.slice(offset, offset + length), totalSize: size, eof: offset + length === size };
+    };
+    const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, read,
+      { ...first, bytes: bytes.slice(0, range), totalSize: size, eof: size <= range }, new AbortController().signal, failed);
+    try {
+      if (scenario === "truncated") {
+        await expect(media.open(true)).rejects.toThrow("watch_media_truncated");
+        return;
+      }
+      await media.open(true);
+      const source = Source.last;
+      const done = async (count: number) => {
+        await vi.waitFor(() => expect(source.endOfStream.mock.calls.length + failed.mock.calls.length).toBe(count));
+        expect(failed).not.toHaveBeenCalled();
+      };
+      await done(1);
+      // A user seek can legitimately return to a range consumed by the previous pass.
+      const seek = async (time: number, count: number) => {
+        reads.clear();
+        video.currentTime = time;
+        await done(count);
+        expect(reads.size).toBeGreaterThan(0);
+        return Math.min(...reads);
+      };
+      const later = await seek(4, 2);
+      expect(await seek(3, 3)).toBeLessThan(later);
+    } finally { media.close(); }
+  } finally { vi.resetModules(); }
+});
+
 test.each(["unknown", "finite", "no range API"] as const)(
   "a recording with %s duration support retires late reads across seeks and close", async scenario => {
     vi.resetModules();

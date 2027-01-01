@@ -277,7 +277,15 @@ export class WatchMp4Media {
         }
         // Before moov, GPAC may skip mdat but needs other boxes contiguously.
         if (next > end && !parser.hasIncompleteMdat()) return end;
-      } else prefix.length = 0;
+      } else {
+        prefix.length = 0;
+        // Once no selected sample needs data, GPAC can return an old parse offset.
+        // Skip only the unused tail of this mdat. The next box may add samples.
+        if (next < end && parser.parsingMdat && parser.lastBoxStartPosition >= end
+          && parser.fragmentedTracks.every(({ trak }) => trak.nextSample === trak.samples.length)) {
+          return parser.lastBoxStartPosition;
+        }
+      }
       return next;
     };
     let parseBytes = 0;
