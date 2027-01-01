@@ -1084,7 +1084,8 @@ export class ChannelApp {
       signal?.addEventListener("abort", cancel, { once: true });
       try {
         const result = previewSchema.parse(await pending);
-        return signal?.aborted || batch.stopped ? null : result;
+        // A sibling crash stops new work. Only a refreshed catalog retires this image.
+        return signal?.aborted || batch !== this.previewBatch ? null : result;
       } catch (error) {
         // A driver crash can repeat for every visible source. A new catalog
         // starts a fresh batch. A single closed window only loses its own image.

@@ -16,9 +16,9 @@ use windows::{
     Win32::Graphics::Direct3D11::*,
 };
 use windows_capture::{
-    capture::{Context, GraphicsCaptureApiHandler},
+    capture::{CaptureControlError, Context, GraphicsCaptureApiError, GraphicsCaptureApiHandler},
     frame::Frame,
-    graphics_capture_api::InternalCaptureControl,
+    graphics_capture_api::{Error as WgcError, InternalCaptureControl},
     settings::{
         CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
         MinimumUpdateIntervalSettings, SecondaryWindowSettings, Settings,
@@ -103,6 +103,35 @@ fn read_pixels(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Result<Vec<u
     }
 }
 
+fn preview_cursor(supported: bool) -> CursorCaptureSettings {
+    if supported { CursorCaptureSettings::WithoutCursor } else { CursorCaptureSettings::Default }
+}
+
+fn capture_failure(error: &GraphicsCaptureApiError<anyhow::Error>, fallback: &'static str) -> &'static str {
+    use GraphicsCaptureApiError as Api;
+    match error {
+        Api::FailedToJoinThread => "worker_thread_join_error",
+        Api::ItemConvertFailed => "item_conversion_failed",
+        Api::DirectXError(_) | Api::GraphicsCaptureApiError(WgcError::DirectXError(_)) => "device_failed",
+        Api::NewHandlerError(_) => "handler_init_failed",
+        Api::GraphicsCaptureApiError(WgcError::WindowsError(e))
+            if e.code() == windows::Win32::Foundation::E_ACCESSDENIED => "wgc_access_denied",
+        Api::GraphicsCaptureApiError(WgcError::Unsupported) => "wgc_unsupported",
+        Api::GraphicsCaptureApiError(WgcError::CursorConfigUnsupported | WgcError::BorderConfigUnsupported
+            | WgcError::SecondaryWindowsUnsupported | WgcError::MinimumUpdateIntervalUnsupported
+            | WgcError::DirtyRegionUnsupported) => "wgc_config_failed",
+        _ => fallback,
+    }
+}
+
+fn stop_failure(error: &CaptureControlError<anyhow::Error>) -> &'static str {
+    match error {
+        CaptureControlError::FailedToJoinThread => "worker_thread_join_error",
+        CaptureControlError::GraphicsCaptureApiError(inner) => capture_failure(inner, "stop_failed"),
+        _ => "stop_failed",
+    }
+}
+
 pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'static str)) -> Result<Vec<u8>> {
     progress("starting");
     let (first, image) = mpsc::sync_channel(1);
@@ -110,7 +139,7 @@ pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'sta
     let color = display.resolve();
     let capture = Still::start_free_threaded(Settings::new(
         target,
-        CursorCaptureSettings::WithoutCursor,
+        preview_cursor(crate::capture::capture_cursor_control()),
         // Let Windows enforce existing consent without prompting for a thumbnail.
         if crate::capture::capture_border_control() {
             DrawBorderSettings::WithoutBorder
@@ -123,7 +152,7 @@ pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'sta
         color.format(),
         (first, display),
     ))
-    .inspect_err(|_| progress("start_failed"))?;
+    .inspect_err(|error| progress(capture_failure(error, "start_failed")))?;
     progress("waiting_for_frame");
     let result = image.recv_timeout(FRAME_TIMEOUT);
     // Only the waiting owner requests shutdown. A second WM_QUIT from the
@@ -131,7 +160,7 @@ pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'sta
     progress("stopping");
     capture
         .stop()
-        .inspect_err(|_| progress("stop_failed"))
+        .inspect_err(|error| progress(stop_failure(error)))
         .map_err(|error| anyhow!("stop preview: {error}"))?;
     let (bytes, width, height) = result.inspect_err(|error| {
         progress(if matches!(error, mpsc::RecvTimeoutError::Timeout) {
@@ -185,4 +214,29 @@ fn encode(bytes: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
         reader.ReadBytes(&mut result)?;
         Ok(Some(result))
     })
+}
+
+#[test]
+fn preview_cursor_only_requests_a_supported_override() {
+    assert_eq!(preview_cursor(false), CursorCaptureSettings::Default);
+    assert_eq!(preview_cursor(true), CursorCaptureSettings::WithoutCursor);
+}
+
+#[test]
+fn preview_errors_keep_source_failures_distinct_from_thread_panics() {
+    use windows::{core::Error, Win32::Foundation::{E_ACCESSDENIED, E_FAIL}};
+    use windows_capture::{capture::GraphicsCaptureApiError as Api, d3d11};
+    let start = |error| capture_failure(&error, "start_failed");
+    let wgc = |error| start(Api::GraphicsCaptureApiError(error));
+    assert_eq!(start(Api::FailedToJoinThread), "worker_thread_join_error");
+    assert_eq!(stop_failure(&CaptureControlError::FailedToJoinThread), "worker_thread_join_error");
+    assert_eq!(stop_failure(&CaptureControlError::FailedToPostThreadMessage), "stop_failed");
+    assert_eq!(start(Api::ItemConvertFailed), "item_conversion_failed");
+    assert_eq!(start(Api::DirectXError(d3d11::Error::FeatureLevelNotSatisfied)), "device_failed");
+    assert_eq!(wgc(WgcError::DirectXError(d3d11::Error::FeatureLevelNotSatisfied)), "device_failed");
+    assert_eq!(wgc(WgcError::Unsupported), "wgc_unsupported");
+    assert_eq!(wgc(WgcError::CursorConfigUnsupported), "wgc_config_failed");
+    assert_eq!(wgc(WgcError::WindowsError(Error::from_hresult(E_ACCESSDENIED))), "wgc_access_denied");
+    assert_eq!(wgc(WgcError::WindowsError(Error::from_hresult(E_FAIL))), "start_failed");
+    assert_eq!(start(Api::NewHandlerError(anyhow!("private fixture: access denied"))), "handler_init_failed");
 }

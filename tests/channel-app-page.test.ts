@@ -66,6 +66,40 @@ test.each([[1, 1], [3, 2]] as const)("App advertising %i preview slots uses %i a
   } finally { app.close(); }
 });
 
+test("a picker crash stops new work but keeps an in-flight image from the current catalog", async () => {
+  const { app, socket } = await setup();
+  const catalog = async () => {
+    const pending = app.sources();
+    await vi.waitFor(() => expect(socket.sent.at(-1)?.type).toBe("targets"));
+    socket.reply({ sources: Array.from({ length: 4 }, (_, i) => ({
+      kind: "window", sourceId: String(i + 1), pid: 1, creationTime: "1", title: "Fixture",
+    })), previewConcurrency: 2, codecs: ["vp8"], softwareEncodingCodecs: ["vp8"],
+      videoAdaptation: true, processAudio: false, processAudioExclusion: false, systemAudio: false, captureBorderControl: false });
+    return (await pending).sources;
+  };
+  const requests = () => socket.sent.filter(command => command.type === "preview");
+  const image = "data:image/jpeg;base64,/9j/2Q==";
+  try {
+    const sources = await catalog();
+    const pending = sources.map(target => app.preview(target));
+    expect(requests()).toHaveLength(2);
+    socket.receive({ id: requests()[0]!.id, error: "capture_failed" });
+    await expect(pending[0]).resolves.toBeNull();
+    expect(requests()).toHaveLength(3);
+    socket.receive({ id: requests()[1]!.id, error: "capture_picker_unavailable" });
+    await expect(pending[1]).resolves.toBeNull();
+    expect(requests()).toHaveLength(3);
+    socket.receive({ id: requests()[2]!.id, result: image });
+    await expect(Promise.all(pending)).resolves.toEqual([null, null, image, null]);
+    const previous = app.preview((await catalog())[0]!);
+    const current = app.preview((await catalog())[0]!);
+    expect(requests()).toHaveLength(5);
+    socket.receive({ id: requests()[3]!.id, result: image });
+    socket.receive({ id: requests()[4]!.id, result: image });
+    await expect(Promise.all([previous, current])).resolves.toEqual([null, image]);
+  } finally { app.close(); }
+});
+
 test("only authenticated hello binds diagnostics across endpoint changes on the same control socket", async () => {
   vi.stubGlobal("WebSocket", Socket);
   const diagnosticInstance = crypto.randomUUID();

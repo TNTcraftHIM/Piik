@@ -1,7 +1,7 @@
 //! Windows drivers and WGC run outside the desktop process. Each request
 //! owns its job, pipes and child, including when the picker is dismissed.
 use super::{worker, Catalog, Target, MAX_PREVIEW_BYTES};
-use anyhow::{ensure, Context, Result};
+use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use std::{io::Write, time::Duration};
 use tokio::{io::AsyncReadExt, sync::oneshot};
@@ -22,6 +22,8 @@ const STAGES: &[&str] = &[
     "window_enumeration_failed", "display_enumeration_failed",
     "starting", "start_failed", "waiting_for_frame", "stopping", "stop_failed",
     "frame_timeout", "frame_failed", "encoding", "encode_failed",
+    "device_failed", "item_conversion_failed", "wgc_access_denied", "wgc_unsupported",
+    "wgc_config_failed", "handler_init_failed", "worker_thread_join_error",
 ];
 
 pub(super) fn run() -> Result<()> {
@@ -54,7 +56,7 @@ pub(super) fn run() -> Result<()> {
 // The worker returns an ordinary source error by reporting its stage and
 // closing stdout. A later exchange timeout or process crash overrides it.
 fn source_failure(stage: &str, timed_out: bool, exited: Option<i32>) -> bool {
-    (stage.ends_with("_failed") || stage == "frame_timeout")
+    (stage.ends_with("_failed") || matches!(stage, "frame_timeout" | "wgc_access_denied" | "wgc_unsupported"))
         && !timed_out
         && exited.is_none_or(|code| code == 1)
 }
@@ -111,14 +113,19 @@ async fn request(
     };
     if !matches!(result, Ok(Some(_))) {
         // Unconfirmed teardown must stop the batch before another preview starts.
-        let exited = child.try_wait().context("capture_picker_unavailable")?;
+        let unavailable = |step: &str, code: Option<i32>| {
+            log::warn!(target: "piik.capture",
+                "Picker {operation} teardown failed at {last} ({step}, os_error={code:?})");
+            anyhow::anyhow!("capture_picker_unavailable")
+        };
+        let exited = child.try_wait().map_err(|e| unavailable("try_wait", e.raw_os_error()))?;
         let exit = if let Some(status) = exited {
             format!("exit={:?}", status.code())
         } else {
             drop(job);
             let status = tokio::time::timeout(Duration::from_secs(1), child.wait())
-                .await.context("capture_picker_unavailable")?
-                .context("capture_picker_unavailable")?;
+                .await.map_err(|_| unavailable("wait_timeout", None))?
+                .map_err(|e| unavailable("wait", e.raw_os_error()))?;
             format!("stopped={:?}", status.code())
         };
         if let Err(error) = &result {
@@ -174,11 +181,20 @@ fn missing_executable_reports_catalog_failure_and_stops_preview_batch() {
 
 #[test]
 fn picker_deadline_or_crash_overrides_a_source_failure() {
-    for stage in ["start_failed", "frame_timeout", "stop_failed", "encode_failed"] {
+    for stage in [
+        "start_failed", "frame_timeout", "stop_failed", "encode_failed", "device_failed",
+        "item_conversion_failed", "wgc_access_denied", "wgc_unsupported", "wgc_config_failed", "handler_init_failed",
+    ] {
+        assert!(STAGES.contains(&stage));
         assert!(source_failure(stage, false, Some(1)));
         assert!(source_failure(stage, false, None));
         assert!(!source_failure(stage, true, None));
         assert!(!source_failure(stage, false, Some(0xc0000005u32 as i32)));
     }
     assert!(!source_failure("waiting_for_frame", false, Some(1)));
+    // The capture thread can panic even when its supervising process exits normally with code 1.
+    assert!(STAGES.contains(&"worker_thread_join_error"));
+    for exit in [None, Some(1)] {
+        assert!(!source_failure("worker_thread_join_error", false, exit));
+    }
 }
