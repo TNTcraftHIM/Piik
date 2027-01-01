@@ -184,7 +184,90 @@ impl Invitation {
     }
 }
 
+// Identify only the variant. Serializing a command would expose credentials and content.
+fn command_kind(command: &Command) -> &'static str {
+    macro_rules! kinds {
+        ($($kind:ident),*) => {
+            match command {
+                $(Command::$kind { .. } => stringify!($kind),)*
+                Command::Leave => "Leave",
+                Command::Unknown => "Unknown",
+            }
+        };
+    }
+    kinds!(Join, SetAppForwardingLimit, SetProfile, RemovableRooms, Profiles, HideOfflineMember,
+        UpdateDomain, SetRoomCreationPolicy, SetHostingMode, Conversation, ConversationFanout,
+        Browse, FileOffer, ByteBranchRefused, ForwardingAvailable, FileReceive, ObserveFiles,
+        AcceptRoomInstallation, HostRegister, CancelRoomCreation, CreateRoom, AdmitRoom,
+        RevokeRoomRestore, DeleteRoom, HostUnsupported, HostOutput, HostStop, UpdateRoom,
+        EnterRoom, EnterRoomCode, IssueRoomCode, RelayCapacity, RoomInvite, GetRoomInvite,
+        RoomTopology, RevokeRoomAccess, StartWatch, UpdateWatch, SetWatchByteSource,
+        ReportWatchViewing, JoinWatch, StopWatch, Publish, Unpublish, ReconcileScreen,
+        SetScreenDirectLimit, SetTitle, SetPaused, TransferSource, SetHelper, Subscribe,
+        InputRegister, InputPresence, Voice, Signal, LinkState, ScreenCopyChecked,
+        FlowState, RoomDataState)
+}
+
+#[derive(Default)]
+struct TurnTotals {
+    kind: &'static str,
+    count: u64,
+    work: Duration,
+    longest: Duration,
+    publish: Duration,
+}
+
+// One row per distinct command kind, never per request.
+#[derive(Default)]
+struct TurnPressure {
+    kind: &'static str,
+    publish: Duration,
+    waits: [Duration; 3],
+    start_wait: Duration,
+    rows: Vec<TurnTotals>,
+}
+
+impl TurnPressure {
+    fn finish(&mut self, work: Duration) {
+        let kind = self.kind;
+        if kind.is_empty() { return; } // The tick closed this interval.
+        let [_, blocking, lock] = self.waits;
+        self.start_wait += blocking + lock;
+        let row = match self.rows.iter_mut().find(|row| row.kind == kind) {
+            Some(row) => row,
+            None => {
+                self.rows.push(TurnTotals { kind, ..Default::default() });
+                self.rows.last_mut().unwrap()
+            }
+        };
+        row.count += 1;
+        row.work += work;
+        row.longest = row.longest.max(work);
+        row.publish += self.publish;
+    }
+
+    fn close(&mut self, slow: bool) -> Option<Self> {
+        self.kind = "";
+        if slow { return Some(std::mem::take(self)); }
+        self.start_wait = Duration::ZERO;
+        self.rows.clear();
+        None
+    }
+
+    // Called after releasing both the Hub and the permit.
+    fn summary(mut self) -> serde_json::Value {
+        let work: Duration = self.rows.iter().map(|row| row.work).sum();
+        self.rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.work), row.kind));
+        let busiest: Vec<_> = self.rows.iter().take(3).map(|row| serde_json::json!({
+            "kind": row.kind, "count": row.count, "workMs": row.work.as_millis(),
+            "maxWorkMs": row.longest.as_millis(), "publishMs": row.publish.as_millis(),
+        })).collect();
+        serde_json::json!({"startWaitMs": self.start_wait.as_millis(), "workMs": work.as_millis(), "busiest": busiest})
+    }
+}
+
 struct Hub {
+    pressure: TurnPressure,
     authority: Authority,
     generation: u64,
     launch_tickets: BTreeMap<String, Instant>,
@@ -250,6 +333,7 @@ impl Hub {
             client.encoder = piik_core::wire_images::SocketEncoder::for_join(&request.command);
         }
         use piik_core::Checkpoint;
+        self.pressure.kind = command_kind(&request.command);
         let mut effects = self.storage.handle(&mut self.authority, connection, request, now());
         if let Some(checkpoint) = effects.checkpoint.take() {
             if let Err(error) = self.storage.save_checkpoint(&self.authority, &checkpoint) {
@@ -298,6 +382,7 @@ impl Hub {
     }
 
     fn apply_for(&mut self, effects: Effects, creation: Option<(Uuid, Uuid)>) {
+        let start = Instant::now();
         let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
         // Commit order is established here. The per-socket byte budget covers
         // queued and in-flight data, so reading never waits for the writer.
@@ -324,6 +409,7 @@ impl Hub {
                 let _ = client.close.send(true);
             }
         }
+        self.pressure.publish += start.elapsed();
     }
 
     fn expire(&mut self) {
@@ -989,6 +1075,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let closing = state.closing.clone();
     state.turn(move |hub| {
         if hub.generation != generation { return; }
+        hub.pressure.kind = "disconnect";
         hub.clients.remove(&connection);
         // close_clients seals every outbound queue under this same lock.
         // Only queued frames can drain while the domain retires.
@@ -1011,11 +1098,21 @@ impl Domain {
     // Reserve the single writer asynchronously, before using a blocking thread.
     // The job owns its permit through storage and publication, even if its caller leaves.
     async fn turn<T: Send + 'static>(&self, work: impl FnOnce(&mut Hub) -> T + Send + 'static) -> T {
+        let queued = Instant::now();
         let permit = self.turns.clone().acquire_owned().await.expect("domain writer open");
+        let acquired = Instant::now();
         let hub = self.hub.clone();
         self.tasks.spawn_blocking(move || {
             let _permit = permit;
-            work(&mut hub.lock().unwrap())
+            let dispatched = Instant::now();
+            let mut hub = hub.lock().unwrap();
+            let start = Instant::now();
+            hub.pressure.waits = [acquired - queued, dispatched - acquired, start - dispatched];
+            hub.pressure.kind = "other";
+            hub.pressure.publish = Duration::ZERO;
+            let result = work(&mut hub);
+            hub.pressure.finish(start.elapsed());
+            result
         }).await.expect("domain turn")
     }
 
@@ -1105,6 +1202,7 @@ impl Domain {
         let (identity, published_identity) = watch::channel(authority.identity());
         Ok(Domain {
             hub: Arc::new(Mutex::new(Hub {
+                pressure: TurnPressure::default(),
                 authority,
                 generation: 0,
                 launch_tickets: BTreeMap::new(),
@@ -1393,17 +1491,20 @@ impl Domain {
                     hub.expire();
                     let processing = start.elapsed();
                     // Payload permits include in-flight frames. Sample only on a missed tick.
-                    (delay + processing >= period).then(|| {
+                    hub.pressure.close(delay + processing >= period).map(|interval| {
                         let bytes = hub.clients.values()
                             .map(|client| PENDING_BYTES.saturating_sub(client.budget.available_permits()) as u64)
                             .sum::<u64>();
-                        (hub.clients.len(), bytes, delay - wake, processing)
+                        (hub.clients.len(), bytes, delay - wake, processing, interval)
                     })
                 }).await;
-                if let Some((clients, pending, wait, processing)) = pressure {
+                if let Some((clients, pending, wait, processing, interval)) = pressure {
+                    let [permit, blocking, lock] = interval.waits;
                     log::warn!(target: "piik.domain", "{}", serde_json::json!({
                         "event": "slow_channel_tick", "wakeDelayMs": wake.as_millis(),
                         "turnWaitMs": wait.as_millis(), "expireMs": processing.as_millis(),
+                        "permitWaitMs": permit.as_millis(), "blockingWaitMs": blocking.as_millis(),
+                        "lockWaitMs": lock.as_millis(), "previousTurns": interval.summary(),
                         "pendingBytes": pending,
                         "connections": clients,
                     }));
@@ -1453,6 +1554,37 @@ mod tests {
         RoomState, StoredRoomHost,
     };
     use serde_json::json;
+
+    #[test]
+    fn slow_tick_reports_prior_work_without_counting_permit_wait_or_expiry() {
+        let mut p = TurnPressure::default();
+        let ms = Duration::from_millis;
+        p.kind = "other";
+        p.finish(ms(900));
+        let capacity = p.rows.capacity();
+        assert!(p.close(false).is_none());
+        p.finish(ms(700));
+        assert!(p.rows.is_empty() && p.rows.capacity() == capacity);
+
+        let request = Request::parse(r#"{"type":"profiles","ids":[],"requestId":"private"}"#).unwrap();
+        p.waits = [ms(500), ms(5), ms(2)];
+        for (kind, time) in [(command_kind(&request.command), 70), ("disconnect", 100),
+            ("other", 40), ("Join", 50), ("Profiles", 80)] {
+            p.kind = kind;
+            p.publish = ms(4);
+            p.finish(ms(time));
+        }
+        p.waits = [ms(800), ms(120), ms(45)];
+        let interval = p.close(true).unwrap();
+        p.finish(ms(1200));
+        assert!(p.rows.is_empty());
+        assert_eq!(interval.waits, [ms(800), ms(120), ms(45)]);
+        assert_eq!(interval.summary(), json!({"startWaitMs":35,"workMs":340,"busiest":[
+            {"kind":"Profiles","count":2,"workMs":150,"maxWorkMs":80,"publishMs":8},
+            {"kind":"disconnect","count":1,"workMs":100,"maxWorkMs":100,"publishMs":4},
+            {"kind":"Join","count":1,"workMs":50,"maxWorkMs":50,"publishMs":4}
+        ]}));
+    }
 
     #[tokio::test]
     async fn generated_owner_key_persists_and_launch_tickets_follow_restore() {
@@ -1532,6 +1664,7 @@ mod tests {
         let (events, mut receiver) = mpsc::unbounded_channel();
         let identity = authority.identity();
         let mut hub = Hub {
+            pressure: TurnPressure::default(),
             _directory_owner: None,
             authority,
             generation: 0,

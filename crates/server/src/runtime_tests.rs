@@ -452,6 +452,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
@@ -539,6 +540,7 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
@@ -650,6 +652,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
