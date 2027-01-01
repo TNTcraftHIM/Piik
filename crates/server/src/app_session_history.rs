@@ -120,14 +120,35 @@ impl Checkpoint {
             record["trimmedEvents"] = self.trimmed_events.into();
             record["partial"] = (self.trimmed_events > 0 || self.events.iter().any(diagnostics::SessionEvent::message_truncated)).into();
             if serde_json::to_vec(&record)?.len() + events_size <= MAX_BYTES { break; }
-            let oldest = diagnostics::session_tail_removal_index(&self.events)
-                .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Retained session failure exceeds checkpoint limit"))?;
+            let Some(oldest) = diagnostics::session_tail_removal_index(&self.events) else {
+                // Only protected facts remain. One control byte can take six
+                // bytes in JSON. Keep the causes and their structured fields.
+                record["partial"] = true.into();
+                break;
+            };
             events_size -= sizes.remove(oldest) + usize::from(self.events.len() > 1);
             self.events.remove(oldest);
             self.trimmed_events += 1;
         }
         record["events"] = serde_json::to_value(&self.events)?;
-        let bytes = serde_json::to_vec(&record)?;
+        let mut bytes = serde_json::to_vec(&record)?;
+        if bytes.len() > MAX_BYTES {
+            for event in record["events"].as_array_mut().unwrap() {
+                let detail = &mut event["detail"];
+                let Some(text) = detail["message"].as_str() else { continue };
+                // Do not cut a nested JSON message in half. Export still needs
+                // to parse it to remove private fields and network addresses.
+                let escaped = |c: char| c < ' ' && !matches!(c, '\n' | '\r' | '\t');
+                if text.contains(escaped) {
+                    detail["message"] = text.replace(escaped, " ").into();
+                    detail["truncated"] = true.into();
+                }
+            }
+            bytes = serde_json::to_vec(&record)?;
+            if bytes.len() > MAX_BYTES {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Retained session failure exceeds checkpoint limit"));
+            }
+        }
         let temporary = self.directory.join("current-session.tmp");
         fs::write(&temporary, bytes)?;
         fs::rename(temporary, self.directory.join(CURRENT))?;
@@ -360,6 +381,51 @@ mod tests {
             }
         }
         restarted.finish("clean");
+        Ok(())
+    }
+
+    #[test]
+    fn protected_checkpoint_keeps_panic_and_error_when_json_escaping_exceeds_budget() -> anyhow::Result<()> {
+        const CHILD: &str = "PIIK_TEST_ESCAPED_CHECKPOINT";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "app::session_history::tests::protected_checkpoint_keeps_panic_and_error_when_json_escaping_exceeds_budget"])
+                .env(CHILD, "1").output()?;
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}");
+            return Ok(());
+        }
+
+        diagnostics::install()?;
+        let profile = tempfile::tempdir()?;
+        let mut checkpoint = Checkpoint::new(profile.path().to_owned());
+        checkpoint.write("unconfirmed_exit", true)?;
+        // Each message fits the recorder. Three JSON-escaped bodies alone need 131076 bytes.
+        let padding = "\u{1}".repeat(MAX_BYTES / (3 * 6) + 1);
+        let caught = std::panic::catch_unwind(|| panic!("capture panic {padding}"));
+        assert!(caught.is_err());
+        log::error!(target: "piik.app", "later error {padding}");
+        log::warn!(target: "piik.app", "later warning {padding}");
+
+        checkpoint.write("unconfirmed_exit", false)?;
+        let bytes = fs::read(profile.path().join(CURRENT))?;
+        assert!(bytes.len() <= MAX_BYTES);
+        let saved: serde_json::Value = serde_json::from_slice(&bytes)?;
+        assert_eq!(saved["partial"], true);
+        assert_eq!(saved["trimmedEvents"], 0);
+        let events = saved["events"].as_array().unwrap();
+        assert_eq!(events.len(), 3);
+        assert_eq!(events[0]["detail"]["event"], "panic");
+        for (event, cause) in events.iter().zip(["capture panic", "later error", "later warning"]) {
+            assert_eq!(event["detail"]["truncated"], true);
+            assert_eq!(event["detail"]["message"].as_str().unwrap().trim_end(), cause);
+        }
+        checkpoint.write("clean", true)?;
+        rotate(profile.path())?;
+        let previous = previous(profile.path())?.unwrap();
+        let previous: serde_json::Value = serde_json::from_slice(&previous)?;
+        assert_eq!(previous["outcome"], "clean");
+        assert_eq!(previous["events"], saved["events"]);
         Ok(())
     }
 
