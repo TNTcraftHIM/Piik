@@ -510,6 +510,7 @@ impl Channel {
                 let previous = self.identity.sessions[&session_id].helper_session_id;
                 if previous != helper_session_id {
                     let scoped = self.can_scope_presence();
+                    let mut covered = BTreeSet::new();
                     let mut users = BTreeSet::new();
                     if scoped {
                         users.insert(user_id);
@@ -519,6 +520,8 @@ impl Channel {
                                 || room.directory_sessions().any(|&id| id == session_id)
                                 || self.tracks_endpoint(room, endpoint)
                             {
+                                // Pruning an old helper view can change this room during reconciliation.
+                                covered.insert(room.summary().id.clone());
                                 users.extend(self.directory_users(room));
                             }
                         }
@@ -536,7 +539,7 @@ impl Channel {
                             }
                         }
                         plan = ScopePlan::Scoped {
-                            covered: BTreeSet::new(),
+                            covered,
                             users,
                             sessions: BTreeSet::new(),
                         };
@@ -2786,7 +2789,7 @@ impl Channel {
             }
             _ => None,
         };
-        let Some(changed_pairs) = self.scoped_changes(now, &BTreeSet::new(), None, room_users) else {
+        let Some(changed_pairs) = self.scoped_changes(now, &BTreeSet::new(), None, room_users, None) else {
             return HostStateChange::All;
         };
         // A peer pair is visible only to its endpoints.
@@ -2806,20 +2809,24 @@ impl Channel {
         change
     }
 
-    // A shared plan or a view outside the covered audience requires a full broadcast.
-    // Pair changes affect their endpoints.
+    // A presence update carries users only. A change to shared forwarding
+    // requires a wider refresh unless the caller can also address sessions.
     fn reconcile_scoped(&mut self, now: u64, covered: &BTreeSet<String>) -> Option<BTreeSet<(Uuid, Uuid)>> {
-        self.scoped_changes(now, covered, None, None)
+        self.scoped_changes(now, covered, None, None, None)
     }
 
     fn scoped_changes(
         &mut self, now: u64, covered: &BTreeSet<String>, recovery: Option<&mut Recovery>,
-        room_users: Option<&mut BTreeSet<Uuid>>,
+        room_users: Option<&mut BTreeSet<Uuid>>, sessions: Option<&mut BTreeSet<Uuid>>,
     ) -> Option<BTreeSet<(Uuid, Uuid)>> {
         let service = self.service_transit;
         let groups = self.shared_forwarding.clone();
         let (changed, unscoped) = self.reconcile_tracking(now, Some(covered), recovery, room_users);
-        (self.service_transit == service && self.shared_forwarding == groups && !unscoped).then_some(changed)
+        if unscoped || self.service_transit != service { return None; }
+        if self.shared_forwarding != groups {
+            self.shared_forwarding.extend_scope(&groups, sessions?, self.remote.values(), &self.transports);
+        }
+        Some(changed)
     }
 
     fn scope_reconciled(
@@ -2830,7 +2837,7 @@ impl Channel {
         mut sessions: BTreeSet<Uuid>,
         recovery: Option<&mut Recovery>,
     ) -> BroadcastScope {
-        let Some(changed_pairs) = self.scoped_changes(now, covered, recovery, None) else {
+        let Some(changed_pairs) = self.scoped_changes(now, covered, recovery, None, Some(&mut sessions)) else {
             return BroadcastScope::All;
         };
         for (a, b) in changed_pairs {

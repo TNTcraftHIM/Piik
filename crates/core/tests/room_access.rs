@@ -3147,6 +3147,43 @@ fn hidden_room_departure_updates_former_readers_and_skips_other_rooms() {
 }
 
 #[test]
+fn linking_an_unlimited_app_skips_unrelated_private_rooms() {
+    use piik_core::{wire::{Request, RoomCreationPolicy}, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    net.authority.set_room_scoped_presence(true);
+    let [writer, reader, neighbour, app] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+    let (page, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader","canUsePeerTransport":true}));
+    admit(&mut net, neighbour, json!({"type":"join","name":"Neighbour"}));
+    room(&mut net, neighbour, "private", true);
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    // Link the helper before the writer has projected the new endpoint.
+    let request = |value: Value| Request::parse(&value.to_string()).unwrap();
+    let joined = net.authority.handle(app, request(json!({"type":"join","name":"App","credential":credential,"appForwardingLimit":null,
+        "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true})), 101);
+    let helper = joined.events.iter().find_map(|(_, event)| match event {
+        Event::Welcome { session_id, .. } => Some(*session_id),
+        _ => None,
+    }).unwrap();
+    let linked = net.authority.handle(reader, request(json!({"type":"set_helper","helperSessionId":helper})), 102);
+    let shared = linked.events.iter().find_map(|(to, event)| match event {
+        Event::State { state } if *to == reader => state.linked_forwarding.as_ref(),
+        _ => None,
+    }).expect("linked Browser state");
+    assert_eq!((shared.app_session_id, shared.limit), (helper, None));
+    let unrelated = linked.events.iter().any(|(to, event)| *to == neighbour && matches!(event, Event::State { .. }));
+    let before = state(linked, writer);
+    assert!(before.sessions.iter().any(|s| s.id == page && s.helper_session_id == Some(helper)));
+    assert!(!before.sessions.iter().any(|s| s.id == helper));
+    assert!(!unrelated, "linking the App sent State to an unrelated private room");
+}
+
+#[test]
 fn retiring_an_unprojected_app_updates_the_linked_page_in_its_private_room() {
     use piik_core::{wire::{Request, RoomCreationPolicy}, StandbyScope};
 

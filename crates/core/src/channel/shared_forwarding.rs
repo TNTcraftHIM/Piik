@@ -261,6 +261,36 @@ impl Groups {
         group.screen.answer(reporter, check_id, answer)
     }
 
+    pub(super) fn extend_scope<'a>(
+        &self, before: &Self, sessions: &mut BTreeSet<Uuid>,
+        rooms: impl Iterator<Item = &'a RemoteRoom>, transports: &TransportBook,
+    ) {
+        // Linked snapshots read their own requests and the admission of their old or new group.
+        let mut remapped = BTreeSet::new();
+        for (&member, &app) in before.owners.iter().chain(&self.owners) {
+            let moved = before.owners.get(&member) != self.owners.get(&member);
+            if moved || before.groups.get(&app) != self.groups.get(&app)
+                || before.requested.get(&member) != self.requested.get(&member)
+            {
+                sessions.insert(member);
+            }
+            if moved && member != app { remapped.insert(member); }
+        }
+        if remapped.is_empty() { return; }
+
+        // A refused branch can lose its pair while readers still see the recipient.
+        // Every participant, viewer and byte-tree endpoint has a projected view.
+        for room in rooms.filter_map(RemoteRoom::projection) {
+            if remapped.iter().any(|page| room.views.contains_key(page)) {
+                sessions.extend(room.views.keys().copied());
+            }
+        }
+        // Outgoing media can also identify a peer outside these views.
+        for page in remapped {
+            for (a, b) in transports.pairs_for(page) { sessions.extend([a, b]); }
+        }
+    }
+
     pub fn recipient_owners(&self, peers: impl Iterator<Item = Uuid>) -> BTreeMap<Uuid, Uuid> {
         peers.filter_map(|peer| self.owners.get(&peer).copied()
             .filter(|owner| *owner != peer).map(|owner| (peer, owner))).collect()
