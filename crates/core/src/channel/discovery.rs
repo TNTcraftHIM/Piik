@@ -944,12 +944,20 @@ impl Channel {
             }
             scope.retain(|id| endpoints.get(id).is_some_and(Endpoint::online_peer));
             let graph = scoped_pairs(&discovery.confirmed, &scope);
-            if peer_standby && self.standby_scope == StandbyScope::Room {
+            let complete_room = if peer_standby && self.standby_scope == StandbyScope::Room {
+                let attempts = scoped_pairs(&pending, &scope);
                 discovery.retain_existing(
-                    graph.iter().copied(), scoped_pairs(&pending, &scope),
+                    graph.iter().copied(), attempts.iter().copied(),
                     &standby, Interest::Room, &mut plan,
                 );
-            }
+                // The plan already retains every eligible standby pair. Neither
+                // search can add an edge when every unordered pair is confirmed.
+                let n = scope.len();
+                attempts.is_empty() && n.checked_mul(n.saturating_sub(1))
+                    .is_some_and(|twice| graph.len() == twice / 2)
+            } else {
+                false
+            };
             for &key in graph.intersection(&demand) {
                 plan.retain_direct(&discovery, key, requested[&key].waiting());
             }
@@ -965,7 +973,7 @@ impl Channel {
                 discovery.carry(projection, &demand, &scope, &self.repairs, &mut plan);
                 // Still claim failure cooldowns, without admitting new work.
                 scope.clear();
-            } else if peer_standby && self.standby_scope != StandbyScope::Activity {
+            } else if !complete_room && peer_standby && self.standby_scope != StandbyScope::Activity {
                 let mut peers = std::borrow::Cow::Borrowed(&scope);
                 if let Some(id) = writer.filter(|id| scope.contains(id)) {
                     peers.to_mut().remove(&id);
@@ -996,7 +1004,7 @@ impl Channel {
             }
             // Anticipatory bridges need standby retention. Without it, confirming
             // an unused bridge drops it and immediately exposes the same gap.
-            if prepare_alternatives {
+            if prepare_alternatives && !complete_room {
                 discovery.ordinary(&scope, &graph, &demand, &mut plan);
             }
         }
@@ -1698,6 +1706,41 @@ mod tests {
                 .unwrap()
                 .session_id
         })
+    }
+
+    #[test]
+    fn a_complete_room_keeps_its_links_and_probes_again_when_a_reader_arrives() {
+        use crate::{access::RoomState, room::RoomRuntime, wire::{HostingMode, RoomAccess}};
+        let mut ch = Channel::new(String::new(), vec![]);
+        ch.standby_scope = StandbyScope::Room;
+        let [writer, a, b, newcomer] = join(&mut ch.identity, ["writer", "a", "b", "new"]);
+        let ep = ch.identity.endpoints();
+        let mut room = RoomRuntime::new(RoomState::new("r".into(), "Room".into(), Default::default(),
+            ep[&writer].member.user_id, RoomAccess::Public, false, None).unwrap());
+        room.set_writer(writer, HostingMode::Lightweight);
+        for id in [writer, a, b] {
+            room.browse(ep[&id].member, id, true).unwrap();
+        }
+        let socket = ch.identity.sessions[&writer].connection.unwrap();
+        let binding = crate::remote::Binding::for_test(Uuid::new_v4(), writer, socket, 1, 1);
+        ch.remote.insert("r".into(), RemoteRoom::hosted_for_test(binding, room.projection(&ep, Uuid::nil())));
+        ch.reconcile_transports(&ep, 1);
+        let original = [pair(writer, a), pair(writer, b), pair(a, b)].map(|(x, y)| {
+            let id = ch.transports.pair_id(x, y).unwrap();
+            let (sx, sy) = DiscoveryEdge::current((x, y), &ch.identity).unwrap().sockets;
+            assert!(!ch.transports.connected(x, sx, Some(sy), id));
+            assert!(ch.transports.connected(y, sy, Some(sx), id));
+            (x, y, id)
+        });
+        assert!(ch.reconcile_transports(&ep, 2).is_empty());
+        assert_eq!(ch.transports.pending_edges().count(), 0);
+        room.browse(ep[&newcomer].member, newcomer, true).unwrap();
+        ch.remote.get_mut("r").unwrap().replace_projection(room.projection(&ep, Uuid::nil()));
+        ch.reconcile_transports(&ep, 3);
+        assert!(ch.transports.pairs_for(newcomer).next().is_some());
+        for (x, y, id) in original {
+            assert_eq!(ch.transports.pair_id(x, y), Some(id));
+        }
     }
 
     #[test]
