@@ -154,12 +154,6 @@ export class ChannelRequests {
     return this.requests.get(requestId);
   }
 
-  /** Conversation replies arrive through the room writer and have their own deadline. */
-  waitingForDomain(): boolean {
-    for (const request of this.requests.values()) if (!request.writerResult) return true;
-    return false;
-  }
-
   /** Fails the request with this code while it still waits. */
   reject(requestId: string, code: string): void {
     const request = this.requests.get(requestId);
