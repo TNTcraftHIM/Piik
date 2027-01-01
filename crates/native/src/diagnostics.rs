@@ -545,8 +545,8 @@ pub struct LauncherOpenMilestones {
     pub dispatched_ms: Option<u128>,
 }
 
-pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
-    RECORDER.launcher_open_completed(status, duration_ms, milestones);
+pub fn launcher_open_finished(status: Option<u16>, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+    RECORDER.launcher_open_finished(status, duration_ms, milestones);
 }
 
 /// Records a fixed App tunnel lifecycle fact without provider output or the public address.
@@ -1029,12 +1029,15 @@ impl Recorder {
         }
     }
 
-    fn launcher_open_completed(&self, status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+    fn launcher_open_finished(&self, status: Option<u16>, duration_ms: u128, milestones: &LauncherOpenMilestones) {
         if let Some(buffer) = self.lock().buffer.as_mut() {
-            let fact = serde_json::json!({
-                "event": "launcher_open_completed", "status": status,
+            let mut fact = serde_json::json!({
+                "event": if status.is_some() { "launcher_open_completed" } else { "launcher_open_interrupted" },
                 "durationMs": duration_ms, "milestones": milestones,
             });
+            if let Some(status) = status {
+                fact["status"] = status.into();
+            }
             buffer.fact("piik.app", log::Level::Info, fact);
         }
     }
@@ -1387,7 +1390,7 @@ mod tests {
     fn launcher_open_completion_survives_as_structured_previous_session_fact() -> Result<()> {
         let recorder = Recorder::new();
         recorder.lock().buffer = Some(Buffer::new());
-        recorder.launcher_open_completed(503, 5_017, &LauncherOpenMilestones {
+        recorder.launcher_open_finished(Some(503), 5_017, &LauncherOpenMilestones {
             handler_ms: Some(9), probe_send_ms: Some(17), probe_headers_ms: Some(53),
             ..Default::default()
         });

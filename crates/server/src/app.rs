@@ -1690,16 +1690,32 @@ async fn access(
     if request.method() != axum::http::Method::POST || request.uri().path() != LAUNCHER_OPEN_PATH {
         return check_access(app, request, next).await;
     }
-    let observation = Arc::new(LauncherOpenObservation::new());
-    request.extensions_mut().insert(observation.clone());
+    let mut open = LauncherOpenRequest {
+        observation: Arc::new(LauncherOpenObservation::new()),
+        status: None,
+    };
+    request.extensions_mut().insert(open.observation.clone());
     log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_started"}));
     let response = check_access(app, request, next).await;
-    piik_native::diagnostics::launcher_open_completed(
-        response.status().as_u16(),
-        observation.started.elapsed().as_millis(),
-        &observation.milestones.lock().unwrap(),
-    );
+    open.status = Some(response.status().as_u16());
     response
+}
+
+// The middleware owns the outcome even when a handler retains an observation.
+struct LauncherOpenRequest {
+    observation: Arc<LauncherOpenObservation>,
+    status: Option<u16>,
+}
+
+impl Drop for LauncherOpenRequest {
+    fn drop(&mut self) {
+        let observation = &self.observation;
+        piik_native::diagnostics::launcher_open_finished(
+            self.status,
+            observation.started.elapsed().as_millis(),
+            &observation.milestones.lock().unwrap_or_else(|error| error.into_inner()),
+        );
+    }
 }
 
 struct LauncherOpenObservation {
@@ -5116,6 +5132,57 @@ mod lifecycle_tests {
             if plain { expected["reason"] = json!("https_response"); }
             assert_eq!(body, expected);
             assert!(app.registry.lock().await.permission(&origin).is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn launcher_open_records_one_outcome_even_when_the_request_is_dropped() {
+        use piik_native::diagnostics::{install, recent_events};
+        use tower::ServiceExt;
+        install().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39799, sites));
+        for interrupted in [false, true] {
+            // Distinguish these synthetic milestones from concurrent tests sharing the recorder.
+            let marker = if interrupted { 15717001 } else { 15717002 };
+            let router = Router::new().route(LAUNCHER_OPEN_PATH, post(
+                move |Extension(observation): Extension<Arc<LauncherOpenObservation>>| async move {
+                    observation.milestones.lock().unwrap().probe_headers_ms = Some(marker);
+                    if interrupted {
+                        std::future::pending::<()>().await;
+                    }
+                    StatusCode::BAD_GATEWAY
+                },
+            )).layer(middleware::from_fn_with_state(app.clone(), access));
+            let request = HttpRequest::post(LAUNCHER_OPEN_PATH)
+                .header(header::HOST, "127.0.0.1:39799")
+                .header(header::ORIGIN, "http://127.0.0.1:39799")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::empty()).unwrap();
+            {
+                let response = router.oneshot(request);
+                tokio::pin!(response);
+                if interrupted {
+                    assert!(futures_util::poll!(&mut response).is_pending());
+                } else {
+                    assert_eq!(response.await.unwrap().status(), StatusCode::BAD_GATEWAY);
+                }
+            }
+            let facts: Vec<Value> = recent_events(128).iter()
+                .filter_map(|event| serde_json::from_str::<Value>(&event.message).ok())
+                .filter(|fact| fact["milestones"]["probeHeadersMs"] == marker as u64)
+                .collect();
+            assert_eq!(facts.len(), 1, "interrupted={interrupted}");
+            let fact = &facts[0];
+            assert!(fact["durationMs"].is_number());
+            if interrupted {
+                assert_eq!(fact["event"], "launcher_open_interrupted");
+                assert!(fact.get("status").is_none());
+            } else {
+                assert_eq!(fact["event"], "launcher_open_completed");
+                assert_eq!(fact["status"], 502);
+            }
         }
     }
 
