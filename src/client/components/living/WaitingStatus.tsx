@@ -1,8 +1,11 @@
 import { useRef } from "react";
 import { playful, useCopy, type CopyKey } from "../../ui/copy";
+import { useLongWait } from "../../ui/long-wait";
 import { useRotatingText } from "../../ui/use-text-rotation";
+import { GuideLink } from "../GuideLink";
 import { PageStatus } from "./PageStatus";
 import { BrandLoader } from "./BrandMark";
+import { Btn } from "./primitives";
 
 /** Decoration beside a literal status; it never describes operation progress. */
 export function WaitingCaption({ still = false }: { still?: boolean }) {
@@ -33,4 +36,16 @@ export function PageLoading({ label, waitingCaption, still }: { label: CopyKey; 
   return <div role="status" aria-label={t(label)}><PageStatus title={t(label)} waiting={<BrandLoader still={still} />}>
     {waitingCaption || label === "common.loading" ? <WaitingCaption still={still || !waitingCaption} /> : null}
   </PageStatus></div>;
+}
+
+/** The wait for the page's own files, which has no deadline. It counts from when the page was opened, like the panel in index.html it replaces. */
+export function StartupLoading() {
+  const { t } = useCopy();
+  const slow = useLongWait(0);
+  return <div className="lr-app"><main className="lr-join">{slow
+    ? <PageStatus title={t("common.loading")} waiting={<BrandLoader />} help={<GuideLink topic="troubleshooting" label="help.troubleshooting" />}>
+        <p role="status">{t("common.waitingLong")}</p>
+        <Btn icon="refresh" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+      </PageStatus>
+    : <PageLoading label="common.loading" />}</main></div>;
 }

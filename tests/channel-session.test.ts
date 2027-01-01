@@ -2221,6 +2221,28 @@ test.each(["reconnect", "rejected credential", "first entry"])("a member's %s ke
   } finally { member.close(); owner?.close(); }
 });
 
+test("a report tells a connection that never opened from one that waits for its Welcome", async () => {
+  const { session } = await setup(3, false, "");
+  const read = async () => JSON.parse(await browserDiagnostics.exportBrowserDebug());
+  const waiting = async () => (await read()).state.findLast((entry: { event: string }) => entry.event === "session-snapshot").details.awaitingWelcome;
+  try {
+    expect(await waiting()).toBeNull();
+    session.reconnect();
+    const socket = ChannelSocket.current, since = (await read()).history.lastSequence;
+    socket.readyState = 0;
+    expect(await waiting()).toEqual({ waitedMs: expect.any(Number), opened: false });
+    socket.readyState = ChannelSocket.OPEN;
+    await socket.onopen?.();
+    expect(await waiting()).toEqual({ waitedMs: expect.any(Number), opened: true });
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
+    expect(await waiting()).toBeNull();
+    const steps = (await read()).events.filter((entry: { sequence: number; event: string }) =>
+      entry.sequence > since && /^connection-(opened|welcomed)$/.test(entry.event));
+    expect(steps.map((entry: { event: string; details: object }) => [entry.event, entry.details])).toEqual([
+      ["connection-opened", { waitedMs: expect.any(Number) }], ["connection-welcomed", { waitedMs: expect.any(Number) }]]);
+  } finally { session.close(); }
+});
+
 test("channel retries back off through short welcomes and manual reconnect stays immediate", async () => {
   const { session } = await setup(3, false, "");
   vi.useFakeTimers();

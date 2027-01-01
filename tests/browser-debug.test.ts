@@ -262,6 +262,42 @@ describe("Browser diagnostics", () => {
     } finally { stop(); }
   });
 
+  it("captures only startup timings from the site and the selected mirror, without names or addresses", async () => {
+    const page = browser("");
+    page.__PIIK_ASSETS__ = { base: "https://assets.example/release", entry: "entry",
+      integrity: { "/assets/ChannelPage-b2.js": "digest" } };
+    const timings = vi.spyOn(performance, "getEntriesByType").mockImplementation(type => (type === "navigation" ? [{
+      type: "navigate", domainLookupStart: 5, domainLookupEnd: 1205, connectStart: 1205, connectEnd: 1305, responseStart: 1400,
+      responseEnd: 1410, domContentLoadedEventEnd: 9000,
+    }] : [
+      { name: "https://private.example/assets/index-a1.js", startTime: 1420, duration: 7000, responseEnd: 8420, transferSize: 900 },
+      { name: "https://assets.example/release/assets/ChannelPage-b2.js", startTime: 8500, duration: 400, responseEnd: 8900, transferSize: 0 },
+      { name: "https://private.example/healthz?private=1", startTime: 1, duration: 99_999, responseEnd: 100_000, transferSize: 1 },
+      ...["https://other.example/assets/family.mp4?sig=private-value", "https://other.example/assets/private-x.js",
+        "https://assets.example/release/assets/unknown-x.js", "https://assets.example/assets/ChannelPage-b2.js",
+        "https://private.example/assets/index-x.js?sig=private-value", "https://private.example/assets/nested/index-x.js",
+        "https://private.example/assets/private-x.js#private-value", "https://private.example/assets/family.mp4",
+      ].map(name => ({ name, duration: 70_000, responseEnd: 80_000 })),
+    ]) as unknown as PerformanceEntry[]);
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      debug.recordPageLoad();
+      timings.mockClear();
+      const { events } = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
+      expect(events.find((entry: { event: string }) => entry.event === "page-load").details).toEqual({
+        opened: "navigate", lookupMs: 1200, connectMs: 100, answeredAtMs: 1400, receivedAtMs: 1410, domContentLoadedAtMs: 9000,
+        files: 2, lastFileAtMs: 8900, slowest: [
+          { asset: "js", fromMirror: false, startedAtMs: 1420, tookMs: 7000, bytes: 900 },
+          { asset: "js", fromMirror: true, startedAtMs: 8500, tookMs: 400, bytes: 0 },
+        ],
+      });
+      expect(JSON.stringify(events)).not.toMatch(/\.example|private-value|family|ChannelPage-b2|index-a1/);
+      await debug.exportBrowserDebug();
+      expect(timings).not.toHaveBeenCalledWith("resource");
+    } finally { stop(); }
+  });
+
   it("retains numeric Wasm trap coordinates on the original error only", async () => {
     const page = browser("");
     const debug = await import("../src/client/lib/debug");

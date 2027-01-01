@@ -559,6 +559,36 @@ function scriptFrames(stack: string | undefined, wasm: boolean) {
   return frames;
 }
 
+/** Capture once, before later room requests can displace or mix with the page's own files. */
+export function recordPageLoad(): void {
+  try { debugEvent("app", "page-load", pageLoad()); }
+  catch { /* Timing data can be unavailable in a WebView. */ }
+}
+
+function pageLoad(): DebugDetails {
+  const [page] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+  const mirror = window.__PIIK_ASSETS__;
+  const files = (performance.getEntriesByType("resource") as PerformanceResourceTiming[]).flatMap(file => {
+    const fromMirror = !!mirror && file.name.startsWith(mirror.base + "/assets/");
+    const base = fromMirror ? mirror.base : window.location.origin;
+    if (!file.name.startsWith(base + "/assets/")) return [];
+    const path = file.name.slice(base.length);
+    if (fromMirror && !mirror.integrity[path]) return [];
+    // Never retain a filename, query, fragment or address, even in an unredacted export.
+    const asset = /^\/assets\/[\w.-]+-[\w-]+\.(js|css|wasm|woff2)$/.exec(path)?.[1];
+    return asset ? [{ asset, fromMirror, file }] : [];
+  });
+  return {
+    opened: page?.type, lookupMs: page && page.domainLookupEnd - page.domainLookupStart,
+    connectMs: page && page.connectEnd - page.connectStart, answeredAtMs: page?.responseStart,
+    receivedAtMs: page?.responseEnd, domContentLoadedAtMs: page?.domContentLoadedEventEnd || undefined,
+    files: files.length, lastFileAtMs: files.length ? Math.max(...files.map(({ file }) => file.responseEnd)) : undefined,
+    slowest: files.sort((a, b) => b.file.duration - a.file.duration).slice(0, 3).map(({ asset, fromMirror, file }) => ({
+      asset, fromMirror, startedAtMs: file.startTime, tookMs: file.duration, bytes: file.transferSize,
+    })),
+  };
+}
+
 /**
  * Starts the page's passive recording, and the active probes only under the developer's flag.
  * The returned function stops both.

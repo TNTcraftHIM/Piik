@@ -576,7 +576,6 @@ export const ja = {
   "channel.roomTool.closePanel": "ルームパネルを閉じる",
   "channel.roomTool.roomPanel": "ルームパネル",
   "channel.roomTool.popOutRoom": "ルームを別ウィンドウで開く",
-  "common.waitingLong": "時間がかかっています。",
   "channel.siteEntry.connectionHelp": "接続のヘルプ",
   "channel.siteEntry.connectionAdvice": "別のブラウザーか別のネットワークでこのリンクを試してください。それでもつながらない場合は、表示されているエラーをそのまま控えてください。",
   "channel.siteEntry.checkingSite": "チャンネルのアドレスを確認中…",

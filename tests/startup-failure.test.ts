@@ -9,9 +9,39 @@ import { startupCopy } from "../src/client/locales/startup";
 import { mountApp, startupErrorDetail } from "../src/client/mount";
 import { diagnosisGuide } from "../src/client/ui/diagnosis";
 import { setCopy } from "../src/client/ui/copy";
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 
 describe("startup failure fallback and diagnostics", () => {
   afterEach(() => vi.unstubAllGlobals());
+
+  const fallback = readFileSync(new URL("../index.html", import.meta.url), "utf8")
+    .split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+
+  it("says that a slow entry is loading, then offers a reload, until the entry renders or fails", () => {
+    for (const [lang, copy] of Object.entries(startupCopy)) {
+      const parts = new Map<string, { textContent?: string; role?: string; style: { display?: string } }>();
+      const part = (key: string) => parts.get(key) ?? parts.set(key, { style: {} }).get(key)!;
+      const timers: { show(): void; at: number }[] = [];
+      let ready = () => {}, panel: object | null = { querySelector: part };
+      const window = { __piikShowEntryFailure: (_wait?: string) => {} };
+      runInNewContext(fallback, { window, navigator: { language: lang }, location: { hostname: "channel.example", pathname: "/" },
+        document: { getElementById: () => panel, addEventListener: (_event: string, run: () => void) => { ready = run; } },
+        performance: { now: () => 400 },
+        setTimeout: (run: (wait: string) => void, delay: number, wait: string) => { timers.push({ show: () => run(wait), at: 400 + delay }); } });
+      expect(timers.map(timer => timer.at)).toEqual([1000, LONG_WAIT_MS]);
+      const shown = () => [part("p").textContent, part("p").role, part("div").style.display];
+      timers[0]!.show();
+      expect(shown()).toEqual([copy["common.loading"], "status", "none"]);
+      timers[1]!.show();
+      expect(shown()).toEqual([copy["common.waitingLong"], "status", ""]);
+      ready();
+      expect(shown()).toEqual([copy["startup.failed"], "alert", ""]);
+      timers[1]!.show();
+      expect(shown()[0]).toBe(copy["startup.failed"]);
+      panel = null;
+      expect(() => window.__piikShowEntryFailure("slow")).not.toThrow();
+    }
+  });
 
   it("routes a throwing WebView 114 popover to the update page and lets a working WebView enter", async () => {
     vi.resetModules();
@@ -49,21 +79,20 @@ describe("startup failure fallback and diagnostics", () => {
   });
 
   it("keeps the module-free entry's actions aligned with the launcher and channel across languages", () => {
-    const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
-    const fallback = html.split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;
     const postMessage = vi.fn(), assign = vi.fn();
     const windows = { piikNativeWindow: "integrated", piikReturnToLauncher: true, ipc: { postMessage } };
     const android = { piikAndroidPickerHandoff: {}, piikAndroidLauncher: {} };
     const show = (language: string, host: object, hostname: string, framed = false) => {
-      const controls = new Map<string, { hidden: boolean; href?: string; textContent?: string; onclick?(): void }>();
+      const controls = new Map<string, { hidden: boolean; style: object; href?: string; textContent?: string; onclick?(): void }>();
       const select = (key: string) => {
-        if (!controls.has(key)) controls.set(key, { hidden: true });
+        if (!controls.has(key)) controls.set(key, { hidden: true, style: {} });
         return controls.get(key)!;
       };
       const window = { ...host, get top(): object { return framed ? {} : this; } };
       const document = { getElementById: () => ({ querySelector: select }),
         addEventListener: (_event: string, ready: () => void) => ready() };
-      runInNewContext(fallback, { window, document, navigator: { language }, location: { hostname, pathname: "/app", assign } });
+      runInNewContext(fallback, { window, document, navigator: { language }, location: { hostname, pathname: "/app", assign },
+        setTimeout: () => {}, performance });
       return { title: select("p"), retry: select("button"), home: select("#entry-home"), browser: select("#entry-browser"), guide: select("#entry-guide") };
     };
     for (const [lang, copy] of Object.entries(startupCopy)) {

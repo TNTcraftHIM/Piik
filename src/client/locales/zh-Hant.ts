@@ -576,7 +576,6 @@ export const zhHant = {
   "channel.roomTool.closePanel": "收合房間交流面板",
   "channel.roomTool.roomPanel": "房間交流面板",
   "channel.roomTool.popOutRoom": "將房間以小視窗開啟",
-  "common.waitingLong": "等待時間較長，請稍候。",
   "channel.siteEntry.connectionHelp": "連線疑難排解",
   "channel.siteEntry.connectionAdvice": "請更換瀏覽器或網路後重新開啟此連結。如仍無法連線，請記下頁面上的完整錯誤。",
   "channel.siteEntry.checkingSite": "正在檢查頻道網址…",

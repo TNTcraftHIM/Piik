@@ -576,7 +576,6 @@ export const ko = {
   "channel.roomTool.closePanel": "방 패널 닫기",
   "channel.roomTool.roomPanel": "방 패널",
   "channel.roomTool.popOutRoom": "방을 별도 창으로 열기",
-  "common.waitingLong": "시간이 좀 걸리고 있어요.",
   "channel.siteEntry.connectionHelp": "연결 도움말",
   "channel.siteEntry.connectionAdvice": "다른 브라우저나 네트워크에서 이 링크를 열어 보세요. 그래도 안 되면 여기에 표시된 오류 내용을 그대로 적어 두세요.",
   "channel.siteEntry.checkingSite": "채널 주소 확인 중…",

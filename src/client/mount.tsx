@@ -1,7 +1,8 @@
 import { Component, StrictMode, Suspense, type ComponentType, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { PageNotFound, StartupFailure, type StartupRequirement } from "./components/living/StartupFailure";
-import { PageLoading } from "./components/living/WaitingStatus";
+import { StartupLoading } from "./components/living/WaitingStatus";
+import { recordPageLoad } from "./lib/debug";
 import { installDeferredModuleFailureTracking, isDeferredModuleFailure } from "./lib/deferred-module-failure";
 import { leaveMirror } from "./lib/verified-asset";
 import { ensureCurrentLocale } from "./ui/copy";
@@ -39,7 +40,7 @@ export async function mountApp(
   }
   installDeferredModuleFailureTracking();
   const root = createRoot(container);
-  const loading = <div className="lr-app"><main className="lr-join"><PageLoading label="common.loading" /></main></div>;
+  const loading = <StartupLoading />;
   const render = (content: ReactNode) => root.render(<StrictMode><StartupBoundary>
     <Suspense fallback={loading}>{content}</Suspense>
   </StartupBoundary></StrictMode>);
@@ -72,6 +73,7 @@ export async function mountApp(
     console.error("Could not initialize page", error);
     render(<StartupFailure detail={startupErrorDetail(error)} />);
   } finally {
+    recordPageLoad();
     window.__piikBootReady?.();
   }
 }

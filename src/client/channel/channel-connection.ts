@@ -94,6 +94,7 @@ export class ChannelConnection {
     this.session.patch({ connection: this.session.view().sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
       if (this.socket !== socket || this.session.closed()) return;
+      debugEvent("channel", "connection-opened", { waitedMs: this.diagnosticState()?.waitedMs });
       await join.open(() => this.socket === socket && !this.session.closed());
     };
     socket.onmessage = ({ data }) => {
@@ -121,6 +122,7 @@ export class ChannelConnection {
       if (!event) return;
       if (event.type === "welcome") {
         this.answersEveryRequest = event.answersEveryRequest === true;
+        debugEvent("channel", "connection-welcomed", { waitedMs: this.diagnosticState()?.waitedMs });
         this.awaitingWelcome = undefined;
       }
       try {
@@ -151,6 +153,12 @@ export class ChannelConnection {
     // A listener notified of the loss can immediately close or replace this connection.
     this.retryLater();
     this.session.lost();
+  }
+
+  /** For the report: how long this attempt has waited for its Welcome, and whether its socket has opened. */
+  diagnosticState(): { waitedMs: number; opened: boolean } | null {
+    return this.awaitingWelcome
+      ? { waitedMs: performance.now() - this.awaitingWelcome.since, opened: this.socket?.readyState === WebSocket.OPEN } : null;
   }
 
   /** For the report: a connection that had its Welcome, or an attempt that never got one. */

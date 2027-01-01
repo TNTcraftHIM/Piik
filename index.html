@@ -30,29 +30,46 @@
   </head>
   <body>
     <div id="root"></div>
-    <main id="entry-failure" hidden style="margin: 20vh auto; padding: 1rem; text-align: center; font: 1rem system-ui">
-      <p role="alert"></p>
-      <div style="display: flex; flex-wrap: wrap; justify-content: center; gap: .5rem">
-        <button type="button" style="font: inherit; padding: .6em 1em"></button>
-        <button type="button" id="entry-home" hidden style="font: inherit; padding: .6em 1em"></button>
-        <a id="entry-guide" target="_blank" rel="noopener noreferrer" style="padding: .6em 1em"></a>
-        <a id="entry-browser" hidden style="padding: .6em 1em"></a>
+    <main id="entry-failure" hidden>
+      <!-- The palette's --wall and --ink until the page's own styles apply. These rules leave with the panel. -->
+      <style>
+        body { background: #eff3fa; color: #202e46; }
+        [data-theme="dark"] { color-scheme: dark; }
+        [data-theme="dark"] body { background: #171e2b; color: #f0f4fc; }
+        #entry-failure { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; padding: 1rem; text-align: center; font: 1rem/1.5 system-ui; }
+        #entry-failure p { margin: 0; font-weight: 700; }
+        #entry-failure div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; margin-top: 1rem; }
+        #entry-failure :is(button, a) { padding: .6em 1em; border: 0; background: none; color: inherit; font: inherit; }
+        #entry-failure :is(button, #entry-browser) { border: 1px solid #7587a3; border-radius: 99px; text-decoration: none; cursor: pointer; }
+      </style>
+      <p></p>
+      <div>
+        <button type="button"></button>
+        <button type="button" id="entry-home" hidden></button>
+        <a id="entry-guide" target="_blank" rel="noopener noreferrer"></a>
+        <a id="entry-browser" hidden></a>
       </div>
     </main>
     <script>
-      // The deferred entry removes this fallback only when it can render a styled page.
-      window.__piikShowEntryFailure = function () {
+      // The deferred entry removes this panel only when it can render a styled page. Until then it is all a
+      // slow or broken start can show: a wait as "loading", a long one as "slow" with a way out, then a failure.
+      var entryFailed = false;
+      window.__piikShowEntryFailure = function (wait) {
         var panel = document.getElementById("entry-failure");
-        if (!panel) return;
+        if (!panel || entryFailed) return;
+        entryFailed = !wait;
         var lang = navigator.language || "en";
         try { lang = localStorage.getItem("piik:ui-lang") || lang; } catch (e) {}
-        var copy = /^zh-(Hant|TW|HK|MO)/i.test(lang) ? ["zh-Hant", "頁面無法載入", "重新整理頁面", "返回啟動頁", "在瀏覽器中開啟", "疑難排解"]
-          : /^zh/i.test(lang) ? ["zh", "页面加载失败", "刷新页面", "返回启动页", "在浏览器中打开", "问题排查"]
-          : /^ja/i.test(lang) ? ["ja", "ページを読み込めませんでした", "ページを再読み込み", "起動ページに戻る", "ブラウザーで開く", "トラブルシューティング"]
-          : /^ko/i.test(lang) ? ["ko", "페이지를 불러오지 못했어요", "페이지 새로고침", "시작 페이지로 돌아가기", "브라우저에서 열기", "문제 해결"]
-          : ["en", "Page couldn’t load", "Reload page", "Return to launcher", "Open in browser", "Troubleshooting"];
+        var copy = /^zh-(Hant|TW|HK|MO)/i.test(lang) ? ["zh-Hant", "頁面無法載入", "重新整理頁面", "返回啟動頁", "在瀏覽器中開啟", "疑難排解", "正在載入", "等待時間較長，請稍候。"]
+          : /^zh/i.test(lang) ? ["zh", "页面加载失败", "刷新页面", "返回启动页", "在浏览器中打开", "问题排查", "正在加载", "等待时间较长，请稍候。"]
+          : /^ja/i.test(lang) ? ["ja", "ページを読み込めませんでした", "ページを再読み込み", "起動ページに戻る", "ブラウザーで開く", "トラブルシューティング", "読み込み中", "時間がかかっています。"]
+          : /^ko/i.test(lang) ? ["ko", "페이지를 불러오지 못했어요", "페이지 새로고침", "시작 페이지로 돌아가기", "브라우저에서 열기", "문제 해결", "불러오는 중", "시간이 좀 걸리고 있어요."]
+          : ["en", "Page couldn’t load", "Reload page", "Return to launcher", "Open in browser", "Troubleshooting", "Loading", "This is taking a while."];
         panel.lang = copy[0];
-        panel.querySelector("p").textContent = copy[1];
+        var message = panel.querySelector("p");
+        message.role = wait ? "status" : "alert";
+        message.textContent = copy[wait === "loading" ? 6 : wait ? 7 : 1];
+        panel.querySelector("div").style.display = wait === "loading" ? "none" : "";
         var retry = panel.querySelector("button");
         retry.textContent = copy[2];
         retry.onclick = function () { location.reload(); };
@@ -79,6 +96,9 @@
         }
         panel.hidden = false;
       };
+      // Both count from when the page was opened. The second is LONG_WAIT_MS in ui/long-wait.ts.
+      setTimeout(window.__piikShowEntryFailure, 1000 - performance.now(), "loading");
+      setTimeout(window.__piikShowEntryFailure, 10000 - performance.now(), "slow");
       document.addEventListener("DOMContentLoaded", function () {
         if (!window.__piikBooting) window.__piikShowEntryFailure();
       });

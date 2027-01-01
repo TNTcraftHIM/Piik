@@ -592,7 +592,7 @@ export class ChannelSession {
       const { state, sessionId } = this.view;
       debugSample("channel", "session-snapshot", () => ({
         sessionId, connection: this.view.connection, error: this.view.error, receivedProjection: !!state,
-        socketBufferedBytes: this.connection.socket?.bufferedAmount,
+        socketBufferedBytes: this.connection.socket?.bufferedAmount, awaitingWelcome: this.connection.diagnosticState(),
         retainedWatchPlayers: [...this.stages.players()].flatMap(([activityId, player]) => {
           if (!this.stages.get(player.roomId)?.watchReadmission(player)
             || state?.watchActivities.some(activity => activity.id === activityId)) return [];
