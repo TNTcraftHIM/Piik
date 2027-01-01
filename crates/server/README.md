@@ -368,7 +368,10 @@ writable tab `sessionStorage`, and are not opening the page on loopback; missing
 manifests, timeouts, verification failures or unavailable storage fall back
 automatically to the channel’s own origin, and dynamic CSS chunks,
 AudioWorklets, APIs, `/channel` WebSocket and media traffic always stay on the
-channel’s origin. A custom mirror must serve `assets/*` under the configured
+channel’s origin. After the mirror fails during page startup, reloading the
+same tab uses the channel's copy. A new tab or a change to the mirror base
+or hashed entry files allows another attempt.
+A custom mirror must serve `assets/*` under the configured
 base URL (including any subpath) with CORS headers such as
 `Access-Control-Allow-Origin: *` and matching file digests.
 

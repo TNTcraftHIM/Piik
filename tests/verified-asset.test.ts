@@ -209,7 +209,7 @@ describe("verified external static assets", () => {
     vi.stubGlobal("location", location);
     vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value) });
     const bootReady = vi.fn();
-    const view = Object.assign(new EventTarget(), { location, top: {}, __PIIK_ASSETS__: { base: MIRROR, integrity: {} }, __piikBootReady: bootReady });
+    const view = Object.assign(new EventTarget(), { location, top: {}, __PIIK_ASSETS__: { base: MIRROR, entry: "fixture", integrity: {} }, __piikBootReady: bootReady });
     vi.stubGlobal("window", view);
     // Vite reports a module it could not load before the import rejects.
     const droppedModule = () => {
@@ -226,7 +226,7 @@ describe("verified external static assets", () => {
       expect(bootReady).toHaveBeenCalledTimes(1);
 
       await mountApp(async () => { throw droppedModule(); });
-      expect(storage.get(MIRROR_FAILED_KEY)).toBe("1");
+      expect(storage.get(MIRROR_FAILED_KEY)).toBe("fixture");
       expect(reload).toHaveBeenCalledTimes(1);
       expect(bootReady).toHaveBeenCalledTimes(2);
 

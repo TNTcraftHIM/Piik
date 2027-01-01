@@ -2,7 +2,7 @@
 // inline classic script before any module and loads the build from the mirror only when the browser enforces the
 // import map's integrity and the mirror answers; otherwise it loads the page's own copy as index.html does. The server
 // fills in the import map and this configuration. The static index.html never runs it.
-import { leaveMirror, mirrorUsable } from "./lib/verified-asset";
+import { leaveMirror, mirrorUsable, rememberMirrorFailure } from "./lib/verified-asset";
 
 export interface AssetConfig {
   base: string;
@@ -25,6 +25,8 @@ type Tag = "link" | "script";
  */
 export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stallMs: number): void {
   const { base, integrity, wasmSizes = {} } = config;
+  // Retry a different mirror or build even in this tab. Custom mirrors may keep the same base across releases.
+  const entry = JSON.stringify([base, config.entryScript, config.entryStyle]);
   let stall: ReturnType<typeof setTimeout> | undefined;
   let watch: PerformanceObserver | undefined;
   const unwatch = () => { clearTimeout(stall); watch?.disconnect(); };
@@ -80,22 +82,27 @@ export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stal
       clearTimeout(unreachable);
       style.onload = style.onerror = null;
       style.remove();
+      rememberMirrorFailure(entry);
       loadOwn(false);
     }
     style.onerror = leave;
     style.onload = () => {
       clearTimeout(unreachable);
-      window.__PIIK_ASSETS__ = { base, integrity, wasmSizes };
+      window.__PIIK_ASSETS__ = { base, integrity, wasmSizes, entry };
       watchMirror();
       for (const path of config.preloads) add("link", { rel: "modulepreload", ...mirrored(path) });
       const { href: src, ...verified } = mirrored(config.entryScript);
       // A refused entry has not run either; the mirror's stylesheet is the same file and stays.
-      add("script", { type: "module", src, ...verified, onerror: () => { unwatch(); loadOwn(true); } });
+      add("script", { type: "module", src, ...verified, onerror: () => {
+        unwatch();
+        rememberMirrorFailure(entry);
+        loadOwn(true);
+      } });
     };
   }
 
   // A page on loopback is the App's own window or a test, which its own server serves fastest.
-  const own = !mirrorUsable() || location.pathname === "/app" || location.pathname === "/app/"
+  const own = !mirrorUsable(entry) || location.pathname === "/app" || location.pathname === "/app/"
     || loopback(location.hostname) && !loopback(new URL(base).hostname);
   if (own) loadOwn(false);
   else void enforced.then(yes => yes ? loadMirror() : loadOwn(false));

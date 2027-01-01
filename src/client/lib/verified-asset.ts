@@ -7,6 +7,7 @@ declare global {
     /** The mirror the loader committed to, digests, and declared raw WASM byte caps; absent on same-origin. */
     __PIIK_ASSETS__?: {
       base: string;
+      entry: string;
       integrity: Readonly<Record<string, string>>;
       wasmSizes?: Readonly<Record<string, number>>;
     };
@@ -59,9 +60,10 @@ export function externalAssetTarget(url: string): { url: string; integrity: stri
  * Whether this tab may use the mirror: it has not failed here, and the tab can remember if it does. Without that
  * memory a reload after a stall would only meet the mirror again, so such a tab keeps to the page's own copy.
  */
-export function mirrorUsable(): boolean {
+export function mirrorUsable(entry: string): boolean {
   try {
-    if (sessionStorage.getItem(MIRROR_FAILED_KEY) === "1") return false;
+    const failed = sessionStorage.getItem(MIRROR_FAILED_KEY);
+    if (failed === "1" || failed === entry) return false;
     sessionStorage.setItem(MIRROR_FAILED_KEY, "0");
     const writable = sessionStorage.getItem(MIRROR_FAILED_KEY) === "0";
     sessionStorage.removeItem(MIRROR_FAILED_KEY);
@@ -76,14 +78,20 @@ export function mirrorUsable(): boolean {
  * left it. Returns false without reloading when the tab cannot remember, as a reload would only meet the mirror again.
  */
 export function leaveMirror(): boolean {
+  const entry = window.__PIIK_ASSETS__?.entry;
+  if (!entry || !rememberMirrorFailure(entry)) return false;
+  location.reload();
+  return true;
+}
+
+/** Before any module runs, the page can fall back in place even if storage just became unavailable. */
+export function rememberMirrorFailure(entry: string): boolean {
   try {
-    sessionStorage.setItem(MIRROR_FAILED_KEY, "1");
-    if (sessionStorage.getItem(MIRROR_FAILED_KEY) !== "1") return false;
+    sessionStorage.setItem(MIRROR_FAILED_KEY, entry);
+    return sessionStorage.getItem(MIRROR_FAILED_KEY) === entry;
   } catch {
     return false;
   }
-  location.reload();
-  return true;
 }
 
 /**

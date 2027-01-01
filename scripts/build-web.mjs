@@ -7,7 +7,7 @@ import { brotliCompressSync, constants } from 'node:zlib';
 import { writeChannelWebLicenseNotices } from './package-licenses.mjs';
 import { buildVersion } from './release-version.mjs';
 import { recordChannelWeb, verifyChannelWeb } from './channel-web-artifact.mjs';
-import { writeExternalShell } from './build-external-shell.mjs';
+import { writeEntryShells } from './build-external-shell.mjs';
 import { assertCleanRevision } from './build-workspace.mjs';
 
 export function verifyCheckoutWeb(root, directory) {
@@ -97,7 +97,7 @@ export function buildWeb(root, { version, revision, cargoTarget }) {
       params: { [constants.BROTLI_PARAM_QUALITY]: constants.BROTLI_MAX_QUALITY },
     }));
   }
-  writeExternalShell(output, manifest);
+  writeEntryShells(output, manifest);
   if (reusable) {
     try { assertCleanRevision(root, revision); } catch { reusable = false; }
   }

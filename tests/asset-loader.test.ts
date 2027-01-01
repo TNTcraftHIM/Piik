@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { MIRROR_REACH_MS, loadAssets, type AssetConfig } from "../src/client/asset-loader";
 import { MIRROR_FAILED_KEY } from "../src/client/lib/verified-asset";
-import { CONFIG_PLACEHOLDER, IMPORT_MAP_PLACEHOLDER, mirrorStallMs, writeExternalShell } from "../scripts/build-external-shell.mjs";
+import { CONFIG_PLACEHOLDER, IMPORT_MAP_PLACEHOLDER, mirrorStallMs, writeEntryShells } from "../scripts/build-external-shell.mjs";
 
 const MIRROR = "https://assets.piik.tv/v3.2.0";
 const STALL_MS = 20_000;
@@ -72,7 +72,7 @@ describe("the external shell's asset loader", () => {
     added[0]!.onload!();
     expect(added.at(-1)).toMatchObject({ ...verified, src: MIRROR + config.entryScript });
     expect(watching()).toBe(true);
-    expect(view.__PIIK_ASSETS__).toEqual({ base: MIRROR, integrity: config.integrity, wasmSizes: config.wasmSizes });
+    expect(view.__PIIK_ASSETS__).toMatchObject({ base: MIRROR, integrity: config.integrity, wasmSizes: config.wasmSizes });
     expect(tags().slice(1)).toEqual(mirrored);
     view.__piikBootReady!();
     expect(view.__piikBooting).toBe(false);
@@ -125,6 +125,21 @@ describe("the external shell's asset loader", () => {
     expect(refused.view.__PIIK_ASSETS__).toBeUndefined();
     await vi.advanceTimersByTimeAsync(STALL_MS * 2);
     expect(refused.reload).not.toHaveBeenCalled();
+
+    // A refresh in either tab should go straight to the page's own copy.
+    for (const { storage } of [unreachable, refused]) {
+      const next = page({ storage });
+      loadAssets(config, Promise.resolve(true), STALL_MS);
+      await vi.advanceTimersByTimeAsync(0);
+      expect.soft(next.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+
+      for (const updated of [{ ...config, base: MIRROR + "/other" }, { ...config, entryScript: "/assets/index-new.js" }]) {
+        const changed = page({ storage: new Map(storage) });
+        loadAssets(updated, Promise.resolve(true), STALL_MS);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(changed.tags()).toEqual([`link:stylesheet:${updated.base}/assets/index-b.css:verified`]);
+      }
+    }
   });
 
   it("waits while startup files keep arriving from the mirror and leaves a stalled one once", async () => {
@@ -143,8 +158,17 @@ describe("the external shell's asset loader", () => {
     expect(reload).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1_000);
     expect(reload).toHaveBeenCalledTimes(1);
-    expect(storage.get(MIRROR_FAILED_KEY)).toBe("1");
+    expect(storage.get(MIRROR_FAILED_KEY)).toBe(view.__PIIK_ASSETS__!.entry);
     expect(view.__piikBooting).toBe(false);
+    const retry = page({ storage });
+    loadAssets(config, Promise.resolve(true), STALL_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(retry.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    const updated = page({ storage });
+    loadAssets({ ...config, entryStyle: "/assets/new.css", integrity: { ...config.integrity, "/assets/new.css": "sha384-new" } },
+      Promise.resolve(true), STALL_MS);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(updated.tags()).toEqual([`link:stylesheet:${MIRROR}/assets/new.css:verified`]);
   });
 
   it("stops watching once the first page renders", async () => {
@@ -179,7 +203,13 @@ describe("the external shell", () => {
       expect(stall).toBeGreaterThan(3_000 + 8_000);
       expect(stall).toBeLessThan(3_000 + 8_200);
 
-      writeExternalShell(output, config);
+      writeEntryShells(output, config);
+      // A slow stylesheet must not block the module-free body or its inline script.
+      const local = readFileSync(join(output, "index.html"), "utf8");
+      const style = '<link rel="stylesheet" crossorigin href="/assets/index-b.css">';
+      expect(local.split(style)).toHaveLength(2);
+      expect(local.indexOf(style)).toBeGreaterThan(local.indexOf('<div id="root">'));
+      expect(local.indexOf(style)).toBeLessThan(local.indexOf("</body>"));
       const shell = readFileSync(join(output, "index.external.html"), "utf8");
       expect(shell).not.toMatch(/index-a\.js|react-c\.js|index-b\.css/);
       expect(shell.split(IMPORT_MAP_PLACEHOLDER)).toHaveLength(2);
@@ -193,7 +223,7 @@ describe("the external shell", () => {
       expect(shell.lastIndexOf("piik-asset-config")).toBeGreaterThan(shell.indexOf('<div id="root">'));
       expect(shell.lastIndexOf("piik-asset-config")).toBeLessThan(shell.indexOf("</body>"));
 
-      expect(() => writeExternalShell(output, { ...config, preloads: ["/assets/missing.js"] })).toThrow(/0 tags loading/);
+      expect(() => writeEntryShells(output, { ...config, preloads: ["/assets/missing.js"] })).toThrow(/0 tags loading/);
     } finally {
       rmSync(output, { recursive: true, force: true });
     }
