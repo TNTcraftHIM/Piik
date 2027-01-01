@@ -1,21 +1,41 @@
-use crate::{transport::Flow, wire::PublicationInfo};
+use crate::{host::RoomProjection, transport::Flow, wire::PublicationInfo};
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
-pub(super) fn validate(
+pub(super) fn validate<'a>(
     incoming: &[Flow],
     publications: &BTreeMap<Uuid, &PublicationInfo>,
-    previous: &BTreeMap<Uuid, &Flow>,
-    mut flow_ids: BTreeSet<Uuid>,
+    previous: Option<&RoomProjection>,
+    others: impl Iterator<Item = &'a RoomProjection>,
     lease_allowed: impl Fn(&Flow, bool) -> bool,
 ) -> Result<(), &'static str> {
+    if publications.is_empty() && incoming.is_empty() {
+        return Ok(());
+    }
     let flows: BTreeMap<_, _> = incoming.iter()
+        .map(|flow| (flow.id, flow))
+        .collect();
+    // Reuse the incoming lineage index instead of copying every other room's leases.
+    if flows.len() != incoming.len() {
+        return Err("invalid_room_projection");
+    }
+    for other in others {
+        if other.publications.iter().any(|p| publications.contains_key(&p.id))
+            || !flows.is_empty() && other.flows.iter().any(|flow| flows.contains_key(&flow.id))
+        {
+            return Err("invalid_room_projection");
+        }
+    }
+    if flows.is_empty() {
+        return Ok(());
+    }
+    let previous: BTreeMap<_, _> = previous.into_iter()
+        .flat_map(|projection| &projection.flows)
         .map(|flow| (flow.id, flow))
         .collect();
     let mut inputs = BTreeSet::new();
     for flow in incoming {
         if !lease_allowed(flow, previous.contains_key(&flow.id))
-            || !flow_ids.insert(flow.id)
             || !inputs.insert((flow.publication_id, flow.receiver, flow.selected))
             || !publications.contains_key(&flow.publication_id)
             || previous.get(&flow.id).is_some_and(|old| {

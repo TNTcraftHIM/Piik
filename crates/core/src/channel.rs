@@ -2638,25 +2638,13 @@ impl Channel {
                 return Err("invalid_room_projection");
             }
         }
-        let mut flow_ids = BTreeSet::new();
-        for (other_id, other) in &self.remote {
-            if other_id == id { continue; }
-            let Some(other) = other.projection() else { continue };
-            if !publications.is_empty() && other.publications.iter().any(|p| publications.contains_key(&p.id)) {
-                return Err("invalid_room_projection");
-            }
-            flow_ids.extend(other.flows.iter().map(|flow| flow.id));
-        }
-        let previous: BTreeMap<_, _> = room
-            .projection()
-            .into_iter()
-            .flat_map(|projection| &projection.flows)
-            .map(|flow| (flow.id, flow))
-            .collect();
+        let others = self.remote.iter()
+            .filter(|(other_id, _)| other_id.as_str() != id)
+            .filter_map(|(_, other)| other.projection());
         let consumers = projection.media_receivers(policy, &local_helpers);
         let empty = BTreeSet::new();
         let transit = |id| projection.views.get(&id).is_some_and(|v| v.transit_endpoint.is_some());
-        media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
+        media_proof::validate(&projection.flows, &publications, room.projection(), others, |flow, retained| {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
                 && publications.get(&flow.publication_id).is_some_and(|p| {
