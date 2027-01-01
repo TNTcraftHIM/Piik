@@ -1,16 +1,17 @@
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { DisclosureSummary, BackButton, Btn } from "./primitives";
 import { Glyph } from "../../ui/icons";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { useCopy } from "../../ui/copy";
 import { protectFormComposition } from "../../ui/shortcut-key";
 import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, siteEntryError, siteEntryURL } from "../../lib/site-address";
+import { useSiteEntryError } from "../../lib/launcher-redirects";
 import type { SiteBookmark } from "../../lib/site-address";
 import { SiteRow, siteAddress } from "./SiteRow";
 import { ChannelInlineConfirm } from "../../channel/components/ChannelInlineConfirm";
 import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
 import "./site-management.css";
 
-type BookmarkDraft = { id?: string; name: string; origin: string };
+export type BookmarkDraft = { id?: string; name: string; origin: string };
 
 function WebsitePermissions({ busy, reset }: { busy: boolean; reset(): Promise<void> }) {
   const { t } = useCopy();
@@ -78,7 +79,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, visited = [], 
   const [detail, setDetail] = useState<{ origin?: string; draft: BookmarkDraft; fromAddress?: boolean } | undefined>(() =>
     initialOrigin ? { origin: initialOrigin, draft: savedDraft(initialOrigin) } : adding ? { draft: savedDraft() } : undefined);
   const [pending, setPending] = useState<"save" | "remove" | "access">();
-  const [bookmarkError, setBookmarkError] = useState<CopyKey>();
+  const [bookmarkError, setBookmarkError] = useSiteEntryError();
   const busy = ownerBusy || pending !== undefined;
   const saved = detail && savedDraft(detail.origin);
   const draftChanged = Boolean(detail && saved && (detail.draft.name !== saved.name || detail.draft.origin !== saved.origin));
@@ -144,6 +145,7 @@ export function SiteManagement({ bookmarks, sites, currentOrigin, visited = [], 
       if (onDone) onDone();
       else setDetail(undefined);
     } catch (error) {
+      if (error instanceof DOMException && error.name === "AbortError") return;
       const detail = error instanceof Error ? error.message : undefined;
       setBookmarkError(detail === "bookmark_exists" ? "client.bookmarks.duplicate" : detail === "App bookmarks could not be read"
         ? "client.bookmarks.loadFailed" : siteEntryError(detail) ?? "client.connect.saveFailed");

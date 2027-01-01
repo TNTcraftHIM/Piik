@@ -3,6 +3,7 @@ import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { PIIK_TUNNEL_SERVER, SiteStartControls, type AddressProvider, type PublicSource } from "../src/client/components/living/LauncherForm";
 import { SiteManagement } from "../src/client/components/living/SiteManagement";
+import { recentEntry, rememberAndroidVisit } from "../src/client/lib/app-launch";
 import { launcherReturn } from "../src/client/native/activation";
 import { completeSiteAddress, isQuickTunnelAddress, openLauncherSite, siteEntryError, siteEntryURL } from "../src/client/lib/site-address";
 import { say, setCopy, t } from "../src/client/ui/copy";
@@ -27,7 +28,7 @@ function mount(fetcher: typeof fetch, search = "", motion: Record<string, string
   const location = Object.assign(new URL("http://127.0.0.1:39731/app" + search), { replace: vi.fn(), reload: vi.fn() });
   Object.assign(window, { location, clearInterval,
     matchMedia: () => Object.assign(new EventTarget(), { matches: false }),
-    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
+    addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events) });
   vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
   vi.stubGlobal("location", location);
   vi.stubGlobal("history", { state: null, replaceState(_state: unknown, _title: string, url: URL) { location.href = url.href; } });
@@ -1120,6 +1121,7 @@ it.each(["saved", "unchanged", "offline"])("reconciles a lost startup reply with
       writes++;
       throw new Error("lost reply");
     }
+    if (url === "/api/app-launcher/redirects") return Response.json({ enabled: false, hosts: {} });
     reads++;
     if (reads > 1 && result === "offline") throw new Error("offline");
     return Response.json({ ...saved, sites: [origin], startupSite: writes && result === "saved" ? origin : "" });
@@ -1323,7 +1325,8 @@ it("opens App settings complete, then takes the App's current close behaviour", 
   const origin = "https://weekend.example";
   let answer: ((response: Response) => void) | undefined, opened = false;
   const state = { ...saved, sites: [origin], quitPreference: "ask", quitBackgroundSupported: true };
-  const page = mount(async url => opened ? new Promise<Response>(resolve => { answer = resolve; })
+  const page = mount(async url => url === "/api/app-launcher/redirects" ? Response.json({ enabled: false, hosts: {} })
+    : opened ? new Promise<Response>(resolve => { answer = resolve; })
     : Response.json(url === "/api/app-launcher/bookmarks" ? { bookmarks: [{ id: "1", origin, name: "Weekend" }] } : state));
   Object.assign(document, { body: page.container });
   const chosen = (choice: string) => (Array.from(page.container.getElementsByTagName("option"))
@@ -1393,7 +1396,7 @@ it("saves the just visited origin from the launcher without granting App access,
     const star = (key: Parameters<typeof t>[1]) => Array.from(page.container.getElementsByTagName("button"))
       .find(button => button.getAttribute("aria-label") === `${copy(key)} weekend.example:9443`)!;
     await act(() => page.dispatch("click", star("client.bookmarks.add")));
-    expect(posts).toEqual([{ origin, name: "" }]);
+    expect(posts).toEqual([{ origin, name: "", via: [] }]);
     // The channel joins the saved ones, and its visit stays under the pointer with a star that gives it up.
     expect(row()).toHaveLength(2);
     await act(() => page.dispatch("click", star("client.bookmarks.remove")));
@@ -1606,5 +1609,206 @@ it("refreshes the LAN choice after a failed reopen without starting on another n
     expect(form.textContent).toContain(replacement);
     await act(() => page.dispatch("submit", form));
     expect(launches).toEqual([expect.objectContaining({ mode: "local", lanAddress: replacement })]);
+  } finally { await page.close(); }
+});
+
+it("removes only the selected redirect rule and keeps the profile switch independent", async () => {
+  const entry = "https://entry.example:9443";
+  const hosts: Record<string, string> = { "https://other.example": "home.example", [entry]: "home.example" };
+  let enabled = true;
+  const changes: unknown[] = [];
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (init?.method === "POST") {
+      const change = JSON.parse(String(init.body));
+      changes.push(change);
+      if ("enabled" in change) enabled = change.enabled;
+      else delete hosts[change.entry];
+    }
+    return Response.json({ enabled, hosts });
+  }, "?settings=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    const toggle = page.button("client.redirect.allow");
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).toContain(copy("client.redirect.rules"));
+    const remove = Array.from(page.container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === t("en", "client.redirect.forget", { entry: "entry.example:9443" }));
+    expect(remove).toBeDefined();
+    await act(async () => page.dispatch("click", remove!));
+    expect(changes).toEqual([{ entry, host: "home.example" }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain("entry.example:9443");
+    expect(page.container.textContent).toContain("other.example");
+    await act(async () => page.dispatch("click", toggle));
+    expect(changes).toEqual([{ entry, host: "home.example" }, { enabled: false }]);
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(page.container.textContent).not.toContain(copy("client.redirect.rules"));
+    expect(page.container.textContent).not.toContain("other.example");
+  } finally { await page.close(); }
+});
+
+it("retries unreadable redirect settings and refreshes the rules on focus", async () => {
+  let reads = 0;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (++reads === 1) return new Response(null, { status: 503 });
+    return Response.json({ enabled: true, hosts: reads === 2 ? { "https://entry.example": "home.example" } : {} });
+  }, "?settings=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    expect(page.button("client.redirect.allow")).toBeUndefined();
+    expect(page.container.textContent).toContain(copy("client.redirect.settingsError"));
+    await act(async () => page.dispatch("click", page.button("common.retry")));
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain(copy("client.redirect.settingsError"));
+    expect(page.container.textContent).toContain("entry.example");
+    await page.focus();
+    expect(page.container.textContent).not.toContain("entry.example");
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    window.piikNativeActive = false;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(reads).toBe(3);
+    window.piikNativeActive = true;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(reads).toBe(4);
+    await page.focus();
+    expect(reads).toBe(4);
+  } finally { await page.close(); }
+});
+
+it("clears open and bookmark warnings after a lost settings reply without repeating either action", async () => {
+  let enabled = false, writes = 0, opens = 0, saves = 0;
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks" && init?.method !== "POST") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/open" || url === "/api/app-launcher/bookmarks") {
+      if (url.endsWith("/open")) opens++;
+      else saves++;
+      return Response.json({ detail: "redirect_disabled" }, { status: 503 });
+    }
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    if (init?.method === "POST") {
+      writes++;
+      enabled = JSON.parse(String(init.body)).enabled;
+      throw new Error("lost reply");
+    }
+    return Response.json({ enabled, hosts: {} });
+  }, "#recent=https%3A%2F%2Fentry.example");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  Object.assign(document, { body: page.container });
+  try {
+    await page.render();
+    const buttons = Array.from(page.container.getElementsByTagName("button"));
+    const open = buttons.find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    const star = buttons.find(button => button.getAttribute("aria-label") === `${copy("client.bookmarks.add")} entry.example`)!;
+    await act(async () => page.dispatch("click", open));
+    await act(async () => page.dispatch("click", star));
+    const warnings = Array.from(page.container.getElementsByTagName("p")).filter(p => p.textContent === copy("client.redirect.disabled"));
+    expect(warnings).toHaveLength(2);
+    await act(async () => page.dispatch("click", page.button("client.appSettings")));
+    await act(async () => page.dispatch("click", page.button("client.redirect.allow")));
+    expect(page.button("client.redirect.allow").getAttribute("aria-checked")).toBe("true");
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    expect(page.container.textContent).not.toContain(copy("client.redirect.settingsError"));
+    expect([writes, opens, saves]).toEqual([1, 1, 1]);
+  } finally { await page.close(); }
+});
+
+it("rechecks a disabled redirect warning when another window has enabled redirects", async () => {
+  let enabled = false, reads = 0, opens = 0;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "Home", origin: "https://entry.example" }] });
+    if (url === "/api/app-launcher/open") {
+      opens++;
+      return Response.json({ detail: "redirect_disabled" }, { status: 503 });
+    }
+    if (url !== "/api/app-launcher/redirects") return Response.json(saved);
+    reads++;
+    return Response.json({ enabled, hosts: {} });
+  });
+  try {
+    await page.render();
+    const open = Array.from(page.container.getElementsByTagName("button")).find(button => button.getAttribute("class") === "lr-site-row-open")!;
+    await act(async () => page.dispatch("click", open));
+    await page.focus();
+    expect(page.container.textContent).toContain(copy("client.redirect.disabled"));
+    enabled = true;
+    window.piikNativeActive = true;
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    await act(() => { window.dispatchEvent(new Event("piik-window-activity")); });
+    expect([reads, opens]).toEqual([2, 1]);
+  } finally { await page.close(); }
+});
+
+it("offers a manual open when an automatic startup encounters a redirect", async () => {
+  const origin = "https://entry.example";
+  const posts: unknown[] = [];
+  const page = mount(async (url, init) => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
+    if (url === "/api/app-launcher/open") {
+      posts.push(JSON.parse(String(init?.body)));
+      return posts.length === 1 ? Response.json({ detail: "redirect_manual" }, { status: 503 }) : Response.json({ opened: true });
+    }
+    return Response.json({ ...saved, windowNavigation: true, sites: [origin], startupSite: origin });
+  }, "?start=1");
+  vi.stubGlobal("history", { state: null, replaceState: vi.fn() });
+  try {
+    await page.render();
+    expect(page.container.textContent).toContain(copy("client.redirect.manual"));
+    expect(page.container.textContent).not.toContain(copy("client.redirect.disabled"));
+    const form = Array.from(page.container.getElementsByTagName("form")).find(node => node.getAttribute("class") === "lr-site-bookmark-open")!;
+    await act(async () => page.dispatch("submit", form));
+    expect(posts).toEqual([{ url: expect.stringContaining(origin) }, { url: expect.stringContaining(origin), via: [] }]);
+  } finally { await page.close(); }
+});
+
+it("Android returns to the entry for this redirected visit only", () => {
+  const session = new Map<string, string>();
+  vi.stubGlobal("window", { piikAndroidLauncher: {}, sessionStorage: {
+    getItem: session.get.bind(session), setItem: session.set.bind(session),
+  } });
+  try {
+    const site = "https://home.example:9443";
+    rememberAndroidVisit("https://entry.example/#private", site);
+    expect(recentEntry(site)).toBe("https://entry.example");
+    expect(recentEntry("https://other.example")).toBe("https://other.example");
+    expect([...session.values()].join("")).not.toContain("private");
+    rememberAndroidVisit(site, site);
+    expect(recentEntry(site)).toBe(site);
+  } finally { vi.unstubAllGlobals(); }
+});
+
+
+it("shows the channel check and redirect error when opening a bookmark from the phone drawer", async () => {
+  const origin = "https://entry.example";
+  let finish!: (response: Response) => void;
+  const page = mount(async url => {
+    if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [{ id: "1", name: "", origin }] });
+    if (url === "/api/app-launcher/open") return new Promise<Response>(resolve => { finish = resolve; });
+    return Response.json(saved);
+  });
+  Object.assign(window, { innerWidth: 390, innerHeight: 844 });
+  try {
+    await page.render();
+    const toggle = page.button("client.sites.openList");
+    await act(() => page.dispatch("click", toggle));
+    expect(page.button("client.sites.closeList").getAttribute("aria-expanded")).toBe("true");
+    const open = Array.from(page.container.getElementsByTagName("button")).find(button =>
+      button.getAttribute("aria-label") === `${copy("client.bookmarks.allowAndOpen")} ${origin}`)!;
+    await act(() => page.dispatch("click", open));
+    expect(page.button("client.sites.openList").getAttribute("aria-expanded")).toBe("false");
+    const main = Array.from(page.container.getElementsByTagName("div")).find(el => el.getAttribute("class") === "lr-launcher-main")!;
+    expect(main.hasAttribute("inert")).toBe(false);
+    expect(main.textContent).toContain(copy("channel.siteEntry.checkingSite"));
+    await act(() => finish(Response.json({ detail: "redirect_disabled" }, { status: 503 })));
+    expect(main.textContent).toContain(copy("client.redirect.disabled"));
+    expect(page.button("common.retry")).toBeDefined();
   } finally { await page.close(); }
 });

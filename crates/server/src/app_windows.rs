@@ -870,7 +870,7 @@ enum ServiceEvent {
         entry: String,
         launcher: url::Url,
     },
-    Navigate(WindowRequest<(String, bool, app::NavigationReply)>),
+    Navigate(WindowRequest<(String, app::WindowVisit, app::NavigationReply)>),
     OverlayAvailable(String, u64),
     VoiceOverlay(popup::Overlay, String, u64),
     Activity(WindowId),
@@ -1312,7 +1312,8 @@ impl Drop for Core {
 struct WorkspaceOrigins {
     launcher: Option<url::Origin>,
     site: Option<url::Origin>,
-    opening: Option<(url::Origin, bool)>,
+    opening: Option<(url::Origin, app::WindowVisit)>,
+    redirect_entry: Option<String>,
     local_room: Option<url::Origin>,
 }
 impl WorkspaceOrigins {
@@ -1330,7 +1331,9 @@ impl WorkspaceOrigins {
         let mut target = format!("{}/app{}", launcher.ascii_serialization(), if settings { "?settings=1" } else { "" });
         if site != launcher {
             target.push_str("#recent=");
-            target.extend(url::form_urlencoded::byte_serialize(site.ascii_serialization().as_bytes()));
+            // Only the recent row uses the entry. The loaded site still owns the WebView.
+            let recent = self.redirect_entry.clone().unwrap_or_else(|| site.ascii_serialization());
+            target.extend(url::form_urlencoded::byte_serialize(recent.as_bytes()));
         }
         Some(target)
     }
@@ -1382,9 +1385,10 @@ impl WorkspaceOrigins {
     }
 
     fn commit_opening(&mut self, loaded: Option<&url::Origin>) -> bool {
-        let Some((origin, local)) = self.opening.as_ref() else { return false };
+        let Some((origin, visit)) = self.opening.as_mut() else { return false };
         if loaded != Some(origin) { return false; }
-        self.local_room = local.then(|| origin.clone());
+        self.local_room = visit.local.then(|| origin.clone());
+        self.redirect_entry = visit.entry.take();
         self.site = Some(origin.clone());
         self.opening = None;
         true
@@ -1519,7 +1523,7 @@ fn workspace_room_navigation_ignores_launch_metadata_but_preserves_routing() {
     ] {
         assert!(origins.room_navigation(current, &target).is_none());
     }
-    origins.opening = origins.site.take().map(|origin| (origin, false));
+    origins.opening = origins.site.take().map(|origin| (origin, Default::default()));
     assert!(origins.room_navigation(current, target).is_none());
 }
 
@@ -1537,10 +1541,16 @@ fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters()
     assert_eq!(target.as_deref(), Some("http://127.0.0.1:19883/app#recent=https%3A%2F%2Fsite.example"));
     assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(),
         Some("http://127.0.0.1:19883/app?settings=1#recent=https%3A%2F%2Fsite.example"));
+    let entry = url::Url::parse("https://entry.example").unwrap();
+    origins.opening = Some((site.origin(), app::WindowVisit { local: false, entry: Some(entry.origin().ascii_serialization()) }));
+    assert!(origins.commit_opening(Some(&site.origin())));
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), false).as_deref(),
+        Some("http://127.0.0.1:19883/app#recent=https%3A%2F%2Fentry.example"));
+    assert!(origins.launcher_from_site(entry.as_str(), site.as_str(), false).is_none());
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), true).is_none());
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), false).is_none());
     assert!(origins.launcher_from_site(site.as_str(), launcher.as_str(), false).is_none());
-    origins.opening = Some((launcher.origin(), false));
+    origins.opening = Some((launcher.origin(), Default::default()));
     assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
     assert!(origins.commit_opening(Some(&launcher.origin())));
     assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str(), false).is_none());
@@ -1561,7 +1571,7 @@ fn pending_site_keeps_current_local_overlay_until_commit() {
     let mut origins = WorkspaceOrigins {
         site: Some(local.origin()),
         local_room: Some(local.origin()),
-        opening: Some((next.origin(), false)),
+        opening: Some((next.origin(), Default::default())),
         ..WorkspaceOrigins::default()
     };
     assert!(!origins.commit_opening(Some(&local.origin())));
@@ -1579,8 +1589,8 @@ fn verified_external_channel_enables_overlay_without_relaxing_local_reveal() {
     let mut origins = WorkspaceOrigins {
         launcher: Some(launcher.origin()),
         site: Some(external.origin()),
-        opening: Some((pending.origin(), false)),
-        local_room: None,
+        opening: Some((pending.origin(), Default::default())),
+        ..Default::default()
     };
     assert!(origins.channel_document("https://channel.example/"));
     assert!(origins.channel_document("https://channel.example/index.html"));
@@ -1641,8 +1651,8 @@ fn docs_paths_open_in_system_browser_from_main_and_popup_windows() {
     let origins = WorkspaceOrigins {
         launcher: Some(launcher.origin()),
         site: Some(site.origin()),
-        opening: Some((pending.origin(), false)),
-        local_room: None,
+        opening: Some((pending.origin(), Default::default())),
+        ..Default::default()
     };
 
     for docs_url in [
@@ -2136,8 +2146,8 @@ impl MainWindow {
             && self.content.url().ok().and_then(|url| url::Url::parse(&url).ok()).map(|url| url.origin()) == origin
     }
 
-    fn open_workspace(&self, url: &str, local: bool) -> wry::Result<()> {
-        self.origins.borrow_mut().opening = url::Url::parse(url).ok().map(|page| (page.origin(), local));
+    fn open_workspace(&self, url: &str, visit: app::WindowVisit) -> wry::Result<()> {
+        self.origins.borrow_mut().opening = url::Url::parse(url).ok().map(|page| (page.origin(), visit));
         let result = self.content.load_url(url);
         if result.is_err() { self.origins.borrow_mut().opening.take(); }
         result
@@ -2281,8 +2291,8 @@ impl MainWindow {
         disable_drag_regions(&content);
         let download_events = events.clone();
         let target = events.clone();
-        let navigation = app::WindowNavigation::new(move |url, local, reply| {
-            target.send_event(ServiceEvent::Navigate((url, local, reply).into())).is_ok()
+        let navigation = app::WindowNavigation::new(move |url, visit, reply| {
+            target.send_event(ServiceEvent::Navigate((url, visit, reply).into())).is_ok()
         });
         workspace_menu(&content);
         workspace_navigation(&content, origins.clone(), Some(events.clone()))?;
@@ -3071,12 +3081,12 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                 let Ok(current) = main.content.url() else { return };
                 let target = main.origins.borrow().launcher_from_site(&source, &current, settings);
                 let Some(target) = target else { return };
-                if let Err(error) = main.open_workspace(&target, false) {
+                if let Err(error) = main.open_workspace(&target, Default::default()) {
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }
             Event::UserEvent(ServiceEvent::Navigate(request)) => {
-                let Some((url, local, reply)) = request.take() else { return };
+                let Some((url, visit, reply)) = request.take() else { return };
                 let Some(main) = &window else { return };
                 if core.stop.is_none() || !main.navigation.available() { return; }
                 let current = main.content.url().ok();
@@ -3087,7 +3097,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                     if current.as_deref() == Some(room.as_str()) { Ok(()) }
                     else { main.content.load_url(room.as_str()) }
                 } else {
-                    main.open_workspace(&url, local)
+                    main.open_workspace(&url, visit)
                 };
                 let accepted = result.map_err(|error| {
                     log::warn!(target: "piik.app", "Open link in Piik App: {error:#}");
@@ -3172,7 +3182,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
             Event::UserEvent(ServiceEvent::Ready { entry, launcher }) => {
                 if let Some(main) = &window {
                     let site = url::Url::parse(&entry).ok().map(|u| u.origin());
-                    *main.origins.borrow_mut() = WorkspaceOrigins { launcher: Some(launcher.origin()), site, opening: None, local_room: None };
+                    *main.origins.borrow_mut() = WorkspaceOrigins { launcher: Some(launcher.origin()), site, ..Default::default() };
                     pending_initial_entry = url::Url::parse(&entry).ok();
                 }
                 launcher_url = Some(launcher);

@@ -1,6 +1,7 @@
 import { debugEvent, debugOperation } from "./debug";
 import { launcherPost } from "./launcher-request";
 import { absoluteURL } from "./absolute-url";
+import { rememberAndroidVisit } from "./app-launch";
 import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
 const OPEN_TIMEOUT_MS = 20_000;
@@ -35,6 +36,10 @@ export function isQuickTunnelAddress(url: URL | null): boolean {
 }
 
 export function siteEntryError(reason: unknown, target?: URL | null) {
+  if (reason === "redirect_blocked") return "client.redirect.blocked" as const;
+  if (reason === "redirect_changed") return "client.redirect.changed" as const;
+  if (reason === "redirect_disabled") return "client.redirect.disabled" as const;
+  if (reason === "redirect_manual") return "client.redirect.manual" as const;
   if (reason === "https_response") return "client.bookmarks.httpsResponse" as const;
   if (reason === "request_timeout") return "channel.error.requestTimeout" as const;
   if (reason === "temporary_bookmark") return "client.bookmarks.temporaryAddress" as const;
@@ -48,16 +53,59 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   return undefined;
 }
 
-/** Opens a site from the launcher. Resolves to whether this page is the one the site's document replaces. */
-export async function openLauncherSite(url: string, signal?: AbortSignal): Promise<boolean> {
+export type RedirectChoice = boolean | "remember";
+export type ConfirmRedirect = (from: string, to: string, entry: string) => Promise<RedirectChoice>;
+
+// Only the first hop can match the fixed entry's saved host. Always rebuild
+// requests from the destination origin, never a redirected invitation.
+export async function requestLauncherSite<T extends object>(
+  path: "open" | "bookmarks", address: string, payload: (address: string) => T,
+  confirm?: ConfirmRedirect, signal?: AbortSignal,
+) {
+  const via: string[] | undefined = confirm ? [] : undefined;
+  let rememberRedirect = false;
+  let target = address;
+  for (;;) {
+    const body = payload(target);
+    const response = await launcherPost(path, via ? { ...body, via, rememberRedirect: rememberRedirect || undefined } : body, signal);
+    signal?.throwIfAborted();
+    if (response.status !== 422 || !via || !confirm) return { response, body };
+    const result = await response.clone().json();
+    signal?.throwIfAborted();
+    if (result.detail !== "site_redirect") return { response, body };
+    const from = new URL(target);
+    const to = typeof result.target === "string" && publicSiteOrigin(result.target);
+    if (from.protocol !== "https:" || !to || to !== result.target || to === from.origin || via.includes(to)) {
+      throw new Error("redirect_blocked");
+    }
+    const first = via.length === 0;
+    if (!first || result.trusted !== true) {
+      const choice = await confirm(from.origin, to, via[0] ?? from.origin);
+      if (!choice) throw new DOMException("Cancelled", "AbortError");
+      if (first) rememberRedirect = choice === "remember";
+    }
+    signal?.throwIfAborted();
+    via.push(from.origin);
+    target = to;
+  }
+}
+
+export async function openLauncherSite(url: string, signal?: AbortSignal, confirm?: ConfirmRedirect,
+  entryURL: (address: string) => string = address => address): Promise<boolean> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS);
+  let timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS);
+  const confirmWithTimeout: ConfirmRedirect | undefined = confirm && (async (...args) => {
+    clearTimeout(timer);
+    try { return await confirm(...args); }
+    finally { timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS); }
+  });
   const abort = () => timeout.abort();
   signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   try {
-    const response = await launcherPost("open", { url }, timeout.signal);
+    const { response, body } = await requestLauncherSite("open", url, address => ({ url: entryURL(address) }), confirmWithTimeout, timeout.signal);
     signal?.throwIfAborted();
     status = response.status;
     debugEvent("launcher", "open-headers-received", { status });
@@ -69,11 +117,14 @@ export async function openLauncherSite(url: string, signal?: AbortSignal): Promi
       if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
     }
     if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
-    if (!result.opened) location.assign(url);
+    if (!result.opened) {
+      rememberAndroidVisit(url, body.url);
+      location.assign(body.url);
+    }
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
     return !result.opened || window.piikNativeWindow === "integrated";
   } catch (error) {
-    if (signal?.aborted) complete("cancelled", { status });
+    if (signal?.aborted || (!timeout.signal.aborted && error instanceof DOMException && error.name === "AbortError")) complete("cancelled", { status });
     else if (timeout.signal.aborted) {
       const timeoutError = new Error("request_timeout");
       complete("failed", { status }, timeoutError);
