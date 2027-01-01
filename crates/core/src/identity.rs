@@ -27,16 +27,23 @@ pub struct User {
 }
 
 impl User {
-    pub(crate) fn from_stored(user: StoredUser) -> Result<Self, &'static str> {
-        user.validate()?;
-        Ok(Self {
+    // A stored JSON row passes through wire::avatar during deserialization.
+    // Keep JSON failures separate from invalid identity fields.
+    #[cfg(feature = "sqlite")]
+    pub(crate) fn from_stored_json(body: &str) -> serde_json::Result<Result<Self, &'static str>> {
+        let user: StoredUser = serde_json::from_str(body)?;
+        Ok(user.validate_id_and_name().map(|()| Self::from_validated(user)))
+    }
+
+    fn from_validated(user: StoredUser) -> Self {
+        Self {
             version: profile_version(&user.name, &user.avatar),
             id: user.id,
             name: user.name,
             avatar: user.avatar,
             unlisted: user.unlisted,
             credential: user.credential,
-        })
+        }
     }
 
     pub(crate) fn stored(&self) -> StoredUser {
@@ -63,6 +70,14 @@ impl User {
             name: self.name.clone(),
             avatar: self.avatar.clone(),
             version: self.version.clone(),
+        }
+    }
+    fn into_profile(self) -> crate::wire::UserInfo {
+        crate::wire::UserInfo {
+            id: self.id,
+            name: self.name,
+            avatar: self.avatar,
+            version: self.version,
         }
     }
     fn changes_profile(&self, name: Option<&str>, avatar: Option<&Option<String>>) -> bool {
@@ -98,10 +113,8 @@ pub fn valid_member_name(name: &str) -> bool {
 }
 
 fn profile_version(name: &str, avatar: &Option<String>) -> String {
-    Sha256::digest(serde_json::to_vec(&(name, avatar)).expect("profile JSON"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let encoded = serde_json::to_vec(&(name, avatar)).expect("profile JSON");
+    format!("{:x}", Sha256::digest(encoded))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -356,7 +369,7 @@ impl Identity {
             if let Some(user) = self.users.get(&id) {
                 profiles.push(user.profile());
             } else if let Some(store) = store {
-                if let Some(user) = store.member(id)? { profiles.push(user.profile()); }
+                if let Some(user) = store.member(id)? { profiles.push(user.into_profile()); }
             }
         }
         Ok(profiles)
@@ -614,7 +627,8 @@ impl Identity {
             if user.id == owner_id && user.unlisted {
                 return Err("invalid_state");
             }
-            let user = User::from_stored(user)?;
+            user.validate()?;
+            let user = User::from_validated(user);
             if restored.insert(user.id, user).is_some() {
                 return Err("invalid_state");
             }
@@ -670,14 +684,16 @@ pub struct StoredUser {
 }
 
 impl StoredUser {
+    fn validate_id_and_name(&self) -> Result<(), &'static str> {
+        if self.id.is_nil() || !valid_member_name(&self.name) {
+            return Err("invalid_state");
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.id.is_nil()
-            || !valid_member_name(&self.name)
-            || self
-                .avatar
-                .as_deref()
-                .is_some_and(|image| !crate::wire::identity_image(image))
-        {
+        self.validate_id_and_name()?;
+        if self.avatar.as_deref().is_some_and(|image| !crate::wire::identity_image(image)) {
             return Err("invalid_state");
         }
         Ok(())

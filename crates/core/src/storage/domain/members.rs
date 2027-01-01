@@ -24,7 +24,7 @@ fn read_error(error: Box<dyn std::error::Error + Send + Sync>) -> &'static str {
 }
 
 fn decode(body: String) -> StoreResult<User> {
-    User::from_stored(serde_json::from_str(&body)?)
+    User::from_stored_json(&body)?
         .map_err(|code| StorageDataError(code.into()).into())
 }
 

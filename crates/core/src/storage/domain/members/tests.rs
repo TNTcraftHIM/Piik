@@ -190,6 +190,30 @@ fn directory_indexes_seek_by_digest_and_page_cursor() {
 }
 
 #[test]
+fn cold_profile_preserves_the_avatar_and_checks_both_sources_of_stored_users() {
+    let mut row = user(1);
+    row.avatar = Some("data:image/png;base64,iVBORw0KGgo=".into());
+    let mut hot = crate::identity::Identity::new(String::new());
+    hot.restore_users(Uuid::max(), vec![row.clone()]).unwrap();
+    let db = DomainStorage::open(Path::new(":memory:")).unwrap();
+    let cold = crate::identity::Identity::new(String::new());
+    let ids = [row.id];
+    let read = |row: &StoredUser| {
+        db.connection.execute("INSERT OR REPLACE INTO domain_user(body) VALUES(?1)",
+            [serde_json::to_string(row).unwrap()]).unwrap();
+        cold.profiles(Some(&ids), None, None, None, Some(&db))
+    };
+    let expected = hot.profiles(Some(&ids), None, None, None, None).unwrap();
+    assert_eq!(json!(read(&row).unwrap()), json!(expected));
+    row.avatar = Some("data:image/png;base64,AAAA".into());
+    assert!(matches!(read(&row), Err("storage_failed")));
+    assert_eq!(hot.restore_users(Uuid::max(), vec![row.clone()]), Err("invalid_state"));
+    row.avatar = None;
+    row.name = " padded ".into();
+    assert!(matches!(read(&row), Err("storage_failed")));
+}
+
+#[test]
 fn cold_row_is_validated_when_used_and_missing_creator_blocks_open() {
     let mut db = DomainStorage::open(Path::new(":memory:")).unwrap();
     let mut saved = Authority::new("owner".into(), vec![]).unwrap().export_backup();
