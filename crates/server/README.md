@@ -364,16 +364,21 @@ server sends `Referrer-Policy: no-referrer` on injected HTML shells and keeps
 scripts (`importmap.integrity`), the entry stylesheet (`<link integrity>`) and
 streamed WebAssembly modules (WebCrypto SHA-384 with `wasmSizes` raw byte
 limits) from the mirror only when they support integrity enforcement and
-writable tab `sessionStorage`, and are not opening the page on loopback; missing
+writable tab `sessionStorage`. The App launcher and local visits to a
+loopback channel skip external mirrors. Missing
 manifests, timeouts, verification failures or unavailable storage fall back
 automatically to the channel’s own origin, and dynamic CSS chunks,
 AudioWorklets, APIs, `/channel` WebSocket and media traffic always stay on the
-channel’s origin. After the mirror fails during page startup, reloading the
-same tab uses the channel's copy. A new tab or a change to the mirror base
-or hashed entry files allows another attempt.
+channel’s origin. After the mirror fails during startup, reloading the
+same tab uses the channel’s copy. A root page with no query or fragment
+can save the failed mirror and build’s opaque key in `localStorage` for
+other tabs on the same origin. A change of mirror, build version or hashed
+entry files allows a new attempt after any automatic recovery reload. See the
+[startup deadlines](../../docs/standards/engineering.md#runtime-lifecycles).
 A custom mirror must serve `assets/*` under the configured
 base URL (including any subpath) with CORS headers such as
-`Access-Control-Allow-Origin: *` and matching file digests.
+`Access-Control-Allow-Origin: *` and matching file digests. Allow caching
+of hashed entry files so the browser can reuse them after verification.
 
 Check `/healthz` locally and through the public origin; the current response is
 `piik-channel`. Then verify picture and sound between two devices in a

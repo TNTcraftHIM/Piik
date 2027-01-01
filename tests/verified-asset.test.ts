@@ -226,7 +226,7 @@ describe("verified external static assets", () => {
       expect(bootReady).toHaveBeenCalledTimes(1);
 
       await mountApp(async () => { throw droppedModule(); });
-      expect(storage.get(MIRROR_FAILED_KEY)).toBe("fixture");
+      expect(storage.get(MIRROR_FAILED_KEY)).toBe("!fixture");
       expect(reload).toHaveBeenCalledTimes(1);
       expect(bootReady).toHaveBeenCalledTimes(2);
 

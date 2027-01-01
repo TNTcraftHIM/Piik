@@ -6,6 +6,7 @@ import { leaveMirror, mirrorUsable, rememberMirrorFailure } from "./lib/verified
 
 export interface AssetConfig {
   base: string;
+  mirrorKey?: string;
   entryScript: string;
   entryStyle: string;
   preloads: readonly string[];
@@ -14,7 +15,7 @@ export interface AssetConfig {
   probe: { good: string; bad: string };
 }
 
-/** The entry stylesheet is small: a mirror that has not delivered it by then is one the network does not reach. */
+/** The entry script and stylesheet share this deadline before any mirror module runs. */
 export const MIRROR_REACH_MS = 2_500;
 
 type Tag = "link" | "script";
@@ -25,8 +26,8 @@ type Tag = "link" | "script";
  */
 export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stallMs: number): void {
   const { base, integrity, wasmSizes = {} } = config;
-  // Retry a different mirror or build even in this tab. Custom mirrors may keep the same base across releases.
-  const entry = JSON.stringify([base, config.entryScript, config.entryStyle]);
+  // Older servers supply no opaque key. Keep their fallback local to this tab.
+  const entry = config.mirrorKey ?? JSON.stringify([base, config.entryScript, config.entryStyle]);
   let stall: ReturnType<typeof setTimeout> | undefined;
   let watch: PerformanceObserver | undefined;
   const unwatch = () => { clearTimeout(stall); watch?.disconnect(); };
@@ -73,40 +74,54 @@ export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stal
     restart();
   }
 
-  function loadMirror() {
-    const style = add("link", { rel: "stylesheet", ...mirrored(config.entryStyle) });
-    const unreachable = setTimeout(leave, MIRROR_REACH_MS);
-    // The stylesheet chooses the origin. A competing entry download can
-    // push it past the deadline and then continue alongside the fallback.
-    // Nothing from the mirror has run yet, so the page's own copy takes over in place.
-    function leave() {
-      clearTimeout(unreachable);
-      style.onload = style.onerror = null;
-      style.remove();
-      rememberMirrorFailure(entry);
-      loadOwn(false);
+  // Fetch with integrity resolves after verification. Aborting the pair
+  // releases a stalled sibling when the other file fails early.
+  async function reachMirror() {
+    const pending = new AbortController();
+    const deadline = setTimeout(() => pending.abort(), MIRROR_REACH_MS);
+    try {
+      await Promise.all([config.entryStyle, config.entryScript].map(async path => {
+        const response = await fetch(base + path, {
+          mode: "cors", credentials: "omit", referrerPolicy: "no-referrer",
+          integrity: integrity[path], signal: pending.signal,
+        });
+        if (!response.ok) throw new Error(`The mirror answered ${response.status}`);
+      }));
+    } catch (error) {
+      pending.abort();
+      throw error;
+    } finally {
+      clearTimeout(deadline);
     }
-    style.onerror = leave;
-    style.onload = () => {
-      clearTimeout(unreachable);
-      window.__PIIK_ASSETS__ = { base, integrity, wasmSizes, entry };
-      watchMirror();
-      for (const path of config.preloads) add("link", { rel: "modulepreload", ...mirrored(path) });
-      const { href: src, ...verified } = mirrored(config.entryScript);
-      // A refused entry has not run either; the mirror's stylesheet is the same file and stays.
-      add("script", { type: "module", src, ...verified, onerror: () => {
-        unwatch();
-        rememberMirrorFailure(entry);
-        loadOwn(true);
-      } });
+  }
+
+  function loadMirror() {
+    window.__PIIK_ASSETS__ = { base, integrity, wasmSizes, entry };
+    watchMirror();
+    const leave = (styled: boolean) => () => {
+      unwatch();
+      rememberMirrorFailure(entry);
+      loadOwn(styled);
     };
+    for (const path of config.preloads) add("link", { rel: "modulepreload", ...mirrored(path) });
+    const { href: src, ...verified } = mirrored(config.entryScript);
+    // A refused entry has not run either; the mirror's stylesheet is the same file and stays.
+    const start = () => add("script", { type: "module", src, ...verified, onerror: leave(true) });
+    add("link", { rel: "stylesheet", ...mirrored(config.entryStyle), onload: start, onerror: leave(false) });
   }
 
   // A page on loopback is the App's own window or a test, which its own server serves fastest.
-  const own = !mirrorUsable(entry) || location.pathname === "/app" || location.pathname === "/app/"
-    || loopback(location.hostname) && !loopback(new URL(base).hostname);
+  const own = location.pathname === "/app" || location.pathname === "/app/"
+    || (loopback(location.hostname) && !loopback(new URL(base).hostname))
+    || !integrity[config.entryStyle] || !integrity[config.entryScript] || !mirrorUsable(entry);
   if (own) loadOwn(false);
-  else void enforced.then(yes => yes ? loadMirror() : loadOwn(false));
+  else void enforced.then(yes => {
+    if (!yes) return loadOwn(false);
+    return reachMirror().then(loadMirror, () => {
+      rememberMirrorFailure(entry);
+      loadOwn(false);
+    });
+  });
 }
 
 function loopback(hostname: string): boolean {

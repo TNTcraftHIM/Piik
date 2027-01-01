@@ -22,6 +22,9 @@ declare global {
 
 /** Set when the mirror failed in this tab: the tab then keeps to the page's own copy and later loads lose no time. */
 export const MIRROR_FAILED_KEY = "piik:asset-fallback";
+// A new server supplies a digest. Older servers include the URL in the tab key.
+const shareable = (entry: string) => /^[\w-]{43}$/.test(entry);
+const RELOAD_ONCE = "!";
 /**
  * The longest silence a working connection shows before its next bytes: a lossy phone link's retransmission backoff
  * reaches a few seconds. A mirror quieter than this has stalled; a slow one keeps sending and is never cut off.
@@ -63,13 +66,25 @@ export function externalAssetTarget(url: string): { url: string; integrity: stri
 export function mirrorUsable(entry: string): boolean {
   try {
     const failed = sessionStorage.getItem(MIRROR_FAILED_KEY);
-    if (failed === "1" || failed === entry) return false;
-    sessionStorage.setItem(MIRROR_FAILED_KEY, "0");
-    const writable = sessionStorage.getItem(MIRROR_FAILED_KEY) === "0";
-    sessionStorage.removeItem(MIRROR_FAILED_KEY);
-    return writable;
+    // A rolling deploy may change the key during an automatic reload.
+    // Always finish that one navigation on the origin before trying again.
+    if (failed?.startsWith(RELOAD_ONCE)) {
+      sessionStorage.setItem(MIRROR_FAILED_KEY, failed.slice(RELOAD_ONCE.length));
+      return false;
+    }
+    if (failed === entry) return false;
+    const probe = MIRROR_FAILED_KEY + ":probe";
+    sessionStorage.setItem(probe, "1");
+    const writable = sessionStorage.getItem(probe) === "1";
+    sessionStorage.removeItem(probe);
+    if (!writable) return false;
   } catch {
     return false;
+  }
+  try {
+    return !shareable(entry) || localStorage.getItem(MIRROR_FAILED_KEY) !== entry;
+  } catch {
+    return true;
   }
 }
 
@@ -79,16 +94,24 @@ export function mirrorUsable(entry: string): boolean {
  */
 export function leaveMirror(): boolean {
   const entry = window.__PIIK_ASSETS__?.entry;
-  if (!entry || !rememberMirrorFailure(entry)) return false;
+  if (!entry || !rememberMirrorFailure(entry, true)) return false;
   location.reload();
   return true;
 }
 
 /** Before any module runs, the page can fall back in place even if storage just became unavailable. */
-export function rememberMirrorFailure(entry: string): boolean {
+export function rememberMirrorFailure(entry: string, reloading = false): boolean {
+  // StorageEvent.url includes the document's query and fragment. Never
+  // broadcast an invitation to another tab by updating shared storage.
   try {
-    sessionStorage.setItem(MIRROR_FAILED_KEY, entry);
-    return sessionStorage.getItem(MIRROR_FAILED_KEY) === entry;
+    if (shareable(entry) && location.pathname === "/" && !location.search && !location.hash) {
+      localStorage.setItem(MIRROR_FAILED_KEY, entry);
+    }
+  } catch { /* Shared storage is optional. */ }
+  try {
+    const guard = reloading ? RELOAD_ONCE + entry : entry;
+    sessionStorage.setItem(MIRROR_FAILED_KEY, guard);
+    return sessionStorage.getItem(MIRROR_FAILED_KEY) === guard;
   } catch {
     return false;
   }

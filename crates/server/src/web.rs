@@ -631,8 +631,14 @@ fn render_external_shell(
     let importmap_json = json_for_script(&serde_json::json!({
         "integrity": importmap_integrity,
     }))?;
+    // A custom mirror may include a private path. Its failure
+    // hint in browser storage only needs equality across visits.
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let identity = serde_json::to_vec(&(base_url, &manifest.version, &manifest.entry_script, &manifest.entry_style))?;
+    let mirror_key = ring::digest::digest(&ring::digest::SHA256, &identity);
     let config_json = json_for_script(&serde_json::json!({
         "base": base_url,
+        "mirrorKey": Base64UrlUnpadded::encode_string(mirror_key.as_ref()),
         "entryScript": manifest.entry_script,
         "entryStyle": manifest.entry_style,
         "preloads": manifest.preloads,
@@ -1563,6 +1569,9 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(&doc.2[config_start..config_end]).unwrap();
         assert_eq!(config["base"], "https://assets.piik.tv/v3.2.0");
+        let hint = config["mirrorKey"].as_str().unwrap();
+        assert_eq!(hint.len(), 43);
+        assert!(hint.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')));
         assert_eq!(config["entryScript"], "/assets/index-aaa.js");
         assert_eq!(config["entryStyle"], "/assets/index-ccc.css");
         assert_eq!(config["preloads"], serde_json::json!(["/assets/chunk-bbb.js"]));

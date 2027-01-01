@@ -32,6 +32,8 @@ By default, Piik App (across all launch modes) and standalone Piik Server serve 
 
 When a deployer enables mirroring via `PIIK_ASSET_BASE`, cross-origin mirror requests omit cookies, room identifiers, invitation fragments and the referring page URL. The mirror receives your IP address, the requested file paths and the channel origin in the CORS `Origin` header. If the mirror is unavailable or verification fails, the browser uses the channel’s own copy.
 
+The browser checks the entry stylesheet and script together. A mirror that disables caching can cause those files to download twice. The tab remembers a failed mirror for that build. The channel homepage can also save a digest of the mirror and build in site storage so other tabs can skip the same failed download. Only the root page without a query or fragment saves this shared hint.
+
 ### Piik Tunnel
 
 Under **Public access → Automatic → Piik Tunnel**, expand **Piik Tunnel server address** to check or change the server. The default is `https://piik.cc`. The App connects to that server when the channel starts, including on automatic startup. In 3.2.1, an older temporary-address setup without a saved tunnel server or explicit provider record will connect to `piik.cc` on its next start. [How to keep using Cloudflare Tunnel before automatic startup](./getting-started.md#choose-an-app-mode)

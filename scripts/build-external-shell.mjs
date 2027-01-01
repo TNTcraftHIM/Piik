@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { buildSync } from 'esbuild';
 
-/** The slowest link the mirror must still serve whole: a weak phone connection. */
-const FLOOR_BITS_PER_SECOND = 150_000;
+/** The slowest mirror the page stays with. It delivered its first two files faster (MIRROR_REACH_MS in asset-loader.ts). */
+const FLOOR_BITS_PER_SECOND = 400_000;
 /** Round trips on a high-latency link, and parsing what has arrived, before the next file can start. */
 const ALLOWANCE_MS = 3_000;
 
