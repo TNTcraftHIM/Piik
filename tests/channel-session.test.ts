@@ -2128,13 +2128,13 @@ test.each([
   } finally { session.close(); }
 });
 
-test("a slow App profile defers to guest adoption when the Domain closes before Join", async () => {
+test.each([false, true])("a slow App profile delays Join timing until sent (first socket closed: %s)", async closed => {
   const fixture = await setup(3, false, "", true, [], "ignores-write");
   const state = fixture.session.getSnapshot().state!;
   fixture.session.close();
   state.channel.ownerId = "owner";
   state.users[0].name = "";
-  vi.useFakeTimers();
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
   const health = { service: "piik-app", ...PRODUCT_VERSION, port: 39721, token: "approved" } as const;
   vi.spyOn(await import("../src/client/lib/app-launch"), "clientRuntimePort").mockReturnValue(health.port);
   const page = Object.assign(new EventTarget(), { location, piikNativeWindow: "integrated" });
@@ -2144,7 +2144,7 @@ test("a slow App profile defers to guest adoption when the Domain closes before 
   const fetcher = vi.fn(async (url: string, { signal }: { signal: AbortSignal }) => {
     if (url.endsWith("/health")) return Response.json(health);
     if (!url.endsWith("/profile")) return new Response(null, { status: 404 });
-    await new Promise(resolve => setTimeout(resolve, 12_000));
+    await new Promise(resolve => setTimeout(resolve, closed ? 12_000 : 2_000));
     signal.throwIfAborted();
     return Response.json({ name: "Ada", avatar: null });
   });
@@ -2156,9 +2156,18 @@ test("a slow App profile defers to guest adoption when the Domain closes before 
     const first = ChannelSocket.current;
     await vi.advanceTimersByTimeAsync(0);
     expect(fetcher).toHaveBeenLastCalledWith("http://127.0.0.1:39721/profile", expect.anything());
+    const events = vi.spyOn(browserDiagnostics, "debugEvent");
+    const joins = () => events.mock.calls.filter(([, event]) => event === "connection-join-sent");
     void first.onopen?.();
-    await vi.advanceTimersByTimeAsync(10_000);
+    await vi.advanceTimersByTimeAsync(closed ? 10_000 : 1_000);
     expect(first.sent).toHaveLength(0);
+    expect(joins()).toHaveLength(0);
+    if (!closed) {
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(first.sent[0]).toMatchObject({ type: "join", name: "Ada" });
+      expect(joins()).toEqual([["channel", "connection-join-sent", { waitedMs: 2_000 }]]);
+      return;
+    }
     first.close(); // Domain's first-frame deadline.
     expect(fetcher.mock.calls.at(-1)![1].signal.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
@@ -2174,6 +2183,7 @@ test("a slow App profile defers to guest adoption when the Domain closes before 
     await activation;
     await vi.advanceTimersByTimeAsync(12_000);
     expect(site.sent.filter(command => command.type === "set_profile")).toEqual([expect.objectContaining({ name: "Ada" })]);
+    expect(joins()).toEqual([["channel", "connection-join-sent", { waitedMs: expect.any(Number) }]]);
   } finally { session.close(); }
 });
 
@@ -2330,6 +2340,22 @@ test.each(["reconnect", "rejected credential", "first entry"])("a member's %s ke
   } finally { member.close(); owner?.close(); }
 });
 
+test("Join timing excludes stale sockets and failed sends", async () => {
+  const { session } = await setup(3, false, "");
+  const events = vi.spyOn(browserDiagnostics, "debugEvent");
+  try {
+    session.reconnect();
+    const staleOpen = ChannelSocket.current.onopen;
+    session.reconnect();
+    await staleOpen?.();
+    const active = ChannelSocket.current;
+    const send = vi.spyOn(active, "send").mockImplementationOnce(() => { throw new Error("fixture"); });
+    await active.onopen?.();
+    expect(send).toHaveBeenCalled();
+    expect(events.mock.calls.some(([, event]) => event === "connection-join-sent")).toBe(false);
+  } finally { session.close(); }
+});
+
 test("a report tells a connection that never opened from one that waits for its Welcome", async () => {
   const { session } = await setup(3, false, "");
   const read = async () => JSON.parse(await browserDiagnostics.exportBrowserDebug());
@@ -2346,9 +2372,11 @@ test("a report tells a connection that never opened from one that waits for its 
     socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state: session.getSnapshot().state });
     expect(await waiting()).toBeNull();
     const steps = (await read()).events.filter((entry: { sequence: number; event: string }) =>
-      entry.sequence > since && /^connection-(opened|welcomed)$/.test(entry.event));
+      entry.sequence > since && /^connection-(opened|join-sent|welcomed)$/.test(entry.event));
     expect(steps.map((entry: { event: string; details: object }) => [entry.event, entry.details])).toEqual([
-      ["connection-opened", { waitedMs: expect.any(Number) }], ["connection-welcomed", { waitedMs: expect.any(Number) }]]);
+      ["connection-opened", { waitedMs: expect.any(Number) }],
+      ["connection-join-sent", { waitedMs: expect.any(Number) }],
+      ["connection-welcomed", { waitedMs: expect.any(Number) }]]);
   } finally { session.close(); }
 });
 

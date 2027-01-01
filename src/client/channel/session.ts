@@ -681,6 +681,8 @@ export class ChannelSession {
           const sent = this.connection.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), canForwardStrictVideo: true, canPatchState: true, canPageRoomRemovals: true,
             name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
           if (sent && sentBootstrap?.parameter === "launch") sentBootstrap.launch = "sent";
+          const waiting = sent && current() && this.connection.diagnosticState();
+          if (waiting) debugEvent("channel", "connection-join-sent", { waitedMs: waiting.waitedMs });
         } catch (error) {
           if (current()) {
             debugError("channel", "join-initialization-failed", error);
