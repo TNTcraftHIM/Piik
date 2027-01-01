@@ -17,19 +17,20 @@ Conversation uses the existing domain WebSocket to reach its current room host.
 Each connection owns its ordered, encoded outgoing queue. The reader commits
 commands in order and can process the next command while its writer drains
 earlier output. After admission the Server answers connection checks on the
-socket's existing output queue without waiting for a directory write. Only
-`profiles` with a request ID, an explicit empty `ids` list and no cursor or
-query qualifies. The result is always an empty page. This check says nothing
-about the completion of earlier work.
+socket's existing output queue without waiting for a directory write. This
+applies to a `profiles` request with a request ID, an explicit empty `ids`
+list and no cursor or query. The empty reply confirms connectivity. Earlier
+commands can still be waiting. Frames over 1 KiB and checks beyond 256
+outstanding probe replies follow the ordinary command path.
 
-The reader keeps ordinary commands and error replies in order. It stops
-reading ahead at `Leave`, 16 frames or 64 KiB of queued text. During room
-creation or deletion the limits are 256 frames and `CHANNEL_MESSAGE_BYTES`.
-One whole frame can cross the byte threshold. On end of input, ordinary
-commands already received settle in order. Room operations keep their
-existing handoff and cancellation rules.
-Pending output stays charged until flushed or discarded.
-The per-connection
+The reader keeps commands and error replies in order. It stops reading ahead
+at `Leave`, 256 frames or `CHANNEL_MESSAGE_BYTES` of queued text. One whole
+frame can cross the byte threshold. After end of input the reader finishes
+accepted ordinary commands. Shutdown, a replaced connection or a full output
+queue still seals the session. Room operations retain their handoff and
+cancellation rules.
+
+Pending output stays charged until flushed or discarded. The per-connection
 allowance follows [NATS max_pending](https://docs.nats.io/reference/config/max_pending);
 exceeding it retires that connection through its existing lifecycle. This is
 a payload budget, distinct from message size and process memory. State and

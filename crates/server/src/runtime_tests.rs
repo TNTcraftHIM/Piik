@@ -4824,9 +4824,13 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
 
 #[test]
 fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let output = Client::new(events, watch::channel(false).0).output;
     let mut pending = ReadAhead::default();
-    assert_eq!(pending.queue_or_probe(r#"{"type":"profiles","requestId":"wake","ids":[]}"#.into()).as_deref(), Some("wake"));
+    let wake = r#"{"type":"profiles","requestId":"wake","ids":[]}"#;
+    pending.receive(wake.into(), &output);
     assert!(pending.frames.is_empty());
+    assert_eq!(queue.try_recv().unwrap().frames.len(), 1);
     for ordered in [
         json!({"type":"profiles","ids":[]}),
         json!({"type":"profiles","requestId":"all"}),
@@ -4836,36 +4840,70 @@ fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
         json!({"type":"profiles","requestId":"named","ids":[Uuid::new_v4()]}),
     ] {
         let text = ordered.to_string();
-        assert!(pending.queue_or_probe(text.clone().into()).is_none());
+        pending.receive(text.clone().into(), &output);
         assert_eq!(pending.pop().unwrap().as_str(), text);
     }
     // The queued frame must not retain the socket's backing allocation.
     let mut backing = String::with_capacity(piik_core::wire::CHANNEL_MESSAGE_BYTES);
     backing.push_str("{}");
-    assert!(pending.queue_or_probe(backing.into()).is_none());
+    pending.receive(backing.into(), &output);
     assert_eq!(pending.frames[0].capacity(), pending.bytes);
     for _ in 1..ReadAhead::MAX_FRAMES {
-        assert!(pending.can_read(true));
-        assert_eq!(pending.can_read(false), pending.frames.len() < ReadAhead::BURST_FRAMES);
-        assert!(pending.queue_or_probe("{}".into()).is_none());
+        assert!(pending.can_read());
+        pending.receive("{}".into(), &output);
     }
-    assert!(!pending.can_read(true));
+    assert!(!pending.can_read());
     pending.pop().unwrap();
-    assert!(pending.can_read(true));
-    assert!(pending.queue_or_probe(" ".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES).into()).is_none());
+    assert!(pending.can_read());
+    let padded = wake.to_owned() + &" ".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES - wake.len());
+    pending.receive(padded.into(), &output);
     pending.pop().unwrap();
-    assert!(!pending.can_read(true), "large frames are limited by bytes as well as count");
+    assert!(!pending.can_read(), "large frames are limited by bytes as well as count");
     while pending.pop().is_some() {}
     assert_eq!(pending.bytes, 0);
-    assert!(pending.can_read(true));
-    assert!(pending.queue_or_probe(" ".repeat(ReadAhead::BURST_BYTES).into()).is_none());
-    assert!(!pending.can_read(false));
-    assert!(pending.can_read(true));
-    pending.pop().unwrap();
-    assert!(pending.can_read(false));
-    assert!(pending.queue_or_probe(r#"{"type":"leave"}"#.into()).is_none());
-    assert!(!pending.can_read(true));
-    assert!(!pending.can_read(false));
+    assert!(queue.try_recv().is_err());
+    for frame in [
+        r#"{"type":"leave"}"#.to_owned(),
+        format!(r#"{{"extra":"{}","type":"le\u0061ve"}}"#, "x".repeat(PROBE_BYTES)),
+        format!(r#"{{"type":"profiles","type":"leave","extra":"{}"}}"#, "x".repeat(PROBE_BYTES)),
+    ] {
+        assert!(pending.can_read());
+        pending.receive(frame.into(), &output);
+        assert!(!pending.can_read());
+        pending.pop().unwrap();
+    }
+}
+
+#[test]
+fn a_probe_can_follow_several_large_projections_but_cannot_fill_the_output_queue() {
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let output = Client::new(events, watch::channel(false).0).output;
+    let mut pending = ReadAhead::default();
+    // Model the wire size of a 30-person room without retaining a second
+    // decoded copy of the large payload while the current turn is pending.
+    let large = json!({"type":"profiles","ids":[],"requestId":"padded","extra":"x".repeat(300_000)}).to_string();
+    for _ in 0..6 {
+        pending.receive(large.clone().into(), &output);
+        assert!(pending.can_read());
+    }
+    let id = "\u{1}".repeat(piik_core::wire::ID_BYTES);
+    let text = json!({"type":"profiles","ids":[],"requestId":id}).to_string();
+    assert!(text.len() <= PROBE_BYTES);
+    pending.receive(text.into(), &output);
+    assert_eq!(pending.frames.len(), 6);
+    let first = queue.try_recv().unwrap();
+    let decoded: Value = serde_json::from_str(&first.frames[0].0).unwrap();
+    assert_eq!(decoded["requestId"], id);
+    assert!(first.first_reply.is_none());
+    let available = output.probes.available_permits();
+    let rest = output.probes.try_acquire_many(available as u32).unwrap();
+    let wake = r#"{"type":"profiles","ids":[],"requestId":"next"}"#;
+    pending.receive(wake.into(), &output);
+    assert_eq!(pending.frames.back().unwrap(), wake);
+    assert!(queue.try_recv().is_err());
+    assert!(!*output.close.borrow());
+    drop((first, rest));
+    assert_eq!(output.probes.available_permits(), ReadAhead::MAX_FRAMES);
 }
 
 // This is the same request the page sends when it regains visibility. It
@@ -5337,11 +5375,11 @@ fn liveness_replies_obey_the_same_output_budget_and_close_signal() {
     let (events, mut queue) = mpsc::unbounded_channel();
     let client = Client::new(events, watch::channel(false).0);
     let output = client.output.clone();
-    output.answer_probe("first".into());
+    assert!(output.answer_probe("first"));
     let reply = queue.try_recv().unwrap();
     assert_eq!(output.budget.available_permits(), PENDING_BYTES - frame_budget_cost(reply.frames[0].0.len()));
     let rest = client.output.budget.try_acquire_many(output.budget.available_permits() as u32).unwrap();
-    output.answer_probe("full".into());
+    assert!(!output.answer_probe("full"));
     assert!(output.budget.is_closed() && !client.is_open());
     assert!(queue.try_recv().is_err());
     drop((rest, reply));
@@ -5350,7 +5388,7 @@ fn liveness_replies_obey_the_same_output_budget_and_close_signal() {
     let (events, mut queue) = mpsc::unbounded_channel();
     let client = Client::new(events, watch::channel(false).0);
     client.output.close.send_replace(true);
-    client.output.answer_probe("late".into());
+    assert!(!client.output.answer_probe("late"));
     assert!(queue.try_recv().is_err());
     assert_eq!(client.output.budget.available_permits(), PENDING_BYTES);
 }
@@ -5373,7 +5411,9 @@ async fn writer_timeout_without_close_cancels_queued_edits_and_retires_the_clien
     // without exhausting the socket budget or reaching the read deadline.
     tokio::time::pause();
     let started = tokio::time::Instant::now();
-    for id in 0..1024 { output.answer_probe(format!("fill-{id}")); }
+    domain.hub.lock().unwrap().send(connection, Event::Error {
+        code: "x".repeat(128 * 1024), room_id: None,
+    });
     tokio::time::timeout(WS_WRITE_TIMEOUT + Duration::from_secs(1), output.events.closed())
         .await.expect("stalled writer did not release its receiver");
     assert!(started.elapsed() >= WS_WRITE_TIMEOUT && started.elapsed() < WS_READ_TIMEOUT);
@@ -5387,6 +5427,33 @@ async fn writer_timeout_without_close_cancels_queued_edits_and_retires_the_clien
     assert!(hub.authority.session_for_connection(connection).is_none());
     assert_eq!(output.budget.available_permits(), PENDING_BYTES);
     assert_eq!(hub.authority.owner_name(), Some("Owner"));
+}
+
+#[tokio::test]
+async fn shutdown_refuses_edits_of_a_socket_that_has_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_owner(&domain).await;
+    let outbound = domain.hub.lock().unwrap().clients.values().next().unwrap().output.events.clone();
+    let held = domain.turns.acquire().await.unwrap();
+    for name in ["First", "Second", "Third"] {
+        send_request(&mut socket, json!({"type":"set_profile","requestId":name,"name":name})).await;
+    }
+    probe_during_room_work(&mut socket).await;
+    tokio::time::pause();
+    socket.close(None).await.unwrap();
+    tokio::time::timeout(WS_PING_INTERVAL * 2, outbound.closed()).await.expect("writer exit after Close");
+    tokio::time::resume();
+    // Queue shutdown behind the first edit and before the next. The output
+    // receiver is gone, so sending a notification alone cannot seal the queue.
+    let closing = domain.close_clients();
+    tokio::pin!(closing);
+    assert!(futures_util::poll!(&mut closing).is_pending());
+    drop(held);
+    closing.await;
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.expect("session cleanup");
+    assert_eq!(domain.hub.lock().unwrap().authority.owner_name(), Some("First"));
 }
 
 #[tokio::test]

@@ -61,12 +61,15 @@ struct Client {
 #[derive(Clone)]
 struct SocketOutput {
     budget: Arc<Semaphore>,
+    probes: Arc<Semaphore>,
     events: mpsc::UnboundedSender<EventBatch>,
     close: watch::Sender<bool>,
 }
 
 struct EventBatch {
     frames: Vec<(Utf8Bytes, tokio::sync::OwnedSemaphorePermit)>,
+    // A probe occupies its slot through the write, including shutdown drain.
+    _probe: Option<tokio::sync::OwnedSemaphorePermit>,
     first_reply: Option<(usize, tokio::time::Instant)>,
     room_creation_reply: Option<(usize, Uuid)>,
 }
@@ -101,20 +104,26 @@ impl SocketOutput {
         permit
     }
 
-    fn answer_probe(&self, request_id: String) {
-        if *self.close.borrow() { return; }
+    // A slow writer must not accumulate tiny bypass batches. On saturation
+    // the caller leaves this request in the normal ordered path.
+    fn answer_probe(&self, request_id: &str) -> bool {
+        if *self.close.borrow() { return false; }
+        let Ok(slot) = self.probes.clone().try_acquire_owned() else { return false };
+        let request_id = request_id.to_owned();
         let event = Event::Reply { request_id, room_id: None, result: ReplyResult::Profiles {
             profiles: Vec::new(), total: 0, next_cursor: None,
         }};
         // Request::parse bounds the ID. A reply without a snapshot never uses
         // the socket's patch or picture baseline.
         let text = serde_json::to_string(&event).expect("typed empty profile reply");
-        let Some(permit) = self.reserve(text.len()) else { return };
+        let Some(permit) = self.reserve(text.len()) else { return false };
         let _ = self.events.send(EventBatch {
             frames: vec![(text.into(), permit)],
-            first_reply: Some((0, tokio::time::Instant::now())),
+            _probe: Some(slot),
+            first_reply: None,
             room_creation_reply: None,
         });
+        true
     }
 }
 
@@ -122,7 +131,10 @@ impl Client {
     fn new(events: mpsc::UnboundedSender<EventBatch>, close: watch::Sender<bool>) -> Self {
         Self {
             encoder: Default::default(), last_state: None,
-            output: SocketOutput { events, close, budget: Arc::new(Semaphore::new(PENDING_BYTES)) },
+            output: SocketOutput {
+                events, close, budget: Arc::new(Semaphore::new(PENDING_BYTES)),
+                probes: Arc::new(Semaphore::new(ReadAhead::MAX_FRAMES)),
+            },
         }
     }
 
@@ -178,7 +190,7 @@ impl Client {
         }
         if frames.is_empty() { return; }
         let first_reply = first_reply.map(|index| (index, tokio::time::Instant::now()));
-        let batch = EventBatch { frames, first_reply, room_creation_reply };
+        let batch = EventBatch { frames, first_reply, room_creation_reply, _probe: None };
         if self.output.events.send(batch).is_ok() {
             if let Some((_, id)) = room_creation_reply {
                 room_creation_diagnostic("reply_queued", id);
@@ -439,7 +451,7 @@ impl Hub {
         }
         for connection in effects.close {
             if let Some(client) = self.clients.remove(&connection) {
-                let _ = client.output.close.send(true);
+                client.output.close.send_replace(true);
             }
         }
         self.pressure.publish += start.elapsed();
@@ -947,9 +959,12 @@ async fn next_text(reader: &mut futures_util::stream::SplitStream<WebSocket>) ->
     }
 }
 
-// Empty explicit ID lists are connection checks only. Omitting IDs reads
-// the directory. Filtering or paging an explicit list is a request error.
-fn probe_id(request: &Request) -> Option<&str> {
+// A compact probe with a maximally escaped 128-byte ID still fits in 1 KiB.
+// Bigger requests remain valid, but always wait for the ordinary turn.
+const PROBE_BYTES: usize = 1024;
+
+fn probe_id(request: &Request, bytes: usize) -> Option<&str> {
+    if bytes > PROBE_BYTES { return None; }
     match &request.command {
         Command::Profiles { ids: Some(ids), after: None, query: None } if ids.is_empty() =>
             request.request_id.as_deref(),
@@ -957,47 +972,50 @@ fn probe_id(request: &Request) -> Option<&str> {
     }
 }
 
-// Hold only a short burst behind a normal command. A hosted operation
-// can wait on a separate writer and retains its existing larger allowance.
+// A writer can send several complete projections during one channel turn.
+// Bound raw text, rather than retaining whole decoded projections.
 #[derive(Default)]
 struct ReadAhead {
     frames: VecDeque<String>,
     bytes: usize,
-    leaving: bool,
+    barrier: bool,
 }
 
 impl ReadAhead {
     const MAX_FRAMES: usize = 256;
-    const BURST_FRAMES: usize = 16;
-    const BURST_BYTES: usize = 64 * 1024;
-
-    fn can_read(&self, room_wait: bool) -> bool {
-        let (frames, bytes) = if room_wait {
-            (Self::MAX_FRAMES, piik_core::wire::CHANNEL_MESSAGE_BYTES)
-        } else {
-            (Self::BURST_FRAMES, Self::BURST_BYTES)
-        };
+    fn can_read(&self) -> bool {
         // The socket may yield one more whole frame across the byte limit.
-        !self.leaving && self.frames.len() < frames && self.bytes < bytes
+        !self.barrier && self.frames.len() < Self::MAX_FRAMES
+            && self.bytes < piik_core::wire::CHANNEL_MESSAGE_BYTES
     }
 
     fn pop(&mut self) -> Option<Utf8Bytes> {
         let text = self.frames.pop_front()?;
         self.bytes -= text.len();
+        if self.frames.is_empty() { self.barrier = false; }
         Some(text.into())
     }
 
-    fn queue_or_probe(&mut self, text: Utf8Bytes) -> Option<String> {
-        if let Ok(request) = Request::parse(&text) {
-            if let Some(id) = probe_id(&request) { return Some(id.to_owned()); }
-            // Nothing can overtake Leave, even behind several room writes.
-            self.leaving = matches!(request.command, Command::Leave);
+    fn receive(&mut self, text: Utf8Bytes, output: &SocketOutput) {
+        if text.len() <= PROBE_BYTES {
+            if let Ok(request) = Request::parse(&text) {
+                if let Some(id) = probe_id(&request, text.len()) {
+                    if output.answer_probe(id) { return; }
+                }
+                self.barrier = matches!(request.command, Command::Leave);
+            }
+        } else {
+            // Skip large nested values without building a second projection.
+            // Defer ambiguous tags (including duplicates) to the wire parser.
+            #[derive(serde::Deserialize)]
+            struct Header { r#type: String }
+            self.barrier = serde_json::from_str::<Header>(&text)
+                .map_or(true, |header| header.r#type == "leave");
         }
         // A short frame can share a much larger socket buffer. Copy just its
         // text into the budget. Malformed requests also get their reply in order.
         self.bytes += text.len();
         self.frames.push_back(text.as_str().to_owned());
-        None
     }
 }
 
@@ -1010,6 +1028,7 @@ async fn read_commands(
     let writer_closed = output.events.closed();
     tokio::pin!(writer_closed);
     loop {
+        if *output.close.borrow() { return; }
         let text = match pending.pop() {
             Some(text) => text,
             None if eof => return,
@@ -1021,12 +1040,12 @@ async fn read_commands(
                 },
             },
         };
+        let bytes = text.len();
         let request = Request::parse(&text);
         drop(text);
         if joined {
-            if let Some(id) = request.as_ref().ok().and_then(probe_id) {
-                output.answer_probe(id.to_owned());
-                continue;
+            if let Some(id) = request.as_ref().ok().and_then(|r| probe_id(r, bytes)) {
+                if output.answer_probe(id) { continue; }
             }
         }
         let command = request.as_ref().ok().map(|r| &r.command);
@@ -1053,17 +1072,16 @@ async fn read_commands(
         };
         tokio::pin!(work);
         loop {
+            if *output.close.borrow() { return; }
             tokio::select! {
                 biased;
                 // After reading Close the next write can fail. That must not
                 // cancel ordinary commands that preceded Close on this socket.
                 _ = &mut writer_closed, if !eof => return,
                 () = &mut work => break,
-                next = next_text(&mut reader), if read_ahead && !eof && pending.can_read(room_wait) => {
+                next = next_text(&mut reader), if read_ahead && !eof && pending.can_read() => {
                     match next {
-                        Some(text) => if let Some(id) = pending.queue_or_probe(text) {
-                            output.answer_probe(id);
-                        },
+                        Some(text) => pending.receive(text, output),
                         // Room admission is cancellable until handoff. Ordinary
                         // commands already read still commit in socket order.
                         None if room_wait => return,
@@ -1128,7 +1146,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             output.budget.clone(),
         )));
         read_commands(&state, connection, reader, &output, joined).await;
-        let _ = output.close.send(true);
+        output.close.send_replace(true);
         let _ = writing.await;
     }
     let closing = state.closing.clone();
@@ -1595,7 +1613,9 @@ impl Domain {
             closing.send_replace(true);
             hub.room_commands = None;
             for client in hub.clients.values() {
-                let _ = client.output.close.send(true);
+                // The writer may already have exited while the reader drains
+                // accepted commands. Seal admission even with no subscribers.
+                client.output.close.send_replace(true);
             }
         }).await;
     }
