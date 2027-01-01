@@ -1100,7 +1100,7 @@ where
 
 impl<T: AsyncRead + AsyncWrite + Unpin> WsCloseState<tokio_tungstenite::WebSocketStream<T>> {
     pub(crate) async fn close_with_code(&self, code: u16) {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::io::AsyncWriteExt;
         let Some(mut ws) = self.take() else { return };
         let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, async move {
             let close = TungsteniteMessage::Close(Some(CloseFrame {
@@ -1109,12 +1109,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin> WsCloseState<tokio_tungstenite::WebSocke
             }));
             if ws.send(close).await.is_err() || code != WS_CLOSE_MESSAGE_TOO_BIG { return; }
             // The decoder can stop at the frame header. A TCP reset from dropping
-            // unread payload can hide the Close. Half-close and discard at most
-            // two frame budgets on the underlying stream (RFC 6455 §7.1.1).
+            // unread payload can hide the Close. Half-close and discard in-flight
+            // bytes until EOF or the same deadline (RFC 6455 §7.1.1).
             let mut io = ws.into_inner();
             if io.shutdown().await.is_ok() {
-                let mut tail = io.take((2 * WS_MAX_FRAME_BYTES) as u64);
-                let _ = tokio::io::copy(&mut tail, &mut tokio::io::sink()).await;
+                let _ = tokio::io::copy(&mut io, &mut tokio::io::sink()).await;
             }
         }).await;
     }
@@ -1255,7 +1254,7 @@ mod tests {
             close.close_with_code(WS_CLOSE_MESSAGE_TOO_BIG).await;
         };
         let send = async move {
-            peer.send(TungsteniteMessage::Binary(vec![0; WS_MAX_MESSAGE_BYTES + 1].into()))
+            peer.send(TungsteniteMessage::Binary(vec![0; WS_MAX_MESSAGE_BYTES * 4].into()))
                 .await.unwrap();
             let Some(Ok(TungsteniteMessage::Close(Some(frame)))) = peer.next().await else {
                 panic!("the peer must receive Close");
@@ -1266,21 +1265,30 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn oversized_close_stops_at_the_existing_deadline_if_the_peer_stays_open() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let (io, mut peer) = tokio::io::duplex(1024);
-        let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
-            io, Role::Server, Some(tunnel_socket_config()),
-        ).await;
-        let (io, close) = WsIo::new(ws);
-        drop(io);
-        let start = Instant::now();
-        close.close_with_code(WS_CLOSE_MESSAGE_TOO_BIG).await;
-        assert_eq!(start.elapsed(), GRACEFUL_CLOSE_TIMEOUT);
-        let mut frame = Vec::new();
-        peer.read_to_end(&mut frame).await.unwrap();
-        assert_eq!(frame, [0x88, 2, 0x03, 0xf1]); // FIN, Close, two-byte 1009
-        assert!(peer.write_all(&[0]).await.is_err());
+    async fn oversized_close_keeps_its_deadline_with_a_silent_or_continuous_sender() {
+        use tokio::io::{duplex, join, repeat, AsyncReadExt};
+        for continuous in [false, true] {
+            let (writer, mut peer) = duplex(1024);
+            let (idle, _keep_open) = duplex(1024);
+            let reader: Box<dyn AsyncRead + Unpin + Send> =
+                if continuous { Box::new(repeat(0)) } else { Box::new(idle) };
+            let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+                join(reader, writer), Role::Server, Some(tunnel_socket_config()),
+            ).await;
+            let (io, close) = WsIo::new(ws);
+            drop(io);
+            let task = tokio::spawn(async move {
+                let start = Instant::now();
+                close.close_with_code(WS_CLOSE_MESSAGE_TOO_BIG).await;
+                start.elapsed()
+            });
+            // EOF on the write half proves the close frame was flushed before draining.
+            let mut frame = Vec::new();
+            peer.read_to_end(&mut frame).await.unwrap();
+            assert_eq!(frame, [0x88, 2, 0x03, 0xf1]); // FIN, Close, two-byte 1009
+            time::advance(GRACEFUL_CLOSE_TIMEOUT).await;
+            assert_eq!(task.await.unwrap(), GRACEFUL_CLOSE_TIMEOUT);
+        }
     }
 
     #[test]
